@@ -67,6 +67,63 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class SequentialComputerRuntimeObservationTests(unittest.TestCase):
+    def test_preparation_reads_runtime_and_quarantine_before_resolving_resource(self):
+        with _computer_harness() as harness:
+            provider = harness.resource._storage_provider
+            acquire = provider.phase_session
+            catalog = harness.mounted.computer_resources
+            prepare = type(catalog).prepare_resource
+            phases, active, callbacks = [], [], []
+
+            @contextmanager
+            def phase_session(owner, *args, **kwargs):
+                self.assertIs(owner, provider)
+                with acquire(*args, **kwargs) as phase:
+                    phases.append(phase)
+                    active.append(phase)
+                    yield phase
+                active.pop()
+
+            def prepare_resource(owner, **kwargs):
+                self.assertEqual(active, [], "Storage must close before the plugin resolver")
+                callbacks.append(owner)
+                return prepare(owner, **kwargs)
+
+            with (
+                patch.object(type(provider), "phase_session", phase_session),
+                patch.object(type(catalog), "prepare_resource", prepare_resource),
+                patch.object(type(harness.proof), "_quarantine_snapshot",
+                             side_effect=AssertionError("Quarantine opened its own reader")),
+            ):
+                self.assertIs(
+                    harness.proof._inspect_mounted_resource(enforce_shared_quarantine=True),
+                    SEQUENTIAL_EXECUTION_CURRENT,
+                )
+            self.assertEqual(len(phases), 1)
+            self.assertEqual(callbacks, [catalog])
+
+    def test_preparation_cleanup_failure_blocks_resource_resolver(self):
+        with _computer_harness() as harness:
+            provider = harness.resource._storage_provider
+            acquire = provider.phase_session
+
+            @contextmanager
+            def failed_cleanup(owner, *args, **kwargs):
+                self.assertIs(owner, provider)
+                with acquire(*args, **kwargs) as phase:
+                    yield phase
+                raise OSError("fixture preparation cleanup failure")
+
+            with (
+                patch.object(type(provider), "phase_session", failed_cleanup),
+                patch.object(type(harness.mounted.computer_resources), "prepare_resource") as resolve,
+            ):
+                self.assertIs(
+                    harness.proof._inspect_mounted_resource(enforce_shared_quarantine=True),
+                    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                )
+            resolve.assert_not_called()
+
     def test_repeated_inspection_uses_mounted_contributions_and_revokes_each_preparation(self):
         with _computer_harness() as harness:
             before = _events(harness)

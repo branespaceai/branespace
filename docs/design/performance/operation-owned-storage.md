@@ -2876,3 +2876,58 @@ warnings remain unresolved. This checkpoint does not close the overall goal.
 Evidence, an isolated baseline, full statement traces, publication deltas,
 focused native runners, failure comparisons and exact verification commands are
 under `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-statement-ownership-u2866151/`.
+
+## Computer preparation shares its runtime and quarantine read — 2026-11-04
+
+R&D continuation from `320537016`. Before worker initialization, Computer
+preparation independently acquired runtime currentness and quarantine readers.
+The quarantine reader also opened a warm admission probe before its snapshot.
+The preparation owner now reads both facts through one selected-provider
+admitted phase, with acknowledged cleanup before the resource resolver. The
+existing worker-initialization read still observes changes committed by that
+resolver before disclosing the request. Cancellation's exact-operation exclusion
+and the full runtime reload on an actual namespace change remain unchanged.
+This composes the existing ADR-123/175 contracts; it introduces no new port,
+permission cache, native SQL, plugin authority or transaction across a callback.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 37 | 35 |
+| Acquisitions | 36 | 35 |
+| Read/transaction starts | 37 | 35 |
+| Unbudgeted acquisitions | 14 | 13 |
+| Python `execute()` | 715 | 709 |
+| Python `executemany()` | 12 | 12 |
+
+The unchanged complete SQLite Memory turn passes with zero unattributed
+acquisitions or observer errors. The fixed ratchet is lowered; the unchanged
+target remains red (`35 > 19`). The preparation acquisition remains an explicit
+unbudgeted owner rather than being relabelled as worker initialization. All four
+generation-coordination connections and completion notification remain counted.
+
+Seven Computer runtime-observation cases pass, including the new shared-read and
+cleanup-failure checks. Four complete-turn cases pass for callback separation,
+real grant revocation during the resolver, Profile dependency change before
+initial disclosure and Context revocation during model preparation. Twelve
+existing lifecycle/currentness tests pass, including quarantine denial, policy
+tightening, cancellation-thread checks and worker-generation drift. Their
+quarantine fixture now supplies the storage-port result instead of mocking the
+retired separate reader; the behavioral assertions are unchanged. Four package
+boundary checks pass. The budget module has six passes and the outstanding
+19-boundary failure. Initial test-instrumentation failures and the old fixture's
+failure are retained in the evidence. Changed-file Ruff, whitespace and affected
+Python file/directory structure checks pass.
+
+Three alternating unprofiled baseline/current pairs exclude fixtures and
+assertions. Median total action time is 1.091 → 1.073 s; Recall 0.128 → 0.124 s,
+model 0.292 → 0.289 s and Observe 0.045 → 0.045 s. These small local samples do
+not establish a latency improvement. The code uses the common selected-provider
+phase contract on all five adapters; native full-turn scenarios were not rerun
+for this partial boundary conversion. No exhaustive or release gate ran.
+Previously recorded cancellation/consumer failures and connection-cleanup
+warnings remain open. The overall operation-count and statement-density goals
+are not complete.
+
+Evidence, exact commands, baseline archive, full census and statement traces,
+failure logs and timings are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-preparation-owner-rjpro0lw/`.

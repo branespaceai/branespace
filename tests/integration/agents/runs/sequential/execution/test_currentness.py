@@ -298,9 +298,9 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
             physical_lock_id = harness.claim.binding.computer_binding["physical_resource_lock_id"]
-            with patch.object(
-                type(harness.computer_proof),
-                "_quarantine_snapshot",
+            with patch(
+                "branespace.data_layer.sqlite.computer_executions.store."
+                "SQLiteComputerExecutionStore.list_quarantining_physical_resource_lock_ids",
                 return_value=(physical_lock_id,),
             ):
                 lifecycle_result = harness.custody.inspect_lifecycle_currentness(

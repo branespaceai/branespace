@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from threading import RLock, get_ident
@@ -352,6 +353,7 @@ class SequentialFixtureComputerCurrentnessProof:
         resolve_resource=True,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
+        preparation_quarantine_ids = None
         try:
             try:
                 if (
@@ -361,19 +363,36 @@ class SequentialFixtureComputerCurrentnessProof:
                 ):
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
                 try:
-                    fresh_runtime = _require_mounted_runtime_current(
-                        home=self._app_home,
-                        plugin_source_roots=self._source_roots,
-                        mounted_runtime=self._mounted_runtime,
-                        selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
-                        require_unchanged_activation_namespace=True,
-                        **({} if runtime_observation is None else {
-                            "runtime_observation": runtime_observation,
-                        }),
-                        **({} if storage_session is None else {
-                            "storage_session": storage_session, "transaction_scope": transaction_scope,
-                        }),
-                    )
+                    with ExitStack() as read:
+                        runtime_session = storage_session
+                        owns_preparation_read = (
+                            enforce_shared_quarantine and owned_active_operation_id is None
+                            and runtime_observation is None and storage_session is None
+                        )
+                        if owns_preparation_read:
+                            resource = self._run_resource
+                            phase = read.enter_context(resource._storage_provider.phase_session(
+                                expected_history=resource._storage_history,
+                            ))
+                            runtime_session, _ = read.enter_context(phase.admitted_read())
+                        fresh_runtime = _require_mounted_runtime_current(
+                            home=self._app_home,
+                            plugin_source_roots=self._source_roots,
+                            mounted_runtime=self._mounted_runtime,
+                            selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
+                            require_unchanged_activation_namespace=True,
+                            **({} if runtime_observation is None else {
+                                "runtime_observation": runtime_observation,
+                            }),
+                            **({} if runtime_session is None else {
+                                "storage_session": runtime_session, "transaction_scope": transaction_scope,
+                            }),
+                        )
+                        if owns_preparation_read:
+                            preparation_quarantine_ids = (
+                                runtime_session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                            )
+                    # No storage phase may span the resource resolver below.
                 except _MountedRuntimeNamespaceChanged:
                     # A changed namespace can introduce provider collisions;
                     # retain the original complete observation and diagnostics.
@@ -425,6 +444,8 @@ class SequentialFixtureComputerCurrentnessProof:
                         operation_id=owned_active_operation_id,
                     )
                     if owned_active_operation_id is not None
+                    else preparation_quarantine_ids
+                    if preparation_quarantine_ids is not None
                     else self._quarantine_snapshot()
                     if enforce_shared_quarantine
                     else ()
