@@ -442,11 +442,15 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                     prepared,
                     invocation_result,
                     *,
+                    storage_session=None,
+                    transaction_scope=None,
                     fixture=fixture,
                     lock=lock,
                     trace=trace,
                     attempts=attempts,
                 ):
+                    self.assertIsNone(storage_session)
+                    self.assertIsNone(transaction_scope)
                     with closing(
                         connect_existing_database(database_path(fixture.app_home))
                     ) as holder:
@@ -454,7 +458,8 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                         started = perf_counter()
                         error = None
                         try:
-                            trace(prepared, invocation_result)
+                            trace(prepared, invocation_result, storage_session=storage_session,
+                                  transaction_scope=transaction_scope)
                         except Exception as exc:
                             error = exc
                             raise

@@ -437,31 +437,28 @@ class DynamicArtifactModelTests(unittest.TestCase):
         from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
             SequentialAgentModelCallbackUnavailable,
         )
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.tools.execution import model as model_effect
-        from branespace.kernel.domain.tools.agent.authority.scopes import (
-            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        from tests.integration.agents.function_tool_preparation.storage import test_profile
+        from tests.integration.agents.function_tools.native_storage.test_contextual import (
+            SelectedContextualContract,
         )
-        from tests.integration.agents.function_tools.execution import test_model_moves as fixture
+        from tests.integration.agents.function_tools.storage.test_model import (
+            SelectedModelFixture,
+        )
 
-        harness = fixture.FunctionToolModelMoveTests()
+        class ArtifactModelFixture(SelectedModelFixture, unittest.TestCase):
+            execution_profile = SelectedContextualContract.execution_profile
+            model_contract_id = SelectedContextualContract.model_contract_id
+            reopen = test_profile.SQLiteProfileTests.reopen
+
+            def setUp(self):
+                SelectedContextualContract.setup_contextual(self, test_profile.SQLiteProfileTests.setUp)
+                self.arrange()
+
+        harness = ArtifactModelFixture()
         self.addCleanup(harness.doCleanups)
-        harness.setUp(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
-        # This isolated Move fixture has no accepted conversation turn or
-        # steering intake. Keep that separate owner absent; artifact custody,
-        # model grants, materialization and actual provider dispatch stay real.
-        self.enterContext(
-            patch.object(PendingInputs, "model_updates_in_current_transaction", return_value=())
-        )
-        registry = BraneRegistryService(
-            branes=SQLiteBraneStore(harness.connection),
-            relations=SQLiteRelationStore(harness.connection),
-            events=harness.events,
-            transactions=harness.transactions,
-        )
-        turn = registry.create_brane(
-            brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE, actor_id="local.node.operator"
-        )
+        harness.setUp()
+        turn = harness.turn
         identity = harness.identity
         approved = {}
 
@@ -472,13 +469,13 @@ class DynamicArtifactModelTests(unittest.TestCase):
         custody = RunArtifactCustody(
             home=harness.home,
             identity=RunArtifactCustodyIdentity(
-                turn_id=turn.id,
+                turn_id=turn.turn_id,
                 job_id=identity.job_id,
                 run_id=identity.run_id,
                 worker_generation_id=identity.worker_generation_id,
                 binding_digest=identity.binding_digest,
-                model_scope_schema_id=harness.scope.schema_id,
-                model_scope_digest=harness.scope.digest,
+                model_scope_schema_id=harness.admission.model_scope.schema_id,
+                model_scope_digest=harness.admission.model_scope.digest,
                 actor_id=identity.agent_provider_plugin_id,
             ),
             initial_artifacts=harness.bound.artifacts,
@@ -486,9 +483,10 @@ class DynamicArtifactModelTests(unittest.TestCase):
             require_acquisition=lambda *_, phase: None,
             require_disclosure=require_disclosure,
             require_artifact_authority=lambda phase: private_artifact_authority(phase.session),
-            storage=harness.run_storage,
+            storage=harness.storage,
             expected_history=harness.history,
         )
+        self.addCleanup(custody.close)
         harness.bound.bind_artifact_custody(custody)
         artifact = custody.admit_acquired(
             content=b"synthetic image bytes",
@@ -507,14 +505,17 @@ class DynamicArtifactModelTests(unittest.TestCase):
         self.assertEqual(request["input"][1]["artifact_version_id"], artifact.artifact_version_id)
         self.assertEqual(base64.b64decode(request["input"][1]["data"]), b"synthetic image bytes")
         invoke = model_effect._invoke_provider_handler_membrane
+        revoked = []
 
         def revoke_before_provider_entry(**values):
+            revoked.append(True)
             if remove_owner:
-                harness.connection.execute(
-                    "DELETE FROM resource_ownerships WHERE resource_id = ?",
-                    (artifact.artifact_id,),
-                )
-                harness.connection.commit()
+                with harness.provider.session() as writer, writer.transaction():
+                    # Deliberate projection corruption, after valid disclosure.
+                    writer._connection.execute(
+                        "DELETE FROM resource_ownerships WHERE resource_id = ?",
+                        (artifact.artifact_id,),
+                    )
             else:
                 approved.clear()
             return invoke(**values)
@@ -526,6 +527,7 @@ class DynamicArtifactModelTests(unittest.TestCase):
             self.assertRaises(SequentialAgentModelCallbackUnavailable),
         ):
             harness.invoke()
+        self.assertEqual(revoked, [True])
         self.assertEqual(len(harness.requests()), 1)
 
 

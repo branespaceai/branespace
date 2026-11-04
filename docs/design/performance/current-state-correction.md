@@ -244,7 +244,7 @@ items; it does not claim an exhaustive repository test result.
 | Module or behavior | Origin evidence | Repair status |
 | --- | --- | --- |
 | Computer dispatch / operation approvals | Basic success passes `d2992a4d9`, fails `4d5731a84`; verified | Scoped event, graph, operation and approval writers repaired; complete SQLite Computer class 7/7 passing, including restored reached fault injections. Basic dispatch and approval consumption also pass on all four native engines. |
-| Artifact custody | `4d5731a84` changes 15 passes/2 errors to 4 passes/13 errors; verified | All 15 custody cases restored. The two dynamic-model cases still fail on missing Run turn projection in their model fixture; do not count them as passes. |
+| Artifact custody | `4d5731a84` changes 15 passes/2 errors to 4 passes/13 errors; verified | All 17 cases now pass. The two dynamic-model cases use a real accepted contextual turn, profile, consent and model initialization; no pending-input bypass remains. Reached provider-entry hooks prove late disclosure loss or ownership corruption withholds previously approved bytes. Native artifact custody remains unverified by this slice. |
 | Cancellation storage ownership | Actual-worker cancellation passes `592c83eb4`, fails `8379c03f9`; verified | Canceller-owned selector now performs both profile observations. Complete SQLite class 9/9 passing; actual-worker cancellation also passes on all four native engines. This does not close the separate late-return race below. |
 | Skills / launch | New provenance-writer failure in `4d5731a84`; the skills launch was already red at its parent | Scoped provenance writes repaired. Skill delivery now supports a verified empty Move prefix. Actual skills launch, content-free provenance and real revocation before first delivery pass. The stale borrow-count assertion now checks acquisition release and callback lifetime instead; the operation-budget tests are unchanged. |
 | Participant lifetimes | Current failures reproduced; individual origins untraced | Complete SQLite class 20/20 passing. Positive fixtures use the scoped write command; rejection of arbitrary participant writes remains tested. Known committed cleanup failure retains its distinct exception. |
@@ -257,9 +257,9 @@ items; it does not claim an exhaustive repository test result.
 | Rejected tool proposal receipts | Restoring the host fixture at `b61ac0823` exposed an unregistered fixed writer; exact first-failing commit untraced | Repaired in all five adapters: only the validated rejection append/readback fragment registers its writes. SQLite refusal and receipt classes pass; four behavioral cases pass on every native engine, including unrelated-write and caught-fragment-failure rejection. |
 | Invocation journal fixture | Stale ordinary-session construction reproduced in the repair candidate; first-failing commit untraced | Repaired to consume RunStorage and inject failures at its current command/readback boundaries. Complete module passes 22/22. |
 | Callback lock-order module | All three failing methods reproduced in pristine `e3214f528`; first-failing commits remain untraced | Repaired: four methods pass. A real competing writer proves progress before native read/write/readback acquisition while the callback gate is held. The obsolete helper-name enumeration is replaced by that behavioral check; current Context selection and delivery/cancellation lock-order checks remain. |
-| Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
+| Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Complete module passes 13/13 after repairing three stale methods. Tests verify shared logical ownership, released leases, warm physical reuse, fresh historical/stage validation, database replacement/changeback and permanent owner fencing after failed rollback. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
-| Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
+| Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Complete module passes 17/17. The optional-trace hook now accepts the current explicit session/scope parameters; both IMMEDIATE and EXCLUSIVE contention injections are reached, return within the unchanged 0.5-second bound, preserve successful vectors and cause no provider replay. |
 | Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Unavailable reads, unknown effects/commits, terminal receipt rollback and broad host readback catches remain distinct; the latter two classifications remain open. |
 | Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Repaired: scoped relation reader exercises exact model lineage, and ordered flat input follows the current contract. Both formerly failing cases and the complete module pass. |
@@ -598,3 +598,34 @@ The census passes and the **29 / 668 regression ratchet still fails**; the
 19-operation target and all budgets are unchanged. This repair claims no
 performance improvement. Ruff, diff whitespace and eight affected directory
 checks pass under the strict default structure policy.
+
+
+### Artifact and embedding fixture restoration
+
+Evidence remains under `/private/tmp/brane-host-journal-repair-s511tlr5/`, after
+`40fe7ce54`; these are test-only corrections. `artifact-model-before` reproduces
+both missing-turn errors. `artifact-final` passes the complete **17-case** custody
+module after using the existing selected-profile/turn admission path. Both late
+revocation hooks are asserted reached and only the first provider request occurs.
+The ownership-loss case deliberately corrupts its disposable ownership projection;
+it is not claimed to exercise an operator deletion workflow.
+
+`embedding-published-before` records three removed-connection-field errors.
+`embedding-published-complete` passes **13/13** after probing the selected
+physical owner and current logical borrows. Warm historical resealing opens no
+new physical connection, but still reads bounded canonical provenance each time.
+Read failures return no proof; corrupt history/staged bytes and owner substitution
+remain rejected. Restoring the original database inode cannot revive an owner
+that observed replacement. A separately reached rollback failure closes its
+native handle, fences further acquisition and reports cleanup uncertainty even
+at shutdown. The fixture explicitly expects that shutdown error and verifies no
+physical resources remain; it does not clear the owner's failure latch.
+
+`embedding-trace-before` records both unreached contention subtests: the mock
+rejected new keyword arguments before entering its body. `embedding-events-final`
+passes the complete **17-case** module with the actual trace signature. Provider
+completion and canonical embedding events survive optional-trace contention;
+no trace is persisted and no provider call repeats. All three final summaries
+record exact selectors and no foreign project modules. Ruff, whitespace and
+both affected directory checks pass. No product code, architecture decision,
+performance budget or native adapter changed in this fixture-only checkpoint.

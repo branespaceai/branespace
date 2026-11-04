@@ -43,6 +43,8 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
 from branespace.data_layer.sqlite.substrate.events import store as event_store
+from branespace.data_layer.sqlite.transactions import resources
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
 from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
@@ -58,6 +60,8 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -97,7 +101,15 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             source_roots=self.roots,
         )
         mounted = self.mounted
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+
+        def stop():
+            if mounted is getattr(self, "failed_cleanup_mount", None):
+                with self.assertRaises(CoreStorageUnavailable):
+                    asyncio.run(mounted.stop())
+                self.assertEqual(self.failed_cleanup_owner.state().owned, 0)
+            else:
+                asyncio.run(mounted.stop())
+        self.addCleanup(stop)
 
     def host_current(self):
         self.assertIs(
@@ -393,19 +405,19 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertTrue(owner._namespace_pending)
         self.assertIs(owner.cursor, owner.publication.cursor)
         before = self.event_head()
-        retained_connection = owner.reader._connection
+        transport = owner.reader._connection_owner
         cursors = (proof._state.cursor, other._state.cursor)
-        with patch.object(changes, "_snapshot", wraps=changes._snapshot) as snapshots:
+        with patch.object(owner.reader, "read", wraps=owner.reader.read) as reads:
             for participant in (proof, other):
                 participant._require_current(
                     runtime_snapshot=self.runtime,
                     home=self.fixture.app_home,
                     plugin_source_roots=self.roots,
                 )
-        self.assertEqual(snapshots.call_count, 2)
-        for call, cursor in zip(snapshots.call_args_list, cursors, strict=True):
-            self.assertIs(call.args[0], retained_connection)
-            self.assertIs(call.args[3], cursor)
+        self.assertEqual(reads.call_count, 2)
+        for call, cursor in zip(reads.call_args_list, cursors, strict=True):
+            self.assertIs(call.kwargs["cursor"], cursor)
+        self.assertEqual(transport.state().active, 0)
         for drop_owner in (False, True):
             with self.subTest(drop_owner=drop_owner):
                 try:
@@ -435,22 +447,21 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertFalse(owner.reader._closed)
         self.revalidate(second)
         with (
-            patch.object(changes, "_snapshot", side_effect=OSError("fixture snapshot fault")),
+            patch.object(owner.reader, "read", side_effect=OSError("fixture snapshot fault")) as failed,
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
             self.revalidate(second)
-        self.assertIsNone(owner.reader._connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            retained_connection.execute("SELECT 1")
+        failed.assert_called_once()
+        self.assertEqual(transport.state().active, 0)
         self.revalidate(second)
-        self.assertIsNotNone(owner.reader._connection)
+        self.assertIs(owner.reader._connection_owner, transport)
         asyncio.run(self.mounted.stop())
         self.assertTrue(owner.reader._closed)
         with self.assertRaises(bindings.ModelEmbeddingBindingError):
             self.revalidate(second)
         self.assert_no_effect(before)
 
-    def test_new_seals_reuse_transport_but_verify_history_and_stage_bytes(self):
+    def compatible_route(self):
         old_binding, _ = self.resolve()
         asyncio.run(self.mounted.stop())
         _replace_provider_release(self.fixture, change_included_artifact=False)
@@ -466,6 +477,10 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             )
         )
         self.assertEqual(compatible.vector_space, old_binding.vector_space)
+        return old_binding, compatible, seal
+
+    def test_new_seals_reuse_transport_but_verify_history_and_stage_bytes(self):
+        old_binding, compatible, seal = self.compatible_route()
 
         def reverify():
             return bindings._seal_profile_scoped_model_embedding_operation_binding(
@@ -478,29 +493,36 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         before = self.event_head()
         proof = seal._route._publication
         reader = proof._state.reader
-        connection = reader._connection
+        transport, borrowed = reader._connection_owner, []
+        borrow = reader._borrow
+
+        @contextmanager
+        def observe_borrow(path, **options):
+            with borrow(path, **options) as connection:
+                borrowed.append(connection)
+                yield connection
+
+        reverify()  # Warm both native read profiles before measuring reuse.
         with (
-            patch.object(
-                event_store, "connect_readonly_database", wraps=connect_readonly_database
-            ) as opens,
+            patch.object(reader, "_borrow", observe_borrow),
+            patch.object(resources, "connect_readonly_database",
+                         wraps=resources.connect_readonly_database) as opens,
             patch.object(
                 changes,
                 "read_distinct_plugin_runtime_fallback_events",
                 wraps=event_store.read_distinct_plugin_runtime_fallback_events,
             ) as histories,
-            patch.object(
-                changes, "sqlite_read_snapshot", wraps=changes.sqlite_read_snapshot
-            ) as snapshots,
         ):
             reverify()
             reverify()
         self.assertEqual(opens.call_count, 0)
         self.assertEqual(histories.call_count, 2)
-        self.assertEqual(snapshots.call_count, 6)
-        self.assertTrue(
-            all(call.kwargs["connection"] is connection for call in histories.call_args_list)
-        )
-        self.assertFalse(connection.in_transaction)
+        self.assertEqual(len(borrowed), 2)
+        for call, connection in zip(histories.call_args_list, borrowed, strict=True):
+            self.assertIs(call.kwargs["connection"], connection)
+            with self.assertRaises(TransactionScopeError):
+                connection.execute("SELECT 1")
+        self.assertEqual(transport.state().active, 0)
 
         path = database_path(self.fixture.app_home)
         with closing(connect_existing_database(path)) as database:
@@ -533,7 +555,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 self.revalidate(seal)
                 with self.assertRaises(bindings.ModelEmbeddingBindingError):
                     reverify()
-                self.assertIsNone(reader._connection)
+                self.assertEqual(reader._connection_owner.state().active, 0)
             finally:
                 database.execute(
                     "UPDATE events SET payload_json = ? WHERE sequence = ?",
@@ -568,7 +590,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
             reverify()
-        self.assertIsNone(reader._connection)
+        self.assertEqual(reader._connection_owner.state().active, 0)
         reverify()
         selectors = dict(histories.call_args.kwargs)
         selectors.pop("connection")
@@ -578,21 +600,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 cursor=replace(cursor, history_id="00000000-0000-4000-8000-000000000001"),
                 **selectors,
             )
-        self.assertIsNone(reader._connection)
-        reverify()
-        connection = reader._connection
-        connection.set_authorizer(
-            lambda operation, argument, *_: (
-                sqlite3.SQLITE_DENY
-                if operation == sqlite3.SQLITE_TRANSACTION and argument == "ROLLBACK"
-                else sqlite3.SQLITE_OK
-            )
-        )
-        with self.assertRaises(changes.ProfilePreparationChangesUnavailable):
-            proof._read_runtime_history(**selectors)
-        self.assertIsNone(reader._connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connection.execute("SELECT 1")
+        self.assertEqual(reader._connection_owner.state().active, 0)
         reverify()
         publication = self.runtime._publication_metadata
         read_history = changes.read_distinct_plugin_runtime_fallback_events
@@ -623,19 +631,39 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertTrue(reader._closed)
         self.assert_no_effect(before)
 
+    def test_history_rollback_failure_retires_transport_and_fences_the_owner(self):
+        _, compatible, seal = self.compatible_route()
+        proof = seal._route._publication
+        reader, failed = proof._state.reader, []
+        self.failed_cleanup_mount, self.failed_cleanup_owner = self.mounted, reader._connection_owner
+        read_history = changes.read_distinct_plugin_runtime_fallback_events
+
+        def fail_rollback(*args, **kwargs):
+            result = read_history(*args, **kwargs)
+            native = native_sqlite_connection(kwargs["connection"])
+            failed.append(native)
+            native.set_authorizer(lambda operation, argument, *_: (
+                sqlite3.SQLITE_DENY
+                if operation == sqlite3.SQLITE_TRANSACTION and argument == "ROLLBACK"
+                else sqlite3.SQLITE_OK
+            ))
+            return result
+
+        with (patch.object(changes, "read_distinct_plugin_runtime_fallback_events", fail_rollback),
+              self.assertRaises(bindings.ModelEmbeddingBindingError)):
+            bindings._seal_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=self.roots, runtime_snapshot=self.runtime,
+                binding=compatible, route=seal._route,
+            )
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(reader._connection_owner.state().active, 0)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            failed[0].execute("SELECT 1")
+        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+            self.revalidate(seal)
+
     def test_retained_compatibility_does_not_hold_writer_for_stage_verification(self):
-        old_binding, _ = self.resolve()
-        asyncio.run(self.mounted.stop())
-        _replace_provider_release(self.fixture, change_included_artifact=False)
-        self.use_runtime(_runtime(self.fixture))
-        current, current_seal = self.resolve()
-        _, seal = bindings._resolve_compatible_profile_scoped_model_embedding_operation_binding(
-            plugin_source_roots=self.roots,
-            runtime_snapshot=self.runtime,
-            binding=current,
-            seal=current_seal,
-            expected_vector_space_digest=old_binding.vector_space_digest,
-        )
+        _, _, seal = self.compatible_route()
         before = self.event_head()
         path = database_path(self.fixture.app_home)
         entered, release = Event(), Event()
@@ -752,20 +780,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_retained_compatibility_rejects_changed_binding_and_lifecycle_changeback(self):
-        old_binding, _ = self.resolve()
-        asyncio.run(self.mounted.stop())
-        _replace_provider_release(self.fixture, change_included_artifact=False)
-        self.use_runtime(_runtime(self.fixture))
-        current, seal = self.resolve()
-        compatible, seal = (
-            bindings._resolve_compatible_profile_scoped_model_embedding_operation_binding(
-                plugin_source_roots=self.roots,
-                runtime_snapshot=self.runtime,
-                binding=current,
-                seal=seal,
-                expected_vector_space_digest=old_binding.vector_space_digest,
-            )
-        )
+        _, compatible, seal = self.compatible_route()
         payload = dict(compatible.vector_space.payload)
         payload["revision_id"] += "-changed"
         substitute = replace(
@@ -858,7 +873,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.revalidate(original)
         _, replaced_database_seal = self.resolve()
         reader = self.mounted._published_currentness.reader
-        previous_connection = reader._connection
+        transport = reader._connection_owner
         path = database_path(self.fixture.app_home)
         previous_identity = (path.stat().st_dev, path.stat().st_ino)
         replacement_path = path.with_name("replacement.sqlite3")
@@ -867,6 +882,8 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             closing(sqlite3.connect(replacement_path)) as target,
         ):
             source.backup(target)
+        original_path = path.with_name("original.sqlite3")
+        path.rename(original_path)
         replacement_path.replace(path)
         self.assertNotEqual((path.stat().st_dev, path.stat().st_ino), previous_identity)
         for attempt in range(2):
@@ -875,10 +892,13 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 self.assertRaises(bindings.ModelEmbeddingBindingError),
             ):
                 self.revalidate(replaced_database_seal)
-        self.assertTrue(replaced_database_seal._route._publication._state.invalidate_all)
-        self.assertIsNot(reader._connection, previous_connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            previous_connection.execute("SELECT 1")
+        original_path.replace(path)
+        self.assertEqual((path.stat().st_dev, path.stat().st_ino), previous_identity)
+        # Restoring the old inode cannot revive a changed physical owner.
+        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+            self.revalidate(replaced_database_seal)
+        self.assertIs(reader._connection_owner, transport)
+        self.assertEqual(transport.state().active, 0)
         self.assert_no_effect(before)
 
     def test_profile_seal_hands_query_and_document_children_to_real_provider(self):
