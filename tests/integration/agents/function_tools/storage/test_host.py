@@ -28,7 +28,7 @@ from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.capabilities.contract_declarations import CapabilityContractReference
 from branespace.kernel.domain.extensions.plugin_views import PluginViewToolResultAccessDeclaration
-from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_PROPOSAL_REJECTED_EVENT
 from tests.contract.extensions.catalogs.manifests import test_tool_result_views as views
 from tests.integration.agents.function_tool_approval.review import test_cli_review as cli_review
@@ -182,17 +182,69 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
             patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize,
         ):
             result = self.f.launch()
-        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertEqual(result.reason_code, "binding_or_authority_changed")
         self.assertEqual(refused, [target])
         materialize.assert_not_called()
         self.assertEqual(len(self.f.source.requests()), int(target != "skill_catalog"))
         with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
             moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.FAILED)
         if target == "skill_catalog":
             self.assertEqual(moves, ())
         else:
             (move,) = moves
             self.assertIs(move.state, MoveState.COMPLETED)
+
+    def test_unavailable_delivery_read_is_not_a_grant_revocation(self):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+
+        result = self._assert_delivery_failure(
+            _FunctionToolCurrentnessReadUnavailable("fixture read"), "failed", RunState.FAILED
+        )
+        self.assertEqual(result.reason_code, "worker_failed")
+
+    def test_unknown_delivery_transaction_cannot_become_known_failure(self):
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+        )
+
+        self._assert_delivery_failure(
+            TransactionCommitOutcomeUnknownError("fixture lost acknowledgement"),
+            "outcome_unknown", RunState.RUNNING,
+        )
+
+    def test_unconfirmed_delivery_cleanup_stops_without_replay(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
+
+        self._assert_delivery_failure(
+            TransactionCommittedCleanupError("fixture unconfirmed cleanup"),
+            "outcome_unknown", RunState.RUNNING,
+        )
+
+    def _assert_delivery_failure(self, error, expected_result, expected_run):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+
+        with (
+            patch.object(
+                FunctionToolRunCurrentness, "require_frame_delivery_currentness", side_effect=error
+            ) as observe,
+            patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize,
+        ):
+            result = self.f.launch()
+        observe.assert_called_once()
+        materialize.assert_not_called()
+        self.assertEqual(len(self.f.source.requests()), 1)
+        with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (move,) = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertIs(move.state, MoveState.COMPLETED)
+            self.assertIs(reader.runtime.get_run(result.run_id).state, expected_run)
+        self.assertEqual(result.state, expected_result, result.reason_code)
+        return result
 
     def test_unacknowledged_move_cannot_be_adopted_by_delivery_readback(self):
         from branespace.app.services.agents.tools.execution.model_moves import (

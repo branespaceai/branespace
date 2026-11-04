@@ -146,7 +146,7 @@ otherwise it merely builds on the prior decision.
 ## Current Decision Spine
 
 ADR-123's 2026-11-04 known-denial clarification preserves the first fatal
-authority failure through callback settlement and aggregate failure closure.
+authority failure through callback settlement, delivery and aggregate failure closure.
 Later reapproval cannot revive that attempt; current denial or readiness permits
 its known failure closure, while unavailable evidence still forbids closure.
 

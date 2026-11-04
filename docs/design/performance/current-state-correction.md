@@ -251,7 +251,10 @@ items; it does not claim an exhaustive repository test result.
 | Shared Move prefix | Current failures reproduced; individual origins untraced | Complete module 10/10 passing. Fixtures consume the production scoped ledger and relation command; receipt and cleanup failure coverage remains. |
 | Sequential model storage unit module | Current failures reproduced; individual origins untraced | Fixture now consumes the same scoped brane command as production. Four cases pass, including rejection of a retired relation writer. |
 | Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication passes on SQLite. Late-return completion and revocation repaired with four dedicated real-worker cases, including reaping before normal close; final native results are recorded below. Stale source-edit expectation remains open. |
-| Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Replace unreachable hook with real revocation at each delivery window; assert injection reached. |
+| Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Reached real-grant revocation exposed a second defect: delivery was withheld but the known denial reason was dropped, leaving the Run RUNNING. The host now retains the denial through known failure closure; completed Move evidence is preserved. Both delivery-window regressions pass; native results are recorded below. |
+| Web search writer/receipt fault injections | Receipt validation moved into its writer in `592c83eb4`, by source history; all four stale methods reproduced in pristine `e3214f528` | Repaired: custom ledger callbacks run in their actual intent/terminal writers, a mismatched provisional receipt rolls back before dispatch, and lost acknowledgements are injected at the current RunStorage writer exit. The complete SQLite Web search class passes 24/24. The separate committed-cleanup test remains. |
+| Direct host fixture (`storage/test_host.SQLiteHostTests`) | All 13 setup errors reproduced in pristine `e3214f528`; first-failing commit remains untraced | Open: construction fails at fixture Computer currentness before host execution. This is separate from the actual-public-launch callback-delivery class, which passes 9/9. |
+| Callback lock-order module | All three failing methods reproduced in pristine `e3214f528`; first-failing commits remain untraced | Open: journal fixture rejects its storage, the structural check still expects removed transaction helper calls, and the legacy Context selector no longer exists. The delivery-gate-before-cancellation-lock check passes. Preserve behavioral lock-order coverage when repairing these tests. |
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
@@ -496,3 +499,56 @@ not success. Separate lost-commit-acknowledgement coverage still preserves the
 committed result as unknown. Custom backing callbacks and a substituted
 delegation remain rejected before a write fragment. Ruff, diff whitespace and
 strict structure checks pass for both affected test directories.
+
+
+### Native result-delivery correction
+
+R&D evidence: `/private/tmp/brane-native-delivery-7lexshvc/`. At the actual
+worker callback transport, each new native delivery test first proves that the
+Move and capability terminal event committed, then revokes the exact grant
+through `ScopedPermissionGrantService` before entering the delivery window.
+Both hooks execute, the provider runs once, and no result is enqueued. Before
+the correction, both Runs remained RUNNING. After it, the known denial closes
+the Run as FAILED with its completed Move intact; image bytes and artifacts
+remain unpublished.
+
+The host retains the first known callback/delivery reason and passes it to the
+existing terminal owner. This is the existing ADR-123 first-fatal rule, clarified
+in the decision, register and exact companion; it does not create a new authority
+owner. No SQL or adapter bypass was added. A failed observation is not recast as
+a grant revocation. Explicit transaction uncertainty or unconfirmed committed
+cleanup still withholds aggregate closure and permits no provider replay. The
+adversarial uncertainty checks first reproduced two misclassifications, then
+passed after those exception classes were retained separately. All seven focused
+native/model/skills delivery cases pass.
+
+The first broader invocation ran 97 tests: its summary records 14 failures and
+15 errors, including subtest records, so those numbers are not method counts.
+The four Web search methods were repaired and their complete class rerun passes
+24/24. The image class (10), public-launch delivery class (9), cancellation class
+(9), and storage ADR module (28) all pass. The 13 direct-host fixture methods and
+three lock-order methods remain open in the inventory above; no green claim is
+made for those modules. Their failures and the four earlier Web search failures
+were independently reproduced in a pristine archive of `e3214f528`, with all
+8,347 tracked blobs checked again after testing and no foreign project modules
+loaded. Exact commands, full logs and source checks are retained in the evidence
+directory. The structural subtests and fixture failures must be repaired, not
+removed or treated as evidence of conformance.
+
+The same Memory census completes at **31 acquisitions / 31 snapshots /
+31 operations, 674 executes and 12 batches**, with zero unattributed and seven
+unbudgeted operations. Its unchanged 29-operation/668-execute ratchets remain
+red, and the target remains 19. The separate pending Recall change is still
+uncommitted. This correction claims no acquisition or latency improvement.
+
+The final native candidate passes both real-grant delivery revocations and the
+two positive Web search/image publication workflows: **4/4 on PostgreSQL,
+4/4 on MySQL, 4/4 on Oracle and 4/4 on SQL Server**, with no skips or foreign
+project modules. SQLite passes the same behaviors in the complete classes
+above. `native/commands.json`, per-engine `test-result.json`, logs and the frozen
+6,649-file Python manifest identify the exact candidate. All source hashes were
+unchanged after the runs, and the final container inventory confirms that every
+owned disposable fixture was removed. These four cases per native engine do not
+qualify the remaining open modules. Ruff, `git diff --check` and the strict
+structure checker pass for all four affected directory scopes; no expired
+structural-policy exception or test budget was renewed.

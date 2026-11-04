@@ -14,14 +14,8 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
 )
-from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
-    FunctionToolNativeRoles,
-)
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialNativeToolMoveFacts,
-)
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
-    SequentialMoveRole,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -229,46 +223,34 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertIn("move.intent", calls)
-        self.assertIn("move.intent.readback", calls)
+        self.assertIn("move.terminal", calls)
 
-    def test_closed_native_intent_unconfirmed_readback_withholds_provider_after_commit(self):
-        from types import SimpleNamespace
-
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-
+    def test_closed_native_intent_invalid_receipt_rolls_back_before_provider(self):
         custody = self.consume()
-        read = RunStorage.read
-        sessions = []
+        read = SequentialNativeToolMoveFacts.require_web_search_intent_readback
+        observed = []
 
-        @contextmanager
-        def unconfirmed(owner, operation):
-            if operation != "move.intent.readback":
-                with read(owner, operation) as phase:
-                    yield phase
-                return
-            provider_type = type(owner.provider)
-            phase_session = provider_type.phase_session
+        def mismatched(owner, **values):
+            phase, move = values["storage_phase"], values["move"]
+            self.assertEqual(phase.operation, "move.intent")
+            self.assertEqual(phase.session.runtime.get_move(move.id), move)
+            observed.append(move)
+            read(owner, **(values | {"evidence": replace(
+                values["evidence"], intent_event_id=str(uuid4())
+            )}))
 
-            @contextmanager
-            def changed(provider, **options):
-                with phase_session(provider, **options) as native:
-                    yield native
-                if sessions and native._session is sessions[-1]:
-                    native._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
-
-            with patch.object(provider_type, "phase_session", changed), read(owner, operation) as phase:
-                sessions.append(phase.session)
-                yield phase
-
-        with closed_native_intent(), patch.object(RunStorage, "read", unconfirmed):
+        with (closed_native_intent(), patch.object(
+            SequentialNativeToolMoveFacts, "require_web_search_intent_readback", mismatched
+        )):
             result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
-        self.assertEqual(len(sessions), 1)
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(result.state, "failed", result.reason_code)
         self.assertFalse(self.source.native_calls.exists())
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(len(reader.runtime.list_moves_for_run(result.run_id)), 1)
+            self.assertIsNone(reader.runtime.get_move(observed[0].id))
+            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(INTENT,), move_id=observed[0].id), ())
 
     def test_closed_native_intent_checks_revocation_after_writer_wait(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
@@ -547,7 +529,7 @@ def handler(request, context):
     def revoke_search(self):
         authority = self.profile.web_search.authority_scope
         with self.reopen().session() as writer:
-            ScopedPermissionGrantService(
+            return ScopedPermissionGrantService(
                 grants=writer.scoped_permissions, events=writer.events, transactions=writer
             ).revoke(
                 caller_plugin_id=self.document.agent_provider_plugin_id,
@@ -626,31 +608,40 @@ def handler(request, context):
         self.assertFalse(self.source.native_calls.exists())
 
     def test_revocation_after_settlement_withholds_search_result(self):
-        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
-            FunctionToolRunCurrentness,
-        )
+        from branespace.app.runtime.agent_worker import session as worker_session
 
-        delivery = FunctionToolRunCurrentness._delivery_facts
-        reached = []
+        send, reached, enqueued = worker_session._send_host_callback_result, [], []
 
-        def revoke(owner, **values):
-            # Commit through the ordinary grant owner after settlement, before
-            # the fresh delivery observation acquires its database snapshot.
-            if values["role"] is SequentialMoveRole.WEB_SEARCH:
-                self.revoke_search()
+        def revoke_before_delivery(**values):
+            if values["request"].operation == "web_search":
+                with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+                    (move,) = reader.runtime.list_moves_for_run(values["semantic_input"].run_id)
+                    self.assertIs(move.state, MoveState.COMPLETED)
+                    self.assertEqual(len(self.native_traces(reader)), 1)
+                revoked = self.revoke_search()
+                self.assertTrue(revoked.grant_found)
+                self.assertFalse(revoked.already_revoked)
                 reached.append(True)
-            return delivery(owner, **values)
+                enqueue = values["send_operation_result"]
 
-        with patch.object(FunctionToolRunCurrentness, "_delivery_facts", revoke):
+                def observed(*args, **kwargs):
+                    enqueued.append(True)
+                    return enqueue(*args, **kwargs)
+
+                values["send_operation_result"] = observed
+            return send(**values)
+
+        with patch.object(worker_session, "_send_host_callback_result", revoke_before_delivery):
             result = execute_function_tool_cli_launch(self.consume())
         self.assertEqual(reached, [True])
-        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(enqueued, [])
         self.assertEqual(self.source.native_calls.read_text(), "web.search called\n")
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(
-                reader.runtime.list_moves_for_run(result.run_id)[0].state, MoveState.COMPLETED
-            )
+            self.assertIs(reader.runtime.list_moves_for_run(result.run_id)[0].state, MoveState.COMPLETED)
             self.assertEqual(len(self.native_traces(reader)), 1)
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.FAILED)
+        self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertEqual(result.reason_code, "binding_or_authority_changed")
 
     def assert_unsettled(self, result, *, terminal=False):
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
@@ -678,34 +669,24 @@ def handler(request, context):
             self.assertEqual(len(self.native_traces(reader)), 1)
 
     def lost_acknowledgement(self, event_type):
-        initialize = FunctionToolNativeRoles.__init__
-        lost = []
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
 
-        def alter(owner, **values):
-            initialize(owner, **values)
-            model = values["callbacks"]._model
-            manager, events = model._transactions, model._events
-            transaction = manager.transaction
+        write, lost = RunStorage.write, []
+        target = "move.intent" if event_type == INTENT else "move.terminal"
 
-            @contextmanager
-            def uncertain(**options):
-                with transaction(**options) as scope:
-                    yield scope
-                    observed = tuple(
-                        event
-                        for event in events.list_events_by_type(event_types=(event_type,))
-                        if event_type == INTENT
-                        or event.payload.get("capability_name") == "web.search"
-                    )
-                if observed and not lost:
-                    lost.append(True)
-                    raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
+        @contextmanager
+        def uncertain(owner, operation):
+            with write(owner, operation) as phase:
+                yield phase
+            if operation == target and not lost:
+                lost.append(operation)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-            self.enterContext(patch.object(manager, "transaction", uncertain))
-
-        with patch.object(FunctionToolNativeRoles, "__init__", alter):
+        with patch.object(RunStorage, "write", uncertain):
             result = execute_function_tool_cli_launch(self.consume())
-        self.assertEqual(lost, [True])
+        self.assertEqual(lost, [target])
         return result
 
     def test_lost_intent_acknowledgement_never_calls_provider(self):

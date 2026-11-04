@@ -6,7 +6,7 @@ Date: 2026-07-26
 
 Accepted
 
-Clarified 2026-11-04: a known callback authority denial retains
+Clarified 2026-11-04: a known callback or delivery authority denial retains
 `binding_or_authority_changed` through settlement and failure closure. Later
 reapproval cannot erase that fatal attempt. The original owner may close its
 known failure under current ready or denied authority facts; unavailable facts,

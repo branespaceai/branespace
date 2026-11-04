@@ -3202,8 +3202,8 @@ The failure code is selected by the first fatal point in this fixed order:
 
 Uncertainty at any stage produces no closure. If several facts become visible
 together, the earliest row above wins; later symptoms do not replace it.
-The 2026-11-04 known-denial clarification preserves a callback's known authority
-denial through its acknowledged failed Move and aggregate failure closure as
+The 2026-11-04 known-denial clarification preserves a callback or delivery authority
+denial through acknowledged Move settlements and aggregate failure closure as
 `binding_or_authority_changed`. Later reapproval neither revives the attempt nor
 replaces its fatal reason. That failure closure admits current ready or denied
 authority facts, with original custody, exact settled prefix and termination

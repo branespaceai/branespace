@@ -21,6 +21,8 @@ from branespace.app.services.agents.runs.function_tools.execution.callbacks impo
 )
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
+    FunctionToolSessionUnavailable,
+    _FunctionToolCurrentnessReadUnavailable,
 )
 from branespace.app.services.agents.runs.function_tools.execution.lifecycle import (
     acknowledged_function_tool_lifecycle_records,
@@ -63,7 +65,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 _OPERATIONS = frozenset(
     {
@@ -217,6 +222,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._operation_active = self._pending_frame = None
         self._delivery_active = self._deferred_model = None
         self._deferred_computer = None
+        self._delivery_failure_kind = None
         self._semantic_operations = self._delivered_frames = 0
         self._frozen = self._cancellation_revoked = self._poisoned = self._outcome_unknown = False
         self._freeze_proof = None
@@ -587,6 +593,11 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 self._callbacks.close()
                 self._currentness.close()
 
+    @property
+    def failure_kind(self):
+        """Retain the first known callback or delivery failure, not effect evidence."""
+        return self._callbacks.failure_kind or self._delivery_failure_kind
+
     @contextmanager
     def callback_delivery_window(self, *, operation, operation_ordinal):
         """Hold the same local cancellation lock through bounded IPC enqueue."""
@@ -609,6 +620,14 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     # It discloses no stored result and grants no later effect.
                     if operation not in {"seal_base", "seal_transient"}:
                         self._currentness.require_frame_delivery_currentness(pending[2])
+                except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+                    self._outcome_unknown = True
+                    current = False
+                except _FunctionToolCurrentnessReadUnavailable:
+                    current = False
+                except FunctionToolSessionUnavailable:
+                    self._delivery_failure_kind = "binding_or_authority_changed"
+                    current = False
                 except Exception:
                     current = False
             sent = False
