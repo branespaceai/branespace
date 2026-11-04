@@ -7,6 +7,12 @@ Mode: R&D, not release qualification.
 This supports the [operation-owned access plan](oauth-operation-db-plan.md), not
 an independent architecture decision or a claim of platform completion.
 
+**2026-11-04 status:** this remains the broad closure inventory, not a list of
+completed optimizations. The [consolidated standing](storage-performance-results-2026-10-31.md)
+separates fresh Memory/OAuth measurements and verified regression repairs from
+historical results and unmeasured workflows. Shared adapter conformance does not
+automatically establish each consumer's operation, statement or latency budget.
+
 ## Architectural conclusion
 
 Implement the shared storage correction once across SQLite, PostgreSQL, MySQL,

@@ -1,10 +1,162 @@
-# Storage performance correction: results
+# Storage performance: current standing and historical results
 
-Date: 2026-10-31. Status: implementation complete with focused verification. Mode: R&D.
+Updated: 2026-11-04. Mode: R&D. **The confirmed regression repairs are complete
+under the focused verification recorded below; the performance goal is not.**
+This report supports manual retesting. It is not architecture authority, release
+qualification, or evidence that every product workflow has passed on every engine.
+The earlier unqualified “implementation complete” status was too broad and is
+withdrawn. The dated foundation results remain below as historical evidence.
 
-This summarizes the [approved plan](storage-performance-plan-2026-10-30.md) and
-[execution evidence](storage-performance-execution-2026-10-30.md). It is not
-architecture authority, release qualification, or a live rollout receipt.
+## Current checkpoint
+
+Correctness checkpoints through `d0bd6faa8` repair scoped writers, cancellation
+ownership and late completion, native request-release authority, terminal receipt
+handling, kernel relation policy, and sequential conversation/Memory composition.
+The [single repair inventory](current-state-correction.md#single-repair-inventory)
+records each finding, its origin confidence, fixes, exact verification and limits.
+Known denied actions retain known outcomes when terminal closure commits; an
+uncertain effect or unclosed Run is not relabelled successful to improve a test.
+
+The measurements here include the **five pending Recall performance files** on
+top of that commit: `recall_execution.py`, `recall_outcomes.py`,
+`native_storage/memory_ownership.py`, `native_storage/test_memory.py`, and
+`costs/memory_operations.py`. They are not measurements of the commit alone.
+The exact tracked-file manifest, commands, redacted calls and results are in
+`/private/tmp/brane-performance-consolidation-r5it9s9g/`. All tracked hashes matched
+after the measurements; the subsequent edits in this checkpoint are documentation.
+
+| Scenario | Fresh SQLite measurement | Scope |
+| --- | ---: | --- |
+| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 674 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
+| Memory action wall time, without SQL profiling | **1.143 / 1.169 / 1.164 seconds** | Three fresh fixtures, timed action only; controlled providers |
+
+Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
+current count is substantially lower, but 674 is not a small justified final
+budget. An execute is a Python driver submission, not necessarily a transaction
+or wire round trip. The current 31 operations are implemented acquisition/snapshot
+boundaries, not 31 distinct user intentions.
+
+The measured Memory action opens **zero** physical connections and uses three
+existing handles. Six fixture-owned handles are live throughout that action;
+this is not a per-owner pool limit measurement. Complete fixture teardown closes
+all 105 handles opened during setup/execution, leaving zero. The Memory capture,
+three timing runs and OAuth capture emit no ResourceWarnings. This does not
+establish absence of leaks in every other workflow.
+
+No paired old-source timing was run here, so no latency-improvement percentage
+is claimed. The SQL profiler's action time is not application latency. Cold/warm
+Shell requests, real provider waits, populated-history behavior and concurrency
+remain separate measurements.
+
+## Where the Memory work remains
+
+These exclusive rows reconcile to the complete action, without counting a nested
+phase twice. “Operation” retains the acquisition definition in the
+[operation ledger](operation-owned-storage.md#reference-and-accounting).
+
+| Workflow step | Operations | Execute | Executemany |
+| --- | ---: | ---: | ---: |
+| Computer resource preparation and worker admission | 2 | 48 | 0 |
+| Seal supplied text | 0 | 0 | 0 |
+| Recall claim, provider entry, corpus, embedding and settlement | 7 | 125 | 2 |
+| Recall result delivery | 1 | 5 | 0 |
+| Model claim, Context preparation/journal, provider admission and settlement | 12 | 215 | 4 |
+| Model result delivery | 1 | 5 | 0 |
+| Worker/Run terminal | 1 | 61 | 0 |
+| Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
+| Turn publication and independent completion notification | 2 | 141 | 6 |
+| **Total** | **31** | **674** | **12** |
+
+The 674 executes contain **451 reads, 88 mutations, 82 transaction/savepoint
+controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
+12 batches does not mean 12 affected rows. Statement density is a distinct defect
+from acquisition count: turn publication alone uses 102 executes, Run terminal
+61, and notification publication 39. Together those three writers contain
+144 reads and account for 202 executes.
+
+Conservative repeat analysis finds **56 repeated identical expanded reads inside
+an observed transaction without an intervening non-read/native boundary**. These
+include 16 identity fact reads, eight Job reads, eight Run reads and six history
+exclusion reads. They are concrete review candidates, not permission to remove
+checks solely because SQL strings match. The complete redacted shapes, equality
+ordinals and callsites are in `calls.json` and `read-repetitions.json` in the
+evidence directory; `density.json` attributes every acquisition.
+
+The difference from the original 19-operation map is also explicit: one Computer
+preparation read, one Recall provider-entry read, one Observe provider-entry read,
+two result-delivery reads, one independent notification writer, and six additional
+model/Context reads. The seven model/Context reads comprise three preparation
+observations and one read before and after each of two callback-bearing admission
+boundaries (four admission reads in total). The restored native request-release
+check must remain effective against revocation after the earlier admission.
+
+There are zero unattributed acquisitions and seven unbudgeted ones. One of the
+seven is the existing Recall settlement without its budget label; changing that
+label would save no operation or SQL. The other six correspond to Computer
+preparation, the two provider entries, the two deliveries and notification.
+
+The seven budget assertions still produce **five passes and two failures**:
+the 29-operation/668-execute ratchet and the 19-operation target. Neither was
+raised, skipped or made green by narrowing the scenario. The 19-row design
+already records an unresolved independent-notification requirement under ADR-169;
+it is not a fully reconciled closeout budget. Any revision must explain necessary
+semantics explicitly, rather than disguise remaining duplicates as new operations.
+
+The next structural work should reuse each writer's supplied facts throughout its
+validators and commands, and batch necessary canonical changes through their
+existing kernel owner. Publication and aggregate completion are the largest
+remaining writers. Separately, model preparation must acquire facts at real
+callback/effect boundaries and pass them to pure consumers. Neither workstream
+requires another global cache, a plugin boundary bypass, a permission cache, or
+removal of the native-consumption and actual-delivery revocation checks.
+
+## Verification coverage and manual retesting
+
+The bug pass includes complete focused SQLite launch, Computer, cancellation,
+artifact-custody, host/delivery, Web search, participant-lifetime, shared-prefix,
+model, and Basic/Standard Context groups. It also includes selected adversarial
+cases on **PostgreSQL, MySQL, Oracle and SQL Server** for fixed writer registration,
+actual dispatch/cancellation, late completion, request/delivery revocation,
+relation-policy/rollback, provider lease retirement and malformed terminal receipts.
+Exact per-checkpoint selectors and limits are in the repair inventory; these are
+not full native product-suite results. Native Windows locking remains unverified.
+
+This consolidation freshly repeats the complete Memory and OAuth scenarios,
+the three Recall entry ownership/revocation tests, and the existing seven budget
+assertions against the new census. It changes no product code or budgets.
+The remaining broad [workflow inventory](platform-db-access-inventory.md) is still
+open: a shared mechanism's tests cannot certify every consumer's cost. Historical
+MCP, Agent, scheduling, record, indexing and title-page figures below and in the
+ledgers are not current-source full-workflow remeasurements.
+
+Manual retesting can start now, with a clear separation between functional
+regressions and unfinished performance work. A useful order is:
+
+1. Shell start/refresh and an ordinary conversation; then a second turn and Context
+   compaction. Check visible output, durable history, responsiveness and restart.
+2. Skills, Computer, Web/image and MCP actions; cancellation before, during and
+   just after worker return; real permission revocation before the next effect.
+3. Memory recall plus **actual new retention**, followed by recall after restart,
+   deletion and revectorization. The measured fixture declines retention, so it
+   cannot establish that complete user workflow by itself.
+4. Independent plugin apps: create/read/update/delete records, switch settings,
+   use two apps with distinct custody, and verify permission changes take effect.
+5. OAuth renewal, scheduler dispatch, notifications and semantic indexing/query.
+   Record the selected database and whether the path was cold or warm.
+
+For a failure, record the action, expected/actual result, selected database and
+source checkpoint. For slowness, record elapsed time and the exact action before
+attributing it to SQL. Do not include credentials or private content in diagnostics.
+Manual success complements the focused tests; it does not close the remaining
+statement budgets, populated-Shell/cache sizing, cross-engine workflow coverage
+or release qualification.
+
+## Historical foundation results — 2026-10-31
+
+The remainder records the original foundation checkpoint, not current-source
+closure. It summarizes the [approved plan](storage-performance-plan-2026-10-30.md)
+and [execution evidence](storage-performance-execution-2026-10-30.md).
 
 ## Implemented architecture
 

@@ -1,10 +1,14 @@
 # Storage performance correction plan
 
-Date: 2026-10-30. Status: approved; implementation complete with focused verification. Mode: R&D.
+Date: 2026-10-30; status corrected 2026-11-04. Status: approved; implementation
+in progress. Mode: R&D.
 
-Final outcomes and verification limits are summarized in the
-[results](storage-performance-results-2026-10-31.md); exact commands and captures
-remain in the [execution ledger](storage-performance-execution-2026-10-30.md).
+Current outcomes, remaining costs and manual retest scope are summarized in the
+[results](storage-performance-results-2026-10-31.md). The earlier “implementation
+complete” status covered foundations too broadly and did not establish this
+plan's workflow-wide acceptance. Historical foundation commands remain in the
+[execution ledger](storage-performance-execution-2026-10-30.md); the results link
+the later operation and bug-repair evidence separately.
 
 The correction establishes explicit ownership of database connections, coherent
 fact acquisition, and incremental semantic storage. Completion requires all

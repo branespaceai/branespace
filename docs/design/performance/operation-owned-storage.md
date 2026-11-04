@@ -5,6 +5,14 @@ ADR-175 owns selected storage; ADR-123 and its exact companion own Run admission
 settlement and cancellation. The owner approved this direction after the manual
 Recall → model → Observe walkthrough.
 
+**2026-11-04 standing after bug repair:** the latest unchanged SQLite action is
+31 operations, 674 executes and 12 batches. The fixed ratchet and target both
+remain red. The [consolidated results](storage-performance-results-2026-10-31.md)
+give fresh timings, statement density, verification limits and manual retest
+scope. The dated checkpoints below retain their original evidence; lower counts
+before the restored native-consumption guard do not establish a correct final
+implementation.
+
 ## Reference and accounting
 
 Use `SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database`.

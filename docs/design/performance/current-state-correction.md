@@ -10,6 +10,9 @@ checks pass, including representative native-engine cases. The final section rec
 the remaining verification limits. The complete Memory census is still 31 operations,
 674 executes and 12 batches; both the performance ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
+The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
+now collect the fresh Memory/OAuth measurements and remaining work; this document
+retains the detailed repair evidence.
 
 Date: 2026-10-27. Mode: R&D. Status: implementation in progress.
 This is a design record, not architecture authority or release qualification.
