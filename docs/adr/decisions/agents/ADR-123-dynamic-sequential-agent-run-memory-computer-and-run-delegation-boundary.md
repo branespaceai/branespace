@@ -6,6 +6,14 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 with ADR-159/175: an internal host handoff after acknowledged
+Move settlement is not a destination disclosure. Its local session bookkeeping
+accepts the exact validated terminal Move without opening storage. The actual
+worker delivery window observes the current Run, delegation, authority and
+acknowledged prefix once before enqueue; a revoked, cancelled or substituted
+destination receives no result. No internal acknowledgement grants later effect
+or disclosure authority, and no provisional or uncertain settlement can escape.
+
 Clarified 2026-11-04 with ADR-121/175: the Recall claim writer binds the exact
 current delegation revision and validates its Memory intent before commit.
 After acknowledged commit and confirmed cleanup, the same intent passes to the

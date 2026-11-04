@@ -122,7 +122,7 @@ class FunctionToolModelMoves:
         monotonic_now: Callable[[], float] = time.monotonic,
     ):
         if type(bound) is not _BoundFunctionToolModel or not callable(
-            getattr(bound.session, "callback_delivery_is_current", None)
+            getattr(bound.session, "accept_callback_settlement", None)
         ):
             raise ValueError("function_tool_model_session_invalid")
         self._bound = bound
@@ -311,12 +311,12 @@ class FunctionToolModelMoves:
                     else "unavailable"
                 )
             self._clock()
-            delivery = self._bound.session.callback_delivery_is_current(
+            accepted = self._bound.session.accept_callback_settlement(
                 role=SequentialMoveRole.MODEL_INFERENCE,
                 callback_ordinal=terminal.sequence,
-                move_id=terminal.id,
+                move=terminal,
             )
-            if delivery is not True or self._closed:
+            if accepted is not True or self._closed:
                 raise SequentialAgentModelCallbackUnavailable("unavailable")
             return FunctionToolModelResult(terminal, response)
         except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:

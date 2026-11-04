@@ -6,6 +6,18 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_host_handoff_does_not_duplicate_destination_disclosure(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("local session bookkeeping accepts the exact validated terminal Move", records["123"])
+        self.assertIn("actual worker frame and subsequent model or remote disclosures", records["159"])
+        self.assertIn("Revocation after settlement still blocks disclosure", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("2026-11-04 host-handoff clarification", companion)
+        self.assertIn("host-handoff clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_recall_claim_owns_revision_and_acknowledged_intent(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

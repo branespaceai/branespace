@@ -76,12 +76,7 @@ class ModelEnvelope(RecordingHostCallbacks):
             generation=dict(payload["generation"]),
             transcript=test.custody.transcript_handle(),
         )
-        if not test.outer.callback_delivery_is_current(
-            role=SequentialMoveRole.MODEL_INFERENCE,
-            callback_ordinal=result.move.sequence,
-            move_id=result.move.id,
-        ):
-            raise RuntimeError("fixture frame delivery denied")
+        test.outer.require_frame_delivery_currentness(tuple(test.moves._prefix))
         frame = {
             "schema_id": "agent.run.sequential.model_callback_result.v2",
             "schema_version": 2,
@@ -213,14 +208,14 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_revocation_after_settlement_withholds_worker_frame(self):
         self.arrange()
-        deliver = self.outer.callback_delivery_is_current
+        deliver = self.outer.require_frame_delivery_currentness
 
-        def revoke(**values):
+        def revoke(moves):
             self.revoke_model()
-            return deliver(**values)
+            return deliver(moves)
 
         with (
-            patch.object(self.outer, "callback_delivery_is_current", revoke),
+            patch.object(self.outer, "require_frame_delivery_currentness", revoke),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.execute()

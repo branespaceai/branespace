@@ -168,9 +168,7 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
             storage=self.storage,
             session=SimpleNamespace(
                 require_callback_admission_in_current_transaction=admit,
-                callback_delivery_is_current=lambda storage_phase, **values: (
-                    self.h.session.callback_delivery_is_current(**values)
-                ),
+                accept_callback_settlement=self.h.session.accept_callback_settlement,
             ),
         )
         self.operation = _Operation()

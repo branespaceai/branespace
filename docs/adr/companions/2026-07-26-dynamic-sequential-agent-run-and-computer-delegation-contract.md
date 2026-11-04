@@ -2972,6 +2972,14 @@ or invoke a Computer resource resolver. Current captured binding/runtime metadat
 still must match; actual effect admission retains resource resolution and fresh
 post-resolver authority. Remote destination callbacks retain their authority checks.
 
+Under the 2026-11-04 host-handoff clarification, the Move/model owner passes its
+exact validated terminal Move to local session bookkeeping only after acknowledged
+commit and confirmed cleanup. This internal return opens no delivery snapshot and
+grants no authority. The actual worker window owns the fresh canonical/authority
+comparison and bounded enqueue; it rejects revocation committed after settlement.
+The session retains the exact acknowledged Move locally, and compares the current
+delegation's identity, scope and allowed lifecycle state at that destination window.
+
 Provider exception, supervisor/IPC/custody loss, invalid response, dispatch
 ambiguity, cancellation-observation ambiguity, or a proven T2 rollback
 discards output, records no terminal or relation, never refunds or retries,

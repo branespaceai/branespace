@@ -101,7 +101,6 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
             "runs/function_tools/execution/host_session.py": {"callback_delivery_window"},
             "runs/function_tools/execution/currentness.py": {
                 "prepare_computer_operation",
-                "callback_delivery_is_current",
             },
         }
         root = REPOSITORY_ROOT / "branespace/app/services/agents"

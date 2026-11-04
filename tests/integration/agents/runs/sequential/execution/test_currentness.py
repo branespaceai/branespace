@@ -197,10 +197,10 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                         actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
                     )
                 self.assertTrue(
-                    predicate.callback_delivery_is_current(
+                    predicate.accept_callback_settlement(
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=1,
-                        move_id=move.id,
+                        move=move,
                     )
                 )
                 self.assertTrue(

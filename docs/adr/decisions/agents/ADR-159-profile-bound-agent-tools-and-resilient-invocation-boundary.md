@@ -5,6 +5,12 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+Clarified 2026-11-04 with ADR-123/175: settled model/native results remain
+host-private while their exact acknowledged facts pass between internal owners.
+That handoff requires local lifetime and identity validation, not a second
+database delivery observation. The actual worker frame and subsequent model or
+remote disclosures retain their own fresh authority and destination checks.
+
 Amended in place, owner-approved 2026-10-25: Profile-bound shared compaction under ADR-095/071 changes settled result retention below. The pre-public cutover replaces current model-package and context-selection identities and their fresh-binding vectors. Existing facts and grants are never rewritten or transferred; testing starts with fresh instances. Earlier frozen-package statements do not freeze these new selections to the old context policy.
 
 Amended with ADR-134 on 2026-10-04 for host-owned operator updates at model boundaries. Pending inputs retain canonical lineage and never become Engine instructions or tool results.

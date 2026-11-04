@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/159/175's 2026-11-04 host-handoff clarification assigns fresh result
+disclosure authority to the actual destination window. Internal Move and model
+returns carry their exact acknowledged settlement facts; local session
+bookkeeping opens no storage. The worker window still observes current authority
+and the full acknowledged prefix before bounded enqueue, including revocation
+that committed after settlement.
+
 ADR-121/123/175's 2026-11-04 Recall ownership clarification places delegation
 revision binding and exact intent validation in the claim writer. Only its
 acknowledged, clean commit hands that intent to the invocation owner. Each

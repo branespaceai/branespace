@@ -11,6 +11,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
@@ -45,6 +46,8 @@ def initialize_session(*, home, binding, storage_provider, computer=None, now=No
     )
     seed = replace(
         sessions._scope_seed(binding),
+        challenge_id=str(uuid4()),
+        invocation_id=str(uuid4()),
         execution_profile=binding.payload["execution_profile"],
         issued_at="2026-09-06T11:59:58Z",
         approved_at="2026-09-06T11:59:59Z",

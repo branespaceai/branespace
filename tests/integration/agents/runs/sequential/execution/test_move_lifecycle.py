@@ -78,14 +78,14 @@ class _SessionPredicate:
         self.admissions.append((role, callback_ordinal))
         return self.revision
 
-    def callback_delivery_is_current(
+    def accept_callback_settlement(
         self,
         *,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        move_id: str,
+        move: Move,
     ) -> bool:
-        self.delivery_checks.append((role, callback_ordinal, move_id))
+        self.delivery_checks.append((role, callback_ordinal, move.id))
         return self.current
 
 

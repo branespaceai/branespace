@@ -99,7 +99,7 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
             worker_generation_id=self.h.custody.worker_generation_id,
         )
 
-    def test_admission_effect_delivery_and_frame_each_use_one_explicit_phase(self):
+    def test_committed_handoff_is_local_and_actual_frame_owns_its_phase(self):
         predicate = self.h.claim.bind_move_session_predicate(
             storage=self.storage, currentness=self.h.custody
         )
@@ -124,28 +124,33 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
             self.assertEqual((self.opened, self.active), (3, 1))
         self.assertEqual(self.active, 0)
         with self.storage.write("fixture.terminal") as phase:
-            self.runtime(phase).transition_move_in_current_transaction(
+            move = self.runtime(phase).transition_move_in_current_transaction(
                 scope=phase.scope,
                 move_id=move.id,
                 state=MoveState.COMPLETED,
                 actor_id=self.h.claim.binding.payload["agent_provider_plugin_id"],
             )
-        with self.storage.read("fixture.delivery") as phase:
-            self.assertTrue(
-                predicate.callback_delivery_is_current(
-                    storage_phase=phase,
+            with self.assertRaises(TransactionScopeError):
+                predicate.accept_callback_settlement(
                     role=SequentialMoveRole.MODEL_INFERENCE,
                     callback_ordinal=1,
-                    move_id=move.id,
+                    move=move,
                 )
+        self.assertTrue(
+            predicate.accept_callback_settlement(
+                role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1, move=move,
             )
-            self.assertEqual((self.opened, self.active), (5, 1))
+        )
+        self.assertEqual((self.opened, self.active), (4, 0))
         self.assertTrue(
             predicate.frame_delivery_is_current(
                 role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1
             )
         )
-        self.assertEqual((self.opened, self.active), (6, 0))
+        self.assertEqual((self.opened, self.active), (5, 0))
+        self.assertFalse(predicate.accept_callback_settlement(
+            role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1, move=move,
+        ))
 
     def test_effect_read_observes_revocation_and_does_not_retain_its_session(self):
         with self.storage.write("fixture.running") as phase:

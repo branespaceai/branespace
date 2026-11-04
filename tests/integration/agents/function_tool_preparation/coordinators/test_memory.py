@@ -7,7 +7,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -281,8 +281,8 @@ class FunctionToolMemoryTests(unittest.TestCase):
     def test_known_recall_currentness_failure_is_diagnosed_without_model_or_tool_retry(self):
         self._exercise(recall_failure=True)
 
-    def test_failed_memory_delivery_still_rejects_wrong_move_or_prefix_ordinal(self):
-        for field in ("move_id", "callback_ordinal"):
+    def test_failed_memory_handoff_rejects_foreign_run_or_prefix_ordinal(self):
+        for field in ("run_id", "callback_ordinal"):
             with self.subTest(field=field):
                 self._exercise(recall_failure=True, delivery_mismatch=field)
 
@@ -453,20 +453,19 @@ class FunctionToolMemoryTests(unittest.TestCase):
                     else self.assertLogs(diagnostics._LOGGER, "WARNING")
                 )
                 if delivery_mismatch:
-                    deliver = FunctionToolRunCurrentness.callback_delivery_is_current
+                    deliver = FunctionToolRunCurrentness.accept_callback_settlement
 
                     def mismatched_delivery(current, **kwargs):
-                        kwargs[delivery_mismatch] = (
-                            str(uuid4())
-                            if delivery_mismatch == "move_id"
-                            else kwargs[delivery_mismatch] + 1
-                        )
+                        if delivery_mismatch == "run_id":
+                            kwargs["move"] = replace(kwargs["move"], run_id=str(uuid4()))
+                        else:
+                            kwargs[delivery_mismatch] += 1
                         return deliver(current, **kwargs)
 
                     effects.enter_context(
                         patch.object(
                             FunctionToolRunCurrentness,
-                            "callback_delivery_is_current",
+                            "accept_callback_settlement",
                             mismatched_delivery,
                         )
                     )

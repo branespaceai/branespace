@@ -237,13 +237,12 @@ class SequentialMoveSessionPredicate(Protocol):
         storage_phase=None,
     ) -> int: ...
 
-    def callback_delivery_is_current(
+    def accept_callback_settlement(
         self,
         *,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        move_id: str,
-        storage_phase=None,
+        move: Move,
     ) -> bool: ...
 
 

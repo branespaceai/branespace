@@ -90,7 +90,7 @@ class _Currentness:
         self.case.storage.require_phase(storage_phase, scope=scope)
         return 1
 
-    def callback_delivery_is_current(self, **values):
+    def accept_callback_settlement(self, **values):
         self.case.assertIsNone(self.case.storage._phase)
         return True
 

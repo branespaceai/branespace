@@ -77,11 +77,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
-    sequential_agent_run_authority_scope,
-    sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -90,6 +88,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
@@ -132,8 +131,12 @@ class _OuterSession:
     def model_effect_currentness(self, **values):
         return None if self.current else "authority_denied"
 
-    def callback_delivery_is_current(self, **values):
+    def accept_callback_settlement(self, **values):
         return self.delivery and self.current
+
+    def require_frame_delivery_currentness(self, moves):
+        if not moves or not self.delivery or not self.current:
+            raise ValueError("fixture destination disclosure denied")
 
 
 class FunctionToolModelMoveTests(unittest.TestCase):
@@ -321,39 +324,18 @@ def register(context):
         )
         with self.storage.read_snapshot():
             model_policy = model_policy or self.storage.agent_run_policy.inspect()
-        self.claim = None
-        if session_initializer is not None:
-            self.claim = session_initializer(
-                home=self.home, binding=self.binding, storage_provider=self.run_storage.provider
+        if session_initializer is None:
+            from tests.integration.agents.function_tools.execution.test_session_authority import (
+                initialize_session,
             )
-            self.job, self.run = self.claim.job, self.claim.run
-        else:
-            initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
-            plan_commitment = "hmac-sha256:" + "1" * 64
-            authority = sequential_agent_run_authority_scope(
-                initiator=initiator, binding=self.binding, plan_commitment=plan_commitment
-            )
-            job = self.runtime.create_job(
-                job_type="agent.run.v1",
-                payload=sequential_agent_run_job_metadata(
-                    invocation_id=str(uuid4()),
-                    initiator=initiator,
-                    binding=self.binding,
-                    authority_scope=authority,
-                    delegation_id=str(uuid4()),
-                    delegation_scope_digest="sha256:" + "2" * 64,
-                    plan_commitment=plan_commitment,
-                    agent_run_policy=model_policy,
-                ),
-                actor_id="local.node.operator",
-            )
-            self.job = self.runtime.transition_job(
-                job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
-            )
-            run = self.runtime.create_run(job_id=job.id, actor_id="local.node.operator")
-            self.run = self.runtime.transition_run(
-                run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
-            )
+
+            session_initializer = initialize_session
+        # Model claim writers consume the canonical delegation and Move-prefix
+        # projection. A manually assembled Job/Run is not an admitted session.
+        self.claim = session_initializer(
+            home=self.home, binding=self.binding, storage_provider=self.run_storage.provider
+        )
+        self.job, self.run = self.claim.job, self.claim.run
         job, run = self.job, self.run
         self.worker = str(uuid4())
         self.outer = _OuterSession()
@@ -552,23 +534,27 @@ def register(context):
         self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
 
     @contextmanager
-    def missing_readback(self, owner, method):
-        snapshot = self.moves._snapshot
+    def lost_commit_ack(self, method, operation=None):
+        writer = getattr(RunStorage, method)
+        lost = []
 
         @contextmanager
-        def unreadable():
-            with (
-                snapshot() as phase,
-                patch.object(getattr(phase.session, owner), method, return_value=None),
-            ):
+        def unacknowledged(owner, *args):
+            with writer(owner, *args) as phase:
                 yield phase
+            if owner is self.run_storage and (operation is None or args == (operation,)):
+                lost.append(True)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with patch.object(self.moves, "_snapshot", unreadable):
-            yield
+        try:
+            with patch.object(RunStorage, method, unacknowledged):
+                yield
+        finally:
+            self.assertEqual(lost, [True])
 
     def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
         with (
-            self.missing_readback("events", "get_event"),
+            self.lost_commit_ack("model_start_writer"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -577,7 +563,7 @@ def register(context):
 
     def test_lost_terminal_ack_never_releases_or_replays_known_response(self):
         with (
-            self.missing_readback("relations", "get_relation"),
+            self.lost_commit_ack("write", "model_move_settle"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()

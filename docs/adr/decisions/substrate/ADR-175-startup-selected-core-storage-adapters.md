@@ -6,6 +6,12 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-123/159: internal host result handoffs consume exact
+acknowledged settlement facts and perform local bookkeeping without acquiring
+storage. Actual destination delivery owns the fresh authority observation and
+canonical prefix comparison. Revocation after settlement still blocks disclosure;
+an internal handoff grants no later authority and cannot expose provisional data.
+
 Clarified 2026-11-04 with ADR-121/123: Recall binds its current delegation
 revision and validates its intent in the claim writer; the invocation consumes
 that writer's exact acknowledged result without independent preflight or intent

@@ -71,7 +71,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
@@ -623,14 +623,23 @@ class FunctionToolRunCurrentness:
         with invocation_parent_rows(self, storage_phase) as rows:
             return self._rows(phase=storage_phase, row_read=rows).revision
 
-    def callback_delivery_is_current(self, *, role, callback_ordinal, move_id, storage_phase=None):
+    def accept_callback_settlement(self, *, role, callback_ordinal, move):
+        """Accept the writer's acknowledged host-private result; grant no disclosure."""
         try:
-            if storage_phase is not None:
-                raise FunctionToolSessionUnavailable("function_tool_delivery_requires_its_own_observation")
+            self._storage._require_available("callback.settlement.accept")
+            self._require_live_worker(allow_ready=False)
             if role is not SequentialMoveRole.MODEL_INFERENCE:
                 self._require_retained_role(role)
-            self._delivery_facts(role=role, move_id=move_id, callback_ordinal=callback_ordinal)
-            return True
+            return (
+                type(move) is Move
+                and type(callback_ordinal) is int
+                and callback_ordinal > 0
+                and move.run_id == self._run.id
+                and move.sequence == callback_ordinal
+                and move.move_type == role.move_type
+                and move.state in {MoveState.COMPLETED, MoveState.FAILED}
+                and move.payload.get("binding_digest") == self._binding.digest
+            )
         except Exception:
             return False
 

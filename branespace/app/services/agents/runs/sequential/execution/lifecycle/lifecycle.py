@@ -151,7 +151,7 @@ class SequentialAgentMoveLifecycleOwner:
             callable(candidate)
             for candidate in (
                 getattr(session, "require_callback_admission_in_current_transaction", None),
-                getattr(session, "callback_delivery_is_current", None),
+                getattr(session, "accept_callback_settlement", None),
             )
         ):
             raise _unavailable()
@@ -503,18 +503,18 @@ class SequentialAgentMoveLifecycleOwner:
                 if self._cancellation_revoked:
                     raise _unavailable()
                 try:
-                    delivery_current = self._session.callback_delivery_is_current(
+                    settlement_accepted = self._session.accept_callback_settlement(
                         role=role,
                         callback_ordinal=callback_ordinal,
-                        move_id=terminal_move.id,
+                        move=terminal_move,
                     )
                 except Exception:
                     self._poison_locked(outcome_unknown=True)
                     raise _outcome_unknown() from None
-                if type(delivery_current) is not bool:
+                if type(settlement_accepted) is not bool:
                     self._poison_locked(outcome_unknown=True)
                     raise _outcome_unknown()
-                if not delivery_current:
+                if not settlement_accepted:
                     self._poison_locked(outcome_unknown=False)
                     raise _unavailable()
                 result = SequentialMoveCallbackResult(

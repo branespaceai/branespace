@@ -21,7 +21,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.extensions.runtime import Job, MoveState, Run
+from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
@@ -157,64 +157,32 @@ class InitializedSequentialAgentSessionPredicate:
             else delegation.revision
         )
 
-    def callback_delivery_is_current(
-        self,
-        *,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        move_id: str,
-        storage_phase=None,
+    def accept_callback_settlement(
+        self, *, role: SequentialMoveRole, callback_ordinal: int, move: Move,
     ) -> bool:
+        """Keep exact acknowledged host facts; destination admission remains fresh."""
         self._require_thread()
-        if self._active_callback != (role, callback_ordinal) or self._frozen:
-            return False
-        with self._snapshot(storage_phase) as (scope, storage, storage_phase):
-            self._require_history(storage)
-            job = storage.runtime.get_job(self._job.id)
-            run = storage.runtime.get_run(self._run.id)
-            delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
-            prefix = storage.sequential_delegations.get_move_prefix(self._run.id)
-            move = storage.runtime.get_move(move_id)
-            current = (
-                job == self._job
-                and run == self._run
-                and delegation is not None
-                and self._same_delegation_scope(delegation)
-                and delegation.state
-                in {
-                    SequentialRunDelegationState.ACTIVE,
-                    SequentialRunDelegationState.EXHAUSTED,
-                    SequentialRunDelegationState.EXPIRED,
-                }
-                and prefix is not None
-                and prefix.delegation_id == delegation.delegation_id
-                and prefix.move_count == callback_ordinal
-                and prefix.last_move_id == move_id
-                and prefix.last_move_state in {MoveState.COMPLETED, MoveState.FAILED}
-                and move is not None
-                and move.run_id == self._run.id
-                and move.sequence == callback_ordinal
-                and move.move_type == role.move_type
-                and move.state in {MoveState.COMPLETED, MoveState.FAILED}
-            )
-            if current:
-                assert delegation is not None
-                current = self._external_currentness(
-                    scope=scope,
-                    phase=SequentialAgentSessionCurrentnessPhase.DELIVERY,
-                    delegation=delegation,
-                    role=role,
-                    callback_ordinal=callback_ordinal,
-                    move_id=move_id,
-                    storage_phase=storage_phase,
-                )
+        if type(self._storage) is RunStorage:
+            self._storage._require_available("callback.settlement.accept")
+            if self._storage.history != self._history:
+                self._frozen = True
+                return False
+        current = (
+            not self._frozen
+            and isinstance(role, SequentialMoveRole)
+            and type(callback_ordinal) is int
+            and callback_ordinal > 0
+            and self._active_callback == (role, callback_ordinal)
+            and type(move) is Move
+            and move.run_id == self._run.id
+            and move.sequence == callback_ordinal
+            and move.move_type == role.move_type
+            and move.state in {MoveState.COMPLETED, MoveState.FAILED}
+        )
         self._active_callback = None
         if not current:
             self._frozen = True
             return False
-        assert delegation is not None
-        assert move is not None
-        self._delegation = delegation
         self._last_move = move
         return True
 
@@ -253,7 +221,8 @@ class InitializedSequentialAgentSessionPredicate:
                 current = (
                     job == self._job
                     and run == self._run
-                    and delegation == self._delegation
+                    and delegation is not None
+                    and self._same_delegation_scope(delegation)
                     and delegation.state
                     in {
                         SequentialRunDelegationState.ACTIVE,
@@ -284,6 +253,7 @@ class InitializedSequentialAgentSessionPredicate:
         if not current:
             self._frozen = True
             return False
+        self._delegation = delegation
         return True
 
     def freeze(self) -> None:

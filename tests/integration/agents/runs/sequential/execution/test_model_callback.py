@@ -548,15 +548,15 @@ class _SessionCustody:
             raise RuntimeError("fixture callback admission is invalid")
         return self.delegation_revision
 
-    def callback_delivery_is_current(
+    def accept_callback_settlement(
         self,
         *,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        move_id: str,
+        move: Move,
     ) -> bool:
         return (
-            role is SequentialMoveRole.MODEL_INFERENCE and callback_ordinal >= 1 and bool(move_id)
+            role is SequentialMoveRole.MODEL_INFERENCE and callback_ordinal >= 1 and bool(move.id)
         )
 
     def model_effect_currentness(

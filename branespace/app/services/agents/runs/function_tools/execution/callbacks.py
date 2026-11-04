@@ -167,6 +167,12 @@ class FunctionToolWorkerCallbacks:
         self._prepare_model(
             operation_ordinal=operation_ordinal, payload=payload, resolved_layout=resolved_layout
         )
+        try:
+            self._model._bound.session.require_frame_delivery_currentness(tuple(self._model._prefix))
+        except BaseException:
+            self._failure_kind = "model_callback_failed"
+            self.close()
+            raise
         return self._materialize_model(operation_ordinal=operation_ordinal)
 
     def _prepare_model(

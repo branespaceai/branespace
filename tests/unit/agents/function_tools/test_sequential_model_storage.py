@@ -46,8 +46,8 @@ class _PhasePredicate:
         self.storage.require_phase(storage_phase, scope=scope)
         return 1
 
-    def callback_delivery_is_current(self, *, storage_phase, **_values):
-        self.storage.require_phase(storage_phase, scope=None)
+    def accept_callback_settlement(self, **_values):
+        self.storage._require_available("callback.settlement.accept")
         return True
 
     def model_effect_currentness(self, *, storage_phase, **_values):
@@ -111,7 +111,7 @@ class SequentialModelStorageTests(unittest.TestCase):
             with self.assertRaises(TransactionScopeError):
                 phase.require()
 
-    def test_actual_model_dispatch_has_no_lease_and_all_four_fact_phases_retire(self):
+    def test_actual_model_dispatch_has_no_lease_and_both_fact_writers_retire(self):
         invoke = facts._invoke_typed_model_inference_provider
         observed = []
 
@@ -126,8 +126,11 @@ class SequentialModelStorageTests(unittest.TestCase):
         self.assertIs(self.callback.terminal_move.state, MoveState.COMPLETED)
         self.assertEqual(
             [phase.operation for phase, _ in self.ledgers],
-            ["move.intent", "move.intent.readback", "move.terminal", "move.terminal.readback"],
+            ["move.intent", "move.intent", "move.terminal", "move.terminal"],
         )
+        self.assertIs(self.ledgers[0][0], self.ledgers[1][0])
+        self.assertIs(self.ledgers[2][0], self.ledgers[3][0])
+        self.assertIsNot(self.ledgers[0][0], self.ledgers[2][0])
         self.assert_released()
 
     def test_retired_ledger_cannot_be_rebound_to_another_native_phase(self):
@@ -140,18 +143,22 @@ class SequentialModelStorageTests(unittest.TestCase):
         self.assertEqual(self.h.runtime_store.list_moves_for_run(self.h.run_id), ())
         self.assert_released()
 
-    def test_unavailable_terminal_readback_preserves_completed_move_and_suppresses_replay(self):
-        def fail(phase):
-            if phase.operation == "move.terminal.readback":
-                raise RuntimeError("terminal observation unavailable")
-            return self.ledger(phase)
+    def test_terminal_validation_failure_rolls_back_and_suppresses_effect_replay(self):
+        validate = facts.SequentialModelMoveFacts.require_model_inference_terminal_readback
+        injected = []
 
-        self.callback._ledger_for_phase = fail
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
+        def fail(owner, *args, **kwargs):
+            validate(owner, *args, **kwargs)
+            injected.append(True)
+            raise RuntimeError("terminal validation unavailable")
+
+        with (patch.object(facts.SequentialModelMoveFacts, "require_model_inference_terminal_readback", fail),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
             self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(injected, [True])
         self.assertEqual(self.h.provider_call_count, 1)
         (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
-        self.assertIs(move.state, MoveState.COMPLETED)
+        self.assertIs(move.state, MoveState.RUNNING)
         with self.assertRaises(SequentialAgentModelCallbackUnavailable):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(self.h.provider_call_count, 1)

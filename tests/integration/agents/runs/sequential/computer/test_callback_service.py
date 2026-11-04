@@ -174,10 +174,8 @@ class _LogicalComputerPredicate:
             raise RuntimeError("fixture callback delegation changed")
         return current.revision + 1
 
-    def callback_delivery_is_current(self, *, role, callback_ordinal, move_id, storage_phase):
-        self.storage.require_phase(storage_phase, scope=None)
-        self.phases.append(storage_phase)
-        move = storage_phase.session.runtime.get_move(move_id)
+    def accept_callback_settlement(self, *, role, callback_ordinal, move):
+        self.storage._require_available("callback.settlement.accept")
         return move is not None and move.state is MoveState.COMPLETED and move.sequence == callback_ordinal
 
 

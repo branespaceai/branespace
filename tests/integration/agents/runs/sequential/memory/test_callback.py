@@ -585,17 +585,17 @@ class _SQLiteSession:
             raise RuntimeError("fixture callback delegation changed")
         return 1
 
-    def callback_delivery_is_current(
+    def accept_callback_settlement(
         self,
         *,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        move_id: str,
+        move: Move,
     ) -> bool:
         return (
             role is SequentialMoveRole.MEMORY_RECALL
             and callback_ordinal == 1
-            and type(move_id) is str
+            and type(move.id) is str
         )
 
 

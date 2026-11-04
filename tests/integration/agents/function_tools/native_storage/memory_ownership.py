@@ -507,10 +507,11 @@ class MemoryOwnershipContract:
             self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
         self.assertEqual(self.observations, [])
 
-    def test_callback_delivery_owns_one_acquisition_without_resource_resolution(self):
+    def test_host_handoff_is_local_and_actual_delivery_owns_one_snapshot(self):
         custody = self.consume()
         delivery = FunctionToolRunCurrentness._delivery_facts
-        active, counts = [], []
+        accept = FunctionToolRunCurrentness.accept_callback_settlement
+        active, counts, owners = [], [], []
 
         def counted(acquire):
             @contextmanager
@@ -524,6 +525,7 @@ class MemoryOwnershipContract:
         def observed(live, **values):
             active.append(True)
             counts.append(0)
+            owners.append("frame")
             try:
                 with (patch.object(RunStorage, "read", side_effect=AssertionError("delivery reopened Run storage")),
                       patch.object(type(live._computer), "_prepare_mounted_resource",
@@ -534,14 +536,42 @@ class MemoryOwnershipContract:
             finally:
                 active.pop()
 
+        def accepted(live, **values):
+            active.append(True)
+            counts.append(0)
+            owners.append("handoff")
+            try:
+                return accept(live, **values)
+            finally:
+                active.pop()
+
         with ExitStack() as patches:
             for name in ("phase_session", "_resource_read_phase"):
                 acquire = getattr(type(self.provider), name, None)
                 if acquire is not None:
                     patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
             patches.enter_context(patch.object(FunctionToolRunCurrentness, "_delivery_facts", observed))
+            patches.enter_context(patch.object(FunctionToolRunCurrentness, "accept_callback_settlement", accepted))
             self.assert_published(self.execute(custody))
-        self.assertEqual(counts, [1, 1, 1, 1])
+        self.assertEqual(list(zip(owners, counts, strict=True)),
+                         [("handoff", 0), ("frame", 1), ("handoff", 0), ("frame", 1)])
+
+    def test_substituted_acknowledged_move_cannot_pass_actual_frame_delivery(self):
+        custody = self.consume()
+        delivery = FunctionToolRunCurrentness.require_frame_delivery_currentness
+        inspected = []
+
+        def substituted(live, moves):
+            inspected.append(moves[-1].id)
+            return delivery(live, moves[:-1] + (replace(moves[-1], id=str(uuid4())),))
+
+        with patch.object(FunctionToolRunCurrentness, "require_frame_delivery_currentness", substituted):
+            turn = self.execute(custody)
+        self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(len(inspected), 1)
+        self.assertEqual(self.source.requests(), [])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_move(inspected[0]).state, MoveState.COMPLETED)
 
     def test_revocation_after_model_staging_withholds_memory_turn_frame(self):
         custody = self.consume()

@@ -335,6 +335,29 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             receipt = browser.result(timeout=10)
         return result, receipt, seen
 
+    def test_immediate_model_adapter_rechecks_destination_after_internal_handoff(self):
+        self.responses = [FINAL]
+        accept = self.h.outer.accept_callback_settlement
+        handed_off = []
+
+        def close_destination(**values):
+            accepted = accept(**values)
+            self.assertTrue(accepted)
+            handed_off.append(values["move"])
+            self.h.outer.delivery = False
+            return accepted
+
+        with (
+            patch.object(self.h.outer, "accept_callback_settlement", close_destination),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.worker.execute(semantic_input=self.semantic, host_callbacks=self.envelope)
+        self.assertEqual(len(handed_off), 1)
+        self.assertIs(handed_off[0].state, MoveState.COMPLETED)
+        self.assertEqual(len(self.h.requests()), 1)
+        self.assertEqual(self.envelope.frames, [])
+        self.assertEqual(self.callbacks.failure_kind, "model_callback_failed")
+
     def test_real_worker_approves_executes_and_continues_without_raw_result(self):
         with self.assertRaises(FunctionToolWorkerCallbackUnavailable):
             FunctionToolWorkerCallbacks(

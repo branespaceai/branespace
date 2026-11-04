@@ -2117,3 +2117,75 @@ and fourteen immediate directories.
 Evidence, complete SQL/acquisition stacks, native driver records, baseline
 source and failures, exact commands and timing pairs are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-recall-owner-5rhfsyxq/`.
+
+## Committed result handoff owns no database observation — 2026-11-04
+
+R&D continuation from `5ea596d5c`. The shared Move lifecycle and function-tool
+model owner now pass their exact acknowledged terminal Move to local session
+bookkeeping. They do not reopen storage merely to return that result to their
+host caller. ADR-123/159/175, the decision spine and ADR-123's exact companion
+record the distinction between an internal handoff and destination disclosure.
+
+Actual worker delivery still observes the current authority and acknowledged
+Move prefix before enqueue. The standalone immediate model adapter performs
+that check before materializing its frame. The classic sequential predicate
+retains the committed Move locally; its actual frame observation compares the
+current delegation scope and allowed state instead of requiring equality with
+an intermediate cached delegation revision. This preserves normal Computer
+allowance transitions without concealing revocation. No transaction spans a
+provider effect and no plugin receives the host's storage session.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 61 | 59 |
+| Acquisitions | 52 | 50 |
+| Read/transaction starts | 61 | 59 |
+| Unbudgeted acquisitions | 29 | 27 |
+| Python `execute()` | 890 | 884 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged full Memory workflow completes. Four budget/ownership assertions
+pass, including zero storage acquisition from internal handoffs and exactly two
+actual frame observations, for Recall and model results. The unchanged target
+fails (`59 > 19`); attribution has zero gaps or observer errors. Coordination
+connections and their additional cuts remain counted. This small removal does
+not close the remaining operation ownership or SQL density defects.
+
+Three selected SQLite Memory cases pass: zero-acquisition handoff with fresh
+frame delivery, rejection of a substituted acknowledged Move at the actual
+frame boundary, and a normal-owner grant revocation after model settlement
+that withholds the frame. Three selected-worker cases pass for successful
+delivery, real revocation after settlement, and cancellation. Thirty-six
+classic Computer/session/phase tests pass. Twenty-three model/session tests
+pass, including lost commit acknowledgements, no replay, and terminal-validation
+rollback. The immediate adapter separately rejects a destination closed after
+the internal handoff; that case uses fixture destination state, not a real grant.
+Sixty-eight focused ADR and architecture checks pass.
+
+The model test harness previously created a Job and Run without their required
+delegation/prefix projection. The unchanged baseline fails before starting its
+model Move. The fixture now uses canonical session initialization with distinct
+challenge/invocation identities, and its acknowledgement faults target the
+current writer boundary instead of a retired readback. The sequential model
+test likewise injects terminal validation failure inside the real settle writer.
+
+Two older test groups remain red on both baseline and candidate: the standalone
+live-currentness fixture fails before its intended model effect, and the legacy
+lock-order suite expects retired transaction helpers and a removed Context
+selection method. Their failures are preserved and are not conformance evidence.
+Existing unclosed SQLite fixture-transport warnings remain unresolved.
+
+The product change is in shared application code and uses the existing selected
+storage ports. Native engines were not rerun for this internal-handoff slice;
+their preceding complete Recall checkpoint does not qualify this new change.
+No exhaustive suite or release qualification was run. Evidence and complete
+before/after SQL/acquisition records are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-delivery-owner-lkw6won4/`.
+
+Three alternating uninstrumented baseline/current samples, excluding fixtures
+and assertions, measured total medians 1.177 → 1.109 s. Recall measured
+0.160 → 0.134 s, model 0.335 → 0.304 s and Observe 0.054 → 0.053 s. Actual
+Recall/model frame windows increased from about 0.009/0.010 to 0.026/0.025 s
+as they became the first result-currentness observations. These small samples
+do not establish a general latency improvement. Ruff, diff whitespace and
+affected source/directory structure checks pass.

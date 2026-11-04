@@ -129,10 +129,10 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
 
     def test_revocation_after_model_settlement_prevents_worker_frame_delivery(self):
         h = self.f.h
-        original = self.live.callback_delivery_is_current
+        original = self.live.require_frame_delivery_currentness
         authority = h.admission.context_egress_scope
 
-        def deliver(**values):
+        def deliver(moves):
             with h.run_storage.write("fixture_revoke_delivery") as phase:
                 service = ScopedPermissionGrantService(
                     grants=phase.session.scoped_permissions,
@@ -148,10 +148,10 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
                     authority_scope_digest=authority.digest,
                     actor_id="local.node.operator",
                 )
-            return original(**values)
+            return original(moves)
 
         with (
-            patch.object(self.live, "callback_delivery_is_current", side_effect=deliver),
+            patch.object(self.live, "require_frame_delivery_currentness", side_effect=deliver),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
