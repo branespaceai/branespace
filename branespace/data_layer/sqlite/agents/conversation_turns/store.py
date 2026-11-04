@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.cohorts import (
     TRANSITION_BEFORE,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -24,6 +26,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_timestamp,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     validate_function_tool_turn_run_bound,
 )
@@ -44,8 +47,8 @@ class CompletedConversationTurnCandidate:
 
 
 class SQLiteAgentSessionTurnStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self._connection = connection
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
+        self._connection, self._transactions = connection, transactions
 
     def insert_queued(
         self,
@@ -378,6 +381,7 @@ class SQLiteAgentSessionTurnStore:
     def mark_cancelled(
         self,
         *,
+        scope=None,
         turn_id: str,
         expected_revision: int,
         expected_state: AgentSessionTurnState,
@@ -401,44 +405,48 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("expected revision is invalid.")
         if type(event_sequence) is not int or event_sequence < 1:
             raise AgentSessionTurnValidationError("event sequence is invalid.")
-        cursor = self._connection.execute(
-            """
-            UPDATE conversation_agent_turns
-            SET state = 'cancelled',
-                revision = revision + 1,
-                agent_run_invocation_id = ?,
-                job_id = ?,
-                run_id = ?,
-                move_id = ?,
-                latest_event_id = ?,
-                latest_event_sequence = ?,
-                reason_code = 'operator_cancelled',
-                reason = 'Core cancelled the durable turn.',
-                updated_at = ?,
-                terminal_at = ?
-            WHERE turn_id = ? AND state = ? AND revision = ?
-            """,
-            (
-                agent_run_invocation_id,
-                job_id,
-                run_id,
-                move_id,
-                event_id,
-                event_sequence,
-                timestamp,
-                timestamp,
-                turn_id,
-                expected_state.value,
-                expected_revision,
-            ),
-        )
-        if cursor.rowcount != 1:
-            raise AgentSessionTurnValidationError("turn cancellation is no longer current.")
-        return self._required(turn_id)
+        if scope is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+        parameters = to_json_compatible([
+            agent_run_invocation_id,
+            job_id,
+            run_id,
+            move_id,
+            event_id,
+            event_sequence,
+            timestamp,
+            timestamp,
+            turn_id,
+            expected_state.value,
+            expected_revision,
+        ])
+        with repository_write(self, scope) if scope is not None else nullcontext():
+            cursor = self._connection.execute(
+                """
+                UPDATE conversation_agent_turns
+                SET state = 'cancelled',
+                    revision = revision + 1,
+                    agent_run_invocation_id = ?,
+                    job_id = ?,
+                    run_id = ?,
+                    move_id = ?,
+                    latest_event_id = ?,
+                    latest_event_sequence = ?,
+                    reason_code = 'operator_cancelled',
+                    reason = 'Core cancelled the durable turn.',
+                    updated_at = ?,
+                    terminal_at = ?
+                WHERE turn_id = ? AND state = ? AND revision = ?
+                """, parameters,
+            )
+            if cursor.rowcount != 1:
+                raise AgentSessionTurnValidationError("turn cancellation is no longer current.")
+            return self._required(turn_id)
 
     def mark_terminal(
         self,
         *,
+        scope=None,
         turn_id: str,
         expected_revision: int,
         state: AgentSessionTurnState,
@@ -473,47 +481,50 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("expected revision is invalid.")
         if type(event_sequence) is not int or event_sequence < 1:
             raise AgentSessionTurnValidationError("event sequence is invalid.")
-        cursor = self._connection.execute(
-            """
-            UPDATE conversation_agent_turns
-            SET state = ?,
-                revision = revision + 1,
-                agent_run_invocation_id = ?,
-                job_id = ?,
-                run_id = ?,
-                move_id = ?,
-                output_message_id = ?,
-                output_content_object_id = ?,
-                latest_event_id = ?,
-                latest_event_sequence = ?,
-                reason_code = ?,
-                reason = ?,
-                updated_at = ?,
-                terminal_at = ?
-            WHERE turn_id = ? AND state = ? AND revision = ?
-            """,
-            (
-                state.value,
-                agent_run_invocation_id,
-                job_id,
-                run_id,
-                move_id,
-                output_message_id,
-                output_content_object_id,
-                event_id,
-                event_sequence,
-                reason_code,
-                reason,
-                timestamp,
-                timestamp,
-                turn_id,
-                expected_state.value,
-                expected_revision,
-            ),
-        )
-        if cursor.rowcount != 1:
-            raise AgentSessionTurnValidationError("active turn terminalization is not current.")
-        return self._required(turn_id)
+        if scope is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+        parameters = to_json_compatible([
+            state.value,
+            agent_run_invocation_id,
+            job_id,
+            run_id,
+            move_id,
+            output_message_id,
+            output_content_object_id,
+            event_id,
+            event_sequence,
+            reason_code,
+            reason,
+            timestamp,
+            timestamp,
+            turn_id,
+            expected_state.value,
+            expected_revision,
+        ])
+        with repository_write(self, scope) if scope is not None else nullcontext():
+            cursor = self._connection.execute(
+                """
+                UPDATE conversation_agent_turns
+                SET state = ?,
+                    revision = revision + 1,
+                    agent_run_invocation_id = ?,
+                    job_id = ?,
+                    run_id = ?,
+                    move_id = ?,
+                    output_message_id = ?,
+                    output_content_object_id = ?,
+                    latest_event_id = ?,
+                    latest_event_sequence = ?,
+                    reason_code = ?,
+                    reason = ?,
+                    updated_at = ?,
+                    terminal_at = ?
+                WHERE turn_id = ? AND state = ? AND revision = ?
+                """, parameters,
+            )
+            if cursor.rowcount != 1:
+                raise AgentSessionTurnValidationError("active turn terminalization is not current.")
+            return self._required(turn_id)
 
     def get(self, turn_id: str) -> AgentSessionTurnRecord | None:
         turn_id = validate_uuid("turn_id", turn_id)

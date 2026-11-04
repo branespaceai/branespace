@@ -5,6 +5,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.sessions.lifecycle import completion
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_remote_turn,
 )
@@ -102,3 +103,25 @@ class RemoteContextRuntimeTests(unittest.TestCase):
         self.assertEqual([event.payload["summary_count"] for event in published], [0, 1])
         original = f.sessions.get_turn(session_id=first.conversation_id, turn_id=first.turn_id)
         self.assertEqual(original.output_text_blocks, (answer,))
+
+    def test_remote_late_owner_cancellation_settles_in_the_admitted_writer(self):
+        f, remote, custody = self.arrange()
+        f.h.set_response(test_run_start.worker_fixture.FINAL)
+        complete = completion.complete_sequential_turn
+
+        def cancel_before_publication(**values):
+            claimed = values["claimed"]
+            result = f.sessions.cancel_turn(
+                session_id=claimed.conversation_id, turn_id=claimed.turn_id,
+                command_origin="local.cli", authority_scope=f"app_home:{f.h.home}",
+                idempotency_key=str(uuid4()),
+            )
+            self.assertEqual(result.turn.state, "cancellation_requested")
+            return complete(**values)
+
+        with patch.object(completion, "complete_sequential_turn", cancel_before_publication):
+            turn = execute_function_tool_remote_turn(custody)
+        self.assertEqual(turn.state.value, "cancelled")
+        with remote._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.turns.get(turn.turn_id), turn)
+            self.assertIsNone(turn.output_message_id)

@@ -1,7 +1,7 @@
 """Native persistence for direct managed and bounded personal history turns."""
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 from branespace.data_layer.mysql.agents.conversations.attachments import (
@@ -22,6 +22,7 @@ from branespace.data_layer.mysql.runtime.history import (
     MySQLHistoryReader,
 )
 from branespace.data_layer.mysql.substrate.events import _event
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import require_turn_facts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
@@ -37,6 +38,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -301,6 +303,7 @@ class MySQLAgentSessionTurnStore:
     def mark_cancelled(
         self,
         *,
+        scope=None,
         turn_id,
         expected_revision,
         expected_state,
@@ -321,6 +324,7 @@ class MySQLAgentSessionTurnStore:
             turn_id,
             expected_revision,
             expected_state,
+            scope=scope,
             state=AgentSessionTurnState.CANCELLED,
             agent_run_invocation_id=agent_run_invocation_id,
             job_id=job_id,
@@ -337,6 +341,7 @@ class MySQLAgentSessionTurnStore:
     def mark_terminal(
         self,
         *,
+        scope=None,
         turn_id,
         expected_revision,
         state,
@@ -368,6 +373,7 @@ class MySQLAgentSessionTurnStore:
             turn_id,
             expected_revision,
             expected_state,
+            scope=scope,
             state=state,
             agent_run_invocation_id=agent_run_invocation_id,
             job_id=job_id,
@@ -383,7 +389,9 @@ class MySQLAgentSessionTurnStore:
             terminal_at=timestamp,
         )
 
-    def _change(self, turn_id, revision, expected_state, **changes):
+    def _change(self, turn_id, revision, expected_state, *, scope=None, **changes):
+        if scope is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
         self._transactions.require_writable(self._connection)
         previous = self._required(turn_id)
         require_turn_facts(
@@ -421,7 +429,11 @@ class MySQLAgentSessionTurnStore:
             "expected_state": previous.state.value,
             "expected_event": previous.latest_event_id,
         }
-        with self._transactions.savepoint():
+        values = to_json_compatible(values)
+        with (
+            repository_write(self, scope) if scope is not None else nullcontext(),
+            self._transactions.savepoint(),
+        ):
             changed = _execute(
                 self._connection,
                 (

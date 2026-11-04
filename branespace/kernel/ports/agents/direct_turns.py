@@ -61,6 +61,7 @@ class DirectConversationTurnStore(Protocol):
     def mark_cancelled(
         self,
         *,
+        scope: TransactionScope | None = None,
         turn_id: str,
         expected_revision: int,
         expected_state: AgentSessionTurnState,
@@ -75,6 +76,7 @@ class DirectConversationTurnStore(Protocol):
     def mark_terminal(
         self,
         *,
+        scope: TransactionScope | None = None,
         turn_id: str,
         expected_revision: int,
         state: AgentSessionTurnState,

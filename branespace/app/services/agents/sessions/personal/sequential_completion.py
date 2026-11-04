@@ -294,6 +294,7 @@ def publish_sequential_output_in_current_transaction(
         ),
     )
     return turns.mark_terminal(
+        scope=scope,
         turn_id=claimed.turn_id,
         expected_revision=current.revision,
         state=AgentSessionTurnState.COMPLETED,

@@ -332,7 +332,7 @@ class SQLiteConversationSession:
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.conversations = SQLitePrivateConversationMetadataStore(connection, self.ownership)
-        self.turns = SQLiteAgentSessionTurnStore(connection)
+        self.turns = SQLiteAgentSessionTurnStore(connection, transactions=self.transactions)
         self.function_tool_turns = SQLiteFunctionToolTurnStore(connection, self.transactions)
         self.personal_turns = SQLitePersonalTurnStore(
             connection,

@@ -40,7 +40,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
     def __init__(
         self, connection: sqlite3.Connection, ownership: SQLiteResourceOwnershipStore
     ) -> None:
-        super().__init__(connection)
+        super().__init__(connection, transactions=ownership._transactions)
         self._ownership = ownership
 
     def read_first_submission_content(self, principal_scope, *, conversation_ids, max_bytes):

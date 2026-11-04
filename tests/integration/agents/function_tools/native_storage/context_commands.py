@@ -16,7 +16,9 @@ from branespace.app.services.agents.tools.execution.model_moves import FunctionT
 from branespace.app.services.models.context import journal
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+    AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
+    turn_event_payload,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.model_context.persistence import (
@@ -27,11 +29,59 @@ from branespace.kernel.domain.model_context.persistence import (
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionCommittedCleanupError,
+    TransactionScopeError,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
 class ContextWriteOwnershipContract:
+    def _terminal_turn_values(self, session, scope, turn):
+        event = session.events.append_in_current_transaction(
+            scope=scope, event_type="kernel.conversation.turn.outcome_unknown",
+            actor_id="local.node.operator", source=AGENT_SESSION_TURN_EVENT_SOURCE,
+            payload=turn_event_payload({
+                "turn_id": turn.turn_id, "conversation_id": turn.conversation_id,
+                "previous_revision": turn.revision, "reason_code": "fixture_unknown",
+                "agent_run_invocation_id": turn.agent_run_invocation_id,
+                "job_id": turn.job_id, "run_id": turn.run_id, "move_id": turn.move_id,
+            }),
+        )
+        return dict(
+            turn_id=turn.turn_id, expected_revision=turn.revision,
+            state=AgentSessionTurnState.OUTCOME_UNKNOWN, expected_state=turn.state,
+            event_id=event.id, event_sequence=event.sequence,
+            reason_code="fixture_unknown", reason="Fixture has no terminal effect evidence.",
+            timestamp=turn.updated_at, agent_run_invocation_id=turn.agent_run_invocation_id,
+            job_id=turn.job_id, run_id=turn.run_id, move_id=turn.move_id,
+        )
+
+    def test_direct_turn_settlement_uses_exact_admitted_writer_scope(self):
+        turn = self.consume()._turn
+        with (self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            values = self._terminal_turn_values(session, scope, turn)
+            with self.assertRaises(TransactionScopeError):
+                session.turns.mark_terminal(scope=object(), **values)
+            terminal = session.turns.mark_terminal(scope=scope, **values)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.turns.get(turn.turn_id), terminal)
+            self.assertEqual(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+
+    def test_direct_turn_settlement_cannot_acknowledge_an_unowned_write(self):
+        turn = self.consume()._turn
+        with (self.assertRaises(TransactionScopeError),
+              self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            values = self._terminal_turn_values(session, scope, turn)
+            session.events.append(
+                event_type="test.unowned.turn_write", actor_id=None, source="fixture", payload={},
+            )
+            session.turns.mark_terminal(scope=scope, **values)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.turns.get(turn.turn_id), turn)
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=("test.unowned.turn_write",)), ())
+
     def test_steering_after_model_claim_waits_for_a_later_round(self):
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.sessions.personal.storage import (

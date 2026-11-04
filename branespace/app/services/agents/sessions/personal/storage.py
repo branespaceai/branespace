@@ -186,10 +186,16 @@ class PersonalTurnAccess:
     def mark_cancellation_requested(self, **kwargs):
         return self._store.mark_cancellation_requested(**kwargs, **self._arguments)
 
-    def mark_cancelled(self, **kwargs):
+    def _require_writer(self, scope):
+        if scope is not None and scope is not self._arguments["scope"]:
+            raise ConversationStorageError("Turn settlement belongs to another writer.")
+
+    def mark_cancelled(self, *, scope=None, **kwargs):
+        self._require_writer(scope)
         return self._store.mark_cancelled(**kwargs, **self._arguments)
 
-    def mark_terminal(self, **kwargs):
+    def mark_terminal(self, *, scope=None, **kwargs):
+        self._require_writer(scope)
         return self._store.mark_terminal(**kwargs, **self._arguments)
 
     def history_before(self, **kwargs):

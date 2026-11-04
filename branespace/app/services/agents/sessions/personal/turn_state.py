@@ -95,6 +95,7 @@ def _cancel_current_turn(
         ),
     )
     return turns.mark_cancelled(
+        scope=scope,
         turn_id=current.turn_id,
         expected_revision=current.revision,
         expected_state=AgentSessionTurnState.CANCELLATION_REQUESTED,
@@ -304,6 +305,7 @@ def fail_turn_in_current_transaction(
         ),
     )
     return turns.mark_terminal(
+        scope=scope,
         turn_id=current.turn_id,
         expected_revision=current.revision,
         state=state,

@@ -2332,3 +2332,51 @@ and their previous checkpoint does not qualify it. No exhaustive suite or
 release qualification was run. Exact captures, commands, timing samples,
 baseline source and preserved failures are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-context-selection-uacf2r1_/`.
+
+### 2026-11-04 — Direct remote-turn settlement retains its writer scope
+
+R&D correction against `f08b47933`. The broader remote Context consumer exposed
+an actual composition defect: local turns supplied their admitted writer through
+`PersonalTurnAccess`, whereas remote turns used the direct turn port without
+passing that scope. Their terminal update was consequently rejected as an
+unacknowledged write. The common completion, failure and cancellation owners now
+pass their existing scope; all five direct adapters validate that exact owner
+and acknowledge only their fixed update. SQL values are detached before entering
+the fixed write. Existing canonical validation, transition predicates and CAS
+remain in place. This implements the existing ADR-123/175 writer-ownership rule;
+it adds no acquisition, cached permission or cross-plugin access.
+
+The unchanged complete SQLite Memory census still measures **53 boundaries,
+45 acquisitions, 53 visibility cuts, 830 executes and 22 batches**. Complete
+coverage and fixed ratchets pass; the 19-boundary assertion still fails
+(`53 > 19`). The 22 unbudgeted acquisitions remain visible. This correctness
+repair makes no claim of further call-count or latency reduction.
+
+Focused evidence:
+
+- `.venv/bin/python -m unittest -v tests.integration.models.context.test_remote_runtime`
+  passed the two existing real remote Context workflows. The subsequently added
+  `RemoteContextRuntimeTests.test_remote_late_owner_cancellation_settles_in_the_admitted_writer`
+  also passes: normal owner cancellation between model completion and publication
+  persists cancellation and withholds the answer.
+- The two new `SQLiteMemoryTests.test_direct_turn_settlement_*` checks plus
+  `SQLitePublicationTests.test_late_cancellation_wins_before_answer_storage` and
+  `test_known_model_failure_closes_turn_without_an_answer` pass. A foreign scope
+  is refused, and a terminal write cannot acknowledge an earlier unowned write;
+  the entire writer rolls back.
+- Each disposable PostgreSQL, MySQL, Oracle and SQL Server launcher ran the
+  unchanged full Memory workflow followed by both new direct-writer checks;
+  all twelve native cases pass. Fixture-excluded product execute counts are
+  **1,222 / 1,865 / 1,594 / 1,443**, respectively. These captures include the
+  preceding Context/reporter changes and are not attributed to this repair.
+  Driver observers report valid coverage; driver-internal entries are reported
+  separately. Owned disposable fixtures were removed.
+- Changed-file Ruff and `git diff --check` pass. The affected source files and
+  immediate directories satisfy the skill's structural limits. No exhaustive
+  suite, release qualification or latency comparison was run.
+
+Commands, native launchers, complete captures and initial failure evidence are
+preserved under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-remote-turn-writer-wjx484vn/`.
+Boundary consolidation, statement density, the standard-Agent fixture's
+pre-existing runtime setup failure and the overall performance goal remain open.

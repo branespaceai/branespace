@@ -1,6 +1,7 @@
 """Native persistence for direct managed and bounded personal history turns."""
 
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
@@ -12,6 +13,7 @@ from branespace.data_layer.postgresql.runtime.history import (
     PostgreSQLHistoryReader,
     history_snapshot,
 )
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
@@ -26,6 +28,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -246,6 +249,7 @@ class PostgreSQLAgentSessionTurnStore:
     def mark_cancelled(
         self,
         *,
+        scope=None,
         turn_id,
         expected_revision,
         expected_state,
@@ -266,6 +270,7 @@ class PostgreSQLAgentSessionTurnStore:
             turn_id,
             expected_revision,
             expected_state,
+            scope=scope,
             state=AgentSessionTurnState.CANCELLED,
             agent_run_invocation_id=agent_run_invocation_id,
             job_id=job_id,
@@ -282,6 +287,7 @@ class PostgreSQLAgentSessionTurnStore:
     def mark_terminal(
         self,
         *,
+        scope=None,
         turn_id,
         expected_revision,
         state,
@@ -313,6 +319,7 @@ class PostgreSQLAgentSessionTurnStore:
             turn_id,
             expected_revision,
             expected_state,
+            scope=scope,
             state=state,
             agent_run_invocation_id=agent_run_invocation_id,
             job_id=job_id,
@@ -328,7 +335,9 @@ class PostgreSQLAgentSessionTurnStore:
             terminal_at=timestamp,
         )
 
-    def _change(self, turn_id, revision, expected_state, **changes):
+    def _change(self, turn_id, revision, expected_state, *, scope=None, **changes):
+        if scope is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
         self._transactions.require_writable(self._connection)
         previous = self._required(turn_id)
         history = self._current_history()
@@ -354,21 +363,23 @@ class PostgreSQLAgentSessionTurnStore:
             raise AgentSessionTurnValidationError(
                 "turn transition event is not newer than current state."
             )
-        cursor = self._connection.execute(
-            "UPDATE conversation_agent_turns SET "
-            + ", ".join(name + " = %s" for name in _MUTABLE)
-            + " WHERE turn_id = %s AND revision = %s AND state = %s AND latest_event_id = %s",
-            (
-                *[getattr(current, name) for name in _MUTABLE],
-                previous.turn_id,
-                revision,
-                previous.state.value,
-                previous.latest_event_id,
-            ),
-        )
-        if cursor.rowcount != 1:
-            raise AgentSessionTurnValidationError("turn transition is no longer current.")
-        return self._required(turn_id)
+        parameters = to_json_compatible([
+            *[getattr(current, name) for name in _MUTABLE],
+            previous.turn_id,
+            revision,
+            previous.state.value,
+            previous.latest_event_id,
+        ])
+        with repository_write(self, scope) if scope is not None else nullcontext():
+            cursor = self._connection.execute(
+                "UPDATE conversation_agent_turns SET "
+                + ", ".join(name + " = %s" for name in _MUTABLE)
+                + " WHERE turn_id = %s AND revision = %s AND state = %s AND latest_event_id = %s",
+                parameters,
+            )
+            if cursor.rowcount != 1:
+                raise AgentSessionTurnValidationError("turn transition is no longer current.")
+            return self._required(turn_id)
 
     def get(self, turn_id):
         turn_id = validate_uuid("turn_id", turn_id)
