@@ -32,7 +32,16 @@ still roll back. A MySQL combined-read defect now preserves the invocation's
 relation through an explicit one-row subquery; no extra read or relaxed validator
 is introduced.
 
-Fresh Memory evidence, native-engine checks, source manifests and pristine-source
+Publication now carries the canonical turn and private principal already admitted
+by its writer into the output command. It removes two repeated reads; terminal
+CAS, callback-mutation guards and new-receipt validation remain. Its 43 focused
+publication, cancellation and artifact checks pass. Fresh Memory and public MCP
+captures are in `/private/tmp/brane-turn-publication-e1_bjr6x/`.
+Final log review also repaired missing service cleanup in the sequential-worker
+fixtures. Their eight tests pass without ResourceWarnings after forced collection;
+the product's explicit owner-close contract is unchanged.
+
+Run-policy evidence, native-engine checks, source manifests and pristine-source
 test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier
 canonical-event checkpoint remains in `/private/tmp/brane-event-windows-7jtaijhd/`.
 OAuth's latest performance count remains the preceding consolidation capture in
@@ -41,12 +50,13 @@ this follow-up. Its complete focused execution module was rerun for correctness.
 
 | Scenario | Fresh SQLite measurement | Scope |
 | --- | ---: | --- |
-| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 647 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 645 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
-| Memory action wall time, without SQL profiling | **1.069 / 1.059 / 1.074 seconds** | Three fresh fixtures, timed action only; controlled providers |
+| Public model → MCP → model launch | **1,273 executes, 18 batches; 918 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
+| Memory action wall time, without SQL profiling | **1.237 / 1.282 / 1.185 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
-current count is substantially lower, but 647 is not a small justified final
+current count is substantially lower, but 645 is not a small justified final
 budget. An execute is a Python driver submission, not necessarily a transaction
 or wire round trip. The current 31 operations are implemented acquisition/snapshot
 boundaries, not 31 distinct user intentions.
@@ -79,19 +89,19 @@ phase twice. “Operation” retains the acquisition definition in the
 | Model result delivery | 1 | 5 | 0 |
 | Worker/Run terminal | 1 | 59 | 0 |
 | Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
-| Turn publication and independent completion notification | 2 | 126 | 6 |
-| **Total** | **31** | **647** | **12** |
+| Turn publication and independent completion notification | 2 | 124 | 6 |
+| **Total** | **31** | **645** | **12** |
 
-The 647 executes contain **424 reads, 88 mutations, 82 transaction/savepoint
+The 645 executes contain **422 reads, 88 mutations, 82 transaction/savepoint
 controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
 12 batches does not mean 12 affected rows. Statement density is a distinct defect
-from acquisition count: turn publication alone uses 87 executes, Run terminal
+from acquisition count: turn publication alone uses 85 executes, Run terminal
 59, and notification publication 39. Together those three writers contain
-127 reads and account for 185 executes.
+125 reads and account for 183 executes.
 
-Conservative repeat analysis finds **50 repeated identical expanded reads inside
+Conservative repeat analysis finds **48 repeated identical expanded reads inside
 an observed transaction without an intervening non-read/native boundary**. These
-include 16 identity fact reads, five Job reads, five Run reads and six history
+include 15 identity fact reads, five Job reads, five Run reads and six history
 exclusion reads. They are concrete review candidates, not permission to remove
 checks solely because SQL strings match. The complete redacted shapes, equality
 ordinals and callsites are in `calls.json` and `read-repetitions.json` in the
@@ -111,7 +121,7 @@ label would save no operation or SQL. The other six correspond to Computer
 preparation, the two provider entries, the two deliveries and notification.
 
 The seven budget assertions still produce **five passes and two failures**:
-the 29-operation/647-execute ratchet and the 19-operation target. The statement ceiling fell from 660 to 647; the operation ceiling was not
+the 29-operation/645-execute ratchet and the 19-operation target. The latest statement ceiling fell from 647 to 645; the operation ceiling was not
 raised, skipped or made green by narrowing the scenario. The 19-row design
 already records an unresolved independent-notification requirement under ADR-169;
 it is not a fully reconciled closeout budget. Any revision must explain necessary
@@ -124,6 +134,30 @@ remaining writers. Separately, model preparation must acquire facts at real
 callback/effect boundaries and pass them to pure consumers. Neither workstream
 requires another global cache, a plugin boundary bypass, a permission cache, or
 removal of the native-consumption and actual-delivery revocation checks.
+
+## Full MCP workflow scope
+
+The new public-launch capture succeeds with two model responses, one remote tool
+dispatch, three completed Moves and a completed Run. Its exclusive execute counts
+are **647** in the two model callbacks, **255** in surrounding tool orchestration,
+**185** inside `RemoteFunctionToolExecutor.invoke`, and **186** in the remaining
+launch/terminal work. These reconcile to 1,273; all 18 batches remain counted.
+The historical 193-call figure covered only the inner MCP invocation in another
+harness. It was never the full launch cost and is not a paired comparison here.
+
+The native ledger observes **66 transactions and 87 autocommit read submissions**;
+it does not claim 153 distinct business operations or independent engine snapshots.
+There are no unclosed transactions and no new physical connections during the
+action. Complete fixture teardown closes all 56 handles, leaving zero.
+
+Of the 87 standalone reads, 83 observe runtime publication currentness and four
+observe the Profile configuration frontier. Saved-catalog metadata joins borrow
+the runtime before and after their read, then their nested authority materializer
+reads currentness again. The next coherent correction belongs to that saved-source
+observation owner: acquire its complete facts once and supply them to its pure
+consumers. Arbitrary callback paths, credential disclosure, actual dispatch and
+result delivery retain their fresh authority boundaries. No MCP product change
+or native-engine performance claim is included in this capture.
 
 ## Verification coverage and manual retesting
 
@@ -171,10 +205,20 @@ The policy fixture now installs its requested policy before canonical Run captur
 no product budget is widened. The ADR composition tests were updated to equivalent
 current Accepted wording, without changing an ADR or removing an invariant.
 
+The publication follow-up also runs the actual first-party Memory plugin 0.2.4
+from `branespace_plugins` at `938578331ddef12e16617c51ef4e7c3c56152a5e`, without
+changing that repository. Three SQLite checks pass: retain → remount → recall →
+forget → empty recall, missing-authority denial, and revocation during metadata
+resolution. The installed Memory source hashes are recorded with the evidence.
+This verifies real retention separately from the measured turn that declines it.
+The publication change and this additional plugin check have not been rerun on
+the four native engines; the preceding native repair results retain their scope.
+
 The remaining broad [workflow inventory](platform-db-access-inventory.md) is still
 open: a shared mechanism's tests cannot certify every consumer's cost. Historical
-MCP, Agent, scheduling, record, indexing and title-page figures below and in the
-ledgers are not current-source full-workflow remeasurements.
+Agent, scheduling, record, indexing and title-page figures below and in the
+ledgers are not current-source full-workflow remeasurements. The fresh MCP row
+above supersedes only its own explicitly measured scope.
 
 Manual retesting can start now, with a clear separation between functional
 regressions and unfinished performance work. A useful order is:

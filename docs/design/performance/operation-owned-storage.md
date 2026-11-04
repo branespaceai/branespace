@@ -3234,3 +3234,80 @@ policy without exceptions; ADR-175 remains 399 lines. All disposable
 Shell latency, native Windows locking and release qualification remain unrun.
 The [current report](storage-performance-results-2026-10-31.md) collects the
 manual retest sequence and remaining performance owners.
+
+## 2026-11-04 follow-up: publication fact reuse and broader workflow evidence
+
+R&D from `7c0800cc9`. Evidence and source manifests are in
+`/private/tmp/brane-turn-publication-e1_bjr6x/`. The publication writer now supplies
+its already admitted canonical personal turn and private principal to output
+publication. It retains the pre-publication mutation guard, terminal revision CAS,
+canonical validation of new facts and acknowledged cleanup. No authority lifetime,
+plugin boundary, kernel contract or ADR changes. A focused test prohibits the
+publisher from calling its turn reader again inside the admitted writer.
+
+The same complete Memory action passes at **31 operations, 645 executes and
+12 batches**: publication falls 87→85 and every other measured phase is unchanged.
+There are zero unattributed and seven unbudgeted acquisitions. The action contains
+422 reads, 88 mutations, 82 transaction/savepoint controls and 53 PRAGMAs.
+Conservative same-transaction repeated reads fall 50→48. This is a small statement
+correction, not progress on the remaining operation count. The statement ceiling
+tightens 647→645; the 29-operation ratchet and 19-operation target remain red.
+All seven actual budget test methods were replayed against this fresh census:
+five pass and those two fail. No budget or assertion was weakened.
+
+Focused correctness evidence:
+
+- `publication-artifacts.log`: **28/28**, the complete SQLite publication class
+  and artifact-custody module.
+- `publication-boundaries.log`: **15/15**, seven Memory publication adversarial
+  cases plus the complete sequential-publication module. Mutation, forged facts,
+  late cancellation, lost commit acknowledgement and cleanup failure remain covered.
+- `actual-memory-plugin.log`: **3/3**, using the unchanged first-party Memory 0.2.4
+  package. Retention, remount, Recall, forgetting and subsequent empty Recall pass;
+  missing grants and a real metadata-callback revocation still deny use. The Memory
+  package is clean at external repository `938578331ddef12e16617c51ef4e7c3c56152a5e`;
+  its ten declared source files are hashed in `installed-memory-source.json`.
+  Unrelated external-repository working changes were neither used nor modified.
+
+Final log review found ResourceWarnings in the passing sequential-worker fixture
+module: its configured session services were never closed. All seven construction
+sites now register `service.close` with a local `ExitStack`, before temporary-home
+deletion. The allocation-trace reproducer is clean afterward, and all **8/8**
+worker tests pass with zero ResourceWarnings after forced collection
+(`worker-cleanup-final.json`). No product lifetime rule changes. An attempted
+whole-module native meter capture reported `observer_disarm_failed`; it is retained
+as invalid diagnostic evidence and supplies no trustworthy handle-count claim.
+
+The separately measured **public model → MCP → model launch** passes with one
+remote dispatch, two model responses, three completed Moves and a completed Run.
+It uses **1,273 executes and 18 batches**, including 918 read executes. Exclusive
+counts are 647 executes/16 batches in the two model callbacks, 255 executes in
+surrounding tool orchestration, 185 executes/two batches inside the MCP executor,
+and 186 executes in remaining launch/terminal work. The older 193-call MCP figure
+described an inner invocation in another harness; it was not the full workflow.
+
+The MCP native ledger records 66 transactions and 87 autocommit read submissions,
+with no unclosed transaction. These are physical observations, not a claim of
+153 distinct logical operations or independent snapshots. Of the standalone
+reads, 83 check runtime publication and four check Profile changes. Saved-source
+observations bracket their metadata reads with publication reads and repeat that
+work inside authority materialization. This identifies a concrete next owner for
+consolidation; callback-bearing branches must retain their fresh observations.
+No MCP product correction is included here. The capture uses the actual public
+launch with its normal checks; only local model replies, human confirmation and
+the loopback MCP destination are fixture seams. Setup and verification SQL are
+excluded. The action opens no physical connection; teardown closes all 56 handles.
+
+The Memory action also opens no physical connection and closes all 105 fixture
+handles at teardown. Three fresh unprofiled action samples are **1.2374 / 1.2820 /
+1.1853 seconds**; no paired timing comparison or speedup is claimed. The earlier
+timings remain historical. The actual plugin check establishes retention behavior
+separately; the timed Memory fixture still declines retention.
+
+`verification.json` records repeatable selectors, outcomes and validation limits.
+Ruff, diff whitespace, linked local targets and strict structure checks pass for
+the five affected source/test directories. No exhaustive native suite, populated
+Shell latency, native Windows locking or release qualification was run. The four
+native adapters were not rerun for the two-read publication change; the prior
+all-engine repair evidence retains its documented scope. The consolidated report
+is ready for functional manual retesting and keeps the performance goal open.

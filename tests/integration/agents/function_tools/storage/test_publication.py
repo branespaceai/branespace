@@ -260,7 +260,12 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             self.assertFalse(arguments.get("readonly", False))
             opened.append(True)
             with enter(provider, **arguments) as context:
-                yield context
+                self.assertEqual(context.current.turn_id, values["claimed"].turn_id)
+                with patch.object(
+                    context.turns, "get",
+                    side_effect=AssertionError("Publication reacquired its admitted turn"),
+                ):
+                    yield context
 
         def validate(**arguments):
             storage, scope = arguments["storage"], arguments["scope"]

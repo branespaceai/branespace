@@ -40,6 +40,7 @@ from branespace.bootstrap.adapters.object_store.local.store import LocalObjectSt
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
+    AgentSessionTurnRecord,
     AgentSessionTurnState,
     turn_event_payload,
 )
@@ -47,6 +48,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.ports.substrate.transactions import (
@@ -62,6 +64,8 @@ class SequentialTurnSession:
     turns: object
     registry: BraneCommands
     history: object
+    current: AgentSessionTurnRecord
+    principal_scope: PrincipalScope
 
 
 @contextmanager
@@ -119,6 +123,8 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     turns,
                     session.brane_commands,
                     history,
+                    current,
+                    principal,
                 )
                 session.history.require_current(history, scope=writer_scope)
             committed = not readonly
@@ -191,7 +197,10 @@ def publish_sequential_output_in_current_transaction(
         context.scope,
         context.session.events,
     )
-    current = turns.get(claimed.turn_id)
+    # Admission already acquired this canonical turn under the same writer.
+    # The caller verifies its read interval before entering publication; the
+    # terminal command still compares the revision and validates its new facts.
+    current = context.current
     if current is not None and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED:
         _require_current_generation(
             current,

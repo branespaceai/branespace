@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,8 +81,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         expected_reason: str,
         idempotency_suffix: str,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -169,8 +170,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertIsNone(reopened.move_id)
 
     def test_sequential_worker_reports_a_safe_computer_approval_expiry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -260,8 +262,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertIsNone(reopened.move_id)
 
     def test_sequential_worker_does_not_strand_an_unpublishable_success(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -349,8 +352,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertIsNone(reopened.move_id)
 
     def test_sequential_worker_preserves_transaction_completion_uncertainty(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -467,8 +471,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_fails_known_publication_unavailability_without_output(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -596,8 +601,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
 
     def test_sequential_worker_rejects_shared_artifact_collisions_and_count_as_known(self) -> None:
         for conflict_kind in ("duplicate_name", "combined_count"):
-            with self.subTest(conflict_kind=conflict_kind), tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                self.subTest(conflict_kind=conflict_kind),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as resources,
+            ):
                 service, preset_id, preset_revision = configured_service(Path(tmpdir))
+                resources.callback(service.close)
                 sequential = create_sequential_agent_run_composition_preset_v5(
                     home=service.app_home,
                     display_name="Standard agent with native tools",
@@ -731,8 +741,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_sequential_worker_materializes_attachments_without_using_one_move_dispatch(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",

@@ -209,10 +209,7 @@ def complete_sequential_turn(
                 move_id=move_id,
                 output_blocks=output_blocks,
                 artifact_drafts=artifact_drafts,
-                artifact_authority=lambda: _selected_artifact_authority(
-                    context.session,
-                    claimed.conversation_id,
-                ),
+                artifact_authority=lambda: (context.session.ownership, context.principal_scope),
                 construction_provenance=construction_provenance,
                 actor_id=actor_id,
                 timestamp=timestamp,
