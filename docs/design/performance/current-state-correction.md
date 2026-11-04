@@ -253,8 +253,10 @@ items; it does not claim an exhaustive repository test result.
 | Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication passes on SQLite. Late-return completion and revocation repaired with four dedicated real-worker cases, including reaping before normal close; final native results are recorded below. Stale source-edit expectation remains open. |
 | Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Reached real-grant revocation exposed a second defect: delivery was withheld but the known denial reason was dropped, leaving the Run RUNNING. The host now retains the denial through known failure closure; completed Move evidence is preserved. Both delivery-window regressions pass; native results are recorded below. |
 | Web search writer/receipt fault injections | Receipt validation moved into its writer in `592c83eb4`, by source history; all four stale methods reproduced in pristine `e3214f528` | Repaired: custom ledger callbacks run in their actual intent/terminal writers, a mismatched provisional receipt rolls back before dispatch, and lost acknowledgements are injected at the current RunStorage writer exit. The complete SQLite Web search class passes 24/24. The separate committed-cleanup test remains. |
-| Direct host fixture (`storage/test_host.SQLiteHostTests`) | All 13 setup errors reproduced in pristine `e3214f528`; first-failing commit remains untraced | Open: construction fails at fixture Computer currentness before host execution. This is separate from the actual-public-launch callback-delivery class, which passes 9/9. |
-| Callback lock-order module | All three failing methods reproduced in pristine `e3214f528`; first-failing commits remain untraced | Open: journal fixture rejects its storage, the structural check still expects removed transaction helper calls, and the legacy Context selector no longer exists. The delivery-gate-before-cancellation-lock check passes. Preserve behavioral lock-order coverage when repairing these tests. |
+| Direct host fixture (`storage/test_host.SQLiteHostTests`) | All 13 setup errors reproduced in pristine `e3214f528`; first-failing commit remains untraced | Repaired: the fixture closes ordinary storage before acquiring a phase, carries real conversation Context, and uses the current callback constructor. All 13 cases pass, including committed/lost acknowledgements and foreign-participant rejection. The separate public-launch callback-delivery class passes 9/9. |
+| Rejected tool proposal receipts | Restoring the host fixture at `b61ac0823` exposed an unregistered fixed writer; exact first-failing commit untraced | Repaired in all five adapters: only the validated rejection append/readback fragment registers its writes. SQLite refusal and receipt classes pass; four behavioral cases pass on every native engine, including unrelated-write and caught-fragment-failure rejection. |
+| Invocation journal fixture | Stale ordinary-session construction reproduced in the repair candidate; first-failing commit untraced | Repaired to consume RunStorage and inject failures at its current command/readback boundaries. Complete module passes 22/22. |
+| Callback lock-order module | All three failing methods reproduced in pristine `e3214f528`; first-failing commits remain untraced | Repaired: four methods pass. A real competing writer proves progress before native read/write/readback acquisition while the callback gate is held. The obsolete helper-name enumeration is replaced by that behavioral check; current Context selection and delivery/cancellation lock-order checks remain. |
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
@@ -552,3 +554,47 @@ owned disposable fixture was removed. These four cases per native engine do not
 qualify the remaining open modules. Ruff, `git diff --check` and the strict
 structure checker pass for all four affected directory scopes; no expired
 structural-policy exception or test budget was renewed.
+
+
+### Rejection-writer and host/journal repair
+
+Evidence: `/private/tmp/brane-host-journal-repair-s511tlr5/`, starting at
+`b61ac0823`. Restoring the direct host fixture exposed a product defect:
+`tool_rejections.append` wrote a validated canonical refusal but did not register
+its fixed writes with the admitted transaction. The phase therefore rolled back
+a legitimate refusal. SQLite, PostgreSQL, MySQL, Oracle and SQL Server now use
+the existing repository-write fragment around only the append, savepoint and
+exact receipt check. Parent, source and approval validation remain outside that
+fragment. No additional query, new abstraction or authority exemption was added.
+The new adversarial cases prove that a prior unrelated write cannot be accepted
+by this fragment and a caught fragment failure cannot commit its receipt.
+
+The journal fixture now constructs its actual RunStorage owner. The host fixture
+releases ordinary session custody before phase acquisition and includes the
+selected conversation Context and worker history handle. Lost acknowledgement
+injections now run after actual commit/receipt boundaries. Freeze retains existing
+acknowledgements without a database acquisition; fresh canonical comparison is
+exercised separately at the actual lifecycle readback boundary. These are explicit
+test-boundary corrections, not relaxed outcome assertions. A deliberately corrupt
+reservation fixture bypasses only its append-time projection validator and proves
+the rejection reader still rejects the canonical reservation regardless of source.
+
+`host-journal-final.json` records **68/68 passes**: direct host 13, callback
+delivery 9, rejection receipts 20, invocation journal 22 and callback lock order 4.
+`worker-fixture.json` records two additional real-worker currentness checks, both
+passing. Every result records its selectors and has no foreign project modules.
+`native/commands.json` identifies four cases per native engine: denied tool,
+malformed proposal, unrelated-write rejection and caught-fragment rollback.
+All **16/16 native cases pass**, with no skips. The 6,649 Python source hashes
+match before/after those runs, and all four uniquely owned fixtures were removed.
+These focused results do not qualify every native host or journal test.
+
+The same Memory census remains **31 acquisitions / snapshots / operations,
+674 executes, 12 batches, zero unattributed and seven unbudgeted operations**.
+The helper initially treated the capture's `(report, diagnostic)` return as a
+report; that post-capture error is preserved in `memory.log`. The saved capture
+was then unpacked and validated without repeating or replacing the measurement.
+The census passes and the **29 / 668 regression ratchet still fails**; the
+19-operation target and all budgets are unchanged. This repair claims no
+performance improvement. Ruff, diff whitespace and eight affected directory
+checks pass under the strict default structure policy.

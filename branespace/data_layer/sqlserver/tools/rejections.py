@@ -13,6 +13,7 @@ from branespace.data_layer.sqlserver.extensions.runtime import SQLServerRuntimeS
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.tools.approvals import SQLServerToolOperationApprovalStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -87,7 +88,7 @@ class SQLServerToolProposalRejectionStore:
             ):
                 raise ToolProposalRejectionPersistenceError("tool_rejection_parent_invalid")
             self._require_source(value, metadata)
-            with self._transactions.savepoint():
+            with repository_write(self, scope), self._transactions.savepoint():
                 event = self._events.append(
                     event_type=TOOL_PROPOSAL_REJECTED_EVENT,
                     actor_id=metadata["agent_provider_plugin_id"],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports
@@ -17,12 +17,47 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolCallbackLockOrderTests(unittest.TestCase):
-    def test_journal_currentness_leaves_writer_free_while_waiting_for_callback(self):
+    def journal_fixture(self):
         journal = fixture.ToolInvocationJournalTests()
         self.addCleanup(journal.doCleanups)
         journal.setUp()
+        return journal
+
+    def test_journal_currentness_leaves_writer_free_while_waiting_for_callback(self):
+        journal = self.journal_fixture()
         approved = journal.approve()
-        held, waiting = threading.Event(), threading.Event()
+
+        def currentness(scope, approval, *, phase):
+            journal.run_storage.require_phase(phase, scope=scope)
+            self.assertEqual(approval, approved)
+            with snapshot_imports.plugin_runtime_callback_gate():
+                return None
+
+        journal.currentness.side_effect = currentness
+        deadline = self.assert_writer_progress(
+            journal, lambda: journal.journal.preparation_deadline(approved)
+        )
+        self.assertIsInstance(deadline, int)
+        journal.currentness.assert_called_once()
+
+    def test_run_phases_take_callback_gate_before_native_acquisition(self):
+        journal = self.journal_fixture()
+        storage = journal.run_storage
+        for kind in ("read", "write", "_tool_revalidation_readback"):
+            with self.subTest(kind=kind):
+                def acquire(kind=kind):
+                    context = (getattr(storage, kind)() if kind.startswith("_")
+                               else getattr(storage, kind)("fixture_lock_order"))
+                    with context as phase:
+                        storage.require_phase(phase)
+                        return phase.session.events.list_events_by_type(
+                            event_types=("fixture.callback.progress",)
+                        )
+
+                self.assertTrue(self.assert_writer_progress(journal, acquire))
+
+    def assert_writer_progress(self, journal, acquire):
+        held, waiting, committed = threading.Event(), threading.Event(), threading.Event()
         import_lock = snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK
         owner_thread = threading.get_ident()
         outcomes = []
@@ -36,119 +71,45 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
             def __exit__(self, *values):
                 return import_lock.__exit__(*values)
 
-        def currentness(scope, approval):
-            journal.transactions.require_active(scope)
-            self.assertEqual(approval, approved)
-            with snapshot_imports.plugin_runtime_callback_gate():
-                return None
+        phase_session = type(journal.provider).phase_session
+
+        @contextmanager
+        def after_callback(provider, **options):
+            self.assertTrue(committed.is_set(), "Native acquisition preceded the callback gate")
+            with phase_session(provider, **options) as phase:
+                yield phase
 
         def callback():
             try:
                 with import_lock:
                     held.set()
                     if not waiting.wait(5):
-                        raise AssertionError("journal did not approach the callback gate")
-                    with (
-                        closing(
-                            manager.connect_existing_database(journal.path, busy_timeout_ms=100)
-                        ) as connection,
-                        SQLiteUnitOfWork(connection).transaction(),
-                    ):
+                        raise AssertionError("owner did not approach the callback gate")
+                    with (closing(manager.connect_existing_database(
+                        journal.path, busy_timeout_ms=100
+                    )) as connection, SQLiteUnitOfWork(connection).transaction()):
                         SQLiteEventStore(connection).append(
-                            event_type="fixture.callback.progress",
-                            actor_id=None,
-                            source="fixture.callback",
-                            payload={},
+                            event_type="fixture.callback.progress", actor_id=None,
+                            source="fixture.callback", payload={},
                         )
+                    committed.set()
                 outcomes.append("committed")
             except BaseException as error:
                 outcomes.append(error)
 
-        journal.currentness.side_effect = currentness
-        with patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()):
+        with (patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()),
+              patch.object(type(journal.provider), "phase_session", after_callback)):
             worker = threading.Thread(target=callback, daemon=True)
             worker.start()
             try:
                 self.assertTrue(held.wait(5))
-                deadline = journal.journal.preparation_deadline(approved)
+                result = acquire()
             finally:
                 waiting.set()
                 worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(outcomes, ["committed"])
-        self.assertIsInstance(deadline, int)
-        journal.currentness.assert_called_once()
-
-    def test_callback_bearing_boundaries_keep_gate_before_transaction(self):
-        # Enumerate the actual callback-bearing methods. Record-only lifecycle,
-        # settlement, cancellation reads and OAuth rejection writes stay outside
-        # this rule; they do not execute currentness or a retained callback.
-        methods = {
-            "tools/execution/operations.py": {
-                "_transaction",
-                "preparation_deadline",
-                "_reserve",
-                "_mark_dispatch_started",
-                "_revalidate",
-                "_settle",
-            },
-            "tools/execution/model.py": {"invoke_in_move"},
-            "tools/execution/model_moves.py": {"_start"},
-            "tools/execution/artifact_custody.py": {"admit_acquired", "admit_disclosure"},
-            "runs/function_tools/execution/coordinator.py": {"_callbacks"},
-            "runs/function_tools/execution/callbacks.py": {"_proposal_rejection_reason"},
-            "runs/function_tools/execution/rejections.py": {"record"},
-            "runs/function_tools/execution/host_session.py": {"callback_delivery_window"},
-            "runs/function_tools/execution/currentness.py": {
-                "prepare_computer_operation",
-            },
-        }
-        root = REPOSITORY_ROOT / "branespace/app/services/agents"
-        for relative, names in methods.items():
-            tree = ast.parse((root / relative).read_text())
-            for name in names:
-                with self.subTest(module=relative, method=name):
-                    matched = [
-                        node
-                        for node in ast.walk(tree)
-                        if isinstance(node, ast.FunctionDef) and node.name == name
-                    ]
-                    self.assertEqual(len(matched), 1)
-                    calls = [node for node in ast.walk(matched[0]) if isinstance(node, ast.Call)]
-                    self.assertFalse(
-                        any(
-                            isinstance(node.func, ast.Attribute) and node.func.attr == "transaction"
-                            for node in calls
-                        )
-                    )
-                    journal_owner = (
-                        "self"
-                        if relative == "tools/execution/operations.py" and name != "_transaction"
-                        else "journal"
-                        if relative == "runs/function_tools/execution/callbacks.py"
-                        and name == "_proposal_rejection_reason"
-                        else None
-                    )
-                    if journal_owner is not None:
-                        # The journal's _transaction is checked above too: it
-                        # owns selected participant admission and gate ordering.
-                        self.assertTrue(
-                            any(
-                                isinstance(node.func, ast.Attribute)
-                                and isinstance(node.func.value, ast.Name)
-                                and node.func.value.id == journal_owner
-                                and node.func.attr == "_transaction"
-                                for node in calls
-                            )
-                        )
-                    else:
-                        self.assertTrue(
-                            any(
-                                isinstance(node.func, ast.Name)
-                                and node.func.id == "runtime_currentness_transaction"
-                                for node in calls
-                            )
-                        )
+        return result
 
     def test_delivery_gate_precedes_the_cancellation_lock(self):
         path = REPOSITORY_ROOT / (
@@ -170,9 +131,9 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
             "branespace/app/services/agents/sessions/context/function_tool_context.py"
         )
         tree = ast.parse(path.read_text())
-        # Selection now owns callback-bearing revalidation in two explicit
-        # composition paths. _prepare's final transaction checks only records.
-        for name in ("_select_personal_context", "_select_legacy_context"):
+        # Personal selection is the current path; the legacy selector was removed.
+        # _prepare's final transaction checks only records.
+        for name in ("_select_personal_context",):
             with self.subTest(method=name):
                 method = next(
                     node

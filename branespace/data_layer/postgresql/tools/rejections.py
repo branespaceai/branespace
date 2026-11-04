@@ -14,6 +14,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -97,22 +98,23 @@ class PostgreSQLToolProposalRejectionStore:
             ):
                 raise ToolProposalRejectionPersistenceError("tool_rejection_parent_invalid")
             self._require_source(value, metadata)
-            self._connection.execute("SAVEPOINT tool_proposal_rejection")
-            try:
-                event = self._events.append(
-                    event_type=TOOL_PROPOSAL_REJECTED_EVENT,
-                    actor_id=metadata["agent_provider_plugin_id"],
-                    source=TOOL_INVOCATION_EVENT_SOURCE,
-                    payload=value,
-                )
-                if self._read(run.id) != prior + (event,):
-                    raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
-                self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
-                return event
-            except BaseException:
-                self._connection.execute("ROLLBACK TO SAVEPOINT tool_proposal_rejection")
-                self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
-                raise
+            with repository_write(self, scope):
+                self._connection.execute("SAVEPOINT tool_proposal_rejection")
+                try:
+                    event = self._events.append(
+                        event_type=TOOL_PROPOSAL_REJECTED_EVENT,
+                        actor_id=metadata["agent_provider_plugin_id"],
+                        source=TOOL_INVOCATION_EVENT_SOURCE,
+                        payload=value,
+                    )
+                    if self._read(run.id) != prior + (event,):
+                        raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
+                    self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
+                    return event
+                except BaseException:
+                    self._connection.execute("ROLLBACK TO SAVEPOINT tool_proposal_rejection")
+                    self._connection.execute("RELEASE SAVEPOINT tool_proposal_rejection")
+                    raise
 
     def _read(self, run_id):
         _, _, metadata = self._root(run_id)

@@ -18,6 +18,10 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
+from branespace.app.services.agents.runs.function_tools.execution.lifecycle import (
+    read_function_tool_lifecycle_records,
+)
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.execution.typed_tools import (
     prepare_typed_tool_executor,
 )
@@ -30,6 +34,10 @@ from branespace.kernel.domain.capabilities.contract_declarations import Capabili
 from branespace.kernel.domain.extensions.plugin_views import PluginViewToolResultAccessDeclaration
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_PROPOSAL_REJECTED_EVENT
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from tests.contract.extensions.catalogs.manifests import test_tool_result_views as views
 from tests.integration.agents.function_tool_approval.review import test_cli_review as cli_review
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
@@ -40,9 +48,15 @@ from tests.integration.agents.function_tool_preparation.storage import (
     test_profile,
 )
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class SQLiteCallbackDeliveryTests(unittest.TestCase):
@@ -274,6 +288,13 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
 class SelectedHostFixture(SelectedWorkerFixture):
     terminal = cli_review.FunctionToolCliReviewTests.terminal
 
+    def setup_worker(self, setup):
+        from tests.integration.agents.function_tools.storage.test_launch import (
+            SelectedLaunchContract,
+        )
+
+        return SelectedLaunchContract.setup_worker(self, setup)
+
     def arrange_host(self):
         owner = self.prepare_owner()
         with patch(initial._PRESENTER, return_value=True):
@@ -285,17 +306,23 @@ class SelectedHostFixture(SelectedWorkerFixture):
         self.request = AgentRunRequest.from_sequential_payload(
             self.prepared.prepare_result.plan.payload["request"]
         )
-        self.storage = self.enterContext(self.provider.session())
-        with self.storage.read_snapshot():
-            self.history = self.storage.history.current()
-        self.worker, self.outer = self.worker_session()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.storage.close)
+        self.prepare_worker_session()
         self.resources = self.enterContext(ExitStack())
-        self.callbacks, self.custody = _callbacks(
+        self.outer, self.callbacks, self.custody, _ = _callbacks(
             self.resources,
             self.prepared,
             self.claim,
-            self.outer,
             self.worker,
+            storage=self.storage,
+            history=self.history,
+            computer_proof=self.live_arguments["computer_proof"],
+            memory=None,
+            session_id=self.session_id,
+            expected_turn=result.custody._turn,
             vault=default_secret_vault_registry(),
             presenter_ready=None,
             delegations={},
@@ -429,22 +456,25 @@ class SelectedHostContract(SelectedHostFixture):
 
     def test_lost_model_acknowledgement_is_not_repaired_by_freeze(self):
         self.arrange_host()
-        original = self.moves._require_snapshot
+        write, lost = RunStorage.write, []
 
-        def lose(moves, parents):
-            if moves and moves[-1].state is MoveState.COMPLETED:
-                raise RuntimeError("synthetic lost acknowledgement")
-            return original(moves, parents)
+        @contextmanager
+        def uncertain(owner, operation):
+            with write(owner, operation) as phase:
+                yield phase
+            if owner is self.storage and operation == "model_move_settle":
+                lost.append(operation)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with (
-            patch.object(self.moves, "_require_snapshot", lose),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
+        with (patch.object(RunStorage, "write", uncertain),
+              self.assertRaises(AgentRunSequentialWorkerUnavailableError)):
             self.execute_host()
+        self.assertEqual(lost, ["model_move_settle"])
         self.assertIs(self.durable_moves()[0].state, MoveState.COMPLETED)
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.host.freeze()
-        self.assertIsNone(self.host._lifecycle_snapshot)
+        frozen = self.host.freeze()
+        self.assertTrue(frozen.outcome_unknown)
+        self.assertIs(frozen.records[0].move.state, MoveState.RUNNING)
+        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
         self.assertEqual(len(self.requests()), 1)
         self.assert_no_terminal_publication()
 
@@ -461,67 +491,80 @@ class SelectedHostContract(SelectedHostFixture):
             self.host.freeze()
         self.assertIsNone(self.host._lifecycle_snapshot)
 
-    def test_freeze_refuses_a_different_session_even_on_the_same_store(self):
+    def test_freeze_refuses_a_different_owner_even_on_the_same_store(self):
         self.arrange_host()
         self.execute_host()
-        with (
-            self.reopen().session() as other,
-            patch.object(self.journal, "_storage", other),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        other = RunStorage(self.provider, self.history)
+        self.addCleanup(other.close)
+        with (patch.object(self.journal, "_storage", other),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
             self.host.freeze()
         self.assertIsNone(self.host._lifecycle_snapshot)
 
-    def test_freeze_checks_participants_again_after_reading_the_prefix(self):
+    def test_lifecycle_readback_rejects_participant_replacement_after_prefix_read(self):
         self.arrange_host()
         self.execute_host()
-        original = self.storage.runtime.list_moves_for_run
+        with self.provider.session(readonly=True) as other:
+            foreign = other.tool_approvals
+        read, replaced = RunStorage.read, []
 
-        def replace_after_read(run_id):
-            moves = original(run_id)
-            self.storage.tool_approvals = object()
-            return moves
+        @contextmanager
+        def changing(owner, operation):
+            with read(owner, operation) as phase:
+                session = phase.session
+                original = session.runtime.list_moves_for_run
 
-        with (
-            patch.object(self.storage, "tool_approvals", self.storage.tool_approvals),
-            patch.object(self.storage.runtime, "list_moves_for_run", replace_after_read),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.host.freeze()
+                def replace_after_read(run_id):
+                    moves = original(run_id)
+                    session.tool_approvals = foreign
+                    replaced.append(run_id)
+                    return moves
+
+                with (patch.object(session, "tool_approvals", session.tool_approvals),
+                      patch.object(session.runtime, "list_moves_for_run", replace_after_read)):
+                    yield phase
+
+        with (patch.object(RunStorage, "read", changing),
+              self.assertRaises(TransactionScopeError)):
+            read_function_tool_lifecycle_records(model=self.moves, journal=self.journal)
+        self.assertEqual(replaced, [self.claim.run.id])
         self.assertIsNone(self.host._lifecycle_snapshot)
+        self.assert_no_terminal_publication()
 
-    def test_freeze_snapshot_failure_cannot_invent_a_known_prefix(self):
+    def test_freeze_retains_acknowledgements_when_fresh_readback_is_unavailable(self):
         self.arrange_host()
         self.execute_host()
-        with (
-            patch.object(self.storage, "read_snapshot", side_effect=RuntimeError("unavailable")),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.host.freeze()
-        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
-        self.assertIsNone(self.host._lifecycle_snapshot)
+        with patch.object(RunStorage, "read", side_effect=RuntimeError("unavailable")) as read:
+            frozen = self.host.freeze()
+            read.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                read_function_tool_lifecycle_records(model=self.moves, journal=self.journal)
+            read.assert_called_once()
+        self.assertFalse(frozen.outcome_unknown)
+        self.assertEqual(tuple(record.move for record in frozen.records), self.durable_moves())
         self.assert_no_terminal_publication()
 
     def test_lost_tool_acknowledgement_is_not_repaired_by_freeze(self):
         self.arrange_host()
-        original = self.journal._store.get
+        original, lost = self.journal._read_record, []
 
-        def lose(invocation_id):
-            record = original(invocation_id)
+        def lose(invocation_id, *, phase=None):
+            record = original(invocation_id, phase=phase)
             if record is not None and record.settlement is not None:
+                lost.append(invocation_id)
                 raise RuntimeError("synthetic lost tool acknowledgement")
             return record
 
-        with (
-            patch.object(self.journal._store, "get", lose),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
+        with (patch.object(self.journal, "_read_record", lose),
+              self.assertRaises(AgentRunSequentialWorkerUnavailableError)):
             self.execute_responses([self.tool_proposal(), FINAL])
+        self.assertEqual(len(lost), 1)
         moves = self.durable_moves()
         self.assertEqual(len(moves), 2)
         self.assertIs(moves[-1].state, MoveState.COMPLETED)
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.host.freeze()
+        frozen = self.host.freeze()
+        self.assertTrue(frozen.outcome_unknown)
+        self.assertIs(frozen.records[-1].move.state, MoveState.RUNNING)
         self.assertFalse(self.host.relevant_effect_outcomes_are_known())
         self.assertEqual(len(self.requests()), 1)
         self.assert_no_terminal_publication()
@@ -609,3 +652,15 @@ class PostgreSQLHostTests(SelectedHostContract, unittest.TestCase):
         self.setup_worker(test_profile.PostgreSQLProfileTests.setUp)
 
     reopen = test_profile.PostgreSQLProfileTests.reopen
+
+
+class MySQLHostTests(_NativeFactsFixture, SelectedHostContract, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleHostTests(_NativeFactsFixture, SelectedHostContract, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerHostTests(_NativeFactsFixture, SelectedHostContract, SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture

@@ -13,6 +13,7 @@ from branespace.data_layer.mysql.extensions.runtime import MySQLRuntimeStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.tools.approvals import MySQLToolOperationApprovalStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -84,7 +85,7 @@ class MySQLToolProposalRejectionStore:
             ):
                 raise ToolProposalRejectionPersistenceError("tool_rejection_parent_invalid")
             self._require_source(value, metadata)
-            with self._transactions.savepoint():
+            with repository_write(self, scope), self._transactions.savepoint():
                 event = self._events.append(
                     event_type=TOOL_PROPOSAL_REJECTED_EVENT,
                     actor_id=metadata["agent_provider_plugin_id"],

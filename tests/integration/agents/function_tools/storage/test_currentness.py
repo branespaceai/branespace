@@ -100,6 +100,13 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
             setup(self)
 
     def worker_session(self):
+        self.prepare_worker_session()
+        with self.live_arguments["storage"].read("test.run.initialize") as phase:
+            live = FunctionToolRunCurrentness(phase=phase, **self.live_arguments)
+        self.addCleanup(live.close)
+        return self.worker, live
+
+    def prepare_worker_session(self):
         self.worker = launch_agent_run_sequential_worker(
             app_home=self.home, recipe=self.profile.agent.worker_recipe
         )
@@ -125,10 +132,6 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
             expected_history=self.history,
             execution_facts=self.prepared.execution_facts,
         )
-        with self.live_arguments["storage"].read("test.run.initialize") as phase:
-            live = FunctionToolRunCurrentness(phase=phase, **self.live_arguments)
-        self.addCleanup(live.close)
-        return self.worker, live
 
     def current_boundary(self, scope, selected, *, phase):
         return self.outer.read_current_boundary(scope, selected, phase=phase)

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
     ToolInvocationJournalError,
@@ -69,7 +70,7 @@ from tests.contract.tools.agent.test_run_approvals import (
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
-from tests.support.substrate.home import sqlite_session_arguments
+from tests.support.substrate.home import sqlite_storage_provider
 
 ARGUMENTS = {"document_id": "private-request-marker"}
 
@@ -77,6 +78,9 @@ ARGUMENTS = {"document_id": "private-request-marker"}
 class ToolInvocationJournalTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
+        self.provider = sqlite_storage_provider(self.home, expected_history=self.history)
+        self.run_storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.run_storage.close)
         self.parents = {
             key: self.prepared.payload[key]
             for key in ("job_id", "run_id", "source_model_move_id", "worker_generation")
@@ -135,7 +139,8 @@ class ToolInvocationJournalTests(unittest.TestCase):
             require_settlement_current=require_settlement_current,
             utc_now=lambda: datetime.fromisoformat(NOW),
             monotonic_now=lambda: self.monotonic_now,
-            **sqlite_session_arguments(self.connection, self.transactions),
+            storage=self.run_storage,
+            expected_history=self.history,
         )
 
     def approve(self):
@@ -557,13 +562,14 @@ class ToolInvocationJournalTests(unittest.TestCase):
     def test_waiting_for_authority_cannot_consume_an_expired_approval(self):
         approved = self.approve()
 
-        def expire_while_checking(scope, approval):
+        def expire_while_checking(scope, approval, *, phase):
+            self.run_storage.require_phase(phase, scope=scope)
             self.journal._utc_now = lambda: datetime.fromisoformat(DEADLINE)
 
         self.currentness.side_effect = expire_while_checking
         with (
             patch.object(
-                self.journal._runtime, "create_move_in_current_transaction"
+                type(self.storage.runtime_commands), "create_move_in_current_transaction"
             ) as create_move,
             self.assertRaisesRegex(ToolInvocationJournalError, "approval_expired"),
         ):
@@ -637,10 +643,11 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.journal.revalidate(seal)
         self.currentness.assert_called()
         with (
-            patch.object(self.journal._store, "get", return_value=None),
+            patch.object(self.journal, "_read_record", return_value=None) as read,
             self.assertRaisesRegex(ToolInvocationJournalError, "prefix_changed"),
         ):
             self.journal.revalidate(seal)
+        read.assert_called_once()
         self.currentness.side_effect = ToolInvocationJournalError("fixture_authority_revoked")
         with self.assertRaisesRegex(ToolInvocationJournalError, "fixture_authority_revoked"):
             self.journal.revalidate(seal)
@@ -666,10 +673,11 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.journal.revalidate(seal)
         self.currentness.assert_called_once()
         with (
-            patch.object(self.journal._store, "get", return_value=None),
+            patch.object(self.journal, "_read_record", return_value=None) as read,
             self.assertRaisesRegex(ToolInvocationJournalError, "prefix_changed"),
         ):
             self.journal.revalidate_settlement(seal)
+        read.assert_called_once()
 
     def test_invalid_or_lost_settlement_rolls_back_completion_and_preserves_dispatch(self):
         seal = self.reserve()
