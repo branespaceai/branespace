@@ -5,9 +5,10 @@ the confirmed behavioral regressions. The [review and repair inventory](#regress
 below supersedes any implication that a lower statement count establishes a
 working composed system. The earlier dated read-model record remains historical.
 
-**Latest repair result:** the confirmed regressions below are repaired and focused
-checks pass, including representative native-engine cases. The final section records
-the remaining verification limits. The complete Memory census is still 31 operations,
+**Latest repair result:** confirmed product regressions are repaired under the
+focused checks below, including representative native-engine cases. The existing
+runtime-import architecture guard remains red and untriaged; the inventory records
+that limit explicitly. The complete Memory census is still 31 operations,
 645 executes and 12 batches; both the performance ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
@@ -252,6 +253,11 @@ items; it does not claim an exhaustive repository test result.
 
 | Module or behavior | Origin evidence | Repair status |
 | --- | --- | --- |
+| Saved-catalog readiness after read cleanup | Restored cleanup-delay test fails on the repair candidate before the fix. The enclosing admitted reader was introduced by `dd129000a`, by source history rather than first-failure bisection. | Expiry is checked after all owned read contexts close, against the original wall/monotonic deadline. No SQL is added. The complete five-case saved-catalog module passes, including lost cleanup, expiry and real connection/selection mutation. |
+| Catalog runtime/reader test hooks | Eight failures reproduce from pristine `03123a00f`; source-only history points to the admitted-read and combined-catalog changes in `dd129000a`. | Fixtures now pin selected history, observe the actual phase owner and inject canonical-decoding failures at the combined read. All 25 original cases pass; no denial, rollback or expiry expectation was relaxed. |
+| Catalog fixture lifetime and native DNS | Both complete catalog modules reproduce 27 errors in pristine `03123a00f`: after the first test, shared selected storage is closed. Oracle tracing separately reaches a `TypeError` in its native connection under the globally replaced fixture resolver. First-failing commits remain untraced. | Each catalog test owns its runtime; supplied runtimes retain their explicit owner. The gateway fixture delegates loopback DNS, including the six-argument native call, to the real resolver. The original 29 cases and 22 direct consumers pass. A too-narrow initial DNS correction failed and was discarded; the final 50-case replay and four Oracle contract cases pass. |
+| Explicit application package inventory | Stale inventory reproduces in pristine `03123a00f`; first-failing commits untraced. | Exact inventories now include the existing performance modules and the extracted catalog participant module. The unchanged package-boundary assertions pass; no directory or line limit was relaxed. |
+| Runtime-loading import architecture guard | Pristine `03123a00f` and the final candidate report the same 95 references, with no added or removed reference. | Still red and untriaged. This broad guard was not weakened or declared a pass. See `runtime-boundary-comparison.json` in `/private/tmp/brane-saved-source-aSmrAg/`. |
 | OAuth rejection and custody-closure receipts | The two real reflection regressions reproduce in pristine `3c06ca103`; trace reaches the unregistered append at admitted-writer exit. This is the same mechanism introduced by `4d5731a84`; this additional path was not independently bisected. | Scoped append commands repaired in all five adapters. Complete SQLite OAuth execution passes 12/12; rejection stays durable after custody closure, and unknown provider outcomes remain unknown. Two receipt/rollback contracts pass on every engine. |
 | MySQL tool-invocation relation readback | Combined read present in `dd129000a` by source history, not first-failure bisection. The native fixture selects the relation key but returns null relation fields; direct and reduced-join reads find the row. | Explicitly bounded one-row relation CTE repairs the query without another call or weakened decoding. Both native receipt tests now pass; the same shared query is exercised on all five engines. |
 | OAuth resource-custody fixture | Four missing-storage errors reproduced from pristine `3c06ca103`; origin untraced | Parent creation commits before a fresh fixture session is opened; runtime commands and final readback consume that explicit session. All four previously failing SQLite custody cases pass. |

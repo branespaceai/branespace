@@ -41,18 +41,15 @@ MODULE = "branespace.app.services.governance.connections.catalog.authority"
 
 
 class RemoteCatalogAuthorityTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
-        cls.runtime, _ = load_gateway(cls.root, include_sources=True, include_catalog_caller=True)
-        cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
-
     def setUp(self):
+        if "runtime" not in vars(self):
+            self.temp = tempfile.TemporaryDirectory()
+            self.addCleanup(self.temp.cleanup)
+            self.root = Path(self.temp.name).resolve()
+            self.runtime, _ = load_gateway(
+                self.root, include_sources=True, include_catalog_caller=True,
+            )
+            self.home, self.roots = self.root / "home", (self.root / "plugins",)
         self.now = [10.0]
         self.mounted = mount_plugin_runtime(
             home=self.home, loading_result=self.runtime, source_roots=self.roots
@@ -71,7 +68,9 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
 
     def new_authority(self):
         return RemoteCatalogAuthority(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=sqlite_storage_provider(
+                self.home, expected_history=self.runtime._publication_metadata.history,
+            ),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,

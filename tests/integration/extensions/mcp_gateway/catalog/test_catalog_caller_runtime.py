@@ -21,6 +21,9 @@ from branespace.app.services.extensions.runtime.loading.health import (
 from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog import authority as authority_module
 from branespace.app.services.governance.connections.catalog import client_options as options_module
+from branespace.app.services.governance.connections.catalog import (
+    participants as participants_module,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
@@ -72,7 +75,7 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
             return load_plugin_runtime_providers(**values)
 
         with patch.object(
-            authority_module, "load_plugin_runtime_providers", side_effect=load
+            participants_module, "load_plugin_runtime_providers", side_effect=load
         ) as seen:
             yield seen
 
@@ -226,6 +229,7 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
         )
         self.collision()
         fresh = load_plugin_runtime_providers(home=self.f.home, plugin_source_roots=self.f.roots)
+        self.addCleanup(fresh.close)
         self.assertEqual(
             fresh.active_capabilities.required_by_plugin(authority_module.CATALOG_CALLER),
             (authority_module.CATALOG_CAPABILITY,),
@@ -303,14 +307,14 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
             late.assert_not_called()
 
     def test_global_canonical_read_errors_are_not_filtered_with_provider_runtimes(self):
-        from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+        from branespace.data_layer.sqlite.extensions.plugins import store as lifecycle_store
+        from branespace.data_layer.sqlite.substrate.events import store as event_store
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 
         for owner, method in (
-            (SQLitePluginLifecycleStore, "list_records"),
-            (SQLiteEventStore, "list_events_by_type"),
+            (lifecycle_store, "record_from_row"),
+            (event_store, "event_from_row"),
         ):
             with (
                 self.subTest(read=method),
@@ -329,6 +333,7 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
             plugin_source_roots=self.f.roots,
             included_plugin_ids=(authority_module.CATALOG_CALLER,),
         )
+        self.addCleanup(fresh.close)
         for sealed in (False, True):
             registry = ActiveCapabilityRegistry.from_descriptors(active_plugins=(), providers=())
             if sealed:
@@ -337,7 +342,7 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
                 self.subTest(sealed=sealed),
                 _legacy_loading_result(self.requirement.generation),
                 patch.object(
-                    authority_module,
+                    participants_module,
                     "load_plugin_runtime_providers",
                     return_value=replace(fresh, active_capabilities=registry),
                 ),

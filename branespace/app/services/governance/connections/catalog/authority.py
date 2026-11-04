@@ -12,19 +12,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FunctionType as _FunctionType
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agents.tools.preparation.tools import resolve_remote_tool_client
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
-    load_plugin_runtime_providers,
 )
 from branespace.app.services.extensions.runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
 from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _require_mounted_runtime_current,
-)
 from branespace.app.services.governance.connections.catalog.client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,
@@ -36,9 +30,6 @@ from branespace.app.services.governance.connections.catalog.recipient_review imp
     StaticRecipientCandidate,
     prepare_static_recipient,
     recipient_review,
-)
-from branespace.app.services.governance.connections.catalog.runtime_observation import (
-    _CatalogRuntimeObservation,
 )
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.app.services.governance.local_access.web_shell_presenter import (
@@ -67,7 +58,6 @@ from branespace.kernel.domain.substrate.connections import validate_connection_i
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
 from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.tools.agent.declarations.facets import REMOTE_PACKAGE_COORDINATES
-from branespace.kernel.domain.tools.agent.declarations.policy import combine_agent_tool_policy
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.client_selections import SavedRemoteClientSelection
@@ -603,6 +593,7 @@ class RemoteCatalogAuthority:
         _runtime_observation=None,
         _storage_session=None,
         _source_inputs=None,
+        _namespace_observation=None,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -620,6 +611,7 @@ class RemoteCatalogAuthority:
         participants = self._prepare_catalog_participants(
             selection, generation, _runtime_observation=_runtime_observation,
             _source_inputs=_source_inputs,
+            **({} if _namespace_observation is None else {"_namespace_observation": _namespace_observation}),
         )
         recipient = (
             None
@@ -640,84 +632,16 @@ class RemoteCatalogAuthority:
         )
 
     def _prepare_catalog_participants(
-        self, selection, generation, *, _runtime_observation=None, _source_inputs=None
+        self, selection, generation, *, _runtime_observation=None, _source_inputs=None,
+        _namespace_observation=None,
     ):
         """Materialize current caller and client facts before a credential read."""
-        if _runtime_observation is not None and (
-            type(_runtime_observation) is not _CatalogRuntimeObservation
-        ):
-            raise ValueError
-        published_inputs = _source_inputs if _source_inputs is not None else (
-            self._options._published_inputs(generation) if _runtime_observation is None else None
+        from .participants import prepare_catalog_participants
+
+        return prepare_catalog_participants(
+            self, selection, generation, runtime_observation=_runtime_observation,
+            source_inputs=_source_inputs, namespace_observation=_namespace_observation,
         )
-        published = published_inputs is not None
-        discovery = published_inputs[0] if published else None
-        if _runtime_observation is not None and _runtime_observation._fresh is not None:
-            # The independent command snapshot already includes the providerless
-            # caller. Revalidate its inputs, then reuse that same observation;
-            # loading the caller again at every reservation fence adds no proof.
-            fresh = _runtime_observation.fresh(
-                home=self._home, roots=self._roots, mounted=self._mounted, generation=generation
-            )
-            discovery = fresh._published_source_discovery
-            if discovery is None:
-                discovery = discover_source_plugins(self._roots)
-            runtimes = (generation, fresh)
-        elif not published:
-            fresh = load_plugin_runtime_providers(
-                home=self._home,
-                plugin_source_roots=self._roots,
-                included_plugin_ids=(CATALOG_CALLER,),
-                storage_provider=self._provider,
-            )
-            discovery = discover_source_plugins(self._roots)
-            runtimes = (generation, fresh)
-        else:
-            runtimes = (generation,)
-        if discovery.errors or discovery.conflicts:
-            raise ValueError
-        callers = [
-            record.manifest for record in discovery.records if record.manifest.id == CATALOG_CALLER
-        ]
-        if len(callers) != 1:
-            raise ValueError
-        for runtime in runtimes:
-            _require_catalog_caller(runtime, callers[0])
-        client = resolve_remote_tool_client(
-            generation,
-            client_id=selection.client_binding.payload["client_id"],
-            connection_type_id=selection.client_binding.payload["connection_type_id"],
-        )
-        if client.binding != selection.client_binding:
-            raise ValueError
-        if published:
-            # The providerless caller is validated above against its captured
-            # activation. Strict namespace currentness includes its canonical
-            # lifecycle changes even though it has no executable participant.
-            current = _require_mounted_runtime_current(
-                home=self._home,
-                plugin_source_roots=self._roots,
-                mounted_runtime=self._mounted,
-                selected_plugin_ids=(client.owner.plugin_id,),
-                require_unchanged_activation_namespace=True,
-            )
-            if current is not generation:
-                raise ValueError
-        value = client.binding.payload
-        provider = next(
-            item
-            for item in generation.active_capabilities.descriptors_for(CATALOG_CAPABILITY)
-            if item.provider_id == value["catalog_provider_id"]
-        )
-        policy = next(
-            item
-            for item in client.owner.policies
-            if item.digest == value["catalog_agent_tool_policy_digest"]
-        )
-        effective = combine_agent_tool_policy(
-            policy, active_provider_risk=provider.risk_class, contract=None
-        )
-        return client, provider, policy, effective
 
     def _catalog_scope_from_participants(
         self, selection, generation, participants, *, oauth, recipient

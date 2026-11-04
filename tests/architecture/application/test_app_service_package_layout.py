@@ -61,6 +61,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             # Existing storage, identity and scheduling composition owners.
             Path("app/services/agents/scheduling"): {
+                "claims.py",
                 "deletion.py",
                 "__init__.py",
                 "admission.py",
@@ -153,6 +154,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "journal.py",
             },
             Path("app/services/governance/notifications"): {
+                "attention.py",
                 "storage.py",
                 "__init__.py",
                 "publication.py",
@@ -227,6 +229,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "availability.py",
             },
             Path("app/services/onboarding"): {
+                "observation.py",
                 "command_values.py",
                 "storage.py",
                 "command_errors.py",
@@ -393,6 +396,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "requirement_normalization.py",
             },
             "extensions/runtime/loading": {
+                "lifetime.py",
                 "storage.py",
                 "commands.py",
                 "contribution_materialization.py",
@@ -406,6 +410,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "runtime_loading.py",
             },
             "extensions/runtime/mounted": {
+                "observations.py",
                 "lifecycle.py",
                 "mount.py",
                 "mounted_currentness.py",
@@ -449,6 +454,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "owner.py",
             },
             "agents/tools/authority": {
+                "admission_facts.py",
+                "binding_observation.py",
+                "grants.py",
                 "admission.py",
                 "consent_management.py",
                 "execution_facts.py",
@@ -483,6 +491,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "provider_options.py",
             },
             "agents/tools/preparation": {
+                "configuration.py",
                 "storage.py",
                 "services.py",
                 "agent.py",
@@ -496,6 +505,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "tools.py",
             },
             "governance/authorizations/ceremony": {
+                "current.py",
+                "phase.py",
                 "writer.py",
                 "browser_admission.py",
                 "callback.py",
@@ -515,6 +526,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "token.py",
             },
             "governance/authorizations/lifecycle": {
+                "refresh_credentials.py",
+                "refresh_receipts.py",
                 "composition.py",
                 "refresh_diagnostics.py",
                 "commands.py",
@@ -558,6 +571,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "proofs.py",
             },
             "governance/connections/catalog": {
+                "participants.py",
                 "saved_observations.py",
                 "authority.py",
                 "bindings.py",
@@ -677,6 +691,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "agents/tools/unified_execution": {"catalogue.py", "custody.py", "diagnostics.py"},
             "relevance/persistence": {
+                "current_operation.py",
                 "authorization.py",
                 "operations.py",
                 "projections.py",

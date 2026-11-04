@@ -44,6 +44,9 @@ MEMORY_SERVICE_MODULES = {
         "profile_validation.py",
     },
     Path("operation_coordination/plans"): {
+        "participant_facts.py",
+        "participant_read.py",
+        "settings.py",
         "__init__.py",
         "currentness.py",
         "models.py",

@@ -29,6 +29,9 @@ from branespace.app.services.extensions.runtime.mounted.scopes import (
 from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog import authority as authority_module
 from branespace.app.services.governance.connections.catalog import client_options as options_module
+from branespace.app.services.governance.connections.catalog import (
+    participants as participants_module,
+)
 from branespace.app.services.governance.connections.catalog import runtime_observation as observed
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscoveryOutcomeUnknown,
@@ -208,7 +211,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
                 options_module, "load_plugin_runtime_providers", wraps=load_plugin_runtime_providers
             ) as ordinary,
             patch.object(
-                authority_module,
+                participants_module,
                 "load_plugin_runtime_providers",
                 wraps=load_plugin_runtime_providers,
             ) as caller_load,
@@ -405,7 +408,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
         with (
             patch.object(fallback, "fresh", side_effect=AssertionError("Full reload")),
             patch.object(
-                authority_module,
+                participants_module,
                 "load_plugin_runtime_providers",
                 wraps=load_plugin_runtime_providers,
             ) as caller_load,

@@ -185,6 +185,14 @@ def public_dns(host, port, family=socket.AF_UNSPEC, kind=socket.SOCK_STREAM):
 @contextmanager
 def fault_server(http, behavior):
     requests = []
+    resolve_native = socket.getaddrinfo
+
+    def resolve(host, port, *args, **kwargs):
+        # Gateway modules share socket's resolver. Keep the real resolver and
+        # complete signature for local database fixtures in the same process.
+        if host in {"127.0.0.1", "::1", "localhost"}:
+            return resolve_native(host, port, *args, **kwargs)
+        return public_dns(host, port)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -225,7 +233,7 @@ def fault_server(http, behavior):
     try:
         with (
             patch.object(http, "_open_connection", connect),
-            patch.object(http.socket, "getaddrinfo", public_dns),
+            patch.object(http.socket, "getaddrinfo", resolve),
         ):
             yield requests
     finally:

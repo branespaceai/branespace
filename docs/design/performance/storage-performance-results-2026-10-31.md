@@ -41,6 +41,14 @@ Final log review also repaired missing service cleanup in the sequential-worker
 fixtures. Their eight tests pass without ResourceWarnings after forced collection;
 the product's explicit owner-close contract is unchanged.
 
+The saved-MCP-source follow-up now includes runtime publication currentness in
+the metadata owner's existing snapshot. Its pure consumers use that observation;
+custom callbacks and callers supplying their own session retain their existing
+protocol. Credential release, dispatch and delivery authority remain separate.
+Restoring the old expiry test also exposed and repaired a real bug: readiness
+is now checked after the owned read finishes closing, against its original deadline.
+Evidence is in `/private/tmp/brane-saved-source-aSmrAg/`.
+
 Run-policy evidence, native-engine checks, source manifests and pristine-source
 test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier
 canonical-event checkpoint remains in `/private/tmp/brane-event-windows-7jtaijhd/`.
@@ -52,7 +60,7 @@ this follow-up. Its complete focused execution module was rerun for correctness.
 | --- | ---: | --- |
 | Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 645 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
-| Public model → MCP → model launch | **1,273 executes, 18 batches; 918 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
+| Public model → MCP → model launch | **1,248 executes, 18 batches; 893 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
 | Memory action wall time, without SQL profiling | **1.237 / 1.282 / 1.185 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
@@ -139,25 +147,28 @@ removal of the native-consumption and actual-delivery revocation checks.
 
 The new public-launch capture succeeds with two model responses, one remote tool
 dispatch, three completed Moves and a completed Run. Its exclusive execute counts
-are **647** in the two model callbacks, **255** in surrounding tool orchestration,
-**185** inside `RemoteFunctionToolExecutor.invoke`, and **186** in the remaining
-launch/terminal work. These reconcile to 1,273; all 18 batches remain counted.
+are **637** in the two model callbacks, **243** in surrounding tool orchestration,
+**183** inside `RemoteFunctionToolExecutor.invoke`, and **185** in the remaining
+launch/terminal work. These reconcile to 1,248; all 18 batches remain counted.
 The historical 193-call figure covered only the inner MCP invocation in another
 harness. It was never the full launch cost and is not a paired comparison here.
 
-The native ledger observes **66 transactions and 87 autocommit read submissions**;
-it does not claim 153 distinct business operations or independent engine snapshots.
+The native ledger observes **66 transactions and 48 autocommit read submissions**;
+these are driver observations, not distinct business operations or independent
+engine snapshots.
 There are no unclosed transactions and no new physical connections during the
 action. Complete fixture teardown closes all 56 handles, leaving zero.
 
-Of the 87 standalone reads, 83 observe runtime publication currentness and four
-observe the Profile configuration frontier. Saved-catalog metadata joins borrow
-the runtime before and after their read, then their nested authority materializer
-reads currentness again. The next coherent correction belongs to that saved-source
-observation owner: acquire its complete facts once and supply them to its pure
-consumers. Arbitrary callback paths, credential disclosure, actual dispatch and
-result delivery retain their fresh authority boundaries. No MCP product change
-or native-engine performance claim is included in this capture.
+The preceding capture measured 1,273 executes and 87 standalone reads. Consolidating
+the eligible saved-source observation removes 39 standalone reads; its necessary
+frontier facts now join the owned snapshot. The net reduction is 25 executes.
+Of the remaining 48 standalone reads, 44 observe runtime publication and four
+observe Profile configuration. Supplied-session/source-input paths and other
+publication consumers remain to be consolidated under their actual owners.
+Arbitrary callbacks, credential disclosure, dispatch and result delivery retain
+their fresh authority boundaries. This change is shared application composition;
+it contains no adapter-specific SQL or plugin API change. Native whole-workflow
+cost has not been remeasured. The full 1,248-call workflow remains unfinished work.
 
 ## Verification coverage and manual retesting
 
@@ -219,6 +230,25 @@ open: a shared mechanism's tests cannot certify every consumer's cost. Historica
 Agent, scheduling, record, indexing and title-page figures below and in the
 ledgers are not current-source full-workflow remeasurements. The fresh MCP row
 above supersedes only its own explicitly measured scope.
+
+The saved-source contract passes four cases on each of the five databases:
+one owned snapshot without independent runtime reads, normal disconnect,
+normal caller-plugin revocation, and failed snapshot cleanup. The final SQLite
+catalog/CLI/HTTP/public-launch replay passes 50 cases. Earlier stale-reader and
+runtime-caller failures were reproduced from an untouched `03123a00f`, then repaired
+without changing their behavioral expectations. Fixture lifetime and DNS defects
+were also repaired. Exact selectors and intermediate failures remain in the evidence.
+The 20 runtime-boundary cases additionally pass without ResourceWarnings after
+closing two independent fixture runtimes and forcing garbage collection.
+PostgreSQL, MySQL and SQL Server ran before the final DNS-helper correction;
+Oracle ran afterward. Product composition and the four native contract assertions
+were unchanged between those passes. This is not five-engine full-MCP cost evidence.
+
+One broad architecture guard remains red: runtime-loading imports report the same
+95 references on the untouched checkpoint and candidate. The exact application
+package inventory is repaired and passes. The unchanged import guard remains in
+the single repair inventory for separate review; the repository is not claimed
+to have an entirely passing suite.
 
 Manual retesting can start now, with a clear separation between functional
 regressions and unfinished performance work. A useful order is:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from types import FunctionType
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_observed_runtime_sources,
     _borrow_published_runtime_sources,
+    _mounted_publication_state,
 )
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     _resolve_saved_catalog_snapshot,
@@ -47,17 +49,10 @@ def saved_binding_observation(
         generation = owner._mounted.loading_result_for_host(
             app_home=owner._authority._home, source_roots=owner._authority._roots
         )
-        # One fresh publication fence owns all nested pure metadata consumers.
-        # Each consumer still validates its facts, without acquiring the same
-        # independent storage admission and change frontier again.
         with (
             owner._mounted.open_operation_scope() as scope,
-            (nullcontext(source_inputs) if source_inputs is not None else _borrow_published_runtime_sources(
-                home=owner._authority._home,
-                plugin_source_roots=owner._authority._roots,
-                mounted_runtime=owner._mounted,
-                runtime=generation,
-            )) as published_inputs,
+            _saved_source_reader(owner, generation, source_inputs, storage_session)
+            as (storage_session, published_inputs, namespace_observation),
         ):
 
             def read(storage_session):
@@ -99,7 +94,10 @@ def saved_binding_observation(
                 )
                 if oauth:
                     participants = owner._authority._prepare_catalog_participants(
-                        selected, generation, _source_inputs=published_inputs
+                        selected, generation, _source_inputs=published_inputs,
+                        **({} if namespace_observation is None else {
+                            "_namespace_observation": namespace_observation,
+                        }),
                     )
                 else:
                     authority, grant, recipient = owner._authority._derive_authority(
@@ -109,6 +107,9 @@ def saved_binding_observation(
                         maintenance=maintenance,
                         _storage_session=storage_session,
                         _source_inputs=published_inputs,
+                        **({} if namespace_observation is None else {
+                            "_namespace_observation": namespace_observation,
+                        }),
                     )
                 with _selected_reader(owner, storage_session) as storage:
                     connection, connection_revision = (
@@ -178,14 +179,7 @@ def saved_binding_observation(
                         or grant != journal.record.grant
                     ):
                         raise ValueError
-                # Successful snapshot and reader closure precede publication.
-                now = time.time_ns() // 1_000_000
                 cutoff = anchor_ns + (fact["expires_at_epoch_ms"] - anchor_ms) * 1_000_000
-                if require_readiness and (
-                    not fact["observed_at_epoch_ms"] <= now < fact["expires_at_epoch_ms"]
-                    or time.monotonic_ns() >= cutoff
-                ):
-                    raise RemoteCatalogReadinessExpired("remote_catalog_readiness_expired")
                 return _SavedBindingObservation(
                     selected,
                     generation,
@@ -195,10 +189,18 @@ def saved_binding_observation(
                     current_revision,
                     cutoff,
                     fact["expires_at_epoch_ms"],
-                )
+                ), fact["observed_at_epoch_ms"]
 
-            with _saved_source_reader(owner, generation, published_inputs, storage_session) as storage:
-                return scope._run_while_active(lambda: read(storage))
+            observation, observed_at = scope._run_while_active(lambda: read(storage_session))
+        # Check the original deadline after all owned readers and leases close.
+        # Cleanup latency must never turn an expired witness into currentness.
+        now = time.time_ns() // 1_000_000
+        if require_readiness and (
+            not observed_at <= now < observation.expires_at_epoch_ms
+            or time.monotonic_ns() >= observation.cutoff_ns
+        ):
+            raise RemoteCatalogReadinessExpired("remote_catalog_readiness_expired")
+        return observation
     except CatalogObservationChanged, RemoteCatalogObservationChanged:
         raise RemoteCatalogObservationChanged("profile_tools_changed") from None
     except RemoteCatalogReadinessExpired:
@@ -207,9 +209,8 @@ def saved_binding_observation(
         raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable") from None
 
 
-@contextmanager
-def _saved_source_reader(owner, generation, published_inputs, storage_session):
-    """One read owner for the built-in published-source metadata pipeline."""
+def _original_source_pipeline(owner):
+    """Custom materializers retain their independent callback observations."""
     from .authority import _TRANSFER_DISPATCH as authority_methods
     from .authority import RemoteCatalogAuthority
     from .client_options import _TRANSFER_DISPATCH as options_methods
@@ -217,7 +218,7 @@ def _saved_source_reader(owner, generation, published_inputs, storage_session):
     from .discovery import _TRANSFER_DISPATCH as discovery_methods
     from .discovery import RemoteCatalogDiscovery
 
-    eligible = published_inputs is not None
+    eligible = True
     for target, expected, methods in (
         (owner, RemoteCatalogDiscovery, discovery_methods),
         (owner._authority, RemoteCatalogAuthority, authority_methods),
@@ -237,16 +238,41 @@ def _saved_source_reader(owner, generation, published_inputs, storage_session):
                     eligible &= getattr(actual, "__self__", None) is target
                 elif type(descriptor) is classmethod:
                     eligible &= getattr(actual, "__self__", None) is expected
-    if storage_session is not None or not eligible:
-        yield storage_session
-        return
-    with (
-        owner._provider.phase_session(
-            readonly=True, expected_history=generation._publication_metadata.history,
-        ) as custody,
-        custody.admitted_read() as (storage, _),
-    ):
-        yield storage
+    return eligible
+
+
+@contextmanager
+def _saved_source_reader(owner, generation, source_inputs, storage_session):
+    """Own one fresh metadata cut, including its runtime publication frontier."""
+    original = _original_source_pipeline(owner)
+    closed = (original and storage_session is None and source_inputs is None
+              and generation._publication_metadata is not None)
+    if closed:
+        state = _mounted_publication_state(owner._authority._home, owner._mounted, generation)
+        with state.lock:
+            state._require_namespace_inputs()
+            # An incomplete published namespace still needs the ordinary
+            # materializers. This local eligibility check grants no authority.
+            closed = state.namespace_ready
+    with ExitStack() as lifetime:
+        borrow = _borrow_observed_runtime_sources if closed else _borrow_published_runtime_sources
+        inputs = lifetime.enter_context(
+            nullcontext(source_inputs) if source_inputs is not None else borrow(
+                home=owner._authority._home, plugin_source_roots=owner._authority._roots,
+                mounted_runtime=owner._mounted, runtime=generation,
+            )
+        )
+        published_inputs = inputs.source_inputs if closed else inputs
+        if original and storage_session is None and published_inputs is not None:
+            custody = lifetime.enter_context(owner._provider.phase_session(
+                readonly=True, expected_history=generation._publication_metadata.history,
+            ))
+            storage_session, _ = lifetime.enter_context(custody.admitted_read())
+        namespace = None
+        if closed:
+            changes = storage_session.preparation_changes.read(cursor=inputs.cursor, runtime_only=True)
+            namespace = lifetime.enter_context(inputs.namespace_observation(changes))
+        yield storage_session, published_inputs, namespace
 
 
 @contextmanager

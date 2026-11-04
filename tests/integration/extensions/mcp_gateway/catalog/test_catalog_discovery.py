@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import pickle
+import socket
 import tempfile
 import time
 import unittest
@@ -38,22 +39,17 @@ OWNER = "ai.branespace.integration.mcp"
 
 
 class CatalogDiscoveryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
-        cls.runtime, handlers = load_gateway(
-            cls.root, include_sources=True, include_catalog_caller=True
-        )
-        cls.http = handlers["mcp.catalog.read"].__wrapped__.__globals__["http"]
-        cls.gateway = handlers["mcp.catalog.read"].__wrapped__.__globals__
-        cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
-
     def setUp(self):
+        if "runtime" not in vars(self):
+            self.temp = tempfile.TemporaryDirectory()
+            self.addCleanup(self.temp.cleanup)
+            self.root = Path(self.temp.name).resolve()
+            self.runtime, handlers = load_gateway(
+                self.root, include_sources=True, include_catalog_caller=True,
+            )
+            self.gateway = handlers["mcp.catalog.read"].__wrapped__.__globals__
+            self.http = self.gateway["http"]
+            self.home, self.roots = self.root / "home", (self.root / "plugins",)
         self.now = [10.0]
         self.mounted = mount_plugin_runtime(
             home=self.home,
@@ -62,7 +58,9 @@ class CatalogDiscoveryTests(unittest.TestCase):
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.authority = RemoteCatalogAuthority(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=sqlite_storage_provider(
+                self.home, expected_history=self.runtime._publication_metadata.history,
+            ),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -110,6 +108,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
         self.authorize()
         before = last_event_sequence(self.home)
         states = []
+        database_dns = socket.getaddrinfo
 
         def behavior(body, headers):
             identity = self.discovery._live._record.payload["operation_id"]
@@ -119,6 +118,12 @@ class CatalogDiscoveryTests(unittest.TestCase):
             return reply(body, {"tools": [tool("a")]})
 
         with fault_server(self.http, behavior) as seen:
+            # The gateway's synthetic DNS must preserve native DB resolution,
+            # including the six-argument call used by the Oracle driver.
+            native = ("127.0.0.1", 1521, socket.AF_UNSPEC, socket.SOCK_STREAM, 0, 0)
+            self.assertEqual(socket.getaddrinfo(*native), database_dns(*native))
+            self.assertEqual(self.http.socket.getaddrinfo("mcp.example", 443),
+                             public_dns("mcp.example", 443))
             result = self.discover()
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(result.dispatch_status, "started")

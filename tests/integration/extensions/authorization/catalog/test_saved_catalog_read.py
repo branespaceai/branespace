@@ -63,24 +63,25 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
     def test_each_saved_read_joins_authorization_once_and_retains_exact_observation(self):
         original_read = SQLiteAuthorizationCeremonyStore.get_for_binding_digest
         provider = self.f.catalog._provider
+        acquire = provider.phase_session
         joins, readers = [], []
 
         def read_authorization(store, *args, **kwargs):
             joins.append(store._db)
             return original_read(store, *args, **kwargs)
 
-        class Readers:
-            @contextmanager
-            def session(self, **kwargs):
-                with provider.session(**kwargs) as storage:
-                    readers.append(storage)
-                    yield storage
+        @contextmanager
+        def phase(owner, **kwargs):
+            self.assertIs(owner, provider)
+            with acquire(**kwargs) as opened:
+                readers.append(opened._session)
+                yield opened
 
         with (
             patch.object(
                 SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", read_authorization
             ),
-            patch.object(self.f.catalog, "_provider", Readers()),
+            patch.object(type(provider), "phase_session", phase),
             patch.object(self.f.vault, "read_secret", side_effect=AssertionError("Vault used")),
             patch("socket.getaddrinfo", side_effect=AssertionError("DNS used")),
         ):
@@ -100,7 +101,7 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
                 observation.expires_at_epoch_ms, self.journal.terminal_fact["expires_at_epoch_ms"]
             )
         self.assertEqual(observations[0].selection, observations[1].selection)
-        self.assertEqual(len(readers), 4)
+        self.assertEqual(len(readers), 2)
         for reader in readers:
             with self.assertRaises(TransactionScopeError):
                 reader.require_coherent_read()
@@ -208,34 +209,33 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
 
         readers = []
         provider = self.f.catalog._provider
+        acquire = provider.phase_session
 
-        class LostReadReply:
-            @contextmanager
-            def session(self, **kwargs):
-                with provider.session(**kwargs) as selected:
-                    readers.append(selected)
-                    if len(readers) != 2:
+        @contextmanager
+        def lost_read_reply(owner, **kwargs):
+            self.assertIs(owner, provider)
+            with acquire(**kwargs) as opened:
+                original = opened.admitted_read
+
+                @contextmanager
+                def lose_reply(phase):
+                    self.assertIs(phase, opened)
+                    # Complete the native rollback, then lose its completion
+                    # proof before the observation can be returned.
+                    with original() as selected:
+                        readers.append(selected[0])
                         yield selected
-                        return
-                    original = selected.read_snapshot
+                    raise TransactionRollbackOutcomeUnknownError("fixture lost read reply")
 
-                    @contextmanager
-                    def lose_reply():
-                        # Complete the real selected snapshot's native rollback,
-                        # then lose its completion proof before publication.
-                        with original():
-                            yield
-                        raise TransactionRollbackOutcomeUnknownError("fixture lost read reply")
-
-                    with patch.object(selected, "read_snapshot", lose_reply):
-                        yield selected
+                with patch.object(type(opened), "admitted_read", lose_reply):
+                    yield opened
 
         with (
-            patch.object(self.f.catalog, "_provider", LostReadReply()),
+            patch.object(type(provider), "phase_session", lost_read_reply),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)
-        self.assertEqual(len(readers), 2)
+        self.assertEqual(len(readers), 1)
         for reader in readers:
             with self.assertRaises(TransactionScopeError):
                 reader.require_coherent_read()
@@ -245,14 +245,13 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         readers.clear()
         current_ms = [anchor]
 
-        class LateRelease:
-            @contextmanager
-            def session(self, **kwargs):
-                with provider.session(**kwargs) as selected:
-                    readers.append(selected)
-                    yield selected
-                if len(readers) == 2:
-                    current_ms[0] = expiry
+        @contextmanager
+        def late_release(owner, **kwargs):
+            self.assertIs(owner, provider)
+            with acquire(**kwargs) as selected:
+                readers.append(selected._session)
+                yield selected
+            current_ms[0] = expiry
 
         clock = SimpleNamespace(
             time_ns=lambda: current_ms[0] * 1_000_000,
@@ -260,11 +259,11 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         )
         with (
             patch.object(saved_observations, "time", clock),
-            patch.object(self.f.catalog, "_provider", LateRelease()),
+            patch.object(type(provider), "phase_session", late_release),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)
-        self.assertEqual(len(readers), 2)
+        self.assertEqual(len(readers), 1)
         self.assertEqual(current_ms[0], expiry)
         self.assertEqual(provider.connection_owner.state().active, 0)
 

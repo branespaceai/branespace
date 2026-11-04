@@ -3311,3 +3311,82 @@ Shell latency, native Windows locking or release qualification was run. The four
 native adapters were not rerun for the two-read publication change; the prior
 all-engine repair evidence retains its documented scope. The consolidated report
 is ready for functional manual retesting and keeps the performance goal open.
+
+
+## Saved MCP source observation and expiry repair — 2026-11-04
+
+Evidence: `/private/tmp/brane-saved-source-aSmrAg/`. Base: `03123a00f`.
+Mode: R&D; existing ADR-175 observation ownership, with no ADR, kernel port,
+plugin API or database schema change.
+
+The ordinary published saved-source reader now acquires runtime changes in its
+existing admitted metadata snapshot and passes that observation to the catalog
+participant materializer. It no longer surrounds that cut with independent
+publication reads or opens another read inside that pure materializer. The
+existing materializer is extracted from `authority.py` into `participants.py`;
+its caller/client/policy validation is retained. Eligibility still requires the
+original implementation and complete published inputs. Custom callbacks and
+supplied-session/source-input paths retain their preceding protocol. No lease
+crosses a provider effect and no permission result is cached between operations.
+
+Restoring the old cleanup-delay test exposed a separate product bug: the owned
+read closed after readiness had already been checked. The check now follows
+cleanup, using the same original wall/monotonic deadline. A lost cleanup still
+withholds the result; a slow cleanup cannot release an expired observation.
+This correction adds no SQL.
+
+The identical public model → MCP → model launch passes at **1,248 executes,
+18 batches and 893 read executes**, versus the preceding 1,273/18/918 capture.
+The driver ledger records **66 transactions and 48 standalone read submissions**,
+versus 66 and 87. These are native observations, not a business-operation budget.
+Exclusive execute counts reconcile: model callbacks 637, tool orchestration 243,
+inner MCP invocation 183, remaining launch/terminal 185. The two model callbacks
+contain 16 batches and the inner MCP invocation two. Runtime publication accounts
+for 44 remaining standalone reads; Profile configuration accounts for four.
+The unchanged full Memory count is still its last measured **31/645/12**;
+it was not rerun for this catalog-only product change. Its 29-operation ratchet
+and 19-operation target remain red.
+
+The MCP profiler is valid, with zero untraced executions or observer errors and
+no unclosed transactions. Setup/consent and verification are excluded. The action
+opens zero physical connections; six fixture-owned handles remain live through
+the action. Complete teardown closes all 56 opened handles. Source hashes match
+before and after the capture. The profiled elapsed time is not a latency claim.
+The failed DNS-proxy capture is retained separately and contributes no counts.
+
+Verification and fixture corrections:
+
+- The four new saved-source cases pass on SQLite, PostgreSQL, MySQL, Oracle and
+  SQL Server: exactly one phase with no independent reader, real disconnect,
+  real caller-plugin revocation, and unavailable cleanup. Native runs verify
+  behavior, not whole-workflow cost. PostgreSQL/MySQL/SQL Server precede the final
+  DNS fixture correction; Oracle follows it, with identical product code and
+  contract assertions. All owned disposable containers are removed.
+- The final catalog/CLI/HTTP/public-launch replay passes **50/50**. It includes
+  static credential confinement and revocation after settlement before model
+  disclosure. Final caller/runtime adversaries pass **20/20**. The independent
+  complete authority/discovery modules pass **29/29**; direct fixture consumers
+  pass **22/22**. These groups overlap and are not summed as unique tests.
+- Eight older catalog failures reproduce from pristine `03123a00f`. Reader
+  instrumentation now follows the actual phase, and legacy runtime fixtures pin
+  their admitted history. The expiry failure is preserved before its repair.
+- The two complete catalog modules reproduce 27 errors on that pristine source:
+  each reused storage already closed by its first test. Each test now owns its
+  runtime. Oracle's initial setup failure was a fixture resolver intercepting
+  native driver DNS. Loopback resolution now delegates to the real resolver,
+  including its six-argument call. The initial proxy-only correction failed to
+  reach the gateway's other modules and was discarded; its failures are preserved.
+- Final warning review found two independently loaded test runtimes without
+  cleanup. Both now close explicitly; the 20 runtime-boundary cases pass with
+  zero ResourceWarnings after forced garbage collection (`runtime-cleanup.json`).
+  This test-only cleanup followed the MCP capture; measured product code is unchanged.
+- Exact package inventories are updated without weakening package assertions.
+  The layout test passes. The separate runtime-loading import guard remains red
+  with the same 95 references on pristine and current source; its complete set
+  comparison is recorded, and the issue remains in the single repair inventory.
+
+`verification.json` records selectors, source hashes, commands, checks and limits.
+No full native product suite, native Windows run, Shell latency measurement,
+release qualification or dependency repin was performed. The full MCP workflow's
+1,248 executions still require further owner-level consolidation; this checkpoint
+is not completion of the performance goal.
