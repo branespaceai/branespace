@@ -30,6 +30,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agents.tools.authority.admission import (
+    FunctionToolAdmissionError,
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
@@ -843,6 +844,23 @@ def register(context):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
         self.assertEqual(len(self.store.list_moves_for_run(self.run.id)), 2)
+
+    def test_unavailable_model_claim_read_is_not_an_observed_grant_denial(self):
+        self._assert_unavailable_admission("require_current", ())
+
+    def test_unavailable_model_preparation_read_is_not_an_observed_grant_denial(self):
+        self._assert_unavailable_admission("invoke_in_move", (MoveState.FAILED,))
+
+    def _assert_unavailable_admission(self, method, expected_moves):
+        with (patch.object(_BoundFunctionToolModel, method,
+                           side_effect=FunctionToolAdmissionError("tool_run_admission_unavailable")) as read,
+              self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised):
+            self.invoke()
+        read.assert_called_once()
+        self.assertEqual(raised.exception.reason_code, "unavailable")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(tuple(move.state for move in self.store.list_moves_for_run(self.run.id)),
+                         expected_moves)
 
     def test_provider_exception_preserves_running_move_and_prohibits_retry(self):
         self.set_response("raise")

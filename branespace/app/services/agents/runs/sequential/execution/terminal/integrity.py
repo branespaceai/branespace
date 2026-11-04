@@ -637,13 +637,13 @@ def _require_currentness(
         raise SequentialTerminalIntegrityError("terminal currentness result is malformed.")
     if result.state is SequentialExecutionCurrentnessState.UNAVAILABLE:
         raise SequentialTerminalCurrentnessUnavailable
-    expected_state = (
-        SequentialExecutionCurrentnessState.DENIED
-        if reason_code == "binding_or_authority_changed"
-        or (terminal_kind == "cancelled" and reason_code == "outer_authority_revoked")
-        else SequentialExecutionCurrentnessState.READY
-    )
-    if result.state is not expected_state:
+    expected_states = {SequentialExecutionCurrentnessState.READY}
+    if terminal_kind == "cancelled" and reason_code == "outer_authority_revoked":
+        expected_states = {SequentialExecutionCurrentnessState.DENIED}
+    elif terminal_kind == "failed" and reason_code == "binding_or_authority_changed":
+        # A later reapproval cannot erase the owner's already known fatal denial.
+        expected_states.add(SequentialExecutionCurrentnessState.DENIED)
+    if not any(result.state is expected for expected in expected_states):
         raise SequentialTerminalIntegrityError(
             "binding, authority, output, or approval currentness is unproven."
         )

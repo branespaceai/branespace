@@ -6,6 +6,12 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04: a known callback authority denial retains
+`binding_or_authority_changed` through settlement and failure closure. Later
+reapproval cannot erase that fatal attempt. The original owner may close its
+known failure under current ready or denied authority facts; unavailable facts,
+unknown effects/commits and unproven worker termination still prohibit closure.
+
 Clarified 2026-11-04 after regression review: a local cancellation reservation
 does not suppress normal terminalization; its writer decides from durable facts.
 A known no-effect cancellation result preserves that terminal outcome. After

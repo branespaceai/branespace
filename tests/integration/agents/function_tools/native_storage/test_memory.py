@@ -83,8 +83,9 @@ from tests.integration.models.context.agent_fixture import (
 )
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
+from ..write_ownership.context import ContextWriteOwnershipContract
+from ..write_ownership.terminal import TerminalReceiptOwnershipContract
 from .memory_ownership import MemoryOwnershipContract
-from .write_ownership import ContextWriteOwnershipContract, TerminalReceiptOwnershipContract
 
 
 class SelectedMemoryContract(

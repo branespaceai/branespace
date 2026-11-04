@@ -256,7 +256,10 @@ items; it does not claim an exhaustive repository test result.
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
 | Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
-| Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Preserve separate knowledge of provider effect, transaction commit and delivery; resolve known outcomes without granting replay. |
+| Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Unavailable reads, unknown effects/commits, terminal receipt rollback and broad host readback catches remain distinct; the latter two classifications remain open. |
+| Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Two failing cases reproduced in pristine `e5f4fde22`: use the scoped relation reader and assert the current contract's ordered flat-input behavior. Repair remains open. |
+| Terminal-storage unit module | Separate readback/candidate methods removed in `f8bc333f0`; source history | Four failing test methods reproduced in pristine `e5f4fde22`: move fault injections to the actual single-writer receipt boundary without dropping rollback, forged-input or lost-acknowledgement checks. Repair remains open. |
+| Intermittent native fixture preparation | Observed in the known-denial candidate; introducing commit untraced | SQL Server's first case once found zero mounted Computer resources during setup, before exercising revocation; its isolated rerun passes. Oracle's first case once took 205 seconds, exhausting the batch deadline during the fourth case; the missing case passes separately. Causes remain unproved; failures and diagnostics are retained, with no timeout increase. |
 | Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Repaired: ordinary and batch creation share the kernel service's pure endpoint/event preparation function. The adapter retains bulk reads, projection statements and rollback. All six relation contract cases pass on all five engines. |
 | ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
 | ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | The below-450-line check fails in both the pristine `cfc080617` archive and the late-cancellation candidate. Consolidation remains open; no limit was raised. |
@@ -413,3 +416,64 @@ unbudgeted operations. The **29/668** ratchet and **19-operation** target remain
 red. Ruff, diff whitespace and strict structure checks for the three affected
 source-directory scopes pass. These are focused correctness checks, not release
 qualification or a latency improvement claim.
+
+### Known model-authority denial
+
+Evidence: `/private/tmp/brane-known-revocation-eh3l8v3c/`, based on `e5f4fde22`
+plus the separately preserved Recall work. The real grant-revocation case already
+returned `DENIED` at terminal currentness; the defect was losing its fatal reason
+and requesting `model_inference_failed`, whose fence required `READY`. The model
+owner now preserves an observed grant denial after acknowledged failed-Move
+settlement, and the coordinator requests `binding_or_authority_changed`.
+The original terminal writer may close that known failure under current denied
+or ready facts: a later reapproval cannot erase the earlier fatal attempt.
+This clarifies ADR-123's existing first-fatal-failure rule, not success authority.
+
+The challenge probe caught an overbroad initial mapping: unavailable admission
+observations also became `authority_denied`. The final mapping admits only the
+existing missing/revoked or mismatched-grant reasons; other admission errors keep
+`unavailable`. Two additional regressions cover claim and preparation reads.
+Provider/commit uncertainty and an unavailable terminal observation still prevent
+closure. No effect is replayed, and no extra database operation was introduced.
+
+The final focused invocation is `final-focused-command.json`: **76/76 pass**,
+covering all portable Context write-ownership cases, the complete model-Move
+module and storage ADR checks. The three actual-worker cases distinguish real
+revocation, real reapproval after failed settlement and an unavailable terminal
+read; each asserts the Run/Job states, exact failed prefix, no model call and no
+Context publication. The two read-classification cases also pass independently
+after formatting. The former write-ownership module's two existing contracts
+were split into a sibling test package; the recorded AST comparison confirms no
+test was removed. All seven affected source-directory scopes pass strict default
+structure checks, Ruff passes, and no structural exception was renewed.
+
+The earlier broad invocation ran 117 tests: per-test records show 111 passes and
+six failing methods (three failure and four error records, including a subtest).
+Both affected modules reproduce those exact failures in a pristine `e5f4fde22`
+archive: all 8,345 tracked blobs match after testing, with no foreign project
+modules loaded. Their owners and source-history origins are in the single repair
+inventory above; they are not treated as acceptable baseline failures.
+
+The same final Memory capture completes at **31 acquisitions / 31 snapshots /
+31 operations, 674 executes and 12 batches**, with zero unattributed and seven
+unbudgeted operations. The **29/668** ratchet fails and **19** remains the target.
+This is focused R&D correctness evidence, not performance acceptance or release
+qualification.
+
+Native evidence is split explicitly. `native/` records four passes per engine
+before narrowing the unavailable-error mapping. For the final source,
+`final-native/` records four passes on PostgreSQL and MySQL, three passes plus a
+setup failure on SQL Server, and three completed passes before Oracle's unchanged
+300-second deadline interrupted the fourth case. SQL Server's failed setup had
+zero mounted Computer resources and never reached its revocation check.
+Oracle's first case eventually passed after 205 seconds; a process sample showed
+driver round trips and one database wait snapshot reported no blocking session.
+Neither observation establishes the root cause of the slowdown.
+
+`completion-native/` reruns only those two missed cases: both pass (Oracle 45.87
+seconds; SQL Server 48.68 seconds). Thus all four behaviors have passing final-
+source results on each engine, but the original failed/timed-out invocations are
+not relabeled as clean runs. The SQL Server diagnostic rerun did not reproduce
+the empty catalogue. Source hashes match across these runs, no foreign project
+modules were loaded, and every owned disposable fixture was removed. These are
+test durations, not application latency measurements.

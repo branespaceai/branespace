@@ -3202,6 +3202,13 @@ The failure code is selected by the first fatal point in this fixed order:
 
 Uncertainty at any stage produces no closure. If several facts become visible
 together, the earliest row above wins; later symptoms do not replace it.
+The 2026-11-04 known-denial clarification preserves a callback's known authority
+denial through its acknowledged failed Move and aggregate failure closure as
+`binding_or_authority_changed`. Later reapproval neither revives the attempt nor
+replaces its fatal reason. That failure closure admits current ready or denied
+authority facts, with original custody, exact settled prefix and termination
+proof; unavailable authority evidence still forbids closure. Success continues
+to require current ready authority, and uncertain effects or commits remain unknown.
 There is no failed computer tail in this profile. After computer T1, only one
 contract-valid ADR-122 response can terminalize and complete that Move;
 provider, supervisor, provenance, IPC, or terminal-write failure outside that

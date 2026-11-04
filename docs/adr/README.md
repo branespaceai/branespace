@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123's 2026-11-04 known-denial clarification preserves the first fatal
+authority failure through callback settlement and aggregate failure closure.
+Later reapproval cannot revive that attempt; current denial or readiness permits
+its known failure closure, while unavailable evidence still forbids closure.
+
 ADR-123's 2026-11-04 cancellation-completion clarification keeps the normal
 terminal decision in its durable writer despite a pending local attempt. After
 worker return, only the original Run owner may finish an already observed durable

@@ -138,6 +138,16 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("External attempts remain closed", companion)
         self.assertIn("cancellation-completion clarification", (ADR_DIRECTORY / "README.md").read_text())
 
+    def test_known_authority_failure_is_not_erased_by_reapproval(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Later reapproval cannot erase that fatal attempt", records["123"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("unavailable authority evidence still forbids closure", companion)
+        self.assertIn("known-denial clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_native_request_consumption_retains_current_authority(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

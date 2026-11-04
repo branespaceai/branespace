@@ -781,13 +781,11 @@ def _execute(
             AgentRunSequentialWorkerHandlerFailedError,
             AgentRunSequentialWorkerCallbackFailedError,
         ):
-            failure = (
-                "model_inference_failed"
-                if callbacks.failure_kind == "model_callback_failed"
-                else "memory_recall_failed"
-                if callbacks.failure_kind == "memory_recall_failed"
-                else "worker_failed"
-            )
+            failure = {
+                "binding_or_authority_changed": "binding_or_authority_changed",
+                "model_callback_failed": "model_inference_failed",
+                "memory_recall_failed": "memory_recall_failed",
+            }.get(callbacks.failure_kind, "worker_failed")
         finally:
             try:
                 worker.close()

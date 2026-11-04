@@ -38,6 +38,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
+from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.agents.tools.execution.model import (
     _BoundFunctionToolModel,
 )
@@ -268,7 +269,7 @@ class FunctionToolModelMoves:
                 self._clock()
                 return facts
 
-            result = response = reason = None
+            result = response = reason = callback_reason = None
             try:
                 result, response, reason = self._bound.invoke_in_move(
                     move=move,
@@ -287,6 +288,12 @@ class FunctionToolModelMoves:
                 raise
             except ContextBudgetError:
                 reason = MODEL_CONTEXT_PREPARATION_FAILED_REASON
+            except FunctionToolAdmissionError as error:
+                callback_reason = _admission_failure_reason(error)
+                reason = MODEL_INVOCATION_RECORD_FAILED_REASON
+            except SequentialAgentModelCallbackUnavailable as error:
+                callback_reason = error.reason_code
+                reason = MODEL_INVOCATION_RECORD_FAILED_REASON
             except Exception:
                 # The effect membrane returns only known failure or explicitly
                 # unknown outcome. Failures outside it have dispatched no call.
@@ -297,10 +304,10 @@ class FunctionToolModelMoves:
             self._prefix = prefix + (terminal,)
             if response is None:
                 raise SequentialAgentModelCallbackUnavailable(
-                    result.invocation_state
+                    callback_reason or (result.invocation_state
                     if result is not None
                     and result.invocation_state in {"provider_failed", "response_invalid"}
-                    else "unavailable"
+                    else "unavailable")
                 )
             self._clock()
             accepted = self._bound.session.accept_callback_settlement(
@@ -379,9 +386,13 @@ class FunctionToolModelMoves:
                 self._require_storage(phase)
         except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             raise
-        except Exception:
+        except Exception as error:
             if phase is not None:
                 phase.require_rolled_back()
+            if isinstance(error, SequentialAgentModelCallbackUnavailable):
+                raise
+            if isinstance(error, FunctionToolAdmissionError):
+                raise SequentialAgentModelCallbackUnavailable(_admission_failure_reason(error)) from None
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
         return (*self._acknowledge_start(result, prefix, parents), steering_pending)
 
@@ -625,3 +636,10 @@ class FunctionToolModelMoves:
             self._bound.custody.close()
             if self._bound.artifact_custody is not None:
                 self._bound.artifact_custody.close()
+
+
+def _admission_failure_reason(error: FunctionToolAdmissionError) -> str:
+    # An unavailable observation is not an observed grant denial.
+    return "authority_denied" if error.args in (
+        ("tool_scoped_grant_required",), ("tool_scoped_grant_invalid",),
+    ) else "unavailable"

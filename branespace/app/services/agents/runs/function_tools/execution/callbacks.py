@@ -19,6 +19,7 @@ from branespace.app.services.agents.runs.function_tools.execution.rejections imp
     FunctionToolProposalRejections,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelCallbackUnavailable,
     validate_layout_for_identity,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
@@ -218,8 +219,13 @@ class FunctionToolWorkerCallbacks:
             self._record_uncertainty(exc)
             self.close()
             raise
-        except Exception:
-            self._failure_kind = "model_callback_failed"
+        except Exception as error:
+            self._failure_kind = (
+                "binding_or_authority_changed"
+                if isinstance(error, SequentialAgentModelCallbackUnavailable)
+                and error.reason_code in {"authority_denied", "binding_changed"}
+                else "model_callback_failed"
+            )
             self.close()
             raise FunctionToolWorkerCallbackUnavailable(
                 "function_tool_model_callback_failed"
