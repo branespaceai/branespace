@@ -8,7 +8,7 @@ working composed system. The earlier dated read-model record remains historical.
 **Latest repair result:** the confirmed regressions below are repaired and focused
 checks pass, including representative native-engine cases. The final section records
 the remaining verification limits. The complete Memory census is still 31 operations,
-660 executes and 12 batches; both the performance ratchet and the 19-operation target
+647 executes and 12 batches; both the performance ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
 now collect the fresh Memory/OAuth measurements and remaining work; this document
@@ -252,6 +252,11 @@ items; it does not claim an exhaustive repository test result.
 
 | Module or behavior | Origin evidence | Repair status |
 | --- | --- | --- |
+| OAuth rejection and custody-closure receipts | The two real reflection regressions reproduce in pristine `3c06ca103`; trace reaches the unregistered append at admitted-writer exit. This is the same mechanism introduced by `4d5731a84`; this additional path was not independently bisected. | Scoped append commands repaired in all five adapters. Complete SQLite OAuth execution passes 12/12; rejection stays durable after custody closure, and unknown provider outcomes remain unknown. Two receipt/rollback contracts pass on every engine. |
+| MySQL tool-invocation relation readback | Combined read present in `dd129000a` by source history, not first-failure bisection. The native fixture selects the relation key but returns null relation fields; direct and reduced-join reads find the row. | Explicitly bounded one-row relation CTE repairs the query without another call or weakened decoding. Both native receipt tests now pass; the same shared query is exercised on all five engines. |
+| OAuth resource-custody fixture | Four missing-storage errors reproduced from pristine `3c06ca103`; origin untraced | Parent creation commits before a fresh fixture session is opened; runtime commands and final readback consume that explicit session. All four previously failing SQLite custody cases pass. |
+| Policy-capture and authority-checkpoint test pins | Requested policy was only in memory after the fixture's canonical-initialization conversion (`72dc9ff951`, source history). Three policy tests and the old OAuth checkpoint count reproduce as failures/errors in pristine `3c06ca103`. | Persist the requested policy before Run capture. All three model-policy cases pass, including 42 admitted rounds and rejection of the 43rd. OAuth asserts one selected-source renewal per reached checkpoint and both execution/settlement modes, rather than an obsolete count of 12. Real revocation/expiry tests remain. |
+| ADR policy-composition text pins | ADR-175 consolidation `d0bd6faa8` by source history; 28 failed subtest assertions reproduced in pristine `3c06ca103` | Equivalent current Accepted wording replaces obsolete literal fragments; all 24 architecture tests pass. No ADR, invariant or approval boundary is changed. |
 | Terminal/index test migration | Six terminal errors and the index-hook error reproduced from pristine `5eecccc86`; first-failing commits not bisected | Replaced removed transaction/readback hooks with reached current writer hooks. All nine terminal and nine event-inventory cases pass. Provisional readback failure asserts rollback and lower-level unavailability; lost commit acknowledgement asserts unknown with completed durable state. No product outcome was changed to satisfy these tests. |
 | Launch-failure readback test | Incorrect postcommit expectation reproduced from pristine `5eecccc86`; origin untraced | The reached provisional-read fault now proves rollback: unchanged Job/Run/delegation, no closure event and lower-level unavailability. All three launch-failure tests pass. Product classification is unchanged. |
 | HTTP/prefix test migration | Nine errors reproduced from pristine `5eecccc86`. The HTTP resource argument is present in `dd129000a`; the old SQLite prefix module was removed in `47622419e` (source history, not a bisect) | HTTP fixtures now retain and close their required resource owner: nine live-inspection tests pass. The two prefix tests exercise the current selected consumer, including full 257-Move validation behind a one-row requested page and rejection of first-page corruption. |
@@ -748,10 +753,10 @@ ratchet and 19-operation target both still fail (`memory-budget.json`). Neither 
 raised, skipped or reclassified. Fixture work is excluded. These counts describe the
 composed test turn, not every Shell refresh, and are not latency measurements.
 
-The five pending Recall performance files remain separate from these correctness
-checkpoints. The next work is a consolidated performance assessment and manual
-retest plan, with explicit remaining owners and statement density. Focused R&D
-success supports manual retesting; it does not establish release qualification,
+At that repair checkpoint, the five Recall performance files remained separate.
+They were subsequently verified and included in `3c06ca103`; the consolidated
+performance assessment and manual retest plan are now linked at the top of this
+record. Focused R&D success supports manual retesting; it does not establish release qualification,
 full native Standard Agent/artifact/managed-flow coverage, native Windows locking,
 or whole-repository structural compliance. The expired structural exceptions were
 not renewed; all six directories touched by this final repair pass satisfy the

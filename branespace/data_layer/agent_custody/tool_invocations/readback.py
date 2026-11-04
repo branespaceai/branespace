@@ -85,7 +85,10 @@ def _parts(invocation_id, dialect, *, lineage_sql):
         "approval": f"SELECT * FROM {table('agent_tool_operation_approvals')} WHERE approval_id IN ({approval_key})",
         "approval_brane": f"SELECT * FROM {table('branes')} WHERE id IN ({approval_key})",
         "invocation_brane": f"SELECT * FROM {table('branes')} WHERE id={bind('ir_invocation')}" + live,
-        "relation": f"SELECT * FROM {table('relations')} WHERE id={bind('ir_invocation')}" + live,
+        # The primary key permits at most one relation. Keep this point read
+        # bounded as its own result: merging it into the multi-owner outer join
+        # on MySQL can produce a relation key with all-null relation fields.
+        "relation": limited(f"SELECT * FROM {table('relations')} WHERE id={bind('ir_invocation')}" + live, 1),
         "move": f"SELECT * FROM {table('moves')} WHERE id IN ({move_key})",
     }
     parts = []

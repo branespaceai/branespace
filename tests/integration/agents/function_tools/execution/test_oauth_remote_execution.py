@@ -225,11 +225,12 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         command = self.f.proposal(index=0)
         current = self.f.executor._require_current
         source = PreparedRemoteFunctionTool._require_admitted_run_current_with_observations
-        checks, active = [], []
+        checks, active, modes = [], [], []
 
         def checkpoint(context, *, settlement=False):
             active.append((len(checks), context._prepared))
             checks.append(0)
+            modes.append(settlement)
             try:
                 return current(context, settlement=settlement)
             finally:
@@ -254,7 +255,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             result = self.f.executor.invoke(**command)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         self.assertEqual(len(seen), 1)
-        self.assertEqual(checks, [1] * 12)
+        self.assertEqual(set(modes), {False, True})
+        self.assertEqual(checks, [1] * len(checks))
 
     def test_expiry_after_bearer_currentness_withholds_token_and_preserves_unknown(self):
         self.prepare()

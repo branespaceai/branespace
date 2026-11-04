@@ -31,6 +31,68 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 
 
 class ParticipantLifetimeContract:
+    def oauth_tool(self):
+        """Synthetic canonical dispatch; no credential or provider call is admitted."""
+        from tests.contract.tools.agent.test_binding_authority import DIGEST
+        from tests.integration.agents.function_tools.storage.test_journal import (
+            SelectedJournalFixture,
+        )
+        from tests.integration.extensions.authorization.registration_storage.test_resource_custody import (
+            ResourceCustodyContract,
+        )
+
+        provider = self.provider()
+        fixture = SimpleNamespace(
+            provider=provider, reopen=lambda: provider,
+            assertEqual=self.assertEqual, addCleanup=self.addCleanup,
+        )
+        SelectedJournalFixture.arrange_runtime(fixture)
+        with provider.session() as session:
+            current = ResourceCustodyContract._tool_record(fixture, DIGEST, session)
+        return fixture.run_storage, current
+
+    def test_oauth_rejection_and_custody_closure_are_registered_phase_writes(self):
+        storage, current = self.oauth_tool()
+        identity = current.reservation.payload["invocation_id"]
+        with storage.write("fixture.oauth.reject") as phase:
+            rejection = phase.session.tool_invocations.invalidate_oauth_recipient(
+                scope=phase.scope, expected=current,
+                require_evidence=lambda observed: self.assertEqual(observed, current),
+            )
+        with storage.write("fixture.oauth.close") as phase:
+            closure = phase.session.tool_invocations.close_credential_custody(
+                scope=phase.scope, expected=current, closure_method="owner_reconciled",
+                require_evidence=lambda observed: self.assertEqual(observed, current),
+            )
+        with storage.read("fixture.oauth.receipts") as phase:
+            tools = phase.session.tool_invocations
+            self.assertEqual(tools.inspect_oauth_recipient_rejection(identity), rejection)
+            self.assertEqual(tools.inspect_credential_custody_closure(identity), closure)
+            self.assertEqual(tools.get(identity), current)
+            self.assertIsNone(current.settlement)
+
+    def test_oauth_receipt_proof_cannot_acknowledge_an_unrelated_callback_write(self):
+        storage, current = self.oauth_tool()
+        with storage.read("fixture.oauth.before") as phase:
+            before = phase.session.events.head_sequence()
+        for method, arguments in (
+            ("invalidate_oauth_recipient", {}),
+            ("close_credential_custody", {"closure_method": "owner_reconciled"}),
+        ):
+            with self.subTest(command=method):
+                with self.assertRaises(TransactionScopeError), storage.write("fixture.oauth.bad_proof") as phase:
+                    def mutate(observed):
+                        self.assertEqual(observed, current)
+                        self.append(phase)
+
+                    getattr(phase.session.tool_invocations, method)(
+                        scope=phase.scope, expected=current, require_evidence=mutate, **arguments,
+                    )
+                with storage.read("fixture.oauth.after") as phase:
+                    self.assertEqual(phase.session.events.head_sequence(), before)
+                    self.assertEqual(phase.session.tool_invocations.get(
+                        current.reservation.payload["invocation_id"]), current)
+
     def test_admitted_read_owns_one_snapshot_and_next_read_sees_committed_changes(self):
         storage = self.run_storage()
         with (storage.provider.session() as writer,

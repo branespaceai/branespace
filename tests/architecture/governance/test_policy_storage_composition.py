@@ -416,12 +416,16 @@ class StartupStorageFactoryTests(unittest.TestCase):
         self.assertIn("Status\n\nAccepted", storage)
         storage = " ".join(storage.split())
         self.assertIn(
-            "startup factories receive admitted inputs, not bootstrap/discovery authority", storage
+            "Factories receive verified revision, destination and read-only credential resolution",
+            storage,
         )
-        self.assertIn("It does not consume private host", storage)
-        self.assertIn("Exposing its types grants no", storage)
-        self.assertIn("Setup selects an exact provider artifact", storage)
-        self.assertIn("Credential references and custody remain host-owned", storage)
+        self.assertIn("not private bootstrap types or discovery powers", storage)
+        self.assertIn("exposing types grants none of those authorities", storage)
+        self.assertIn("Setup selects exact artifacts through bounded inert non-secret fields", storage)
+        self.assertIn(
+            "Host-owned bootstrap custody retains provider/contract, destination, credential references",
+            storage,
+        )
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("2026-10-10 factory clarification", register)
         self.assertIn("does not itself admit an external package", register)
@@ -436,7 +440,7 @@ class StartupStorageFactoryTests(unittest.TestCase):
         ).read_text()
         storage = " ".join(storage.split())
         self.assertIn("transient exact-reference credentials", storage)
-        self.assertIn("a pass never authorizes creation", storage)
+        self.assertIn("a pass cannot authorize creation", storage)
 
         self.assertIs(
             signature(CoreStorageServices).parameters["probe_initialization"].default,
@@ -515,7 +519,11 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             self.assertEqual(adr_status(self.records[number]), "Accepted")
             status = " ".join(markdown_section(self.records[number], "Status").split())
             self.assertIn("Owner-approved 2026-10-31", status)
-            self.assertIn("coordinated with ADR-" + reciprocal, status)
+            self.assertIn(
+                "coordinated with ADR-" + reciprocal if number == "161"
+                else "Owner-approved 2026-10-31 with ADR-161",
+                status,
+            )
             self.assertNotIn("Normative companion:", status)
         for clause in (
             "inherits exact immutable logical membership",
@@ -532,12 +540,12 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             with self.subTest(clause=clause):
                 self.assertIn(clause, relevance)
         for clause in (
-            "every supported adapter implements the same logical persistence contract",
-            "Ordinary publication applies bounded DML only to the private successor representation",
-            "retirement retain separate operator authority",
-            "Native VECTOR/ANN engines own their internal algorithms",
+            "all adapters implement the same logical contract",
+            "Publication uses bounded DML on private successors",
+            "DDL, initial construction, reorganization and retirement retain operator authority",
+            "Native VECTOR/ANN engines own internal algorithms",
             "optional internal diagnostics are not an application-admission prerequisite",
-            "admits no native recipe, resource envelope or deployment",
+            "admits no native recipe, resource envelope, extension, preview, engine profile or release",
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, self.storage)
@@ -568,7 +576,8 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
         storage = self.storage
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("Owner-approved 2026-10-30", storage)
-        self.assertIn("mandatory host-owned closure", storage)
+        self.assertIn("Host-owned closure fences new work/leases", storage)
+        self.assertIn("No no-op closure", storage)
         self.assertIn("stale packaged adapters fail before import", storage)
         self.assertIn("Contract IDs participate in immutable initial-binding identity", storage)
         self.assertIn("2026-10-30 lifecycle amendment", register)
@@ -588,15 +597,15 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             markdown_section(self.records["161"], "Status"),
         )
         for clause in (
-            "Ordinary runtime credentials retain no DDL authority",
-            "Queries, discovery and ordinary activation cannot provision vector objects",
-            "No canonical application table may be altered by this operation",
-            "DDL is separate from content publication transactions",
-            "reconciliation of retained intent with exact native catalog definitions",
-            "recovery includes dynamically created objects and unresolved provisioning intent",
-            "Existing promoted generations stay usable",
-            "An incompatible model selection does not itself authorize re-embedding old data",
-            "It receives no database or maintenance authority",
+            "Runtime has no DDL authority",
+            "Queries/discovery/activation cannot provision",
+            "canonical application tables cannot be altered",
+            "one maintenance owner per object set, separate from content publication",
+            "Uncertainty reconciles retained intent with exact catalogs",
+            "recovery includes dynamic objects and unresolved intent",
+            "Preparation preserves promoted availability",
+            "incompatible selection cannot authorize re-embedding old data",
+            "pure planner seals bounded host-validated index semantics without DB or maintenance authority",
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, self.storage)
@@ -622,22 +631,22 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
 
     def test_relational_placement_is_not_a_file_blob_or_shared_sql_requirement(self):
         for clause in (
-            "One selected database holds all instance-owned relational data",
-            "SQLite selection uses one instance database too",
-            "Plugin-private means logical ownership and scoped access, not a second database",
-            "message bodies, structured business documents",
-            "embedding vectors, index generations, tombstones, operation receipts",
-            "PDFs, images, videos, uploads and generated file bytes remain in a dedicated file store",
-            "Physical co-location grants no raw Core SQL",
-            "current authorization, deletion and projection freshness checks remain necessary",
-            "does not replay or re-embed work",
-            "never permits a hidden SQLite fallback",
-            "Instance-owned relational models use at least third normal form (3NF)",
-            "explicit candidate keys, typed relationships, foreign keys, uniqueness",
-            "Such encodings do not replace relational entities or referential integrity",
-            "Durable events remain canonical and normalized projections remain rebuildable",
-            "Legacy split-store import, compatibility shims and preservation of the "
-            "old development data are not requirements",
+            "One selected database, including SQLite, holds all instance-owned relational data",
+            "Plugin-private means logical ownership and scoped access, not another DB",
+            "message bodies, business documents",
+            "Memory revisions, vectors, index generations, tombstones, receipts",
+            "PDFs, images, videos, uploads and generated bytes stay in a dedicated file store",
+            "Co-location grants no raw Core SQL, cross-plugin read or shared writer",
+            "authorization, deletion and projection freshness remain mandatory",
+            "tombstones and uncertainty without replay/re-embedding",
+            "Unavailable storage/vector support permits no SQLite fallback",
+            "Relational models use at least third normal form (3NF)",
+            "candidate keys, typed relationships, FKs, uniqueness and domain constraints",
+            "Serialized documents or key/value substitutes cannot hide entities",
+            "Immutable event envelopes, exact encodings and opaque values retain their contracts, "
+            "not replace relational integrity",
+            "Events remain canonical; normalized projections remain rebuildable",
+            "without legacy import, shims or development-data preservation",
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, self.storage)

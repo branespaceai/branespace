@@ -140,7 +140,8 @@ def invalidate_tool_recipient(database, transactions, *, scope, expected, requir
         ):
             raise OAuthResourceUseUnavailable
         return payload
-    event = SQLiteEventStore(database).append(
+    event = SQLiteEventStore(database, transactions=transactions).append_in_current_transaction(
+        scope=scope,
         event_type=RECIPIENT_ACCEPTANCE_EVENTS[1],
         source=RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
         actor_id="local.node.operator",
@@ -221,7 +222,8 @@ def close_tool_credential_custody(
     ):
         raise OAuthResourceUseUnavailable
     if existing is None:
-        SQLiteEventStore(database).append(
+        SQLiteEventStore(database, transactions=transactions).append_in_current_transaction(
+            scope=scope,
             event_type=TOOL_CUSTODY_CLOSED_EVENT,
             source=RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
             actor_id="local.node.operator",

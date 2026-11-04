@@ -23,7 +23,6 @@ class AgentRunModelAdmissionTests(unittest.TestCase):
         self.addCleanup(harness.doCleanups)
         harness.setUp(model_policy=AgentRunPolicySnapshot(None, AgentRunPolicy(maximum)))
         store = SQLiteAgentRunPolicyStore(harness.connection)
-        store.replace_policy(expected_revision=None, policy=AgentRunPolicy(maximum))
         return harness, store
 
     def assert_denied_without_effect(self, harness):

@@ -144,6 +144,16 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
 
     def tool(self, binding_digest):
         """Canonical fixture facts and projections; no live OAuth tool admission."""
+        from tests.integration.agents.function_tools.storage.test_journal import (
+            SelectedJournalFixture,
+        )
+
+        SelectedJournalFixture.arrange_runtime(self)
+        with self.reopen().session() as session:
+            return ResourceCustodyContract._tool_record(self, binding_digest, session)
+
+    def _tool_record(self, binding_digest, session):
+        """Use already committed parents and the fixture's current storage owner."""
         from branespace.kernel.domain.extensions.runtime import MoveState
         from branespace.kernel.domain.substrate.branes import (
             RelationParticipant,
@@ -166,14 +176,10 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             tool_invocation_dispatch_fact,
             tool_invocation_move_metadata,
         )
+        from branespace.kernel.services.extensions.runtime.service import RuntimeService
         from tests.contract.tools.agent.test_binding_authority import remote_binding_payload
         from tests.contract.tools.agent.test_invocation_records import reservation_payload
         from tests.contract.tools.agent.test_run_approvals import NOW
-        from tests.integration.agents.function_tools.storage.test_journal import (
-            SelectedJournalFixture,
-        )
-
-        SelectedJournalFixture.arrange_runtime(self)
         binding = dict(
             remote_binding_payload("oauth_bearer"), authorization_binding_digest=binding_digest
         )
@@ -196,7 +202,8 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
         )
         consumed = approved.transition("consumed", expected_revision=2, now=NOW)
-        identity, session = str(uuid4()), self.storage
+        runtime = RuntimeService(runtime=session.runtime, events=session.events, transactions=session)
+        identity = str(uuid4())
         with session.transaction() as scope:
             previous = None
             for record in (prepared, approved):
@@ -214,14 +221,14 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             session.tool_approvals.rebuild_projection(
                 scope=scope, approval_id=prepared.payload["approval_id"]
             )
-            move = self.runtime.create_move_in_current_transaction(
+            move = runtime.create_move_in_current_transaction(
                 scope=scope,
                 run_id=self.parents["run_id"],
                 move_type=TOOL_INVOCATION_MOVE_TYPE,
                 payload=tool_invocation_move_metadata(invocation_id=identity, approval=approved),
                 actor_id=approved.actor_id,
             )
-            self.runtime.transition_move_in_current_transaction(
+            runtime.transition_move_in_current_transaction(
                 scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approved.actor_id
             )
             reservation = ToolInvocationReservation(
@@ -289,8 +296,8 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
                 actor_id=approved.actor_id,
                 payload=fact,
             )
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            current = reader.tool_invocations.get(identity)
+        with session.read_snapshot():
+            current = session.tool_invocations.get(identity)
             self.assertEqual(current.reservation, reservation)
             self.assertEqual(current.dispatch, fact)
             return current

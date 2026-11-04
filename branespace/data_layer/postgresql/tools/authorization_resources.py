@@ -163,7 +163,8 @@ def invalidate_tool_recipient(database, transactions, *, scope, expected, requir
         if inspect_tool_recipient_rejection(database, transactions, identity) != payload:
             raise OAuthResourceUseUnavailable
         return payload
-    PostgreSQLEventStore(database, transactions).append(
+    PostgreSQLEventStore(database, transactions).append_in_current_transaction(
+        scope=scope,
         event_type=RECIPIENT_ACCEPTANCE_EVENTS[1],
         source=RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
         actor_id="local.node.operator",
@@ -195,7 +196,8 @@ def close_tool_credential_custody(
     if evidence is not None or store.get(payload["invocation_id"]) != current:
         raise OAuthResourceUseUnavailable
     if existing is None:
-        PostgreSQLEventStore(database, transactions).append(
+        PostgreSQLEventStore(database, transactions).append_in_current_transaction(
+            scope=scope,
             event_type=TOOL_CUSTODY_CLOSED_EVENT,
             source=RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
             actor_id="local.node.operator",

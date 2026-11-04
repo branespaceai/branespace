@@ -6,7 +6,7 @@ settlement and cancellation. The owner approved this direction after the manual
 Recall → model → Observe walkthrough.
 
 **2026-11-04 standing after bug repair:** the latest unchanged SQLite action is
-31 operations, 660 executes and 12 batches. The fixed ratchet and target both
+31 operations, 647 executes and 12 batches. The fixed ratchet and target both
 remain red. The [consolidated results](storage-performance-results-2026-10-31.md)
 give fresh timings, statement density, verification limits and manual retest
 scope. The dated checkpoints below retain their original evidence; lower counts
@@ -3143,3 +3143,94 @@ hashes match the final tree. Ruff, diff checks and strict structure checks pass
 for 21 affected scopes; ADR-175 is 399 lines and its 58 directly relevant ADR
 checks pass. No disposable `brane-event-windows-*` containers remain. The two
 explicit performance budget failures remain the outstanding measured gates.
+
+## 2026-11-04 follow-up: captured policy and OAuth receipt correctness
+
+R&D based on `3c06ca103`. Evidence is retained in
+`/private/tmp/brane-run-policy-oj06paai/`; this section supersedes the current
+counts above without rewriting the earlier checkpoints. No ADR, authority
+boundary, plugin contract or external-outcome classification changes here.
+
+Captured Run policy now reads its Run, Job and canonical creation roots in one
+bounded data query, shared across all five adapters. The two root-key selections
+retain duplicate witnesses and join event payloads afterward, avoiding a payload
+Cartesian product or Oracle CLOB union. Exact typed identities, source, payload,
+chronology, required capture and historical fallback validation remain. SQLite
+uses its existing identity indexes; PostgreSQL uses its existing typed Run and
+Job indexes with parameterized root lookups. No cross-transaction cache is added.
+The query-count contract records ordinary snapshot protocol separately: SQLite
+and MySQL add zero, PostgreSQL two, and Oracle/SQL Server one statement.
+
+The broader checks exposed an additional admitted-writer defect: OAuth reflected
+recipient rejection and credential-custody closure still used unregistered event
+appends. Phase exit rolled them back. The local attempt could reject a response
+without leaving the required durable rejection for subsequent owners. All five
+adapters now use the existing scoped event command. A callback's unrelated write
+still fails the phase and rolls back; the correction acknowledges only the
+validated command, never arbitrary participant writes. Unknown external effects
+remain unknown, and custody closure does not remove recipient rejection.
+
+Native verification exposed a separate MySQL combined-read failure: the result
+contained a relation key with null relation columns, although direct and simpler
+joined reads found the exact row. The primary-key relation query now has an
+explicit one-row bound, preserving its result in the combined read without an
+extra database call. MySQL documents that `LIMIT` prevents derived-table/CTE
+merging ([optimizer documentation](https://dev.mysql.com/doc/refman/8.4/en/derived-table-optimization.html)).
+The observed before/after result supports this bounded correction; it is not a
+claim that every other combined native query has been audited. All existing
+canonical relation and participant validation remains.
+
+Final focused verification:
+
+- `oauth-module-readback-final.log`: the complete SQLite OAuth execution module
+  passes **12/12**, including reflection, expiry, revocation and closure evidence.
+- `receipt-journal-final.log`: complete SQLite participant-lifetime and selected
+  journal classes pass **51/51**. `resource-fixture-fixed.log` records **4/4**
+  formerly broken resource-custody cases passing with an explicit session owner.
+- `oauth-final/<engine>/test-result.json`: both new receipt contracts pass on
+  **PostgreSQL, MySQL, Oracle and SQL Server**, with zero skipped cases or foreign
+  source imports. Each exercises real canonical invocation readback, committed
+  rejection/closure, and rollback after an unrelated callback write.
+- `postgres-verified/` records **15/15** policy/Memory checks. `native-final/`
+  records **5/5** on each of MySQL, Oracle and SQL Server, including the complete
+  Memory action and exact query-count/currentness contracts. Initial query-plan,
+  fixture-owner and protocol-count failures are retained separately, not hidden.
+- `model-policy-final.log`: **3/3** model-policy cases pass. The fixture persists
+  the requested policy before canonical Run capture; it no longer substitutes
+  only an in-memory snapshot. `architecture-final.log`: **24/24** ADR composition
+  checks pass against equivalent current Accepted wording; no invariant is dropped.
+
+Pristine comparisons use `git archive 3c06ca103` with both imports and working
+directory inside that archive. `pristine-cwd-check.log`, `baseline-oauth/` and
+`baseline-resource/` reproduce the old policy/ADR, OAuth and custody-fixture
+failures. All **8,348 tracked blobs** still match the checkpoint after testing,
+and the runners report no foreign project modules. The earlier incorrectly
+located `pristine-check.log` is not baseline evidence. The inventory records
+source-history attribution separately from verified first-failing-commit proof.
+
+Final complete Memory census: **31 operations/acquisitions/cuts, 647 executes,
+12 batches**, zero unattributed and seven unbudgeted acquisitions. It contains
+424 reads, 88 mutations, 82 transaction controls and 53 PRAGMAs. The captured-policy
+change removes 13 executes: initialization 37→32, main model claim 51→46 and
+turn publication 90→87. Conservative identical reads within an observed,
+unmutated transaction fall from 56 to **50**. The operation count is unchanged.
+
+The unchanged seven budget assertions replayed against the fresh census produce
+five passes and two failures. The execute ceiling tightens **660→647**; the
+operation ratchet remains **29** and the target **19**. Neither is raised,
+skipped or made green by changing the scenario. The measurement still declines
+new Memory retention and cannot establish that full user workflow.
+
+Three unprofiled action samples are **1.0689 / 1.0588 / 1.0741 seconds**. These use
+controlled providers and exclude setup; they are not Shell latency or a paired
+old-source speedup measurement. The measured action opens zero physical
+connections; teardown closes **105/105**, leaving zero. No ResourceWarnings
+occur in the final capture, timing or affected SQLite workflow logs.
+
+The final scoped Ruff, diff and structure checks are recorded with the source
+manifest. Nineteen affected directories satisfy the strict default structure
+policy without exceptions; ADR-175 remains 399 lines. All disposable
+`brane-run-policy-*` containers were removed. Full native product suites, populated
+Shell latency, native Windows locking and release qualification remain unrun.
+The [current report](storage-performance-results-2026-10-31.md) collects the
+manual retest sequence and remaining performance owners.

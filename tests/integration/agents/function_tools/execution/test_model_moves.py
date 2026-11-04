@@ -323,8 +323,18 @@ def register(context):
         self.runtime = RuntimeService(
             runtime=self.store, events=self.events, transactions=self.transactions
         )
-        with self.storage.read_snapshot():
-            model_policy = model_policy or self.storage.agent_run_policy.inspect()
+        if model_policy is not None:
+            # Canonical initialization captures the persisted current policy.
+            # Install an explicitly requested fixture policy before that owner
+            # runs, and retain its real revision for the callback constructor.
+            with self.storage.transaction() as scope:
+                current = self.storage.agent_run_policy.inspect()
+                model_policy = self.storage.agent_run_policy.replace_policy(
+                    expected_revision=current.revision, policy=model_policy.policy, scope=scope,
+                )
+        else:
+            with self.storage.read_snapshot():
+                model_policy = self.storage.agent_run_policy.inspect()
         if session_initializer is None:
             from tests.integration.agents.function_tools.execution.test_session_authority import (
                 initialize_session,

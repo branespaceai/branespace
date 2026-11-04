@@ -1,7 +1,7 @@
 """Canonical typed execution policies in the caller's coherent Oracle session."""
 
-from branespace.data_layer.oracle.database.statements import row, rows
-from branespace.data_layer.oracle.extensions.runtime import OracleRuntimeStore
+from branespace.data_layer.agent_custody.graph_sets.run_policy import read_captured_policy
+from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.settings import _setting, _SettingRows, encode
 from branespace.kernel.domain.agents.construction.response_construction_selection import (
@@ -10,24 +10,11 @@ from branespace.kernel.domain.agents.construction.response_construction_selectio
     ResponseConstructionSelectionSnapshot,
     response_construction_selection_from_value,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SEQUENTIAL_AGENT_RUN_JOB_TYPE,
-)
-from branespace.kernel.domain.extensions.runtime import (
-    JOB_CREATED_EVENT_TYPE,
-    RUN_CREATED_EVENT_TYPE,
-    RUNTIME_EVENT_SOURCE,
-)
 from branespace.kernel.domain.governance.agent_run_policy import (
-    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
     AgentRunPolicy,
     AgentRunPolicyRevisionConflict,
     AgentRunPolicySnapshot,
     agent_run_policy_from_value,
-    agent_run_policy_snapshot_from_value,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     MAX_EXACT_INTEGER,
@@ -38,7 +25,6 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
     validate_policy_revision,
 )
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
-from branespace.kernel.ports.governance.agent_run_policy import AgentRunPolicyCaptureError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -180,53 +166,9 @@ class OracleAgentRunPolicyStore(_CanonicalPolicySetting):
 
     def read_captured(self, *, run_id, require_capture=False) -> AgentRunPolicySnapshot:
         self._snapshot_required()
-        if type(run_id) is not str or not run_id or type(require_capture) is not bool:
-            raise AgentRunPolicyCaptureError("agent_run_policy_capture_invalid")
-        runtime = OracleRuntimeStore(self._connection, self._transactions)
-        run = runtime.get_run(run_id)
-        job = None if run is None else runtime.get_job(run.job_id)
-        if run is None or job is None or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
-            raise AgentRunPolicyCaptureError("agent_run_policy_parent_missing")
-        run_event = self._creation_event(RUN_CREATED_EVENT_TYPE, "run_id", run.id)
-        job_event = self._creation_event(JOB_CREATED_EVENT_TYPE, "job_id", job.id)
-        if (
-            encode(run_event.payload)
-            != encode({"run_id": run.id, "job_id": job.id, "state": "queued"})
-            or encode(job_event.payload)
-            != encode(
-                {
-                    "job_id": job.id,
-                    "job_type": job.job_type,
-                    "state": "queued",
-                    "payload": job.payload,
-                }
-            )
-            or job_event.sequence >= run_event.sequence
-        ):
-            raise AgentRunPolicyCaptureError("agent_run_policy_parent_inconsistent")
-        metadata = validate_recorded_sequential_agent_run_job_metadata(job_event.payload["payload"])
-        if "agent_run_policy" in metadata:
-            return agent_run_policy_snapshot_from_value(metadata["agent_run_policy"])
-        if require_capture:
-            raise AgentRunPolicyCaptureError("agent_run_policy_capture_missing")
-        return AgentRunPolicySnapshot(None, AgentRunPolicy(HISTORICAL_MAXIMUM_MODEL_ROUNDS))
-
-    def _creation_event(self, event_type, field, identity):
-        # Field names are these two private literals, not arbitrary JSON paths.
-        field = {"job_id": "job_id", "run_id": "run_id"}[field]
-        facts = rows(
-            self._connection,
-            "SELECT * FROM events WHERE event_type=:event_type AND JSON_EXISTS(payload_json, "
-            f"'$?(@.{field}.type() == \"string\" && @.{field} == $identity)' "
-            'PASSING :identity AS "identity") ORDER BY sequence FETCH FIRST 2 ROWS ONLY',
-            {"event_type": event_type, "identity": identity},
+        return read_captured_policy(
+            self._connection, run_id=run_id, require_capture=require_capture, dialect="oracle",
         )
-        if len(facts) != 1:
-            raise AgentRunPolicyCaptureError("agent_run_policy_parent_not_unique")
-        event = _event(facts[0])
-        if event.source != RUNTIME_EVENT_SOURCE:
-            raise AgentRunPolicyCaptureError("agent_run_policy_parent_source_invalid")
-        return event
 
 
 class OracleComputerDelegationPolicyStore(_CanonicalPolicySetting):

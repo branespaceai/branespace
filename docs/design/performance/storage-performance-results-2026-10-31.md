@@ -24,21 +24,29 @@ and lane admission share the provider-entry read; real Recall/Observe revocation
 still blocks provider entry. There is no new permission cache or transaction
 across a provider call.
 
+The latest follow-up combines each captured Run-policy read and its canonical
+Job/Run roots into one bounded data query on all five adapters. It also repairs
+OAuth rejection and custody-closure writes that were still unregistered with the
+Run phase. Those receipts now survive commit, while unrelated callback writes
+still roll back. A MySQL combined-read defect now preserves the invocation's
+relation through an explicit one-row subquery; no extra read or relaxed validator
+is introduced.
+
 Fresh Memory evidence, native-engine checks, source manifests and pristine-source
-test comparisons are in `/private/tmp/brane-event-windows-7jtaijhd/`. Its measured
-product source is unchanged by subsequent test, budget and documentation updates.
-OAuth's latest result remains the preceding consolidation capture in
+test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier
+canonical-event checkpoint remains in `/private/tmp/brane-event-windows-7jtaijhd/`.
+OAuth's latest performance count remains the preceding consolidation capture in
 `/private/tmp/brane-performance-consolidation-r5it9s9g/oauth/`; it was not rerun for
-this event-reading change.
+this follow-up. Its complete focused execution module was rerun for correctness.
 
 | Scenario | Fresh SQLite measurement | Scope |
 | --- | ---: | --- |
-| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 660 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 647 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
-| Memory action wall time, without SQL profiling | **1.164 / 1.270 / 1.162 seconds** | Three fresh fixtures, timed action only; controlled providers |
+| Memory action wall time, without SQL profiling | **1.069 / 1.059 / 1.074 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
-current count is substantially lower, but 660 is not a small justified final
+current count is substantially lower, but 647 is not a small justified final
 budget. An execute is a Python driver submission, not necessarily a transaction
 or wire round trip. The current 31 operations are implemented acquisition/snapshot
 boundaries, not 31 distinct user intentions.
@@ -63,27 +71,27 @@ phase twice. “Operation” retains the acquisition definition in the
 
 | Workflow step | Operations | Execute | Executemany |
 | --- | ---: | ---: | ---: |
-| Computer resource preparation and worker admission | 2 | 48 | 0 |
+| Computer resource preparation and worker admission | 2 | 43 | 0 |
 | Seal supplied text | 0 | 0 | 0 |
 | Recall claim, provider entry, corpus, embedding and settlement | 7 | 125 | 2 |
 | Recall result delivery | 1 | 5 | 0 |
-| Model claim, Context preparation/journal, provider admission and settlement | 12 | 215 | 4 |
+| Model claim, Context preparation/journal, provider admission and settlement | 12 | 210 | 4 |
 | Model result delivery | 1 | 5 | 0 |
 | Worker/Run terminal | 1 | 59 | 0 |
 | Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
-| Turn publication and independent completion notification | 2 | 129 | 6 |
-| **Total** | **31** | **660** | **12** |
+| Turn publication and independent completion notification | 2 | 126 | 6 |
+| **Total** | **31** | **647** | **12** |
 
-The 660 executes contain **437 reads, 88 mutations, 82 transaction/savepoint
+The 647 executes contain **424 reads, 88 mutations, 82 transaction/savepoint
 controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
 12 batches does not mean 12 affected rows. Statement density is a distinct defect
-from acquisition count: turn publication alone uses 90 executes, Run terminal
+from acquisition count: turn publication alone uses 87 executes, Run terminal
 59, and notification publication 39. Together those three writers contain
-130 reads and account for 188 executes.
+127 reads and account for 185 executes.
 
-Conservative repeat analysis finds **56 repeated identical expanded reads inside
+Conservative repeat analysis finds **50 repeated identical expanded reads inside
 an observed transaction without an intervening non-read/native boundary**. These
-include 16 identity fact reads, eight Job reads, eight Run reads and six history
+include 16 identity fact reads, five Job reads, five Run reads and six history
 exclusion reads. They are concrete review candidates, not permission to remove
 checks solely because SQL strings match. The complete redacted shapes, equality
 ordinals and callsites are in `calls.json` and `read-repetitions.json` in the
@@ -103,7 +111,7 @@ label would save no operation or SQL. The other six correspond to Computer
 preparation, the two provider entries, the two deliveries and notification.
 
 The seven budget assertions still produce **five passes and two failures**:
-the 29-operation/660-execute ratchet and the 19-operation target. The statement ceiling fell from 668 to 660; the operation ceiling was not
+the 29-operation/647-execute ratchet and the 19-operation target. The statement ceiling fell from 660 to 647; the operation ceiling was not
 raised, skipped or made green by narrowing the scenario. The 19-row design
 already records an unresolved independent-notification requirement under ADR-169;
 it is not a fully reconciled closeout budget. Any revision must explain necessary
@@ -145,6 +153,24 @@ without changing product semantics. The final test asserts the entire 257-Move
 prefix is validated even when only its last Move is requested. A further legacy launch-failure test now asserts provisional rollback rather than
 calling it postcommit loss. No failing behavioral assertion was disabled. Exact commands/results are in the follow-up
 ledger and evidence files.
+The Run-policy follow-up verifies one data query on every engine, with native
+snapshot protocol statements counted separately. Exact typed identities, duplicate
+roots, preceding writes, rollback and captured-policy limits remain checked.
+SQLite and PostgreSQL query plans use their existing identity indexes. The native
+complete Memory action passes on all four remote adapters; this is behavioral
+coverage, not a native execute-count or latency measurement.
+
+The additional OAuth repair passes its complete 12-case SQLite execution module,
+51 SQLite participant-lifetime/journal cases and four custody cases. Both new
+receipt contracts pass on PostgreSQL, MySQL, Oracle and SQL Server: durable
+rejection/closure succeeds, and a callback's unrelated write is rejected and
+rolled back. The shared relation read is exercised in those contracts. Pristine
+`3c06ca103` reproduces the original OAuth failures and four stale custody-fixture
+errors; their repaired assertions still preserve unknown external outcomes.
+The policy fixture now installs its requested policy before canonical Run capture;
+no product budget is widened. The ADR composition tests were updated to equivalent
+current Accepted wording, without changing an ADR or removing an invariant.
+
 The remaining broad [workflow inventory](platform-db-access-inventory.md) is still
 open: a shared mechanism's tests cannot certify every consumer's cost. Historical
 MCP, Agent, scheduling, record, indexing and title-page figures below and in the
