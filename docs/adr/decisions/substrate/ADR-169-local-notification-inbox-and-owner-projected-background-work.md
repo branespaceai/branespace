@@ -6,6 +6,13 @@ Date: 2026-09-25
 
 Accepted
 
+Clarified 2026-11-04 under the approved operation-owned storage plan: a Core
+completion adapter observes the exact committed owner evidence and publishes
+its notice in one independent selected-storage writer. It does not open a
+separate proof reader. This writer remains outside the completed operation;
+failed notice publication cannot change that operation or authorize replay.
+Plugin lifecycle publication retains its original callback-lifetime checks.
+
 Amended in place on 2026-10-04 at the owner's request to admit opt-in,
 browser-local desktop alerts from observed conversation state. The durable
 inbox and plugin publication boundary remain unchanged.
@@ -82,6 +89,11 @@ Concrete completion wording and the decision that an owner fact warrants a
 notice stay with its owner adapter. No generic event fan-out or scheduler is
 introduced. A missed best-effort notice cannot rewrite a completed operation
 or cause its effect to be repeated.
+The completion adapter's own writer validates current history, local-operator
+scope, private ownership and exact terminal evidence before publishing. Core
+notification writes use the selected adapter's existing admitted generic writer
+entry, without a preliminary admission read. Commit and confirmed cleanup precede
+returning a publication result; uncertain delivery never implies owner failure.
 
 The initial plugin entry is an optional `publish_notification` on the existing
 admitted app-lifecycle hook context. The host fixes the exact loaded plugin,

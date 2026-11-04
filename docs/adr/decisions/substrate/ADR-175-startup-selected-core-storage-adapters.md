@@ -6,6 +6,13 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-169: Core notification publication uses the existing
+generic writer entry. Completion proof and notice writes share that independent
+transaction, including selected history and local-operator ownership. No
+preliminary proof reader is required. Plugin lifecycle callbacks retain their
+original final lifetime check, and notification failure never changes completed
+owner work or authorizes its replay.
+
 Clarified 2026-11-04 with ADR-167: constructing an invocation-specific failure
 reporter uses its captured history locally when no prior recovery episode is
 needed. Failure writes admit that history; recovery retains its prior-revision

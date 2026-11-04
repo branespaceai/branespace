@@ -67,7 +67,7 @@ Independent plugin apps use the same storage contracts without manufacturing a R
 
 Review correction: the first version also placed notification publication in the
 last transaction. ADR-169 says a missed best-effort notice cannot rewrite a
-completed operation. The current notification path remains a separate read and
+completed operation. Completion proof and publication now share one independent
 writer. Its integration or separate justified operation budget is unresolved;
 the 19-operation table is therefore not yet a complete accepted closeout budget.
 Do not silently put notification failure into the completed turn's transaction,
@@ -2500,3 +2500,88 @@ and `tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMe
 the census uses the unchanged `capture_memory_turn()` plus `assert_ratchet()` and
 the existing `test_memory_turn_reaches_19_operations()` assertion. The operation
 ownership, SQL density and full performance objective remain open.
+
+## Completion proof and publication share one writer — 2026-11-04
+
+R&D continuation from `7bef7377b`. Core completion adapters now check the exact
+committed turn/Job evidence and publish the notice through one selected generic
+writer. Previously the proof reader and the publisher opened independently,
+producing two acquisitions and four snapshots/transactions for one notice.
+Core publication and attention also use the existing deferred writer entry;
+admission occurs inside the transaction. No adapter, kernel port or plugin
+contract was added. Plugin lifecycle publication keeps its original final
+callback-lifetime check. A failed notice still cannot change completed work or
+replay its effects. ADR-169/175 and the decision spine record this ownership.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 43 | 40 |
+| Acquisitions | 40 | 39 |
+| Read/transaction starts | 43 | 40 |
+| Unbudgeted acquisitions | 17 | 16 |
+| Python `execute()` | 779 | 761 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete SQLite Memory scenario passes, now also asserting that
+the exact turn completion notice exists. That assertion is outside the measured
+action; a swallowed publication failure cannot masquerade as a reduction. The
+ratchet additionally asserts exactly one acquisition and one transaction for
+completion proof/publication. Zero acquisitions are unattributed and no observer
+error occurred. The full target still fails (`40 > 19`); notification work remains
+in the total, and its unresolved budget is not silently increased or hidden.
+
+The complete Memory workflow also passes on every native engine. Fixture and
+post-action assertion work are excluded; driver-internal forwarding is reported
+separately, and the local coordination-file work remains included:
+
+| Selected adapter | Application Python `execute()` entries |
+| --- | ---: |
+| SQLite | 761 |
+| PostgreSQL | 1,112 |
+| MySQL | 1,686 |
+| Oracle | 1,389 |
+| SQL Server | 1,297 |
+
+These are actual application driver entries, not transactions or engine-internal
+table accesses. Native logical-boundary censuses were not rerun. Their previous
+statement measurements predate several shared application changes; the full
+native difference must not be attributed only to this notification correction.
+
+Forty-three focused SQLite inbox, Agent/Index completion and plugin-publication
+tests pass. Thirty focused ADR/import checks pass. One-writer publication and
+lost-acknowledgement checks pass on all four native engines. Their initial fixture
+omitted local-operator initialization; inspection confirmed the missing identity,
+and the follow-up uses the normal initialization owner. No product fallback was
+introduced. Two existing SQLite batch tests patched the retired readiness seam;
+both fail on the unchanged baseline. They now patch the actual readiness method,
+retaining the exact call-count and rollback assertions. Projection-fault tests
+also assert that the injected fault was reached.
+
+Three older `SQLiteCompletionTests` still fail before producing a completed
+turn, identically on the isolated unchanged baseline. They remain failures. The
+same three test methods pass when composed with the working Memory fixture:
+completion deduplication and durable HTTP attention, refusal after private
+ownership loss, and notice failure without replaying the model. This does not
+repair or qualify the older fixture. Existing unclosed-database ResourceWarnings
+also remain unresolved.
+
+Three alternating uninstrumented baseline/current pairs exclude fixtures and
+assertions. Total medians are 1.071 → 1.096 seconds; Recall 0.135 → 0.133, model
+0.298 → 0.295 and Observe 0.045 → 0.044 seconds. These small samples demonstrate
+no total latency improvement. SQL density remains excessive: the current SQLite
+capture includes 498 SELECT/CTE entries, 78 PRAGMAs and repeated metadata reads
+inside the remaining owners. Lower acquisition counts alone do not close that
+problem. No exhaustive or release-qualification gate ran.
+
+Evidence, isolated baseline, commands, all initial failures, native reports,
+statement breakdown and timing samples are preserved under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-notification-owner-5pr4vsma/`.
+`sqlite-command.txt` names the four focused suites; `architecture.log` records
+the 30 architecture cases. The existing `capture_memory_turn()` and
+`assert_ratchet()` produce `after-census.json` and `ratchet.log`; `sqlite-driver.json`
+and `sql-breakdown.json` preserve SQL attribution. Native launchers and their exact
+test selections are in `native/`, with original failures in `native/initial/`.
+`memory-completion-checks.py` reuses the three unchanged completion test methods
+with the Memory fixture, and `run-latency.py` repeats the six timing commands.
+Changed-file Ruff, whitespace and the four affected Python directory structure
+checks pass. The full operation, SQL density and performance objective is open.

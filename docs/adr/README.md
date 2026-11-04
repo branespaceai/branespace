@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-169/175's 2026-11-04 completion-notification clarification assigns exact
+terminal proof and notice publication to one independent selected-storage
+writer. Core notification writes acquire admission inside that writer; plugin
+lifecycle publication keeps its final callback-lifetime check. A failed notice
+cannot change completed owner work or cause effect replay.
+
 ADR-167/175's 2026-11-04 reporting-construction clarification treats an exact
 invocation's captured history as a reporting destination, not an authority
 decision. Creating a reporter with no prior episode to resolve opens no storage.

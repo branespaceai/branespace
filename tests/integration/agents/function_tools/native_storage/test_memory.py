@@ -210,7 +210,8 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
     def test_memory_corpus_and_conversation_use_the_same_selected_database(self):
         from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 
-        self.assert_published(self.execute())
+        turn = self.execute()
+        self.assert_published(turn)
         owner = MemoryCorpusOwner(
             memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1"
         )
@@ -225,6 +226,10 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
             self.assertEqual(
                 [row.item.proposition for row in items], ["Synthetic remembered preference."]
             )
+            notices = reader.notifications.list_page().items
+            self.assertEqual(len(notices), 1)
+            self.assertEqual(notices[0].source_key, f"{turn.turn_id}:{turn.latest_event_id}")
+            self.assertEqual(notices[0].title, "Agent turn completed")
         self.assertEqual(list((self.home / "data" / "plugins").rglob("*.sqlite3")), [])
 
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):

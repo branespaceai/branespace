@@ -49,7 +49,7 @@ class SelectedCompletionContract(SelectedWorkerFixture):
 
     def test_lost_conversation_ownership_cannot_publish_completion_or_repeat_work(self):
         with patch(
-            "branespace.app.services.governance.notifications.completions.publish_core_notification",
+            "branespace.app.services.governance.notifications.completions._publish_completion",
             side_effect=NotificationPublicationError("disposable notice outage"),
         ):
             turn = execute_function_tool_cli_turn(self.consume())
@@ -126,6 +126,25 @@ class PostgreSQLCompletionTests(SelectedCompletionContract, unittest.TestCase):
 
 
 class SelectedInboxContract:
+    def test_core_publication_uses_one_writer_without_a_preliminary_session(self):
+        provider, acquisitions = self.reopen(), []
+
+        class OwnedWriter:
+            def session(self, **kwargs):
+                raise AssertionError("Core publication must not open a preliminary session")
+
+            @contextmanager
+            def phase_session(self, **kwargs):
+                acquisitions.append(kwargs)
+                with provider.phase_session(**kwargs) as owner:
+                    yield owner
+
+        notice = self.publish(storage_provider=OwnedWriter())
+        self.assertEqual(len(acquisitions), 1)
+        self.assertEqual(self.endpoint().notifications()["items"][0]["notification_id"],
+                         notice.notification_id)
+        self.assertEqual(sum(event.event_type == PUBLISHED for event in self.events()), 1)
+
     def test_pinned_corpus_and_notification_reads_require_history_and_cleanup(self):
         from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
         from branespace.app.services.agents.sessions.projections.corpus_revision import (
@@ -194,6 +213,14 @@ class SelectedInboxContract:
                     patch.object(storage.local_identity, "read", return_value=None),
                 ):
                     yield storage
+
+            @contextmanager
+            def phase_session(self, **kwargs):
+                with (
+                    provider.phase_session(**kwargs) as owner,
+                    patch.object(owner._session.local_identity, "read", return_value=None),
+                ):
+                    yield owner
 
         before = self.events()
         endpoint = AppNotificationCenterEndpoint(
@@ -342,20 +369,26 @@ class SelectedInboxContract:
     def test_projection_write_failure_rolls_back_event_graph_and_attention(self):
         provider = self.reopen()
         before = self.events()
+        writes = []
+
+        def fail_projection(*args, **kwargs):
+            writes.append("put")
+            raise RuntimeError("injected")
 
         class BrokenProjection:
             @contextmanager
-            def session(self, *, readonly=False):
+            def phase_session(self, **kwargs):
                 with (
-                    provider.session(readonly=readonly) as storage,
+                    provider.phase_session(**kwargs) as owner,
                     patch.object(
-                        storage.notifications, "put", side_effect=RuntimeError("injected")
+                        owner._session.notifications, "put", side_effect=fail_projection
                     ),
                 ):
-                    yield storage
+                    yield owner
 
         with self.assertRaises(NotificationPublicationError):
             self.publish(storage_provider=BrokenProjection())
+        self.assertEqual(writes, ["put"])
         self.assertEqual(self.events(), before)
         self.assertEqual(self.endpoint().notifications()["items"], [])
 
@@ -434,8 +467,9 @@ class SelectedInboxContract:
 
         class BrokenProjection:
             @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
+            def phase_session(self, **kwargs):
+                with provider.phase_session(**kwargs) as owner:
+                    storage = owner._session
                     put, calls = storage.notifications.put, 0
 
                     def fail_second(*args, **kwargs):
@@ -446,7 +480,7 @@ class SelectedInboxContract:
                         return put(*args, **kwargs)
 
                     with patch.object(storage.notifications, "put", fail_second):
-                        yield storage
+                        yield owner
 
         with self.assertRaises(NotificationCenterUnavailable):
             AppNotificationCenterEndpoint(
@@ -477,9 +511,9 @@ class SelectedInboxContract:
 
         class LostAcknowledgement:
             @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
+            def phase_session(self, **kwargs):
+                with provider.phase_session(**kwargs) as owner:
+                    yield owner
                 raise RuntimeError("injected acknowledgement loss")
 
         with self.assertRaises(NotificationPublicationError):
@@ -549,27 +583,40 @@ class SelectedInboxContract:
         self.publish()
         provider = self.reopen()
         before = self.events()
+        changed = []
+
+        def replace_history_after(storage, stack, name):
+            original = getattr(storage.notifications, name)
+
+            def lose_history(*args, **kwargs):
+                result = original(*args, **kwargs)
+                changed.append(name)
+                if name == "put":
+                    # Writer admission owns history validation. Change its
+                    # captured pin instead of patching an obsolete helper read.
+                    storage._expected_history = replace(
+                        storage.history.current(), history_id=str(uuid4()),
+                    )
+                else:
+                    stack.enter_context(patch.object(
+                        storage.history, "require_current", side_effect=ValueError("history lost"),
+                    ))
+                return result
+
+            stack.enter_context(patch.object(storage.notifications, name, lose_history))
 
         class ChangedHistory:
             @contextmanager
             def session(self, *, readonly=False):
                 with provider.session(readonly=readonly) as storage, ExitStack() as stack:
-                    name = "list_page" if readonly else "put"
-                    original = getattr(storage.notifications, name)
-
-                    def lose_history(*args, **kwargs):
-                        result = original(*args, **kwargs)
-                        stack.enter_context(
-                            patch.object(
-                                storage.history,
-                                "require_current",
-                                side_effect=ValueError("history lost"),
-                            )
-                        )
-                        return result
-
-                    stack.enter_context(patch.object(storage.notifications, name, lose_history))
+                    replace_history_after(storage, stack, "list_page" if readonly else "put")
                     yield storage
+
+            @contextmanager
+            def phase_session(self, **kwargs):
+                with provider.phase_session(**kwargs) as owner, ExitStack() as stack:
+                    replace_history_after(owner._session, stack, "put")
+                    yield owner
 
         with self.assertRaises(NotificationCenterUnavailable):
             AppNotificationCenterEndpoint(
@@ -577,6 +624,7 @@ class SelectedInboxContract:
             ).notifications()
         with self.assertRaises(NotificationPublicationError):
             self.publish("later", storage_provider=ChangedHistory())
+        self.assertEqual(changed, ["list_page", "put"])
         self.assertEqual(self.events(), before)
 
 
@@ -613,13 +661,13 @@ class SQLiteInboxTests(SelectedInboxContract, unittest.TestCase):
                 )
         endpoint = AppNotificationCenterEndpoint(app_home=self.home, storage_provider=self.provider)
         cutoff = endpoint.notifications()["revision"]
-        original = SQLiteNotificationRepository.require_ready
+        original = SQLiteNotificationRepository._ready
         for action in ("read", "dismiss"):
             with (
                 self.subTest(action=action),
                 patch.object(
                     SQLiteNotificationRepository,
-                    "require_ready",
+                    "_ready",
                     autospec=True,
                     side_effect=original,
                 ) as readiness,
@@ -641,7 +689,7 @@ class SQLiteInboxTests(SelectedInboxContract, unittest.TestCase):
         self.publish("final-check")
         endpoint = AppNotificationCenterEndpoint(app_home=self.home, storage_provider=self.provider)
         cutoff, before = endpoint.notifications()["revision"], self.events()
-        original = SQLiteNotificationRepository.require_ready
+        original = SQLiteNotificationRepository._ready
         calls = 0
 
         def validate(repository):
@@ -652,7 +700,7 @@ class SQLiteInboxTests(SelectedInboxContract, unittest.TestCase):
             return original(repository)
 
         with (
-            patch.object(SQLiteNotificationRepository, "require_ready", validate),
+            patch.object(SQLiteNotificationRepository, "_ready", validate),
             self.assertRaises(NotificationCenterUnavailable),
         ):
             endpoint.attention_batch(action="read", through_revision=cutoff)

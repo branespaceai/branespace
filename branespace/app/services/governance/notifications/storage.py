@@ -18,6 +18,35 @@ def require_local_notification_scope(storage):
 
 @contextmanager
 def notification_session(provider, *, readonly=False, expected_history=None, require_active=None):
+    with notification_storage(
+        provider, readonly=readonly, expected_history=expected_history, require_active=require_active
+    ) as (storage, scope, _):
+        yield notification_service(storage), scope
+
+
+def notification_service(storage):
+    return NotificationService(
+        store=storage.notifications,
+        events=storage.events,
+        branes=storage.branes,
+        relations=storage.relations,
+        transactions=storage.transactions,
+    )
+
+
+@contextmanager
+def notification_storage(provider, *, readonly=False, expected_history=None, require_active=None):
+    """Keep proof and publication with the same selected storage owner."""
+    if not readonly and require_active is None:
+        # Core owns the complete writer. Its ordinary admission brackets the
+        # proof and publication; no preliminary storage read is needed.
+        with (
+            provider.phase_session(expected_history=expected_history) as owner,
+            owner.transaction() as (storage, scope),
+        ):
+            yield storage, scope, require_local_notification_scope(storage)
+        _require_cleanup(storage)
+        return
     if require_active is not None:
         require_active()
     options = {} if require_active is None else {"wait_for_locks": False}
@@ -43,25 +72,20 @@ def notification_session(provider, *, readonly=False, expected_history=None, req
             (storage.admitted_history if expected_history is None else expected_history),
             scope=scope,
         )
-        require_local_notification_scope(storage)
+        principal = require_local_notification_scope(storage)
         if require_active is not None:
             require_active()
-        yield (
-            NotificationService(
-                store=storage.notifications,
-                events=storage.events,
-                branes=storage.branes,
-                relations=storage.relations,
-                transactions=storage.transactions,
-            ),
-            scope,
-        )
+        yield storage, scope, principal
         storage.history.require_current(history, scope=scope)
         if not readonly:
             storage.require_participants(scope)
         if require_active is not None:
             require_active()
     if admitted_read:
-        cleanup = getattr(storage, "_fact_cleanup_receipt", None)
-        if cleanup is not None and cleanup.confirmed is not True:
-            raise NotificationsUnavailable("Notification read cleanup is unconfirmed.")
+        _require_cleanup(storage)
+
+
+def _require_cleanup(storage):
+    cleanup = getattr(storage, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise NotificationsUnavailable("Notification storage cleanup is unconfirmed.")

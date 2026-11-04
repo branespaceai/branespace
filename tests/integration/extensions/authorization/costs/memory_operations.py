@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 43
-BEST_ACQUISITIONS = 40
-BEST_CUTS = 43
-BEST_EXECUTES = 779
+BEST_DATABASE_UNITS = 40
+BEST_ACQUISITIONS = 39
+BEST_CUTS = 40
+BEST_EXECUTES = 761
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -256,6 +256,13 @@ def assert_ratchet(case, report):
     memory_events = [row for row in report["acquisitions"] if row["owner"] ==
         "branespace/app/services/memory/operation_authority/invocation_events.py:_append_and_confirm"]
     case.assertEqual(memory_events, [], "Observe intent/outcome belong to claim/settlement")
+    notifications = [row for row in report["acquisitions"] if any(
+        site.startswith("branespace/app/services/governance/notifications/completions.py:")
+        and site.endswith(":publish_agent_turn_completion") for site in row["sites"]
+    )]
+    case.assertEqual(len(notifications), 1, "Completion proof and notice share one writer")
+    case.assertFalse(notifications[0]["readonly"])
+    case.assertEqual(len(notifications[0]["cuts"]), 1)
     for counter, maximum in (("database_units", BEST_DATABASE_UNITS),
                              ("acquisitions", BEST_ACQUISITIONS), ("cuts", BEST_CUTS),
                              ("executes", BEST_EXECUTES), ("batches", BEST_BATCHES)):

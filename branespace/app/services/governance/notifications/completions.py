@@ -7,11 +7,9 @@ Re-observing the same owner fact uses the same immutable notification identity.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-
-from branespace.app.services.governance.notifications.publication import publish_core_notification
 from branespace.app.services.governance.notifications.storage import (
-    require_local_notification_scope,
+    notification_service,
+    notification_storage,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
@@ -30,7 +28,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
-from branespace.kernel.domain.substrate.notifications import NotificationEvidence
+from branespace.kernel.domain.substrate.notifications import NotificationDraft, NotificationEvidence
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 _TURN_NOTICES = {
@@ -66,12 +64,9 @@ def publish_agent_turn_completion(
 ) -> None:
     """Observe one terminal turn; never copy request, response, or error text."""
     try:
-        provider = storage_provider
-        with provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(
-                storage.admitted_history if expected_history is None else expected_history
-            )
-            principal = require_local_notification_scope(storage)
+        with notification_storage(
+            storage_provider, expected_history=expected_history
+        ) as (storage, scope, principal):
             turn = storage.turns.get(turn_id)
             if turn is None or turn.state not in _TURN_NOTICES:
                 return
@@ -89,34 +84,29 @@ def publish_agent_turn_completion(
                 or event.payload.get("previous_revision") != turn.revision - 1
             ):
                 return
-            storage.history.require_current(history)
-        publish_core_notification(
-            source_id="agent.conversation.turn",
-            source_key=f"{turn.turn_id}:{event.id}",
-            title=title,
-            body=body,
-            severity=severity,
-            evidence=(
-                NotificationEvidence(RelationTargetType.BRANE, turn.conversation_id),
-                NotificationEvidence(RelationTargetType.BRANE, turn.turn_id),
-                NotificationEvidence(RelationTargetType.EVENT, event.id),
-            ),
-            storage_provider=provider,
-            expected_history=history,
-        )
+            _publish_completion(
+                storage, scope,
+                source_id="agent.conversation.turn",
+                source_key=f"{turn.turn_id}:{event.id}",
+                title=title,
+                body=body,
+                severity=severity,
+                evidence=(
+                    NotificationEvidence(RelationTargetType.BRANE, turn.conversation_id),
+                    NotificationEvidence(RelationTargetType.BRANE, turn.turn_id),
+                    NotificationEvidence(RelationTargetType.EVENT, event.id),
+                ),
+            )
     except Exception:
         # The owner outcome is already committed. Notice failure must not turn
         # it into a failure or make a worker repeat its model/tool effects.
         return
 
 
-@contextmanager
-def _index_completion_storage(storage_provider, expected_history):
-    with storage_provider.session(readonly=True) as session, session.read_snapshot():
-        history = session.history.require_current(expected_history)
-        require_local_notification_scope(session)
-        yield session.relevance_projections, session.runtime, session.events, history
-        session.history.require_current(history)
+def _publish_completion(storage, scope, **notice):
+    return notification_service(storage).publish(
+        NotificationDraft(source_kind="kernel", **notice), scope=scope,
+    )
 
 
 def publish_index_completion(
@@ -127,10 +117,11 @@ def publish_index_completion(
 
     try:
         storage_provider = require_relevance_storage_provider(storage_provider)
-        with _index_completion_storage(storage_provider, expected_history) as owners:
-            projections, runtime, events, history = owners
-            record = projections.get(job_id)
-            job = runtime.get_job(job_id)
+        with notification_storage(
+            storage_provider, expected_history=expected_history
+        ) as (storage, scope, _):
+            record = storage.relevance_projections.get(job_id)
+            job = storage.runtime.get_job(job_id)
             if (
                 record is None
                 or record.promotion is None
@@ -143,7 +134,7 @@ def publish_index_completion(
             # A valid Job has at most QUEUED -> RUNNING -> terminal. Observe
             # one extra transition to reject ambiguous/corrupt history without
             # materializing every Run, Move and indexing-progress event.
-            transitions = events.list_events_by_type(
+            transitions = storage.events.list_events_by_type(
                 event_types=(JOB_STATE_CHANGED_EVENT_TYPE,), job_id=job_id, limit=3
             )
             if len(transitions) > 2:
@@ -160,19 +151,18 @@ def publish_index_completion(
             if len(terminal_events) != 1:
                 return
             event = terminal_events[0]
-        publish_core_notification(
-            source_id="relevance.host_local.index",
-            source_key=f"{job_id}:{event.id}",
-            title="Local index updated",
-            body="Local indexing completed for the recorded source revision.",
-            severity="success",
-            storage_provider=storage_provider,
-            expected_history=history,
-            evidence=(
-                NotificationEvidence(RelationTargetType.JOB, job_id),
-                NotificationEvidence(RelationTargetType.EVENT, event.id),
-            ),
-        )
+            _publish_completion(
+                storage, scope,
+                source_id="relevance.host_local.index",
+                source_key=f"{job_id}:{event.id}",
+                title="Local index updated",
+                body="Local indexing completed for the recorded source revision.",
+                severity="success",
+                evidence=(
+                    NotificationEvidence(RelationTargetType.JOB, job_id),
+                    NotificationEvidence(RelationTargetType.EVENT, event.id),
+                ),
+            )
     except Exception:
         # A missing notice never changes promotion, Job state, or maintenance
         # scheduling, and cannot authorize a second embedding operation.
