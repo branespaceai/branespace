@@ -6,6 +6,13 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: claiming an exact prepared fanout plan and
+collecting its sealed lane metadata are local custody transitions. They may
+validate supplied claim-writer runtime facts but acquire no independent storage
+observation. They grant no effect, corpus or disclosure authority. Actual
+participant entry, each corpus callback and result disclosure retain fresh
+authority admission; local identity, one-use state and cleanup remain mandatory.
+
 Clarified 2026-11-04 with ADR-123/175: caller-owned Recall claim validation
 supplies its exact intent after acknowledged commit and clean scope release;
 dispatch does not reread that immutable fact. Each selected corpus read owns

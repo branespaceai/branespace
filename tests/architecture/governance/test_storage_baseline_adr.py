@@ -6,6 +6,15 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_memory_fanout_metadata_owns_no_authority_acquisition(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("local custody transitions", records["121"])
+        self.assertIn("They grant no effect, corpus or disclosure authority", records["121"])
+        self.assertIn("sealed lane collection are local custody operations", records["175"])
+        self.assertIn("fanout-metadata clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_host_handoff_does_not_duplicate_destination_disclosure(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

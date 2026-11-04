@@ -2189,3 +2189,58 @@ Recall/model frame windows increased from about 0.009/0.010 to 0.026/0.025 s
 as they became the first result-currentness observations. These small samples
 do not establish a general latency improvement. Ruff, diff whitespace and
 affected source/directory structure checks pass.
+
+## Memory fanout metadata stays local — 2026-11-04
+
+R&D continuation from `72dc9ff95`. Claiming a prepared Memory plan and collecting
+its sealed lanes no longer reopen storage to observe runtime publication. These
+operations check exact local custody, host identity and one-use state; when the
+claim writer supplies runtime facts, they validate those facts in place. Actual
+participant entry, corpus transactions and result disclosure still own current
+authority. The shared change applies above the selected adapter interface and
+adds no plugin privilege or database access. ADR-121/175 and the decision spine
+record the ownership clarification.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 59 | 56 |
+| Acquisitions | 50 | 47 |
+| Read/transaction starts | 59 | 56 |
+| Unbudgeted acquisitions | 27 | 24 |
+| Python `execute()` | 884 | 881 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged SQLite Memory fixture succeeds, with no unattributed
+acquisitions or observer errors. Five budget/ownership assertions pass;
+the acceptance assertion remains red (`56 > 19`). Four generation-coordination
+connections and their additional transaction starts remain counted. This small
+change eliminates three metadata acquisitions; it does not complete a whole
+Recall/Observe budget row or resolve SQL density.
+
+Focused coverage exercises zero, one and two Recall/Observe lanes, local plan
+corruption and actual participant admission. A live handler substitution blocks
+the provider; normal-owner grant revocation after Observe claim and during
+Recall handle preparation still prevents the effect. The complete native-storage
+contract now also forbids acquisition during fanout claim/metadata collection.
+Only its SQLite implementation was run for this slice. All 27 focused fanout,
+revocation and ADR checks pass.
+
+One old test expected an unactivated source edit to replace or invalidate the
+already loaded plugin release. The unchanged baseline fails that assertion.
+ADR-016/118 retain the loaded release until an explicit lifecycle change; the
+test now proves that behavior through actual invocation and separately rejects
+live handler substitution. No runtime source scan was added to satisfy the old
+expectation. The local host-identity check is shared by metadata collection and
+the existing full revalidation path without changing its predicate.
+
+Three alternating uninstrumented baseline/current timing pairs, excluding
+fixtures and assertions, measured total medians 1.154 → 1.108 s, Recall
+0.134 → 0.134 s, model 0.305 → 0.307 s and Observe 0.053 → 0.044 s. This small
+sample does not establish a general latency improvement. Ruff, diff whitespace
+and affected structure checks pass for seven Python files and five directories.
+
+Native engines, exhaustive suites and release qualification were not rerun.
+Existing fixture-transport warnings and previously recorded stale standalone
+test groups remain unresolved. Complete counts, acquisition/SQL stacks, baseline
+source, preserved failures and exact verification commands are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-fanout-owner-dckmf6cx/`.

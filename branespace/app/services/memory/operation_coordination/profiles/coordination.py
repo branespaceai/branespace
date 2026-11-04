@@ -5,10 +5,7 @@ from pathlib import Path
 from threading import RLock
 from typing import NoReturn
 
-from branespace.app.services.extensions.runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -48,6 +45,7 @@ from branespace.app.services.memory.operation_coordination.profiles.failures imp
 )
 from branespace.app.services.memory.operation_coordination.profiles.metadata import (
     _ProfileCoordinationMetadata,
+    _require_host_runtime,
 )
 from branespace.app.services.memory.operation_coordination.profiles.routes import (
     _bind_prepared_coordination_route,
@@ -478,12 +476,12 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
 
     def _claim_for_fanout(self, *, runtime_observation=None) -> None:
         with _revoke_on_profile_coordination_failure(self):
-            self.__revalidate_snapshot(expected_state="ready", runtime_observation=runtime_observation)
+            self._fanout_inputs(preparing_intent=True, runtime_observation=runtime_observation)
             with self.__lock:
                 if self.__state != "ready":
                     raise _unavailable()
                 self.__state = "claimed"
-            self.__revalidate_snapshot(expected_state="claimed", runtime_observation=runtime_observation)
+            self._fanout_inputs(runtime_observation=runtime_observation)
 
     def _inspect_current_plan_authority(
         self,
@@ -529,7 +527,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         | tuple[_MemoryObserveProfileLaneExecutionCustody, ...],
         tuple[tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str], ...],
     ]:
-        """Inspect ready intent metadata or claimed fanout using the caller's facts."""
+        """Collect exact local plan custody; actual participant entry owns authority."""
         expected_state = "ready" if preparing_intent else "claimed"
         with _revoke_on_profile_coordination_failure(self):
             with self.__lock:
@@ -546,6 +544,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 plan = self.__plan
             if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
                 raise _unavailable()
+            _require_host_runtime(
+                mounted_runtime, app_home=app_home, source_roots=source_roots,
+            )
             arguments = dict(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=self,
@@ -555,9 +556,10 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 final_plan=plan,
             )
             lane_custodies, identities = capsule._profile_fanout_inputs_structure(**arguments)
-            # The collector invokes no provider or caller callback. Refresh after
-            # collection, then fence only exact local custody again before return.
-            self.__revalidate_snapshot(expected_state=expected_state, runtime_observation=runtime_observation)
+            # This is inert metadata, not permission to call a participant. An
+            # existing claim writer may supply its facts; never acquire here.
+            if runtime_observation is not None:
+                capsule._validate_runtime_currentness(runtime_observation=runtime_observation)
             current_lanes, current_identities = capsule._profile_fanout_inputs_structure(
                 **arguments
             )
@@ -753,15 +755,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             participant_seals = self.__participant_seals
             execution_identity = self.__execution_identity
             plan = self.__plan
-        loading_result = mounted_runtime.loading_result_for_host(
-            app_home=app_home,
-            source_roots=source_roots,
+        _require_host_runtime(
+            mounted_runtime, app_home=app_home, source_roots=source_roots,
         )
-        if (
-            type(loading_result) is not PluginRuntimeLoadingResult
-            or loading_result is not mounted_runtime.loading_result
-        ):
-            raise _unavailable()
         _revalidate_prepared_coordination_route(
             capsule=capsule,
             guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,

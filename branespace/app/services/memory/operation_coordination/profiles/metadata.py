@@ -1,6 +1,16 @@
 """Read-only metadata checks for the exact retained Memory coordination owner."""
 
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.memory.operation_coordination.profiles.failures import _unavailable
+
+
+def _require_host_runtime(mounted_runtime, *, app_home, source_roots):
+    loading_result = mounted_runtime.loading_result_for_host(
+        app_home=app_home, source_roots=source_roots,
+    )
+    if (type(loading_result) is not PluginRuntimeLoadingResult
+            or loading_result is not mounted_runtime.loading_result):
+        raise _unavailable()
 
 
 class _ProfileCoordinationMetadata:

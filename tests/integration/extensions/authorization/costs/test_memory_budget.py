@@ -61,3 +61,9 @@ class MemoryOperationBudgetTests(unittest.TestCase):
                              [site.rsplit(":", 1)[-1] for site in acquisition["sites"]])
         deliveries = [row for row in self.report["operations"] if row["name"] == "callback.delivery"]
         self.assertEqual(len(deliveries), 2, "Recall and model each have one actual frame disclosure")
+
+    def test_memory_fanout_metadata_opens_no_storage(self):
+        for acquisition in self.report["acquisitions"]:
+            methods = {site.rsplit(":", 1)[-1] for site in acquisition["sites"]}
+            self.assertTrue({"_claim_for_fanout", "_fanout_inputs"}.isdisjoint(methods),
+                            f"Local Memory plan custody acquired storage: {acquisition['id']}")

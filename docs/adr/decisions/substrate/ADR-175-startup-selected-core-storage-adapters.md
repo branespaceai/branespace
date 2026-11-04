@@ -6,6 +6,12 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121: Memory fanout plan claiming and sealed lane
+collection are local custody operations and open no storage. When their caller
+already owns runtime facts, those facts may be validated in place. Provider
+entry, corpus callbacks and result disclosure remain separate authority owners;
+all selected adapters follow the same boundary.
+
 Clarified 2026-11-04 with ADR-123/159: internal host result handoffs consume exact
 acknowledged settlement facts and perform local bookkeeping without acquiring
 storage. Actual destination delivery owns the fresh authority observation and

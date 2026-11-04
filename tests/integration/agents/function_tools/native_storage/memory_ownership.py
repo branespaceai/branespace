@@ -43,6 +43,43 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_memory_fanout_claim_and_metadata_collection_acquire_no_storage(self):
+        from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+            _PreparedMemoryProfileCoordination,
+        )
+
+        custody, active, visited = self.consume(), [], set()
+
+        def guarded(acquire):
+            @contextmanager
+            def opened(provider, **kwargs):
+                self.assertFalse(active, f"Memory metadata acquired storage: {active}")
+                with acquire(provider, **kwargs) as owner:
+                    yield owner
+            return opened
+
+        def local(method, name):
+            def called(owner, **kwargs):
+                active.append(name)
+                visited.add(name)
+                try:
+                    return method(owner, **kwargs)
+                finally:
+                    active.pop()
+            return called
+
+        with ExitStack() as patches:
+            for name in ("session", "phase_session", "_resource_read_phase"):
+                acquire = getattr(type(self.provider), name, None)
+                if acquire is not None:
+                    patches.enter_context(patch.object(type(self.provider), name, guarded(acquire)))
+            for name in ("_claim_for_fanout", "_fanout_inputs"):
+                method = getattr(_PreparedMemoryProfileCoordination, name)
+                patches.enter_context(patch.object(_PreparedMemoryProfileCoordination, name,
+                                                  local(method, name)))
+            self.assert_published(self.execute(custody))
+        self.assertEqual(visited, {"_claim_for_fanout", "_fanout_inputs"})
+
     def test_worker_initialization_shares_profile_facts_without_resolving_computer_again(self):
         from branespace.app.services.agents.tools.preparation.profile import (
             PreparedFunctionToolProfile,

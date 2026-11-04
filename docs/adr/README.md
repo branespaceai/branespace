@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/175's 2026-11-04 fanout-metadata clarification makes claiming a prepared
+Memory plan and collecting its exact lanes local custody operations. Supplied
+claim-writer runtime facts may be validated; those operations open no storage
+and grant no provider or corpus access. Actual participant entry, corpus
+transactions and result disclosure retain their current-authority owners.
+
 ADR-123/159/175's 2026-11-04 host-handoff clarification assigns fresh result
 disclosure authority to the actual destination window. Internal Move and model
 returns carry their exact acknowledged settlement facts; local session
