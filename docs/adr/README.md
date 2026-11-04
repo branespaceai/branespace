@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/175's 2026-11-04 Memory-callback clarification places participant
+admission in the selected corpus writer, after waiting. The frontend retains
+outer custody and exact corpus-context identity. A committed caller-owned
+intent permits inert handle construction without another authority acquisition;
+provider entry, Recall release and standalone intent admission remain distinct.
+
 ADR-071/095's 2026-11-04 preparation-result amendment separates fresh disclosure
 authority from local validation of returned measurement facts and compactor
 handles. The next effect or publication owns its authority. ADR-123/175's matching

@@ -6,6 +6,16 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_memory_corpus_writer_owns_participant_authority_after_waiting(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("selected writer owns participant authority", records["121"])
+        self.assertIn("outer caller's custody check remains separate", records["121"])
+        self.assertIn("exact committed Memory intents support inert handle construction", records["175"])
+        self.assertIn("Provider disclosure, Recall release and independent intent owners retain", records["175"])
+        self.assertIn("Memory-callback clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_preparation_return_is_data_and_steering_belongs_to_model_claim(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

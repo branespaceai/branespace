@@ -6,6 +6,13 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121: exact committed Memory intents support inert
+handle construction without another authority acquisition. Profile Observe
+corpus writers own participant admission after waiting; the bound frontend
+checks outer custody and context identity without duplicating that read.
+Provider disclosure, Recall release and independent intent owners retain their
+existing admission boundaries.
+
 Clarified 2026-11-04 with ADR-123: model claim observes local steering through
 the selected transaction's existing private-input port. Detached queue facts
 grant no permission; local materialization adds no storage acquisition and later

@@ -25,6 +25,9 @@ from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryOperationDatabaseContext,
     _MemoryOperationDatabaseFacetOperation,
 )
+from branespace.app.services.memory.operation_databases.profile_database_facets import (
+    _require_profile_database_context,
+)
 from branespace.app.services.memory.operation_invocations.observe_context_values import (
     _OBSERVE_CONTEXT_UNAVAILABLE_REASON,
     _OUTER_AUTHORITY_DENIED,
@@ -126,6 +129,8 @@ class _MemoryObserveContextController:
     ) -> None:
         if profile_revalidation is not None and not callable(profile_revalidation):
             raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+        if profile_revalidation is not None:
+            _require_profile_database_context(database_operation, provider_database, participant)
         self._initial_preparation = initial_preparation
         self._native_preparation_in_flight = False
         self._active = True
@@ -826,60 +831,27 @@ class _MemoryObserveContextController:
                 return "unavailable"
 
         if self._profile_revalidation is not None:
-            profile_state = _inspect_profile_revalidation(self._profile_revalidation)
+            profile_state = (
+                _inspect_outer_revalidation(self._outer_revalidation)
+                if expected_activity == "database"
+                else _inspect_profile_revalidation(self._profile_revalidation)
+            )
             if profile_state is not _CurrentMemoryObserveState.READY:
                 return (
                     _OUTER_AUTHORITY_DENIED
                     if profile_state is _CurrentMemoryObserveState.DENIED
                     else "unavailable"
                 )
-            try:
-                self._runtime_scope.ensure_active()
-            except Exception:
-                with self._lock:
-                    self._mark_failure_locked("unavailable")
-                return "unavailable"
-            with self._lock:
-                if (
-                    not self._active
-                    or get_ident() != self._owner_thread_id
-                    or self._failure_state is not None
-                ):
-                    self._mark_failure_locked("unavailable")
+            if expected_activity == "database":
+                # The bound corpus writer admits participant authority after
+                # waiting. This frontend owns outer custody and local lifetime.
+                try:
+                    _require_profile_database_context(
+                        self._database_operation, self._provider_database, self._participant,
+                    )
+                except Exception:
                     return "unavailable"
-            return None
-
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-            input_owner=self._input_owner,
-        )
-        if current.state is not _CurrentMemoryObserveState.READY:
-            return (
-                _OUTER_AUTHORITY_DENIED
-                if current.state is _CurrentMemoryObserveState.DENIED
-                else "unavailable"
-            )
-        try:
-            operation_participant = self._database_operation.participant
-        except Exception:
-            return "unavailable"
-        if not _same_prepared_observe_participant(
-            operation_participant,
-            current.participant,
-        ):
-            return _OUTER_AUTHORITY_DENIED
-
-        outer_state = _inspect_outer_revalidation(self._outer_revalidation)
-        if outer_state is not _CurrentMemoryObserveState.READY:
-            return (
-                _OUTER_AUTHORITY_DENIED
-                if outer_state is _CurrentMemoryObserveState.DENIED
-                else "unavailable"
-            )
-        if not _defer_final_read:
+        else:
             current = _inspect_current_participant(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
@@ -893,15 +865,39 @@ class _MemoryObserveContextController:
                     if current.state is _CurrentMemoryObserveState.DENIED
                     else "unavailable"
                 )
-        try:
-            operation_participant = self._database_operation.participant
-        except Exception:
-            return "unavailable"
-        if not _same_prepared_observe_participant(
-            operation_participant,
-            current.participant,
-        ):
-            return _OUTER_AUTHORITY_DENIED
+            try:
+                operation_participant = self._database_operation.participant
+            except Exception:
+                return "unavailable"
+            if not _same_prepared_observe_participant(operation_participant, current.participant):
+                return _OUTER_AUTHORITY_DENIED
+            outer_state = _inspect_outer_revalidation(self._outer_revalidation)
+            if outer_state is not _CurrentMemoryObserveState.READY:
+                return (
+                    _OUTER_AUTHORITY_DENIED
+                    if outer_state is _CurrentMemoryObserveState.DENIED
+                    else "unavailable"
+                )
+            if not _defer_final_read:
+                current = _inspect_current_participant(
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                    participant=self._participant,
+                    input_owner=self._input_owner,
+                )
+                if current.state is not _CurrentMemoryObserveState.READY:
+                    return (
+                        _OUTER_AUTHORITY_DENIED
+                        if current.state is _CurrentMemoryObserveState.DENIED
+                        else "unavailable"
+                    )
+            try:
+                operation_participant = self._database_operation.participant
+            except Exception:
+                return "unavailable"
+            if not _same_prepared_observe_participant(operation_participant, current.participant):
+                return _OUTER_AUTHORITY_DENIED
         try:
             self._runtime_scope.ensure_active()
         except Exception:

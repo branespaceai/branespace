@@ -342,13 +342,16 @@ def _run_memory_recall_profile_participant(
     except Exception:
         return _result("unavailable")
 
-    initial_state = _inspect_profile_revalidation(profile_revalidation)
-    if initial_state is not _CurrentMemoryRecallState.READY:
-        return _result(
-            "authority_denied"
-            if initial_state is _CurrentMemoryRecallState.DENIED
-            else "unavailable"
-        )
+    # A committed caller-owned claim already admitted this inert preparation.
+    # Provider entry and final result release retain their fresh observations.
+    if proven_intent is None:
+        initial_state = _inspect_profile_revalidation(profile_revalidation)
+        if initial_state is not _CurrentMemoryRecallState.READY:
+            return _result(
+                "authority_denied"
+                if initial_state is _CurrentMemoryRecallState.DENIED
+                else "unavailable"
+            )
 
     materialized = (
         admitted_lane if type(admitted_lane) is _MaterializedMemoryRecallParticipant else None

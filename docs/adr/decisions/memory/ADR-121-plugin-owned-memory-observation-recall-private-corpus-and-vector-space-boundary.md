@@ -14,6 +14,14 @@ remain owned here. The earlier physical private-database requirements yield to
 this amendment without making Memory public or granting cross-plugin SQL.
 Clarified with ADR-175 on 2026-11-03: constructing a database handle checks local custody;
 each actual callback acquires fresh authority after waiting. A handle grants no data access.
+Clarified with ADR-175 on 2026-11-04: an exact caller-owned committed intent
+needs no independent authority acquisition while constructing inert Memory
+handles. Actual provider entry and Recall release still admit current authority.
+A profile Observe corpus callback's selected writer owns participant authority
+after generation-fence and native admission; its outer caller's custody check
+remains separate. The frontend verifies the exact bound corpus context and does
+not repeat the writer's participant read before acquisition. Standalone intent
+owners retain their admission until their own writer provides that contract.
 Clarified with ADR-123/175 on 2026-11-03: a sequential Observe caller owns Memory
 intent/outcome persistence inside its observation claim/settlement transactions.
 Standalone callers retain their own writers. Content-free fact meaning, current

@@ -351,11 +351,13 @@ def _run_memory_observe_profile_participant(
         except Exception:
             return _result("unavailable")
 
-    initial_state = _inspect_profile_revalidation(profile_revalidation)
-    if initial_state is not _CurrentMemoryObserveState.READY:
-        state = "authority_denied" if initial_state is _CurrentMemoryObserveState.DENIED else "unavailable"
-        return (_result(state) if proven_intent is None
-                else _record_terminal_result(intent=intent, state=state))
+    # Inert handle construction consumes the acknowledged claim. Standalone
+    # callers retain their pre-write check; every provider entry remains fresh.
+    if proven_intent is None:
+        initial_state = _inspect_profile_revalidation(profile_revalidation)
+        if initial_state is not _CurrentMemoryObserveState.READY:
+            state = "authority_denied" if initial_state is _CurrentMemoryObserveState.DENIED else "unavailable"
+            return _result(state)
 
     materialized = (
         admitted_lane if type(admitted_lane) is _MaterializedMemoryObserveParticipant else None

@@ -43,6 +43,96 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_observe_corpus_callback_owns_frontend_and_writer_authority(self):
+        from branespace.app.services.memory.operation_invocations.observe_context import (
+            _MemoryObserveContextController,
+        )
+
+        custody, callbacks = self.consume(), []
+        transaction = _MemoryObserveContextController._with_transaction
+
+        def owned(controller, **values):
+            acquisitions = []
+
+            def counted(acquire):
+                @contextmanager
+                def opened(provider, **kwargs):
+                    acquisitions.append(kwargs)
+                    with acquire(provider, **kwargs) as owner:
+                        yield owner
+                return opened
+
+            with ExitStack() as patches:
+                for name in ("phase_session", "_resource_read_phase"):
+                    acquire = getattr(type(self.provider), name, None)
+                    if acquire is not None:
+                        patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
+                result = transaction(controller, **values)
+            callbacks.append(len(acquisitions))
+            return result
+
+        with patch.object(_MemoryObserveContextController, "_with_transaction", owned):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(callbacks, [1, 1])
+
+    def test_observe_rejects_a_foreign_corpus_context_before_provider_entry(self):
+        from branespace.app.services.memory.operation_invocations.observe_context import (
+            _MemoryObserveContextController,
+        )
+
+        custody, constructed, database_calls = self.consume(), [], []
+        initialize = _MemoryObserveContextController.__init__
+
+        class ForeignContext:
+            def with_transaction(_self, work):
+                database_calls.append(work)
+                raise AssertionError("A foreign context must never receive provider work")
+
+        def substituted(controller, **values):
+            values["provider_database"] = ForeignContext()
+            constructed.append(True)
+            return initialize(controller, **values)
+
+        with patch.object(_MemoryObserveContextController, "__init__", substituted):
+            turn = self.execute(custody)
+        self.assertEqual(constructed, [True])
+        self.assertEqual(database_calls, [])
+        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(self.observations[0].observation_lane_state, "failed")
+        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+
+    def test_recall_revocation_during_inert_handle_preparation_blocks_provider(self):
+        from branespace.app.services.memory.operation_invocations import recall_execution
+
+        custody, revoked = self.consume(), []
+        prepare = recall_execution._prepare_memory_recall_profile_database_facet
+        binding = self.prepared.binding.payload
+
+        def prepare_then_revoke(**values):
+            result = prepare(**values)
+            with self.provider.session() as writer:
+                changed = ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                ).revoke(
+                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
+                    risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id="memory.recall.authority_scope.v1",
+                    authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+                    actor_id="fixture.admin",
+                )
+            self.assertTrue(changed.grant_found)
+            self.assertFalse(changed.already_revoked)
+            revoked.append(True)
+            return result
+
+        with patch.object(recall_execution, "_prepare_memory_recall_profile_database_facet",
+                          prepare_then_revoke):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+
     def test_embedding_owns_claim_and_settlement_without_helper_acquisitions(self):
         from branespace.app.services.models.embedding import bound_invocations
         from branespace.app.services.models.embedding.bound_operation import (

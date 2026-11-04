@@ -1722,3 +1722,82 @@ acquisitions. Their saved stacks show outer lane checks immediately before corpu
 callbacks that already own in-transaction authority; the required parent and
 participant facts must be composed under those callback owners before removing
 the outer reads. The full operation and SQL-density goals remain incomplete.
+
+## Memory frontend authority ownership — 2026-11-04
+
+R&D continuation from `556e62aa4`. The earlier 242 figure counted implemented
+database boundaries, not 242 distinct business operations. The preserved census
+at `/private/tmp/brane-memory-callback-iaemvj19/final-census.json` breaks down as:
+
+| Acquisition owner family | Acquisitions |
+| --- | ---: |
+| Run reads and Run currentness facts | 62 |
+| Memory pair currentness | 32 |
+| Mounted-runtime checks and runtime-publication observations | 33 |
+| Profile change readers | 23 |
+| Memory participant facts | 12 |
+| Separate permission readers | 8 |
+| All other acquisition owners | 58 |
+| **Acquisitions** | **228** |
+| Additional snapshot/transaction starts inside those acquisitions | **14** |
+| **Implemented database boundaries** | **242** |
+
+The first six reader/check families account for 170 acquisitions; this is an
+attribution, not a claim that every fact they read is unnecessary. Acquisitions
+81–85 read Run, Profile changes, mounted currentness, Profile changes again, and
+Run again. Acquisitions 86–90 repeat the same sequence in the worker delivery
+layer. One result delivery therefore induced ten separate acquisitions. These
+are platform orchestration costs. A plugin boundary does not require each
+helper to reacquire all its facts. The fixture includes query embedding, main
+model inference, Context journaling, mandatory Observe and turn publication;
+Observe declines retention in this particular fixture.
+
+This checkpoint removes the initial independent profile observation while
+constructing inert Recall/Observe handles from an exact committed caller-owned
+intent. Actual provider entry and Recall result release retain fresh authority;
+standalone intent owners retain their existing admission. Profile Observe's
+frontend no longer rereads participant facts immediately before its selected
+corpus writer admits those facts after generation-fence and native admission.
+The frontend still checks outer custody, operation lifetime and the exact bound
+corpus context. Standalone Observe and model/embedding child gates retain their
+existing checks. No permission verdict is cached and no transaction spans a
+provider effect. ADR-121/175 and the decision spine record this ownership.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 90 | 84 |
+| Acquisitions | 81 | 75 |
+| Read/transaction starts | 90 | 84 |
+| Unbudgeted acquisitions | 47 | 41 |
+| Python `execute()` | 931 | 921 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory workflow passes with zero unattributed
+acquisitions or observer errors. The ratchet passes at the lowered ceiling;
+the unchanged target remains red (`84 > 19`). The four coordination-file
+connections remain in the census. Each Observe frontend plus corpus writer
+uses one selected-provider acquisition; that assertion does not erase the
+separately counted generation-coordination work.
+
+Six selected SQLite behavioral tests pass: frontend/writer ownership, foreign
+context rejection, Recall revocation during inert preparation, Observe revocation
+after claim, Observe revocation before native writer admission, and participant
+fact sharing. Revocations use the normal scoped-grant owner. The three standalone
+Observe tests pass, as do 64 focused architecture/ADR checks. Eleven older
+standalone Recall tests produce twelve `StopIteration` error records during
+plugin-activation fixture setup, identically on the unchanged baseline. They
+are not passes and do not verify the changed profile path. Ruff, diff whitespace
+and structure checks pass for seven changed Python files and five directories.
+
+Three alternating uninstrumented baseline/current pairs, with fixtures and
+assertions excluded, measured medians: total 1.287 → 1.269 s, Recall 0.206 →
+0.195 s, model 0.362 → 0.356 s and Observe 0.076 → 0.064 s. These small local
+samples do not establish a general latency improvement. Native engines and
+release qualification were not rerun. All changed product code is in the
+shared application layer; the new behavioral cases are inherited by all five
+engine fixtures. SQL density and the remaining 41 unbudgeted acquisitions still
+prevent closure of the objective.
+
+Evidence, repeat commands, baseline archive, complete before/after counts,
+failure reproductions and timing samples are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-memory-boundaries-i_3byl3_/`.
