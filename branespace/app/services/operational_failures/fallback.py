@@ -200,10 +200,15 @@ def _capture_invocation(
                     # Optional recovery evidence may be absent. Preserve the
                     # reporter for any new failure from the ensuing invocation.
                     pass
+        elif fixed and operation_scope_digest is None:
+            # An invocation-specific reporter has no earlier episode to resolve.
+            # Its captured destination is data, not authority: any later failure
+            # write admits this exact history in its own transaction.
+            history, prior = expected_history, None
         elif fixed:
             history, prior = _capture_prior_in_history(
                 storage_provider, expected_history,
-                problem_key if operation_scope_digest is not None else None,
+                problem_key,
             )
         else:
             prior = (

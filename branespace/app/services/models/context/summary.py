@@ -241,6 +241,7 @@ class BoundSummaryModel:
             journal._require_owned(session)
             _append(
                 session,
+                scope,
                 "kernel.context.summary.requested",
                 self.caller,
                 {
@@ -266,6 +267,7 @@ class BoundSummaryModel:
                 for source_position, source in enumerate(unit.sources):
                     _append(
                         session,
+                        scope,
                         "kernel.context.summary.input_recorded",
                         self.caller,
                         {

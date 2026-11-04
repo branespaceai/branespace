@@ -75,7 +75,7 @@ class OperationalFallbackTests(unittest.TestCase):
         with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             return SQLiteOperationalFailureStore(connection).list_active()
 
-    def invoke(self, handler, *, unknown=False, invocation_id=None, reporter=None):
+    def invoke(self, handler, *, unknown=False, invocation_id=None, reporter=None, history=None):
         request = CapabilityInvocationRequestEnvelope(
             invocation_id=invocation_id or uuid4().hex,
             command_name="capability.invoke",
@@ -98,6 +98,9 @@ class OperationalFallbackTests(unittest.TestCase):
             caller_plugin_id=request.caller_plugin_id,
             capability_name=CAPABILITY,
             requested_provider_id=PLUGIN,
+            preflight=SimpleNamespace(runtime_loading_result=SimpleNamespace(
+                _publication_metadata=SimpleNamespace(history=history),
+            )),
         )
         return _invoke_provider_handler_membrane(
             storage_provider=self.provider,
@@ -109,6 +112,35 @@ class OperationalFallbackTests(unittest.TestCase):
             provider_exception_is_outcome_unknown=unknown,
             _operational_result_reporter=reporter,
         )
+
+    def test_invocation_reporter_uses_captured_history_without_opening_storage(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(session.admitted_history)
+        provider_type = type(self.provider)
+        with (
+            patch.object(provider_type, "session", side_effect=AssertionError("reporter read")),
+            patch.object(provider_type, "phase_session", side_effect=AssertionError("reporter phase")),
+        ):
+            result = self.invoke(lambda request: {"ok": True}, history=history)
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(self.active(), ())
+
+    def test_invocation_failure_still_admits_the_captured_reporting_history(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(session.admitted_history)
+        def failure(request):
+            return CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT)
+        result = self.invoke(failure, history=history)
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertEqual(len(self.active()), 1)
+        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
+        with patch(
+            "branespace.app.services.operational_failures.commands.mark_reporting_unavailable"
+        ) as unavailable:
+            result = self.invoke(failure, history=foreign)
+        self.assertEqual(result.invocation_state, "provider_failed")
+        unavailable.assert_called_once_with(self.home)
+        self.assertEqual(len(self.active()), 1)
 
     def test_contract_owner_reports_once_after_normalization(self):
         seen = []
@@ -403,7 +435,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertTrue(all(failure.outcome == "outcome_unknown" for failure in self.active()))
 
     def test_typed_model_validation_failure_and_proved_success(self) -> None:
-        from branespace.app.services.governance.capabilities.invocations import queries
+        from branespace.app.services.governance.capabilities.invocations import membrane
         from branespace.app.services.models.inference import invoke_model_inference
         from tests.support.models.inference_provider import model_request
         from tests.support.models.scoped_authority import (
@@ -429,13 +461,13 @@ class OperationalFallbackTests(unittest.TestCase):
                 plugin_source_roots=(source_root,),
             )
 
-        normalize = queries.result_from_provider_return
+        normalize = membrane.result_from_provider_return
 
         def malformed(**kwargs):
             # A JSON object passes the generic membrane, but not the typed owner.
             return normalize(**{**kwargs, "provider_return": {"raw": "private-output"}})
 
-        with patch.object(queries, "result_from_provider_return", side_effect=malformed):
+        with patch.object(membrane, "result_from_provider_return", side_effect=malformed):
             for revision in (1, 2):
                 result = invoke()
                 self.assertEqual(result.invocation_state, "response_invalid")
@@ -453,7 +485,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertNotIn("private-output", repr(events))
 
     def test_embedding_typed_validation_and_unknown_are_observed(self) -> None:
-        from branespace.app.services.governance.capabilities.invocations import queries
+        from branespace.app.services.governance.capabilities.invocations import membrane
         from branespace.app.services.models.embedding import invoke_model_embedding
         from tests.support.models.embedding_invocations import grant_embedding_authority
         from tests.support.models.embedding_provider import (
@@ -479,12 +511,12 @@ class OperationalFallbackTests(unittest.TestCase):
                 plugin_source_roots=(fixture.plugin_source_root,),
             )
 
-        normalize = queries.result_from_provider_return
+        normalize = membrane.result_from_provider_return
 
         def malformed(**kwargs):
             return normalize(**{**kwargs, "provider_return": {"schema_version": 1}})
 
-        with patch.object(queries, "result_from_provider_return", side_effect=malformed):
+        with patch.object(membrane, "result_from_provider_return", side_effect=malformed):
             self.assertEqual(invoke().invocation_state, "response_invalid")
         self.assertEqual(len(self.active()), 1)
         self.assertEqual(self.active()[0].diagnostic_code, "response_invalid")
@@ -494,7 +526,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(invoke().invocation_state, "succeeded")
         self.assertEqual(self.active(), ())
         with patch.object(
-            queries, "result_from_provider_return", side_effect=RuntimeError("private-failure")
+            membrane, "result_from_provider_return", side_effect=RuntimeError("private-failure")
         ):
             result = invoke()
             self.assertEqual(result.invocation_state, "provider_failed")

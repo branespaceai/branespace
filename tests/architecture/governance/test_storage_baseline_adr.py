@@ -6,6 +6,24 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_failure_reporter_construction_uses_history_without_granting_authority(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("reporting-construction clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn("constructing a reporter grants no effect authority", records["167"])
+        self.assertIn("Each later failure write admits that exact history", records["167"])
+        self.assertIn("recovery retains its prior-revision capture and comparison", records["175"])
+
+    def test_context_construction_is_local_and_first_effect_selects_current_settings(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Context-construction clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn("captured Profile metadata without opening storage", records["095"])
+        self.assertIn("first preparation or retention boundary", records["095"])
+        self.assertIn("compaction constructors use captured Context Profile metadata", records["175"])
+
     def test_canonical_commands_share_admission_without_accepting_callback_writes(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

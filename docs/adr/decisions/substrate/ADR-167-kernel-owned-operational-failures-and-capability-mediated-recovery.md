@@ -6,6 +6,12 @@ Date: 2026-09-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: an exact invocation's already captured Core
+history identifies its reporting destination; constructing a reporter grants no
+effect authority and needs no fresh read when no prior episode can be resolved.
+Each later failure write admits that exact history. Recovery still captures the
+prior episode before execution and compares its revision when resolving it.
+
 Accepted on 2026-09-17 after the owner approved the revised global kernel
 envelope and explicitly authorized implementation.
 

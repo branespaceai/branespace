@@ -96,6 +96,7 @@ def read_bounded_conversation_history(
                     claimed,
                     generation_id,
                     context_activity_sink,
+                    profile_record=profile,
                 ),
             )
         record_context_selection(

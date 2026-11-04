@@ -213,6 +213,7 @@ class RetainedToolContext:
                     )
                     fact = _append(
                         session,
+                        scope,
                         CONTEXT_TOOL_SOURCE_RECORDED,
                         None,
                         {

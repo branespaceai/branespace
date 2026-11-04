@@ -145,6 +145,18 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-167/175's 2026-11-04 reporting-construction clarification treats an exact
+invocation's captured history as a reporting destination, not an authority
+decision. Creating a reporter with no prior episode to resolve opens no storage.
+Failure writes still admit that history; recovery still captures and compares
+the exact prior revision.
+
+ADR-095/175's 2026-11-04 Context-construction clarification carries the captured
+Profile as inert owner metadata. Compaction construction acquires no storage;
+the first preparation or retention boundary selects current settings and
+validates its exact authority in the same acquisition. Later effect owners
+still validate current facts and the selected configuration.
+
 ADR-175's 2026-11-04 canonical-command clarification assigns scoped Job/Run/Move,
 brane/relation and event writes to selected adapter command participants. They
 materialize caller inputs before acknowledging fixed writes and use the existing

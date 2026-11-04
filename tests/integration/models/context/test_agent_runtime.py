@@ -252,20 +252,57 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             )
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_context_selection_does_not_invoke_model_authority_callbacks(self):
+    def test_context_construction_opens_no_storage_or_authority_callback(self):
         from branespace.app.services.models.context.provider import BoundCompactionProvider
 
         initialize = BoundCompactionProvider.__init__
 
         def select(compactor, **values):
             current = values.pop("read_model_current")
-            initialize(compactor, **values, read_model_current=lambda request: self.fail(
-                "Context selection invoked a model authority callback before disclosure."
-            ))
+            provider = type(values["storage_provider"])
+            with (
+                patch.object(provider, "session", side_effect=AssertionError("constructor session")),
+                patch.object(provider, "phase_session", side_effect=AssertionError("constructor phase")),
+            ):
+                initialize(compactor, **values, read_model_current=lambda request: self.fail(
+                    "Context selection invoked a model authority callback before disclosure."
+                ))
             compactor._model_current = current
 
         with patch.object(BoundCompactionProvider, "__init__", select):
             self.test_real_worker_publishes_and_uses_exact_context_generation()
+
+    def test_compaction_revoked_after_construction_cannot_prepare_or_dispatch(self):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        initialize = BoundCompactionProvider.__init__
+        revoked, selected = [], []
+
+        def select(compactor, **values):
+            initialize(compactor, **values)
+            with self.assertRaises(ContextBudgetError):
+                _ = compactor.settings
+            selected.append(compactor)
+            with compactor.storage.session() as session:
+                revoked.append(ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events,
+                    transactions=session.transactions,
+                ).revoke(
+                    caller_plugin_id=compactor.caller, capability_name="context.compact",
+                    risk_class="high", authority_scope_schema_id=compactor.authority.schema_id,
+                    authority_scope_digest=compactor.authority.digest, actor_id="fixture",
+                ))
+
+        with patch.object(BoundCompactionProvider, "__init__", select):
+            result = self.launch()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(revoked), 1, self.failures)
+        self.assertEqual(self.source.requests(), [])
+        self.assertIsNone(selected[0]._selection)
 
     def test_model_revoked_after_context_selection_cannot_prepare_or_dispatch(self):
         from branespace.app.services.models.context.provider import BoundCompactionProvider

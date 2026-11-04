@@ -2290,3 +2290,45 @@ Exact captures, timing samples, native reports, preserved failures and source
 evidence are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-writer-owner-mf8etaf9/`.
 No exhaustive suite or release qualification was run.
+
+### 2026-11-04 — Context selection and failure-reporter construction stay local
+
+R&D checkpoint against `4d5731a84`. A compaction provider now consumes the
+Context owner's captured Profile metadata without opening storage. Its first
+real preparation or retention boundary selects current compactor settings and
+validates exact grants in the same observation. Later effects retain fresh
+authority and configuration checks. Creating an invocation-specific failure
+reporter likewise uses its captured reporting history without a read when it
+has no prior recovery episode to resolve. Any failure write still admits that
+history; recovery still captures and compares the prior episode revision.
+These changes are shared application code above all selected storage adapters.
+
+The unchanged complete SQLite Memory turn measures **53 database boundaries,
+45 acquisitions, 53 visibility cuts, 830 executes and 22 batches**, compared
+with 56 / 47 / 56 / 854 / 22 at the checkpoint. There are 22 unbudgeted
+acquisitions, zero unattributed acquisitions and no observer errors. The fixed
+ratchets are lowered to those measured counts; the 19-boundary target remains
+failing. One constructor acquisition and a reporter acquisition containing two
+cuts were removed. This does not close the ownership or SQL-density goals.
+
+All 56 final focused Context, reporter and ADR checks pass, including normal
+owner revocation after construction, foreign reporting-history refusal, actual
+two-turn summarization, settled-tool retention, and rollback on authority loss.
+The broader checks exposed three missed scoped event-append callers from the
+preceding writer change; those summary/retention callers now supply their
+existing writer scope. Two stale reporter tests now patch the actual provider
+normalization owner. Three-turn Basic compaction and the onboarded first-party
+Basic workflow also pass. The standard-Agent fixture fails at runtime setup on
+both baseline and current source. The remote Context workflow fails during
+turn settlement on both; its underlying phase reports an unacknowledged write.
+Those failures are preserved and remain open, not passing conformance evidence.
+
+Three alternating uninstrumented baseline/current samples, excluding fixtures
+and assertions, measured total medians **1.138 → 1.132 s**, Recall
+0.134 → 0.133 s, model 0.302 → 0.293 s and Observe 0.045 → 0.045 s. Other
+focused tests ran concurrently; this is diagnostic timing, not evidence of a
+latency improvement. Native engines were not rerun for this constructor slice,
+and their previous checkpoint does not qualify it. No exhaustive suite or
+release qualification was run. Exact captures, commands, timing samples,
+baseline source and preserved failures are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-context-selection-uacf2r1_/`.

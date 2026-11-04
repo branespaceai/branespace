@@ -6,6 +6,13 @@ Date: 2026-07-06
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: compaction construction consumes the Context
+owner's captured Profile metadata without opening storage or granting authority.
+Its first preparation or retention boundary selects current compactor settings
+and validates exact grants together with that boundary's current owner facts.
+Later effects validate the same selection against fresh facts. Captured Profile
+metadata and selected configuration are data, not retained permission decisions.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 

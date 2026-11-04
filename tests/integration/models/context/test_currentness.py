@@ -207,6 +207,7 @@ class ContextFactsContract(SelectedWorkerFixture):
         owner = ConversationContextOwner(
             self.retaining_facts_provider(), original.expected_principal, original.expected_turn,
             original.expected_turn.claimed_generation_id,
+            profile_record=original.expected_profile,
         )
         request = ContextCurrentnessRequest(
             str(uuid4()), RuntimeAuthorityRequest(

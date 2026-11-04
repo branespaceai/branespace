@@ -370,6 +370,7 @@ def _select_personal_context(
                 require_personal_scope(storage),
                 claimed,
                 claimed.claimed_generation_id,
+                profile_record=profile.record,
             ),
         )
         record_context_selection(

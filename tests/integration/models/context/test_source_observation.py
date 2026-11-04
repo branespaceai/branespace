@@ -246,7 +246,8 @@ class ContextSourceObservationContract:
                 registry=registry, scope=scope, conversation_id=turn.conversation_id,
                 content=content, content_store=session.structured_content, actor_id="local.node.operator",
             )
-        owner = ConversationContextOwner(provider, fixture.principal, turn, turn.claimed_generation_id)
+        owner = ConversationContextOwner(provider, fixture.principal, turn, turn.claimed_generation_id,
+                                         profile_record=record)
         journal = ContextJournal(storage_provider=provider, principal=fixture.principal,
                                  conversation_id=turn.conversation_id, operation_id=str(uuid4()),
                                  actor_id="local.node.operator")

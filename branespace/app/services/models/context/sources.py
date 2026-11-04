@@ -73,6 +73,7 @@ class ConversationContextOwner:
     generation_id: str
     progress_sink: object | None = field(default=None, repr=False, compare=False)
     bound_run_id: str | None = field(default=None, kw_only=True)
+    profile_record: object = field(kw_only=True)
 
     @property
     def conversation_id(self):
@@ -118,6 +119,10 @@ class ConversationContextOwner:
         ):
             raise ContextBudgetError("context Profile revision changed")
         return record
+
+    def compaction_record(self):
+        """Captured selection data; current authority belongs to the effect owner."""
+        return self._require_profile(self.profile_record)
 
     def currentness_selector(self):
         from branespace.kernel.ports.models.currentness import ConversationContextSelector
@@ -544,8 +549,9 @@ def source_from_turn_metadata(
             turn.claimed_generation_id,
             progress_sink,
             bound_run_id=run_id,
+            profile_record=None,
         )
-        owner.require_in_session(session)
+        owner = replace(owner, profile_record=owner.require_in_session(session))
         source, _ = materialize_turn_history(session, turn, principal, defer_bodies=True)
         if conversation_context(source) != descriptor:
             raise ContextBudgetError("canonical context selection changed")

@@ -201,51 +201,30 @@ class BoundCompactionProvider:
         self._context_owner = context_owner
         if context_owner.storage_provider is not storage_provider:
             raise ContextBudgetError("compaction storage owner changed")
-        with (
-            self.storage.phase_session(readonly=True) as phase,
-            phase.admitted_read() as (session, _),
-        ):
-            # The Context owner selects and validates the Profile once in the
-            # same snapshot as compactor settings, publication and exact grant.
-            self.profile_record = context_owner.require_in_session(session)
-            document = self.profile_record.document
-            if document.compaction_provider_id is None:
-                raise ContextBudgetError("select a context compaction provider in this Profile")
-            self.provider_id = document.compaction_provider_id
-            self.plugin_id = document.compaction_provider_plugin_id
-            self.handler, self.activation = compaction_binding(runtime, self.provider_id, self.plugin_id)
-            selection = read_compaction_selection(
-                session=session, runtime=runtime, record=self.profile_record
-            )
-            self.authority, self._settings = selection.authority, selection.settings
-            self._require_runtime_in_session(session)
-            self._require_capability_current()
-            self._require_grant_in_session(session)
-        self.settings = {} if self._settings is None else self._settings.settings
-        self.configuration_revision = sha256(
-            native_request_bytes(
-                {
-                    "manifest": self.activation.manifest_digest,
-                    "runtime": self.activation.runtime_artifact_revision,
-                    "settings": self.settings,
-                }
-            )
-        ).hexdigest()
-        if selection.configuration_revision != self.configuration_revision:
-            raise ContextBudgetError("compaction configuration changed")
+        # The owner already captured this immutable Profile when selecting its
+        # history. Construction has no effect and establishes no permission.
+        self.profile_record = context_owner.compaction_record()
+        document = self.profile_record.document
+        self.provider_id, self.plugin_id = (
+            document.compaction_provider_id, document.compaction_provider_plugin_id,
+        )
+        self.handler, self.activation = compaction_binding(runtime, self.provider_id, self.plugin_id)
+        self.authority = compaction_selection_from_settings(
+            runtime=runtime, record=self.profile_record, settings=None,
+        ).authority
+        self._settings = self._selection = None
 
-    def _require_runtime_in_session(self, session):
-        session.require_coherent_read()
-        publication = self.runtime._publication_metadata
-        if (
-            publication is None
-            or publication.home != self.home
-            or publication.storage_provider is not self.storage
-        ):
-            raise ContextBudgetError("compaction runtime publication unavailable")
-        changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
-        if changes.invalidate_all or changes.changed_keys:
-            raise ContextBudgetError("compaction runtime changed")
+    @property
+    def settings(self):
+        if self._selection is None:
+            raise ContextBudgetError("compaction configuration has not been selected")
+        return {} if self._settings is None else self._settings.settings
+
+    @property
+    def configuration_revision(self):
+        if self._selection is None:
+            raise ContextBudgetError("compaction configuration has not been selected")
+        return self._selection.configuration_revision
 
     def _require_capability_current(self):
         if (
@@ -334,10 +313,12 @@ class BoundCompactionProvider:
         ):
             raise ContextBudgetError("context currentness facts changed")
         settings = dict(facts.authority.settings)[self.plugin_id]
-        if settings != self._settings:
+        if self._selection is not None and settings != self._settings:
             raise ContextBudgetError("compaction settings changed")
         self._require_capability_current()
         record = owner.require_closed_facts(facts)
+        if record != self.profile_record:
+            raise ContextBudgetError("compaction Profile selection changed")
         selected = compaction_selection_from_settings(
             runtime=self.runtime, record=record, settings=settings,
         )
@@ -346,6 +327,8 @@ class BoundCompactionProvider:
         if type(owner) is RoutingContextOwner:
             owner.require_compaction_grants(facts, selected)
         _require_scoped_context_grant(facts.authority, request.authority.scoped_grants[0], self.authority.payload)
+        if self._selection is None:
+            self._settings, self._selection = settings, selected
         return True
 
     def _current_publication(self):
@@ -370,22 +353,6 @@ class BoundCompactionProvider:
             raise ContextBudgetError("context writer selectors changed")
         return self.require_facts(facts, request=request, publication=publication)
 
-    def _require_grant_in_session(self, session):
-        grant, _ = session.scoped_permissions.get_current_with_event_revision(
-            caller_plugin_id=self.caller,
-            capability_name=CONTEXT_COMPACT_CAPABILITY,
-            risk_class="high",
-            authority_scope_schema_id=self.authority.schema_id,
-            authority_scope_digest=self.authority.digest,
-        )
-        if (
-            grant is None
-            or grant.status is not ScopedPermissionGrantStatus.ACTIVE
-            or grant.authority_scope != self.authority.payload
-        ):
-            raise ContextBudgetError("exact Profile compaction authority required")
-        return True
-
     def invoke(self, payload, operation):
         """Dispatch for CompactionOperation.run, which owns entry authority.
 
@@ -393,6 +360,8 @@ class BoundCompactionProvider:
         adapter only constructs the envelope and decodes the returned value;
         another check here would duplicate the enclosing operation's boundary.
         """
+        from branespace.app.services.operational_failures.fallback import _capture_invocation
+
         envelope = CapabilityInvocationRequestEnvelope(
             invocation_id=str(uuid4()),
             command_name="kernel.capability.invoke",
@@ -430,6 +399,10 @@ class BoundCompactionProvider:
             storage_provider=self.storage,
             compaction_context=operation,
             operation_authority_guard=self.require_current,
+            _operational_result_reporter=_capture_invocation(
+                self.home, envelope, storage_provider=self.storage,
+                expected_history=self._current_publication().history,
+            ),
         )
         if result.invocation_state == "outcome_unknown":
             raise CompactionOutcomeUnknown("compaction outcome unknown")

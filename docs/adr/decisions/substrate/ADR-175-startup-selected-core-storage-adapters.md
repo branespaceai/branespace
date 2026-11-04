@@ -6,6 +6,16 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-167: constructing an invocation-specific failure
+reporter uses its captured history locally when no prior recovery episode is
+needed. Failure writes admit that history; recovery retains its prior-revision
+capture and comparison. Reporter construction itself has no effect authority.
+
+Clarified 2026-11-04 with ADR-095: compaction constructors use captured Context
+Profile metadata and open no storage. Initial settings selection and exact
+authorization belong to the first real preparation or retention acquisition;
+later effects still admit their own current facts and selected configuration.
+
 Clarified 2026-11-04: selected adapters expose scoped canonical commands for
 Job/Run/Move, brane/relation and event writes under their existing writer. Those
 commands materialize caller inputs before acknowledging fixed writes and retain
