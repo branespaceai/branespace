@@ -29,6 +29,7 @@ from branespace.app.services.agents.sessions.personal.artifacts import (
     require_private_attachments,
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
+from branespace.app.services.agents.tools.preparation.profile import _require_typed_authorizations
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_BRANE_TYPE,
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
@@ -36,6 +37,9 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+)
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
     MAX_PENDING_INPUTS,
@@ -155,6 +159,135 @@ class SelectedFunctionToolCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
         except FunctionToolProfileUnavailable:
             raise _FunctionToolCurrentnessReadUnavailable("function_tool_profile_unavailable") from None
+
+    def initial_composition(self, live, delegation, selected, *, phase, _remote_observations=None):
+        """Initial disclosure owns fresh facts after the prepared resource callback."""
+        from branespace.app.services.agents.tools.preparation.profile import (
+            FunctionToolProfileConfigurationChanged,
+            FunctionToolProfileUnavailable,
+        )
+
+        from .currentness import (
+            FunctionToolSessionUnavailable,
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+
+        live._require_composition_binding()
+        self.require(phase, phase.scope)
+        try:
+            with live._profile._configuration_in_storage(phase.session, scope=phase.scope):
+                return self.composition(
+                    live, delegation, selected, phase=phase, resolve_computer=False,
+                    _remote_observations=_remote_observations,
+                )
+        except FunctionToolProfileConfigurationChanged:
+            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
+        except FunctionToolProfileUnavailable:
+            raise _FunctionToolCurrentnessReadUnavailable("function_tool_profile_unavailable") from None
+
+    def composition(
+        self,
+        live,
+        delegation,
+        selected,
+        *,
+        phase,
+        connection=None,
+        cancellation=False,
+        result_release=False,
+        persistence=None,
+        _remote_observations=None,
+        resolve_computer=True,
+    ):
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolRuntimeEvidence,
+        )
+
+        from .currentness import (
+            FunctionToolSessionUnavailable,
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+
+        profile = live._profile
+        if live._memory is not None:
+            memory = live._memory.currentness.inspect_bound_memory_pair_currentness(
+                binding=live._binding,
+                authority_scope=live._authority,
+                run_id=live._run.id,
+                host_generation_id=live._binding.payload["host_generation_id"],
+                storage_session=phase.session, transaction_scope=phase.scope,
+            )
+            if memory is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+                raise FunctionToolSessionUnavailable("function_tool_memory_changed")
+            if memory is not SEQUENTIAL_EXECUTION_CURRENT:
+                raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
+        for name, capability in (
+            ("image_generation", "image.generate"),
+            ("web_search", "web.search"),
+        ):
+            prepared = getattr(profile, name)
+            if prepared is not None:
+                live._require_exact_grant(
+                    capability,
+                    RiskClass.HIGH,
+                    prepared.authority_scope,
+                    phase=phase,
+                    connection=connection,
+                    persistence=persistence,
+                )
+        computer = live._computer.inspect_fixture_computer_currentness(
+            binding=live._binding,
+            authority_scope=live._authority,
+            delegation=delegation,
+            run_id=live._run.id,
+            host_generation_id=live._binding.payload["host_generation_id"],
+            output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            resolve_resource=resolve_computer,
+            cancellation_active_operation_id=delegation.active_operation_id
+            if cancellation
+            else None,
+            **({} if phase.scope is None and resolve_computer else {
+                "storage_session": phase.session, "transaction_scope": phase.scope,
+            }),
+        )
+        if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+            raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
+        if computer is not SEQUENTIAL_EXECUTION_CURRENT:
+            raise _FunctionToolCurrentnessReadUnavailable(
+                "function_tool_session_computer_unavailable"
+            )
+        active_plugins = {
+            live._binding.payload["agent_provider_plugin_id"],
+            live._binding.payload["model_provider_plugin_id"],
+        }
+        _require_typed_authorizations(profile, selected=selected)
+        for binding in profile.record.document.function_tool_bindings.bindings:
+            if binding.digest in selected and binding.payload["source_class"] == "typed_capability":
+                active_plugins.update(
+                    (
+                        binding.payload["provider_plugin_id"],
+                        binding.payload["contract_steward_plugin_id"],
+                    )
+                )
+        remote_observations = {} if _remote_observations is None else _remote_observations
+        for remote in profile.remote_tools:
+            if remote.binding.digest in selected:
+                if result_release:
+                    remote._require_result_release_with_observations(
+                        remote_observations,
+                        _storage_session=phase.session,
+                    )
+                else:
+                    remote._require_admitted_run_current_with_observations(
+                        remote_observations,
+                        _storage_session=phase.session,
+                    )
+                active_plugins.add(remote.binding.payload["provider_plugin_id"])
+        live._require_model_grants(phase=phase, connection=connection, persistence=persistence)
+        manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
+        if {item.plugin_id for item in manifests} != active_plugins:
+            raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
+        return FunctionToolRuntimeEvidence(profile.agent.generation, manifests)
 
     def turn(self, *, job_id, run_id, phase):
         self.storage.require_phase(phase)
@@ -575,9 +708,6 @@ class SelectedFunctionToolCurrentness:
             FunctionToolSessionUnavailable,
             _FunctionToolCurrentnessReadUnavailable,
         )
-        from branespace.app.services.agents.tools.preparation.profile import (
-            _require_typed_authorizations,
-        )
         from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
             SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
         )
@@ -662,7 +792,10 @@ def _require_attachment_facts(facts, request):
         raise ValueError("function_tool_currentness_attachment_invalid")
 
 
-_ORIGINAL_TURN_READER = SelectedFunctionToolCurrentness.turn
+_ORIGINAL_COMPOSITION_READERS = tuple(
+    (name, getattr(SelectedFunctionToolCurrentness, name))
+    for name in ("turn", "initial_composition", "composition")
+)
 _ORIGINAL_PARTICIPANT_CALLBACKS = SelectedFunctionToolCurrentness._require_participant_callbacks
 
 
@@ -685,7 +818,8 @@ def uses_original_invocation_currentness(live):
     methods = (*_REVALIDATION_IMPLEMENTATIONS, *_INVOCATION_IMPLEMENTATIONS)
     return (
         type(selected) is SelectedFunctionToolCurrentness
-        and getattr(selected.turn, "__func__", None) is _ORIGINAL_TURN_READER
+        and all(getattr(getattr(selected, name), "__func__", None) is original
+                for name, original in _ORIGINAL_COMPOSITION_READERS)
         and all(getattr(getattr(live, name), "__func__", None) is original
                 for name, original in methods)
         and type(computer) is SequentialComputerCurrentnessProof

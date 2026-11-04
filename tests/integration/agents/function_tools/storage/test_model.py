@@ -105,6 +105,7 @@ class SelectedModelFixture(fixture.ProfileFixture):
                 FunctionToolLeafScope(authority.schema_id, authority.payload)
                 for _, authority, _, _ in prepared_function_tool_leaves(self.profile)
             ),
+            read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
         )
         self.addCleanup(self.admission.close)

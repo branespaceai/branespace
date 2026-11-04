@@ -57,6 +57,7 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
             run_id=self.parents["run_id"],
             worker_generation=self.parents["worker_generation"],
             leaf_scopes=(self.leaf,),
+            read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
         )
         return FunctionToolRunAdmission(**(arguments | changes))

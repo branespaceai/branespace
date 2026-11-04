@@ -6,6 +6,15 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175 under the approved operation-owned storage
+plan: function-tool worker initialization observes current Profile, runtime,
+participant and Run facts in one owned read after Computer resource preparation.
+It does not repeat that resolver inside the snapshot. Inert Run/model owner
+constructors validate captured identity without acquiring authority. The initial
+definition-disclosure gate owns current facts; later effects and disclosures
+retain their own fresh authority. Initial challenge consumption and its strict
+readback, worker identity/lifetime and plugin boundaries are unchanged.
+
 Clarified 2026-11-04 with ADR-175: model claim also owns the local steering-queue
 observation. An empty queue and local transcript materialization add no separate
 preparation acquisition. Steering committed after that observation is eligible

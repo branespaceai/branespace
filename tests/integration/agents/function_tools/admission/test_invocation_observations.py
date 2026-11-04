@@ -699,6 +699,21 @@ class InvocationParentObservationTests(
                     connection.execute("RELEASE SAVEPOINT parent_facts")
                 self.outer._rows(phase=phase, row_read=rows)
 
+    def test_custom_composition_does_not_reuse_parent_rows(self):
+        self.arrange()
+        with self.storage.write("fixture_composition") as phase:
+            for owner, names in (
+                (self.outer, ("read_initial_boundary", "_require_composition_binding")),
+                (self.outer._selected, ("initial_composition", "composition")),
+            ):
+                for name in names:
+                    with (
+                        self.subTest(method=name),
+                        patch.object(type(owner), name, lambda *a, **kw: None),
+                        invocation_parent_rows(self.outer, phase) as rows,
+                    ):
+                        self.assertIsNone(rows)
+
     def test_class_custom_and_attachment_cases_choose_original_before_read(self):
         self.arrange()
         with (

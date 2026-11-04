@@ -266,6 +266,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             run_id=self.prepared.payload["run_id"],
             worker_generation=self.prepared.payload["worker_generation"],
             leaf_scopes=(self.leaf,),
+            read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
             execution_facts=execution_facts,
             storage=self.run_storage,

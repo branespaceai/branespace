@@ -161,6 +161,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             run_id=h.run.id,
             worker_generation=h.worker,
             leaf_scopes=self.leaves,
+            read_initial_boundary=h.current_boundary,
             read_current_boundary=h.current_boundary,
             remote_tools=prepared.remote_tools,
         )

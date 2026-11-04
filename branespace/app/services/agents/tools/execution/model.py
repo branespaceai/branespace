@@ -217,7 +217,8 @@ class _BoundFunctionToolModel:
             )
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         if configured_profile is not None:
-            self._require_configured_model()
+            self._require_configured_model_identity()
+            self.prepared._require_loaded_route(self.document)
         self.identity, self.session, self.transactions, self.vault = (
             identity,
             session,
@@ -362,11 +363,6 @@ class _BoundFunctionToolModel:
                     if reason in {"cancelled", "authority_denied", "binding_changed", "unavailable"}
                     else "unavailable"
                 )
-
-    def _require_configured_model(self) -> None:
-        self._require_configured_model_identity()
-        self._configured_profile._require_configuration_current()
-        self.prepared._require_loaded_route(self.document)
 
     def _require_configured_model_identity(self):
         profile = self._configured_profile

@@ -27,6 +27,12 @@ class MemoryOperationBudgetTests(unittest.TestCase):
     def test_memory_turn_does_not_regress(self):
         assert_ratchet(self, self.report)
 
+    def test_worker_initialization_owns_one_acquisition_and_snapshot(self):
+        operations = [item for item in self.report["operations"] if item["name"] == "run.initialize"]
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(len(operations[0]["acquisitions"]), 1)
+        self.assertEqual(len(operations[0]["cuts"]), 1)
+
     def test_memory_turn_reaches_19_operations(self):
         assert_complete_census(self, self.report)
         self.assertLessEqual(

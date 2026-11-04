@@ -14,6 +14,9 @@ from branespace.app.runtime.agent_worker.session import launch_agent_run_sequent
 from branespace.app.services.agents.runs.function_tools.execution import (
     currentness as currentness_module,
 )
+from branespace.app.services.agents.runs.function_tools.execution import (
+    selected_currentness as selected_currentness_module,
+)
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
@@ -118,6 +121,7 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 )
             ),
             remote_tools=profile.remote_tools,
+            read_initial_boundary=live.read_initial_boundary,
             read_current_boundary=live.read_current_boundary,
             read_settlement_boundary=live.read_settlement_boundary,
             storage=storage,
@@ -525,6 +529,11 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
         )
         live._delegation = SimpleNamespace(delegation_id="delegation")
         live._selected = Mock()
+        live._selected.composition.side_effect = lambda *args, **kwargs: (
+            selected_currentness_module.SelectedFunctionToolCurrentness.composition(
+                live._selected, *args, **kwargs
+            )
+        )
         live._session_id = "session"
         turn = SimpleNamespace(
             state=currentness_module.AgentSessionTurnState.RUNNING,
@@ -562,7 +571,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             challenge=SimpleNamespace(payload={"delegation_id": "delegation"}),
         )
         phase = SimpleNamespace(
-            session=SimpleNamespace(runtime=Mock(), sequential_delegations=Mock())
+            session=SimpleNamespace(runtime=Mock(), sequential_delegations=Mock()), scope=None,
         )
         phase.session.runtime.get_move.return_value = SimpleNamespace(
             id="move",
@@ -587,7 +596,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             ),
             patch.object(live._selected, "turn", return_value=rows),
             patch.object(currentness_module, "require_function_tool_turn", return_value=turn),
-            patch.object(currentness_module, "_require_typed_authorizations"),
+            patch.object(selected_currentness_module, "_require_typed_authorizations"),
             patch.object(
                 currentness_module,
                 "canonical_json_bytes",

@@ -455,6 +455,7 @@ def _callbacks(
             run_id=claim.run.id,
             worker_generation=worker.worker_generation_id,
             leaf_scopes=leaves,
+            read_initial_boundary=live.read_initial_boundary,
             read_current_boundary=live.read_current_boundary,
             read_settlement_boundary=live.read_settlement_boundary,
             read_result_release_boundary=live.read_result_release_boundary,

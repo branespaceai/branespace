@@ -285,9 +285,11 @@ def _capture_currentness_implementations(currentness_type):
     return tuple((name, getattr(currentness_type, name)) for name in (
         'read_current_boundary',
         'read_settlement_boundary',
+        'read_initial_boundary',
         '_boundary',
         '_read_boundary',
         '_read_composition',
+        '_require_composition_binding',
         '_require_profile_configuration',
         '_rows',
         '_require_model_grants',

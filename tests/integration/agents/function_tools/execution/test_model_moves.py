@@ -380,6 +380,7 @@ def register(context):
             run_id=run.id,
             worker_generation=self.worker,
             leaf_scopes=(self.leaf,),
+            read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
         )
         self.addCleanup(self.admission.close)

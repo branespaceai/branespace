@@ -157,6 +157,7 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
             run_id=previous._run_id,
             worker_generation=previous._worker_generation,
             leaf_scopes=previous._leaf_scopes,
+            read_initial_boundary=previous._read_initial_boundary,
             read_current_boundary=previous._read_current_boundary,
             remote_tools=tuple(previous._remote_tools.values()),
             execution_facts=previous._execution_facts,

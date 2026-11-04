@@ -43,6 +43,35 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_worker_initialization_shares_profile_facts_without_resolving_computer_again(self):
+        from branespace.app.services.agents.tools.preparation.profile import (
+            PreparedFunctionToolProfile,
+        )
+        from branespace.app.services.extensions.runtime.facets.computer_facets import (
+            ComputerResourceResolverReference,
+        )
+
+        read, observed = RunStorage.read, []
+
+        @contextmanager
+        def owned(storage, operation):
+            with read(storage, operation) as phase:
+                if operation != "run.initialize":
+                    yield phase
+                    return
+                observed.append(phase)
+                with (
+                    patch.object(PreparedFunctionToolProfile, "_require_configuration_current",
+                                 side_effect=AssertionError("independent initial Profile read")),
+                    patch.object(ComputerResourceResolverReference, "resolve",
+                                 side_effect=AssertionError("resolver inside initialization snapshot")),
+                ):
+                    yield phase
+
+        with patch.object(RunStorage, "read", owned):
+            self.assert_published(self.execute())
+        self.assertEqual(len(observed), 1)
+
     def test_observe_corpus_callback_owns_frontend_and_writer_authority(self):
         from branespace.app.services.memory.operation_invocations.observe_context import (
             _MemoryObserveContextController,

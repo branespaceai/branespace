@@ -45,7 +45,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.initiali
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
-from branespace.app.services.agents.tools.authority.admission import FunctionToolRuntimeEvidence
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _capture_currentness_implementations,
 )
@@ -60,7 +59,6 @@ from branespace.app.services.agents.tools.preparation.agent import (
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileConfigurationChanged,
     PreparedFunctionToolProfile,
-    _require_typed_authorizations,
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScopeUnavailable,
@@ -69,13 +67,11 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
@@ -192,7 +188,7 @@ class FunctionToolRunCurrentness:
         self._scope = profile.mounted_runtime.open_operation_scope()
         try:
             self._require_persistence(phase, phase.scope)
-            profile.require_current()
+            profile._require_configuration_identity()
             self._require_live_worker()
             # Current records still have to match the captured lineage.
             self._principal = require_personal_scope(phase.session)
@@ -201,6 +197,12 @@ class FunctionToolRunCurrentness:
         except BaseException:
             self.close()
             raise
+
+    def read_initial_boundary(self, scope, selected_binding_digests, *, phase):
+        """Initial disclosure shares one snapshot after Computer preparation."""
+        return self._boundary(
+            scope, selected_binding_digests, phase=phase, allow_cancellation=False, initial=True,
+        )
 
     def read_current_boundary(self, scope, selected_binding_digests, *, phase, _remote_observations=None):
         """The admission closure; receives no arguments or provider result material."""
@@ -257,7 +259,7 @@ class FunctionToolRunCurrentness:
 
     def _boundary(
         self, scope, selected_binding_digests, *, phase, allow_cancellation, result_release=False,
-        _remote_observations=None,
+        _remote_observations=None, initial=False,
     ):
         self._check()
         self._require_persistence(phase, scope)
@@ -277,6 +279,7 @@ class FunctionToolRunCurrentness:
                 phase=phase,
                 allow_cancellation=allow_cancellation,
                 result_release=result_release, _remote_observations=_remote_observations,
+                initial=initial,
             )
         )
         self._require_persistence(phase, scope)
@@ -286,7 +289,7 @@ class FunctionToolRunCurrentness:
         self._selected.require(phase, scope)
 
     def _read_boundary(self, selected, *, phase, allow_cancellation=False, result_release=False,
-                       _remote_observations=None):
+                       _remote_observations=None, initial=False):
         remote = self._computer._run_resource._remote_presenter_context_for_operation_approval()
         if remote is not None and not allow_cancellation:
             remote.require_in_session(phase.session)
@@ -295,10 +298,15 @@ class FunctionToolRunCurrentness:
             delegation = self._rows(
                 phase=phase, allow_cancellation=allow_cancellation, row_read=row_read,
             )
-            evidence = self._read_composition(
-                delegation, selected, phase=phase, result_release=result_release,
-                _remote_observations=_remote_observations,
-            )
+            if initial:
+                evidence = self._selected.initial_composition(
+                    self, delegation, selected, phase=phase, _remote_observations=_remote_observations,
+                )
+            else:
+                evidence = self._read_composition(
+                    delegation, selected, phase=phase, result_release=result_release,
+                    _remote_observations=_remote_observations,
+                )
             self._require_live_worker()
             self._rows(phase=phase, allow_cancellation=allow_cancellation, row_read=row_read)
         if remote is not None and not allow_cancellation:
@@ -318,95 +326,23 @@ class FunctionToolRunCurrentness:
         _remote_observations=None,
         resolve_computer=True,
     ):
-        profile = self._profile
+        self._require_composition_binding()
+        self._require_profile_configuration(cancellation=cancellation, phase=phase)
+        result = self._selected.composition(
+            self, delegation, selected, phase=phase, connection=connection,
+            cancellation=cancellation, result_release=result_release, persistence=persistence,
+            _remote_observations=_remote_observations, resolve_computer=resolve_computer,
+        )
+        # A resource resolver may change configuration through a normal owner.
+        self._require_profile_configuration(cancellation=cancellation, phase=phase)
+        return result
+
+    def _require_composition_binding(self):
         if (
             self._current_binding_digest("function_tool_session_binding_changed")
             != self._execution_facts.binding_digest
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_binding_changed")
-        self._require_profile_configuration(cancellation=cancellation, phase=phase)
-        if self._memory is not None:
-            memory = self._memory.currentness.inspect_bound_memory_pair_currentness(
-                binding=self._binding,
-                authority_scope=self._authority,
-                run_id=self._run.id,
-                host_generation_id=self._binding.payload["host_generation_id"],
-                storage_session=phase.session, transaction_scope=phase.scope,
-            )
-            if memory is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
-                raise FunctionToolSessionUnavailable("function_tool_memory_changed")
-            if memory is not SEQUENTIAL_EXECUTION_CURRENT:
-                raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
-        for name, capability in (
-            ("image_generation", "image.generate"),
-            ("web_search", "web.search"),
-        ):
-            prepared = getattr(profile, name)
-            if prepared is not None:
-                self._require_exact_grant(
-                    capability,
-                    RiskClass.HIGH,
-                    prepared.authority_scope,
-                    phase=phase,
-                    connection=connection,
-                    persistence=persistence,
-                )
-        computer = self._computer.inspect_fixture_computer_currentness(
-            binding=self._binding,
-            authority_scope=self._authority,
-            delegation=delegation,
-            run_id=self._run.id,
-            host_generation_id=self._binding.payload["host_generation_id"],
-            output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-            resolve_resource=resolve_computer,
-            cancellation_active_operation_id=delegation.active_operation_id
-            if cancellation
-            else None,
-            **({} if phase.scope is None else {
-                "storage_session": phase.session, "transaction_scope": phase.scope,
-            }),
-        )
-        if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
-            raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
-        if computer is not SEQUENTIAL_EXECUTION_CURRENT:
-            raise _FunctionToolCurrentnessReadUnavailable(
-                "function_tool_session_computer_unavailable"
-            )
-        active_plugins = {
-            self._binding.payload["agent_provider_plugin_id"],
-            self._binding.payload["model_provider_plugin_id"],
-        }
-        _require_typed_authorizations(profile, selected=selected)
-        for binding in profile.record.document.function_tool_bindings.bindings:
-            if binding.digest in selected and binding.payload["source_class"] == "typed_capability":
-                active_plugins.update(
-                    (
-                        binding.payload["provider_plugin_id"],
-                        binding.payload["contract_steward_plugin_id"],
-                    )
-                )
-        remote_observations = {} if _remote_observations is None else _remote_observations
-        for remote in profile.remote_tools:
-            if remote.binding.digest in selected:
-                if result_release:
-                    remote._require_result_release_with_observations(
-                        remote_observations,
-                        _storage_session=phase.session,
-                    )
-                else:
-                    remote._require_admitted_run_current_with_observations(
-                        remote_observations,
-                        _storage_session=phase.session,
-                    )
-                active_plugins.add(remote.binding.payload["provider_plugin_id"])
-        # The Computer resource resolver is a plugin callback; inspect current
-        # configuration again after it and the remaining participant callbacks.
-        self._require_profile_configuration(cancellation=cancellation, phase=phase)
-        self._require_model_grants(phase=phase, connection=connection, persistence=persistence)
-        manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
-        if {item.plugin_id for item in manifests} != active_plugins:
-            raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
-        return FunctionToolRuntimeEvidence(profile.agent.generation, manifests)
 
     def _require_profile_configuration(self, *, cancellation=False, phase=None):
         self._selected.require_profile_configuration(self, cancellation=cancellation, phase=phase)

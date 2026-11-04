@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-04 worker-initialization clarification places current
+Profile, runtime, participant and Run facts in one owned initialization read
+after Computer resource preparation. Constructors validate captured identity;
+they do not acquire authority. Initialization does not resolve the Computer
+again, and later effect/disclosure gates retain fresh authority.
+
 ADR-175's 2026-11-04 admitted-read clarification makes the fresh coherent
 snapshot the ordinary read's observation point. Native scope/mutation guards,
 captured admission pins, maintenance barriers and cleanup remain mandatory.

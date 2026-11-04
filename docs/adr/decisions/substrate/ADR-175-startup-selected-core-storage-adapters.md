@@ -6,6 +6,11 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-123: one owned worker-initialization read composes
+current Profile, runtime, participant and Run facts after Computer resource
+preparation. Inert constructors open no independent observation, and that read
+does not invoke the Computer resolver again. Later effect authority is unchanged.
+
 Clarified 2026-11-04 under the approved operation-owned storage plan: an ordinary
 admitted read observes one fresh coherent snapshot, without a second admission
 header acquisition. Native scope/mutation guards, captured pins, maintenance
@@ -209,6 +214,7 @@ masquerade as scoped work. Otherwise full auditing remains required; DBA/rollbac
 A fixed callback-free acquisition composes bounded typed facts under one selected history, private scope and snapshot; a cache miss does not open a second visibility cut.
 Consumers validate raw facts after native cleanup at that acquisition's coherent observation point. Nested pure validators share it; mutations require fresh acquisition for later operations, and no SELECT restarts a snapshot's freshness.
 An ordinary admitted read validates its original storage identity, revision and history in one fresh coherent snapshot, without a second admission-header acquisition. Its observation point is that snapshot, not release time. Native scope/mutation guards, captured admission pins, maintenance barriers and successful cleanup remain required. Explicit committed-prefix completion or a supplied independent confirmation retains its separate observation after cleanup; neither refreshes the original facts nor grants later authority.
+Function-tool worker initialization composes current Profile, runtime, participant and Run facts in its owned read after Computer resource preparation. Pure metadata validators use that snapshot. Inert Run/model constructors check captured identity without opening independent observations; initialization does not invoke the Computer resolver again. Successful cleanup precedes initial definition disclosure, and the observation never grants later effect authority.
 Callback delivery uses the same exact-tail Run fact contract for current authority and the acknowledged completed prefix. It does not borrow model-admission policy or resolve a new Computer resource. Actual effect and remote-destination callbacks retain their own authority boundaries.
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
 Context begin and publication acquire their exact owner/runtime/grant facts within that writer; policy runs before the fixed write, and native guards reject intervening callback mutations. No separate pre-write or post-write authority read is required. Commit and cleanup precede result release; model/provider disclosure remains independently admitted outside the lease.

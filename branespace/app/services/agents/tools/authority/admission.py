@@ -131,6 +131,8 @@ class FunctionToolRuntimeEvidence:
 class FunctionToolRunAdmission:
     """Run-affine conjunctive gate; ordinary invocation admission is unchanged.
 
+    ``read_initial_boundary`` owns the initial disclosure's coherent observation
+    after resource preparation; constructors confer no current authority.
     ``read_current_boundary`` is a host composition closure, never a contributed
     callable. It must prove the live worker/outer binding, exact options and
     source/artifact trust, and each supplied existing leaf scope before returning
@@ -151,6 +153,7 @@ class FunctionToolRunAdmission:
         run_id: str,
         worker_generation: str,
         leaf_scopes: tuple[FunctionToolLeafScope, ...],
+        read_initial_boundary: Callable[..., FunctionToolRuntimeEvidence],
         read_current_boundary: Callable[..., FunctionToolRuntimeEvidence],
         remote_tools: tuple[PreparedRemoteFunctionTool, ...] = (),
         execution_facts: FunctionToolExecutionFacts | None = None,
@@ -160,6 +163,7 @@ class FunctionToolRunAdmission:
         if (
             (type(binding) is not SequentialAgentRunBinding)
             or (binding.payload["schema_version"] != 2)
+            or (not callable(read_initial_boundary))
             or (not callable(read_current_boundary))
             or (read_settlement_boundary is not None and not callable(read_settlement_boundary))
             or (
@@ -245,6 +249,7 @@ class FunctionToolRunAdmission:
             )
             for item in self._bindings.bindings
         )
+        self._read_initial_boundary = read_initial_boundary
         self._read_current_boundary = read_current_boundary
         self._read_settlement_boundary = (
             read_current_boundary if read_settlement_boundary is None else read_settlement_boundary
@@ -317,7 +322,7 @@ class FunctionToolRunAdmission:
         """Called once before definition disclosure or any model proposal."""
         if self._requirements is not None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_already_bound")
-        requirements = self._check(phase=phase, scope=scope, selected=None)
+        requirements = self._check(phase=phase, scope=scope, selected=None, initial=True)
         self._requirements = requirements
         return requirements
 
@@ -471,6 +476,7 @@ class FunctionToolRunAdmission:
         model_only: bool = False,
         settlement: bool = False,
         result_release: bool = False,
+        initial: bool = False,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -494,7 +500,9 @@ class FunctionToolRunAdmission:
             else:
                 selected_bindings = (selected,)
             boundary = (
-                self._read_result_release_boundary
+                self._read_initial_boundary
+                if initial
+                else self._read_result_release_boundary
                 if result_release
                 else self._read_settlement_boundary
                 if settlement
@@ -849,7 +857,7 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
         self._closed = True
         self._requirements = None
-        self._read_current_boundary = None
+        self._read_initial_boundary = self._read_current_boundary = None
         self._read_settlement_boundary = None
         self._read_result_release_boundary = None
 

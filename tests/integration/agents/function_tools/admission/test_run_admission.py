@@ -392,6 +392,7 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             run_id=self.prepared.payload["run_id"],
             worker_generation=self.prepared.payload["worker_generation"],
             leaf_scopes=(self.leaf,),
+            read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
             **sqlite_session_arguments(self.connection, self.transactions),
         )
@@ -683,7 +684,7 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         for operation in (copy.copy, copy.deepcopy, pickle.dumps):
             with self.assertRaises(TypeError):
                 operation(self.gate)
-        self.gate._read_current_boundary = lambda scope, _: self.gate.derive_requirements(
+        self.gate._read_initial_boundary = lambda scope, _: self.gate.derive_requirements(
             scope=scope
         )
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_run_admission_unavailable"):

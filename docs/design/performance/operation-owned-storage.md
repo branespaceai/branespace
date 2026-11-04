@@ -1893,3 +1893,80 @@ model 0.385 → 0.380 s and Observe 0.074 → 0.071 s. Total samples were
 `[1.547, 1.362, 1.360]` and `[1.409, 1.419, 1.477]` seconds respectively.
 The total median is higher; these small samples do not demonstrate end-to-end
 latency improvement or establish its cause. CPU and Shell latency remain open.
+
+## Worker initialization owns its observation — 2026-11-04
+
+R&D continuation from `12420e660`. The 242 figure discussed above was a count
+of implemented storage boundaries, not distinct Memory actions. The repeated
+checks reflect independent storage ownership in nested platform helpers. The
+target still concerns complete business operations, with SQL calls measured
+separately; reducing one counter does not close the other obligation.
+
+Within `run.initialize`, inert Run/model constructors no longer open independent
+Profile observations. The initial admission gate reads Profile dependencies,
+Run, participant and runtime facts through its existing coherent phase, after
+Computer resource preparation. It validates the prepared Computer identity
+without invoking the resolver again. Later effects retain their current
+admission, and native cleanup precedes initial definition disclosure. ADR-123,
+ADR-175 and the exact ADR-123 companion record this ownership. Uncached Profile
+preparation retains its existing independent observations around provider
+callbacks; this checkpoint does not claim one acquisition for every plugin
+configuration or the entire worker-admission sequence.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 75 | 69 |
+| Acquisitions | 66 | 60 |
+| Read/transaction starts | 75 | 69 |
+| Unbudgeted acquisitions | 35 | 35 |
+| Python `execute()` | 912 | 906 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged SQLite Memory fixture passes. The initialization row now
+asserts one acquisition and one snapshot, down from seven acquisitions. The
+ratchet passes; the unchanged full-turn target remains red (`69 > 19`). Final
+captures agree, with zero unattributed acquisitions or observer errors. Seven
+acquisitions still occur before initialization, and remain in the census. Other
+remaining owners include ten Run-currentness fact acquisitions, seven Memory
+participant observations and five runtime-publication observations. No fixture
+work was moved across the measurement window.
+
+Focused checks pass for initialization ownership, real grant revocation during
+the Computer resolver, Observe revocation before writer admission, six worker
+authority/lifetime cases and six selected model/typed-tool cases. Six binding
+integrity cases and fourteen execution-fact cases pass. The final two observation
+guard cases pass, including rejection of customized composition methods. The
+66 focused architecture/ADR checks pass. The review found and corrected an
+early binding-rejection ordering regression and extended the existing raw-fact
+sharing guard to cover the moved composition methods. These are bounded
+conformance checks, not release qualification.
+
+Verification also exposed unresolved baseline failures. Two older MCP grouping
+fixtures fail during initial-consent preparation; ten legacy admission tests
+fail in their shared constructor setup, reproduced with a representative case
+on the baseline. Two older invocation-observation assertions fail identically
+on the baseline and remain unchanged. More significantly, all three public
+MCP, MCP/OAuth and typed-OAuth launch checks fail on both the candidate and the
+unchanged checkpoint: the plain MCP path fails in model execution, while the
+OAuth paths reject invocation facts for an invalid original phase. These are
+not passes, and full plugin-workflow verification remains open. Their exact
+before/after traces are preserved. Initial missing fixture arguments, artifact
+changes during development and a loopback sandbox denial were corrected or
+rerun separately; they are not counted as successful evidence.
+
+Three alternating uninstrumented baseline/current pairs, excluding fixture and
+assertion activity, measured medians: total 1.258 → 1.284 s, Recall 0.194 →
+0.192 s, model 0.357 → 0.355 s and Observe 0.065 → 0.065 s. No end-to-end latency
+gain is demonstrated. The six eliminated acquisitions were inexpensive checks;
+SQL density, CPU cost and the remaining operation ownership are still open.
+
+Ruff, diff whitespace and affected structure checks pass for twenty Python
+files and twelve immediate directories. No database adapter, plugin interface,
+dependency or timeout was changed. This application-layer change uses the
+existing shared storage ports, and the initialization contract is inherited by
+all five engine fixtures; native engines were not rerun for this checkpoint.
+No exhaustive or release-qualification suite was run.
+
+Evidence, exact commands, final census, baseline source, failure reproductions
+and timing samples are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-worker-admission-ybdus36h/`.

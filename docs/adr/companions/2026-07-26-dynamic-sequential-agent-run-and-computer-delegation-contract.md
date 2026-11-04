@@ -2390,6 +2390,14 @@ start idempotency in progress, and launches no worker. Only the exact readback
 winner may launch, handshake, then send the request, settings, and computer
 plan.
 
+The 2026-11-04 worker-initialization clarification places the function-tool
+initial definition-disclosure gate in one owned coherent read after Computer
+resource preparation. Profile, runtime, participant and Run facts share that
+snapshot; initialization does not invoke the Computer resolver again. Inert
+Run/model constructors validate captured identity without independent reads.
+Cleanup precedes disclosure. Later role callbacks and effects still require
+their own current authority; the initial observation grants none.
+
 Before every role callback, the host proves:
 
 ```text

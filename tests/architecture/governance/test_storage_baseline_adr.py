@@ -6,6 +6,17 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_worker_initialization_owns_facts_after_resource_preparation(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Inert Run/model owner constructors validate captured identity", records["123"])
+        self.assertIn("initialization does not invoke the Computer resolver again", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("2026-11-04 worker-initialization clarification", companion)
+        self.assertIn("worker-initialization clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_admitted_read_snapshot_and_explicit_completion_are_distinct(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
