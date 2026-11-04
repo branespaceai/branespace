@@ -40,25 +40,33 @@ class NativeRequestCustodyTests(unittest.TestCase):
             input_tokens=1, kind="estimated", method="fixture",
         ))
         self.checks = []
-        self.scope = _OperationScope(authority_guard=lambda: self.checks.append(True) or True)
+        self.allowed = True
+        self.scope = _OperationScope(authority_guard=lambda: self.checks.append(True) or self.allowed)
         self.consume = self.scope.register_native_request(self.custody)
 
-    def test_handoff_is_local_but_new_callbacks_keep_their_authority(self):
+    def test_handoff_and_new_callbacks_each_require_current_authority(self):
         self.assertEqual(self.consume((self.payload, "revision-1")), {"input": "fixture"})
-        self.assertEqual(self.checks, [])
+        self.assertEqual(self.checks, [True])
         ordinary = self.scope.register(lambda value: value, unavailable_message="unavailable")
         self.assertEqual(ordinary("callback"), "callback")
-        self.assertEqual(self.checks, [True])
+        self.assertEqual(self.checks, [True, True])
         self.custody.require_consumed()
         with self.assertRaises(ValueError):
             self.consume((self.payload, None))
+
+    def test_revocation_before_handoff_withholds_the_native_request(self):
+        self.allowed = False
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            self.consume((self.payload, "revision-1"))
+        self.assertEqual(self.checks, [True])
+        self.assertFalse(self.custody.consumed)
 
     def test_exact_payload_and_model_revision_remain_mandatory(self):
         for payload, revision in (({}, None), (self.payload, "other")):
             with self.subTest(payload=payload, revision=revision), self.assertRaises(ValueError):
                 self.consume((payload, revision))
             self.assertFalse(self.custody.consumed)
-        self.assertEqual(self.checks, [])
+        self.assertEqual(self.checks, [True, True])
 
     def test_closed_scope_and_foreign_thread_cannot_consume(self):
         errors = []
@@ -79,7 +87,7 @@ class NativeRequestCustodyTests(unittest.TestCase):
             self.consume((self.payload, None))
         self.assertFalse(self.custody.consumed)
 
-    def test_local_handoff_cannot_register_an_arbitrary_callback(self):
+    def test_handoff_cannot_register_an_arbitrary_callback(self):
         with self.assertRaises(RuntimeConnectionResolutionError):
             self.scope.register_native_request(lambda: None)
 

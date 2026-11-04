@@ -220,9 +220,12 @@ The disagreements and qualifications matter:
   It does not establish successful cancellation, or erase a possible prior
   provider effect. Acknowledged revocation and known terminal outcomes must be
   distinguished from genuinely uncertain effects or commit acknowledgements.
-- The late-cancellation branch is problematic in source, but the independent
-  race reproduction remains outstanding. Existing cancellation failures also
-  encounter the separately confirmed storage-owner error.
+- The late-cancellation branch now has an independent reproduction: a live
+  cancellation attempt without a durable request is correctly rejected, but
+  publishing that no-effect result after worker return loses normal Run
+  completion. The turn becomes unknown with a running Run and no answer despite
+  one completed model request. The earlier Recall cancellation-publication test
+  passes after the separate storage-owner repair; it does not cover this loser.
 - The two hardcoded diagnostic scripts cannot establish pristine baseline
   behavior. Their recorded candidate-only use is not itself proof of a false
   baseline claim. Every future comparison must identify and verify its sources.
@@ -246,12 +249,12 @@ items; it does not claim an exhaustive repository test result.
 | Participant lifetimes | Current failures reproduced; individual origins untraced | Complete SQLite class 20/20 passing. Positive fixtures use the scoped write command; rejection of arbitrary participant writes remains tested. Known committed cleanup failure retains its distinct exception. |
 | Shared Move prefix | Current failures reproduced; individual origins untraced | Complete module 10/10 passing. Fixtures consume the production scoped ledger and relation command; receipt and cleanup failure coverage remains. |
 | Sequential model storage unit module | Current failures reproduced; individual origins untraced | Fixture now consumes the same scoped brane command as production. Four cases pass, including rejection of a retired relation writer. |
-| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Stale source-edit expectation and independent late-cancel race remain open; cancellation owner repair must be exercised through Recall. |
+| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication now passes on SQLite. Stale source-edit expectation remains open. A separately reproduced delayed no-effect cancellation loses normal Run completion; its repair remains open. |
 | Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Replace unreachable hook with real revocation at each delivery window; assert injection reached. |
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
-| Native consume after admission revocation | Guard bypass `8a2c0f336`; current behavior reproduced with a real model-grant revocation | Restore consume authority guard and retain a test for revocation after admission before accepting the optimization. |
+| Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Preserve separate knowledge of provider effect, transaction commit and delivery; resolve known outcomes without granting replay. |
 | Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Keep batched SQL but return canonical relation policy to the kernel service. Shared validators alone do not remove duplicated ownership. |
 | ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
@@ -304,3 +307,33 @@ four-case runs are separate from those skips, not evidence that every skipped
 case passed. Ruff and `git diff --check` pass. The strict affected-directory
 structure report is `checkpoint-structure-strict.json`; the rejected registered
 policy attempt is retained as `checkpoint-structure.json`.
+
+### Native handoff correction
+
+Evidence: `/private/tmp/brane-native-handoff-buq9ctfq/`, based on
+`50be023436b212ae4c5b68c691ad25687ae7d181` plus the preserved Recall change.
+The new tests first failed against the uncorrected guard: both real grant
+revocations still allowed native request handoff. After restoring the existing
+operation guard, the callback-authority and native-preparation unit modules plus
+four SQLite revocation scenarios pass **39/39**. Both post-admission revocations
+and the unchanged successful Memory workflow pass **3/3 on each native engine**;
+all owned disposable fixtures were removed. The native source hashes, exact
+commands, source-root checks and per-test results are retained in that directory.
+
+The same fixture now measures **31 acquisitions / 31 snapshots / 31 operations,
+674 executes and 12 batches**, with zero unattributed acquisitions and seven
+unbudgeted operations. Restored handoff authority accounts for two snapshots and
+six executes. The previous best remains **29 / 668** in the pending Recall
+checkpoint: the regression ratchet fails and the 19-operation target stays red.
+No budget was raised. The obsolete assertion that native consumption opens no
+storage is replaced by an assertion that its current-authority cost is visible
+and attributed; behavioral revocation tests enforce the actual authority rule.
+These counts are not an accepted performance checkpoint or a latency claim.
+
+The independent `late_cancel_probe.py` uses the real worker, live cancellation
+control and cancellation owner, delaying only result publication. Its preserved
+JSON shows `unavailable` cancellation, `outcome_unknown` turn, `running` Run,
+one model call and no published answer. No cancellation request was durably
+accepted, so normal terminalization should have continued. This is the next
+correctness repair; the probe does not establish every terminal-versus-revocation
+race or justify converting genuinely uncertain effects to success.

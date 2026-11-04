@@ -1,4 +1,4 @@
-"""The ratchet passes; the 19-operation acceptance gate stays red until achieved.
+"""Fixed regression ceilings and the 19-operation acceptance gate.
 
 Run the named ratchet test during R&D. Run this module to see both the fixed
 regression ceiling and the outstanding acceptance failure. Neither is skipped,
@@ -65,10 +65,17 @@ class MemoryOperationBudgetTests(unittest.TestCase):
         deliveries = [row for row in self.report["operations"] if row["name"] == "callback.delivery"]
         self.assertEqual(len(deliveries), 2, "Recall and model each have one actual frame disclosure")
 
-    def test_prepared_native_request_handoff_does_not_acquire_storage(self):
-        for acquisition in self.report["acquisitions"]:
-            self.assertNotIn("consume_prepared_model_request",
-                             [site.rsplit(":", 1)[-1] for site in acquisition["sites"]])
+    def test_native_request_handoff_authority_cost_is_attributed(self):
+        handoff = [row for row in self.report["acquisitions"] if any(
+            site.endswith(":consume_prepared_model_request") for site in row["sites"]
+        )]
+        self.assertTrue(handoff, "Native request release requires current authority")
+        for acquisition in handoff:
+            self.assertTrue(acquisition["readonly"])
+            self.assertEqual(len(acquisition["cuts"]), 1)
+            owners = [row for row in self.report["operations"]
+                      if acquisition["id"] in row["acquisitions"]]
+            self.assertEqual([row["name"] for row in owners], ["currentness_facts"])
 
     def test_memory_fanout_metadata_opens_no_storage(self):
         for acquisition in self.report["acquisitions"]:

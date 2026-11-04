@@ -44,11 +44,11 @@ handles require local lifetime, identity and shape validation, without a separat
 authority read. Each subsequent source access, provider disclosure and publication
 retains its own authority owner. This replaces the earlier fresh result-authority
 rule; internal value acceptance does not authorize a later effect.
-Clarified 2026-11-04 with ADR-071: actual native inference admission validates
-model and Context facts together, retaining participant callbacks and the fresh
-observation after them. Its subsequent single-use prepared-request handoff is
-local custody, not a separate permission check. Native measurement still owns
-its own disclosure admission, independent of eventual inference admission.
+Corrected 2026-11-04 after regression review, with ADR-071: actual native
+inference admission validates model and Context facts together after participant
+callbacks. Prepared-request consumption also requires current authority; this
+restores the guarded callback boundary in place of the local-only exemption.
+Native measurement retains its independent disclosure admission.
 
 ## Context
 

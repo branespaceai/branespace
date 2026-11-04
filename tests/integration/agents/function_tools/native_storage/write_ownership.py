@@ -73,26 +73,45 @@ class ContextWriteOwnershipContract:
         self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(self.source.requests(), [])
 
-    def test_native_request_handoff_opens_no_database_boundary(self):
+    def test_native_request_handoff_rechecks_model_grant(self):
+        self._assert_native_handoff_revocation(model=True)
+
+    def test_native_request_handoff_rechecks_context_grant(self):
+        self._assert_native_handoff_revocation(model=False)
+
+    def _assert_native_handoff_revocation(self, *, model):
         from branespace.app.services.governance.connection_context import ProviderInvocationContext
+        from branespace.app.services.models.context.measurement import ModelMeasurementSession
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
 
         custody = self.consume()
-        consume, handed = ProviderInvocationContext.consume_prepared_model_request, []
+        consume, handed, revoked, owners = ProviderInvocationContext.consume_prepared_model_request, [], [], []
+        owner_type = ModelMeasurementSession if model else BoundCompactionProvider
+        initialize = owner_type.__init__
 
-        def local(context, *args, **kwargs):
-            with ExitStack() as stack:
-                for method in ("session", "phase_session", "_resource_read_phase"):
-                    stack.enter_context(patch.object(
-                        type(self.provider), method,
-                        side_effect=AssertionError("native handoff opened storage"),
-                    ))
-                result = consume(context, *args, **kwargs)
+        def initialized(owner, *args, **kwargs):
+            initialize(owner, *args, **kwargs)
+            owners.append(owner)
+
+        def revoke_then_consume(context, *args, **kwargs):
+            owner = owners[-1]
+            self._revoke_context_test_grant(
+                owner.envelope.caller_plugin_id if model else owner.caller,
+                "model.infer" if model else "context.compact",
+                owner.scope if model else owner.authority,
+            )
+            revoked.append(True)
+            result = consume(context, *args, **kwargs)
             handed.append(True)
             return result
 
-        with patch.object(ProviderInvocationContext, "consume_prepared_model_request", local):
-            self.assert_published(self.execute(custody))
-        self.assertEqual(handed, [True])
+        with (patch.object(owner_type, "__init__", initialized),
+              patch.object(ProviderInvocationContext, "consume_prepared_model_request", revoke_then_consume)):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(handed, [])
+        self.assertEqual(self.source.requests(), [])
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
 
     def _terminal_turn_values(self, session, scope, turn):
         event = session.events.append_in_current_transaction(

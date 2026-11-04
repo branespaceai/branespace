@@ -167,11 +167,11 @@ the known outcome and owns current destination authority before worker enqueue;
 there is no intermediate reveal acquisition. Standalone Memory fanout still
 owns its final reveal check, and provider/corpus/child-effect gates are unchanged.
 
-ADR-071/095's 2026-11-04 native-handoff clarification places fresh model/Context
-authority at actual provider entry. Consuming that invocation's exact prepared
-request checks local identity, single use and lifetime without acquiring storage.
-Actual participant callbacks, credential access and new disclosures retain their
-current-authority owners; preparation data never grants a later invocation.
+ADR-071/095's 2026-11-04 native-handoff correction restores current model/Context
+authority at prepared-request consumption, replacing the earlier local-only
+exemption after a reproduced revocation gap. Provider entry, participant callbacks
+and credential access retain their authority owners. Exact identity, single use
+and lifetime remain mandatory; already released bytes cannot be recalled.
 
 ADR-123/175's 2026-11-04 aggregate-prefix clarification retains the same writer's
 validated Move facts through its fixed terminal command. Exact native command
