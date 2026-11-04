@@ -48,11 +48,11 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
+from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ class SequentialTurnSession:
     session: object
     scope: object
     turns: object
-    registry: BraneRegistryService
+    registry: BraneCommands
     history: object
 
 
@@ -71,9 +71,9 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
         acquisition = (provider.session(readonly=True) if readonly
                        else provider.phase_session(expected_history=expected_history))
         with acquisition as owner:
-            boundary = owner.read_snapshot() if readonly else owner.transaction()
+            boundary = owner.read_snapshot() if readonly else owner.admitted_transaction()
             with boundary as entered:
-                session, scope = (owner, entered) if readonly else entered
+                session, scope = (owner, entered) if readonly else entered[:2]
                 writer_scope = None if readonly else scope
                 if not readonly:
                     session.require_participants(scope)
@@ -117,12 +117,7 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     session,
                     scope,
                     turns,
-                    BraneRegistryService(
-                        branes=session.branes,
-                        relations=session.relations,
-                        events=session.events,
-                        transactions=session.transactions,
-                    ),
+                    session.brane_commands,
                     history,
                 )
                 session.history.require_current(history, scope=writer_scope)
@@ -264,7 +259,8 @@ def publish_sequential_output_in_current_transaction(
             CONSTRUCTION_EVENT,
         )
 
-        events.append(
+        events.append_in_current_transaction(
+            scope=scope,
             event_type=CONSTRUCTION_EVENT,
             actor_id=actor_id,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -273,7 +269,8 @@ def publish_sequential_output_in_current_transaction(
                 "output_message_id": output.message_id,
             },
         )
-    event = events.append(
+    event = events.append_in_current_transaction(
+        scope=scope,
         event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,

@@ -15,7 +15,10 @@ from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     JOB_STATE_CHANGED_EVENT_TYPE,
     JobState,
+    MoveState,
+    RunState,
 )
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
@@ -39,18 +42,160 @@ class SelectedWorkerRecoveryContract:
     failure = reporting.SelectedWorkerReportingContract.failure
     restart = reporting.SelectedWorkerReportingContract.restart
 
+    def test_run_move_graph_and_content_share_one_canonical_writer(self):
+        content = b'{ "schema_version": 1, "text": "preserve exact bytes" }'
+        payload = {"inputs": ["synthetic"]}
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            runtime, graph = session.runtime_commands, session.brane_commands
+            job = runtime.create_job_in_current_transaction(
+                scope=scope, job_type="synthetic.workflow", payload={}, actor_id=None,
+            )
+            run = runtime.create_run_in_current_transaction(
+                scope=scope, job_id=job.id, actor_id=None,
+            )
+            runtime.transition_run_in_current_transaction(
+                scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id=None,
+            )
+            move = runtime.create_move_in_current_transaction(
+                scope=scope, run_id=run.id, move_type="synthetic.effect", payload=payload,
+                actor_id=None,
+            )
+            payload["inputs"].append("later")
+            for state in (MoveState.RUNNING, MoveState.COMPLETED):
+                runtime.transition_move_in_current_transaction(
+                    scope=scope, move_id=move.id, state=state, actor_id=None,
+                )
+            brane = graph.create_brane_in_current_transaction(
+                scope=scope, brane_type="synthetic.result", actor_id=None,
+            )
+            relation = graph.create_relation_in_current_transaction(
+                scope=scope, relation_type="synthetic.result_of", actor_id=None,
+                participants=(
+                    RelationParticipant("result", RelationTargetType.BRANE, brane.id, 1),
+                    RelationParticipant("move", RelationTargetType.MOVE, move.id, 2),
+                ),
+            )
+            stored = session.structured_content.publish(
+                scope=scope, brane_id=brane.id, schema_id="synthetic.result.v1", content=content,
+            )
+            runtime.transition_run_in_current_transaction(
+                scope=scope, run_id=run.id, state=RunState.COMPLETED, actor_id=None,
+            )
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.runtime.get_run(run.id).state, RunState.COMPLETED)
+            current = session.runtime.get_move(move.id)
+            self.assertEqual(current.state, MoveState.COMPLETED)
+            self.assertEqual(list(current.payload["inputs"]), ["synthetic"])
+            self.assertEqual(session.branes.get_brane(brane.id), brane)
+            self.assertEqual(session.relations.get_relation(relation.id), relation)
+            self.assertIsNotNone(session.events.get_event(relation.source_event_id))
+            self.assertEqual(session.structured_content.read(
+                brane_id=brane.id, schema_id="synthetic.result.v1", object_id=stored.object_id,
+                max_bytes=len(content),
+            ), content)
+
+    def test_caught_runtime_or_graph_failure_cannot_be_accepted_by_the_next_command(self):
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            job = session.runtime_commands.create_job_in_current_transaction(
+                scope=scope, job_type="synthetic.workflow", payload={}, actor_id=None,
+            )
+            run = session.runtime_commands.create_run_in_current_transaction(
+                scope=scope, job_id=job.id, actor_id=None,
+            )
+            move = session.runtime_commands.create_move_in_current_transaction(
+                scope=scope, run_id=run.id, move_type="synthetic.effect", payload={}, actor_id=None,
+            )
+        for operation, values in (
+            ("create_run", dict(job_id=job.id)),
+            ("transition_run", dict(run_id=run.id, state=RunState.RUNNING)),
+            ("create_move", dict(run_id=run.id, move_type="synthetic.effect", payload={})),
+            ("transition_move", dict(move_id=move.id, state=MoveState.RUNNING)),
+            ("create_brane", dict(brane_type="synthetic.result")),
+            ("create_relation", dict(relation_type="synthetic.result_of", participants=(
+                RelationParticipant("run", RelationTargetType.RUN, run.id, 1),
+                RelationParticipant("move", RelationTargetType.MOVE, move.id, 2),
+            ))),
+        ):
+            with self.subTest(operation=operation):
+                recorded = []
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    self.storage.phase_session(expected_history=self.history) as owner,
+                    owner.admitted_transaction() as (session, scope, _),
+                ):
+                    append = session.events.append
+
+                    def fail_after_event(*, recorded=recorded, append=append, **fields):
+                        recorded.append(append(**fields))
+                        raise RuntimeError("synthetic partial canonical command")
+
+                    commands = (session.brane_commands if operation in
+                                ("create_brane", "create_relation") else session.runtime_commands)
+                    with (
+                        patch.object(session.events, "append", fail_after_event),
+                        self.assertRaisesRegex(RuntimeError, "synthetic partial canonical"),
+                    ):
+                        getattr(commands, operation + "_in_current_transaction")(
+                            scope=scope, actor_id=None, **values,
+                        )
+                    session.runtime_commands.transition_job_in_current_transaction(
+                        scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id=None,
+                    )
+                self.assertEqual(len(recorded), 1)
+                with self.storage.session(readonly=True) as session, session.read_snapshot():
+                    self.assertIsNone(session.events.get_event(recorded[0].id))
+                    self.assertEqual(session.runtime.get_job(job.id).state, JobState.QUEUED)
+                    self.assertEqual(session.runtime.get_run(run.id).state, RunState.QUEUED)
+                    self.assertEqual(session.runtime.get_move(move.id).state, MoveState.PENDING)
+                    for entity in ("run", "move", "brane", "relation"):
+                        if operation == "create_" + entity:
+                            store = (session.runtime if entity in ("run", "move") else
+                                     session.branes if entity == "brane" else session.relations)
+                            self.assertIsNone(getattr(store, "get_" + entity)(
+                                recorded[0].payload[entity + "_id"],
+                            ))
+
+    def test_relation_input_callback_cannot_hide_its_own_write(self):
+        recorded = []
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            def participants():
+                recorded.append(session.events.append(
+                    event_type="synthetic.unowned", source="synthetic.test", actor_id=None,
+                    payload={},
+                ))
+                yield RelationParticipant("first", RelationTargetType.EVENT, recorded[0].id, 1)
+                yield RelationParticipant("second", RelationTargetType.PLUGIN, "synthetic", 2)
+
+            session.brane_commands.create_relation_in_current_transaction(
+                scope=scope, relation_type="synthetic.result_of", participants=participants(),
+                actor_id=None,
+            )
+        self.assertEqual(len(recorded), 1)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(recorded[0].id))
+
     def test_job_commands_commit_projection_and_events_in_one_owned_writer(self):
         payload = {"schema_version": 1, "source": ["synthetic"]}
         with (
             self.storage.phase_session(expected_history=self.history) as owner,
             owner.admitted_transaction() as (session, scope, _),
         ):
-            job = session.runtime_jobs.create_job_in_current_transaction(
+            job = session.runtime_commands.create_job_in_current_transaction(
                 scope=scope, job_type="synthetic.indexing", payload=payload, actor_id=None
             )
             payload["source"].append("later")
             for state in (JobState.RUNNING, JobState.COMPLETED):
-                current = session.runtime_jobs.transition_job_in_current_transaction(
+                current = session.runtime_commands.transition_job_in_current_transaction(
                     scope=scope, job_id=job.id, state=state, actor_id=None
                 )
                 self.assertEqual(current.state, state)
@@ -77,7 +222,7 @@ class SelectedWorkerRecoveryContract:
                     self.storage.phase_session(expected_history=self.history) as owner,
                     owner.admitted_transaction() as (session, scope, _),
                 ):
-                    initial = session.runtime_jobs.create_job_in_current_transaction(
+                    initial = session.runtime_commands.create_job_in_current_transaction(
                         scope=scope, job_type="synthetic.indexing", payload={}, actor_id=None
                     )
                 with (
@@ -107,20 +252,20 @@ class SelectedWorkerRecoveryContract:
                             self.assertRaisesRegex(RuntimeError, "synthetic partial"),
                         ):
                             if failure == "create":
-                                session.runtime_jobs.create_job_in_current_transaction(
+                                session.runtime_commands.create_job_in_current_transaction(
                                     scope=scope,
                                     job_type="synthetic.indexing",
                                     payload={},
                                     actor_id=None,
                                 )
                             else:
-                                session.runtime_jobs.transition_job_in_current_transaction(
+                                session.runtime_commands.transition_job_in_current_transaction(
                                     scope=scope,
                                     job_id=initial.id,
                                     state=JobState.RUNNING,
                                     actor_id=None,
                                 )
-                    session.runtime_jobs.transition_job_in_current_transaction(
+                    session.runtime_commands.transition_job_in_current_transaction(
                         scope=scope, job_id=initial.id, state=JobState.RUNNING, actor_id=None
                     )
                 self.assertEqual(len(recorded), 1)
@@ -143,7 +288,7 @@ class SelectedWorkerRecoveryContract:
             owner.admitted_transaction() as (session, scope, _),
         ):
             with self.assertRaises(TransactionScopeError):
-                session.runtime_jobs.create_job_in_current_transaction(
+                session.runtime_commands.create_job_in_current_transaction(
                     scope=retired, job_type="synthetic.indexing", payload={}, actor_id=None
                 )
 
@@ -159,7 +304,7 @@ class SelectedWorkerRecoveryContract:
                     )
                     return super().items()
 
-            session.runtime_jobs.create_job_in_current_transaction(
+            session.runtime_commands.create_job_in_current_transaction(
                 scope=scope,
                 job_type="synthetic.indexing",
                 payload=CallerPayload(schema_version=1),

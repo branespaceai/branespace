@@ -36,7 +36,6 @@ from branespace.kernel.ports.models.context_journal import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 _TERMINAL = CONTEXT_TERMINAL_PHASES
 
@@ -73,12 +72,7 @@ def _journal_transaction(provider, *, admitted=False):
 
 
 def _registry(session):
-    return BraneRegistryService(
-        branes=session.branes,
-        relations=session.relations,
-        events=session.events,
-        transactions=session.transactions,
-    )
+    return session.brane_commands
 
 
 def _require_owned(session, resource_id, principal, brane_type=None):
@@ -92,14 +86,14 @@ def _require_owned_typed(session, resource_id, principal, brane_type=None):
         raise ResourceAuthorityError("Context resource is unavailable.")
 
 
-def _append(session, kind, actor, payload):
+def _append(session, scope, kind, actor, payload):
     if kind == CONTEXT_OPERATION_STATUS:
         # Revision is the canonical event sequence, projected after append.
         payload = {
             key: value for key, value in payload.items() if value is not None and key != "revision"
         }
-    return session.events.append(
-        event_type=kind, actor_id=actor, source=CONTEXT_EVENT_SOURCE, payload=payload
+    return session.events.append_in_current_transaction(
+        scope=scope, event_type=kind, actor_id=actor, source=CONTEXT_EVENT_SOURCE, payload=payload
     )
 
 
@@ -432,6 +426,7 @@ class ContextJournal:
             return
         _append(
             session,
+            scope,
             CONTEXT_GENERATION_USED,
             self.actor_id,
             use,

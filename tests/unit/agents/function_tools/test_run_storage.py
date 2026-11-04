@@ -138,24 +138,22 @@ class RunStorageTests(unittest.TestCase):
                     self.assertIs(phase.session, phase.session)
                 self.assertEqual(check.call_count, 0)
 
-    def test_failed_independent_confirmation_retires_phase_and_captured_getter(self):
+    def test_one_read_observation_retires_phase_without_independent_confirmation(self):
         from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
             SQLiteProfilePreparationChangeReader,
         )
 
         entered = []
-        failure = RuntimeError("confirmation unavailable")
+        failure = AssertionError("Ordinary read opened an independent confirmation")
         with (
             patch.object(
                 SQLiteProfilePreparationChangeReader, "observe_current", side_effect=failure
             ),
-            self.assertRaises(RuntimeError) as raised,
-            self.storage.read("confirmation.failure") as phase,
+            self.storage.read("one.observation") as phase,
         ):
             entered.append(True)
             retained = phase.session.events.get_event
             phase.require()
-        self.assertIs(raised.exception, failure)
         self.assertEqual(entered, [True])
         self.assertEqual(self.native.state().active, 0)
         with self.assertRaises(TransactionScopeError):
@@ -248,16 +246,15 @@ class RunStorageTests(unittest.TestCase):
         @contextmanager
         def session(_provider, *args, **kwargs):
             with original_session(*args, **kwargs) as owner:
-                actual = owner._session
-                original_transaction = actual.transaction
+                original_transaction = owner.admitted_transaction
 
                 @contextmanager
-                def uncertain_transaction(_session):
-                    with original_transaction() as scope:
-                        yield scope
+                def uncertain_transaction(_owner, **options):
+                    with original_transaction(**options) as result:
+                        yield result
                     raise unknown
 
-                with patch.object(type(actual), "transaction", uncertain_transaction):
+                with patch.object(type(owner), "admitted_transaction", uncertain_transaction):
                     yield owner
 
         with (

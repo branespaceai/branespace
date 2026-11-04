@@ -12,7 +12,7 @@ from branespace.data_layer.mysql.agents.conversations.attachments import (
 )
 from branespace.data_layer.mysql.database.statements import row
 from branespace.data_layer.mysql.substrate.events import _event as event_from_row
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
     require_local_scope,
@@ -22,10 +22,12 @@ from branespace.kernel.domain.agents.sessions.personal_turns import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     TERMINAL_AGENT_SESSION_TURN_STATES,
+    AgentSessionTurnState,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
@@ -516,6 +518,9 @@ class MySQLPersonalTurnStore:
             yield
 
     def _mutate(self, method, *, principal_scope, allowed_profiles, scope, **values):
+        states = {key: value for key, value in values.items() if type(value) is AgentSessionTurnState}
+        values = to_json_compatible(values)
+        values.update(states)
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             previous = self._read(
@@ -525,7 +530,7 @@ class MySQLPersonalTurnStore:
                 before_sequence=values["event_sequence"],
             )
             self._require_selected(previous, allowed_profiles)
-            with self._atomic_projection():
+            with repository_write(self, scope), self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
                 return self._validate(result, self._facts(result.turn_id), principal_scope, current)
 

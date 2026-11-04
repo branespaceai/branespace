@@ -493,7 +493,8 @@ class SequentialMemoryObservationLedger:
                         session.events, operation_id=intent_payload["operation_id"],
                     )
                 session.transactions.require_phase_unchanged(scope, checkpoint)
-                written = session.events.append(
+                written = session.events.append_in_current_transaction(
+                    scope=scope,
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,
@@ -620,7 +621,8 @@ class SequentialMemoryObservationLedger:
                     identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
                 )
                 session.transactions.require_phase_unchanged(scope, checkpoint)
-                written = session.events.append(
+                written = session.events.append_in_current_transaction(
+                    scope=scope,
                     event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,

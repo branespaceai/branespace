@@ -45,8 +45,6 @@ from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
 from tests.unit.app.services.agent_tools import test_native_tool_callback as native_fixture
 
@@ -140,12 +138,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             )
 
     def runtime(self, phase):
-        session = phase.session
-        return RuntimeService(
-            runtime=session.runtime,
-            events=session.events,
-            transactions=session.transactions,
-        )
+        return phase.session.runtime_commands
 
     def lifecycle(self, actor="plugin.agent"):
         return SequentialAgentMoveLifecycleOwner(
@@ -163,12 +156,8 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             transactions=session.transactions,
             events=session.events,
             relation_store=session.relations,
-            relation_writer=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ),
+            relation_writer=session.brane_commands,
+            storage_phase=phase,
         )
 
     def recall_parts(self):
@@ -370,7 +359,8 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             effects.append(values["claim_event"].id)
             with self.storage.write("fixture_memory_provider_facts") as phase:
                 events = [
-                    phase.session.events.append(
+                    phase.session.events.append_in_current_transaction(
+                        scope=phase.scope,
                         event_type=event.event_type,
                         actor_id=event.actor_id,
                         source=event.source,

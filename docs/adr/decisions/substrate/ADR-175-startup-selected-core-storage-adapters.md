@@ -6,6 +6,13 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04: selected adapters expose scoped canonical commands for
+Job/Run/Move, brane/relation and event writes under their existing writer. Those
+commands materialize caller inputs before acknowledging fixed writes and retain
+the existing kernel domain services as the rule owners. Run and conversation
+writers share admitted history without independent reconstruction by helpers;
+arbitrary callback work cannot be acknowledged as a canonical command.
+
 Clarified 2026-11-04 with ADR-121: Memory fanout plan claiming and sealed lane
 collection are local custody operations and open no storage. When their caller
 already owns runtime facts, those facts may be validated in place. Provider

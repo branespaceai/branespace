@@ -24,7 +24,7 @@ class ProjectionStorageSession:
         self.runtime = session.runtime
         self.grants = session.scoped_permissions
         self.projections = session.relevance_projections
-        self.jobs = session.runtime_jobs
+        self.jobs = session.runtime_commands
 
     def snapshot(self):
         return self.source.snapshot()

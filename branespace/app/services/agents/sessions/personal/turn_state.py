@@ -75,7 +75,8 @@ def _cancel_current_turn(
             move_id=move_id,
             actor_id=actor_id,
         )
-    event = events.append(
+    event = events.append_in_current_transaction(
+        scope=scope,
         event_type=AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -282,7 +283,8 @@ def fail_turn_in_current_transaction(
             move_id=move_id,
             actor_id=actor_id,
         )
-    event = events.append(
+    event = events.append_in_current_transaction(
+        scope=scope,
         event_type=event_type,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,

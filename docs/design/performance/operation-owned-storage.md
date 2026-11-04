@@ -2244,3 +2244,49 @@ Existing fixture-transport warnings and previously recorded stale standalone
 test groups remain unresolved. Complete counts, acquisition/SQL stacks, baseline
 source, preserved failures and exact verification commands are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-fanout-owner-dckmf6cx/`.
+
+### 2026-11-04 — one admitted Run writer and canonical command ownership
+
+R&D checkpoint against `d2992a4d9`. Ordinary Run writes now use the same admitted
+writer as model start, native intent and terminal completion. Conversation
+publication uses that writer too. Adapter-owned Runtime and graph commands keep
+the existing kernel domain rules, materialize inputs before fixed writes, and
+share the writer's admitted history. Scoped event, approval, content and pending
+input mutations preserve the same ownership. The tool journal's duplicate
+generic write implementation is removed; authority callbacks still precede the
+fixed commands. All five adapter compositions implement the same ports.
+
+The unchanged complete SQLite Memory turn measures **56 database boundaries,
+47 acquisitions, 56 visibility cuts, 854 executes and 22 batches**, compared with
+56 / 47 / 56 / 881 / 22 at the checkpoint. There are 24 unbudgeted acquisitions,
+zero unattributed acquisitions and no observer errors. The execute ratchet is
+854; other ceilings are unchanged. Five budget/ownership tests pass and the
+19-boundary target deliberately remains failing. The reductions are in native
+intent (53 → 50), model settlement (53 → 44) and conversation publication
+(125 → 110), not fewer logical boundaries.
+
+The full Memory workflow and two authority/atomicity guards pass on disposable
+PostgreSQL, MySQL, Oracle and SQL Server. Current Python execute counts for that
+workflow are 1,255 / 1,916 / 1,640 / 1,480 respectively. These are current
+observations, not a native before/after comparison with `d2992a4d9`. Owned native
+fixtures were removed. Optional native steering/queue paths were not exercised.
+
+Focused SQLite evidence includes 83 writer/journal/phase/ADR checks, six
+canonical-command checks, six Memory authority/atomicity checks, the real
+normal-owner resolver-revocation test, and three final pending-input checks.
+The real relevance HTTP retry test was attempted but skipped because its
+explicit plugin source was not configured; it supplies no passing evidence.
+Broader exploratory groups retain reproduced baseline failures involving retired
+leases, pool exclusion, old exact-SQL expectations, old raw-connection fixtures,
+and hosted steering state. Fixture ResourceWarnings also remain unresolved.
+
+Three alternating uninstrumented baseline/current timing pairs, excluding
+fixtures and assertions, measured median totals **1.157 → 1.184 s**; Recall
+0.137 → 0.140 s, model 0.308 → 0.308 s and Observe 0.044 → 0.045 s. This sample
+shows no latency improvement. Boundary ownership, statement density and Python
+cost remain open; this checkpoint does not close the performance goal.
+
+Exact captures, timing samples, native reports, preserved failures and source
+evidence are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-writer-owner-mf8etaf9/`.
+No exhaustive suite or release qualification was run.

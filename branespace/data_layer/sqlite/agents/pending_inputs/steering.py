@@ -1,5 +1,6 @@
 """Native relational steering content; canonical encoding supplies identity only."""
 
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.pending_inputs import PERSONAL_INPUT_CONTENT_SCHEMA_ID
 from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -31,16 +32,17 @@ class SQLiteSteeringInputContentStore:
             if self.read(brane_id=brane_id, object_id=stored.object_id) != command:
                 raise ObjectStoreIntegrityError("Captured steering identity conflicts.")
             return stored
-        self._insert(
-            (
-                identity,
-                command.text,
-                int(command.surface_present),
-                command.authority_scope,
-                command.shell_origin,
-                command.presenter_session_id,
+        with repository_write(self, scope):
+            self._insert(
+                (
+                    identity,
+                    command.text,
+                    int(command.surface_present),
+                    command.authority_scope,
+                    command.shell_origin,
+                    command.presenter_session_id,
+                )
             )
-        )
         return stored
 
     def read(self, *, brane_id, object_id):

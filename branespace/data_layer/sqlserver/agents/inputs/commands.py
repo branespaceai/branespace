@@ -4,6 +4,7 @@ import json
 
 from branespace.data_layer.sqlserver.agents.inputs.execution_commands import ExecutionCommandStore
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
@@ -56,7 +57,7 @@ class PersonalCommandContentStore:
     def capture_fields(self, identity, raw, *, scope):
         """Project the command inside its owning immutable content envelope."""
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        ObjectId(identity)
+        identity = str.__str__(ObjectId(identity).value)
         value = json.loads(raw)
         kind = command_kind(value)
         command = OrdinaryCommand.from_bytes(raw) if kind in {"ordinary_text", "ordinary"} else None
@@ -69,37 +70,38 @@ class PersonalCommandContentStore:
         )
         if canonical_json_bytes(value) != raw:
             raise PendingInputConflict("Captured execution command is not canonical.")
-        if command is not None:
-            self._models.capture_profile(
-                command.preset_id, command.preset_revision, historical=True
-            )
-        if command is not None:
-            self._capture_context(command)
-        choices = None if controlled is None else self._execution.capture(kind, controlled)
-        if self._kind(identity) is not None:
-            if self.read_fields(identity) != value:
-                raise ObjectStoreIntegrityError("Captured command identity conflicts.")
-            return
-        self._insert_kind(identity, kind)
-        if controlled is not None:
-            self._execution.insert(identity, kind, controlled, choices)
-        if command is not None:
-            self._insert_fields(
-                (
-                    identity,
-                    command.preset_revision,
-                    command.model_id,
-                    *(int(getattr(command, name)) for name in _FLAGS),
-                    command.authority_scope,
-                    command.shell_origin,
-                    command.presenter_session_id,
-                    command.sequential_preset_revision,
-                    int(command.attachment_egress_confirmed),
+        with repository_write(self, scope):
+            if command is not None:
+                self._models.capture_profile(
+                    command.preset_id, command.preset_revision, historical=True
                 )
-            )
-            self._insert_context(identity, command)
-            for position, text in enumerate(command.text_blocks, 1):
-                self._insert_text(identity, position, text)
+            if command is not None:
+                self._capture_context(command)
+            choices = None if controlled is None else self._execution.capture(kind, controlled)
+            if self._kind(identity) is not None:
+                if self.read_fields(identity) != value:
+                    raise ObjectStoreIntegrityError("Captured command identity conflicts.")
+                return
+            self._insert_kind(identity, kind)
+            if controlled is not None:
+                self._execution.insert(identity, kind, controlled, choices)
+            if command is not None:
+                self._insert_fields(
+                    (
+                        identity,
+                        command.preset_revision,
+                        command.model_id,
+                        *(int(getattr(command, name)) for name in _FLAGS),
+                        command.authority_scope,
+                        command.shell_origin,
+                        command.presenter_session_id,
+                        command.sequential_preset_revision,
+                        int(command.attachment_egress_confirmed),
+                    )
+                )
+                self._insert_context(identity, command)
+                for position, text in enumerate(command.text_blocks, 1):
+                    self._insert_text(identity, position, text)
 
     def read(self, *, brane_id, object_id):
         self._require_readable()

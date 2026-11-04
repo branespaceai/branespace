@@ -203,11 +203,7 @@ class SelectedJournalFixture:
     def next_proposal(self):
         with self.run_storage.write("fixture_next_proposal") as phase:
             scope = phase.scope
-            runtime = RuntimeService(
-                runtime=phase.session.runtime,
-                events=phase.session.events,
-                transactions=phase.session.transactions,
-            )
+            runtime = phase.session.runtime_commands
             move = runtime.create_move_in_current_transaction(
                 scope=scope,
                 run_id=self.parents["run_id"],
@@ -296,7 +292,7 @@ class SelectedJournalContract(SelectedJournalFixture):
             response_admission_digest=None, result_bytes=-1, settled_at=existing.NOW,
         )
         with (self.assertRaises(TransactionScopeError),
-              self.run_storage._admitted_writer("fixture_poisoned_settlement") as phase,
+              self.run_storage.write("fixture_poisoned_settlement") as phase,
               self.assertRaises((ToolInvocationPersistenceError, ValueError))):
             phase.session.tool_invocations.apply_command(command, scope=phase.scope)
         self.assertEqual(self.event_rows(), before)
@@ -420,8 +416,7 @@ class SelectedJournalContract(SelectedJournalFixture):
     def test_projection_failure_preserves_outer_writer_and_exact_retry(self):
         self.arrange()
         before = tuple(self.event_rows())
-        with self.run_storage.write("fixture_projection_failure") as phase:
-            scope, storage = phase.scope, phase.session
+        with self.provider.session() as storage, storage.transaction() as scope:
             with (
                 patch.object(
                     storage.tool_approvals,
@@ -535,12 +530,30 @@ class SelectedJournalContract(SelectedJournalFixture):
         self.assertEqual(self.event_rows(), before)
         self.assertIsNone(self.records()[0].dispatch)
 
+    def test_run_writer_rejects_caught_approval_failure_and_later_retry(self):
+        self.arrange()
+        before = tuple(self.event_rows())
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture_partial_approval") as phase,
+        ):
+            store = phase.session.tool_approvals
+            with (
+                patch.object(store, "_insert_projection",
+                             side_effect=self.database_error("synthetic failure")),
+                self.assertRaises(ToolApprovalPersistenceError),
+            ):
+                store.create_prepared(scope=phase.scope, approval=self.prepared)
+            store.create_prepared(scope=phase.scope, approval=self.prepared)
+        self.assertEqual(tuple(self.event_rows()), before)
+        self.assertIsNone(self.approval_row(self.prepared.payload["approval_id"]))
+
     def test_projection_rebuild_preserves_canonical_approval_without_new_authority(self):
         self.arrange()
         approved = self.approve()
         before = tuple(self.event_rows())
-        with self.run_storage.write("fixture_projection_corruption") as phase:
-            phase.session._connection.execute("DELETE FROM agent_tool_operation_approvals")
+        with self.provider.session() as storage, storage.transaction():
+            storage._connection.execute("DELETE FROM agent_tool_operation_approvals")
         with self.assertRaisesRegex(ToolApprovalPersistenceError, "projection_missing"):
             self.approval_row(approved.payload["approval_id"])
         with self.run_storage.write("fixture_rebuild") as phase:
@@ -556,8 +569,8 @@ class SelectedJournalContract(SelectedJournalFixture):
         self.arrange()
         approved = self.approve()
         before = tuple(self.event_rows())
-        with self.run_storage.write("fixture_projection_corruption") as phase:
-            phase.session._connection.execute(
+        with self.provider.session() as storage, storage.transaction():
+            storage._connection.execute(
                 "UPDATE agent_tool_operation_approvals SET record_digest='sha256:" + "f" * 64 + "'"
             )
         with self.assertRaisesRegex(ToolApprovalPersistenceError, "projection_mismatch"):
@@ -620,8 +633,8 @@ class SelectedJournalContract(SelectedJournalFixture):
             with self.assertRaises(ToolApprovalCompareAndSetError):
                 phase.session.tool_approvals.source_event_id(remote)
         before = self.event_rows()
-        with self.run_storage.write("fixture_projection_corruption") as phase:
-            phase.session._connection.execute("DELETE FROM agent_tool_operation_approvals")
+        with self.provider.session() as storage, storage.transaction():
+            storage._connection.execute("DELETE FROM agent_tool_operation_approvals")
         with (
             self.run_storage.read("fixture_missing_projection") as phase,
             self.assertRaisesRegex(ToolApprovalPersistenceError, "projection_missing"),
@@ -685,7 +698,7 @@ class SQLiteJournalTests(SelectedJournalContract, unittest.TestCase):
         self.journal.settle(seal, observation=self.observation(success=True), result_bytes=19)
         self.assertEqual(self.provider.connection_owner.state().active, 0)
 
-    def test_generic_journal_callback_retains_original_writer(self):
+    def test_generic_journal_callback_uses_the_owned_writer(self):
         self.arrange()
         seal = self.reserve()
         original = self.currentness
@@ -693,7 +706,7 @@ class SQLiteJournalTests(SelectedJournalContract, unittest.TestCase):
 
         def custom(scope, approval, *, phase):
             self.assertIsNotNone(scope)
-            self.assertIsNone(phase.session.transactions._storage_phase)
+            self.assertIs(phase.session.transactions._storage_phase.scope, scope)
             calls.append(phase.operation)
             return original(scope, approval, phase=phase)
 

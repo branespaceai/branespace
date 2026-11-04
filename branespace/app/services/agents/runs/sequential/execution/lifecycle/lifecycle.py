@@ -896,9 +896,7 @@ class SequentialAgentMoveLifecycleOwner:
             return self._runtime
         self._storage.require_phase(storage_phase)
         session = storage_phase.session
-        return RuntimeService(
-            runtime=session.runtime, events=session.events, transactions=session.transactions
-        )
+        return session.runtime_commands
 
     def _phase_arguments(self, storage_phase):
         if self._storage is None:

@@ -71,7 +71,7 @@ from branespace.kernel.ports.extensions.plugins import (
 )
 from branespace.kernel.ports.extensions.preparation_changes import ProfilePreparationChangeQuery
 from branespace.kernel.ports.extensions.record_fields import DomainRecordFieldStore
-from branespace.kernel.ports.extensions.runtime import RuntimeJobCommands, RuntimeStore
+from branespace.kernel.ports.extensions.runtime import RuntimeCommands, RuntimeStore
 from branespace.kernel.ports.extensions.view_results import PluginViewResultStore
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     ExternalAuthorizationCeremonyStore,
@@ -171,7 +171,7 @@ from branespace.kernel.ports.relevance.relevance_queries import (
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceMessageSourceStore
 from branespace.kernel.ports.relevance.spatial_candidates import SpatialSemanticCandidateReader
 from branespace.kernel.ports.scheduling.store import ScheduleStore
-from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.branes import BraneCommands, BraneStore
 from branespace.kernel.ports.substrate.events import (
     CanonicalEventAppend,
     EventAppender,
@@ -532,7 +532,7 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
     sequential_computer_operations: SequentialRunComputerExecutionStore
     sequential_computer_approvals: SequentialComputerOperationApprovalStore
     runtime: RuntimeStore
-    runtime_jobs: RuntimeJobCommands
+    runtime_commands: RuntimeCommands
     memory_authorizations: MemoryRevectorizeJobAuthorizationStore
     tool_approvals: ToolOperationApprovalStore
     native_tool_checks: NativeToolCheckStore
@@ -567,6 +567,7 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
     enrolled_nodes: EnrolledNodeStore
     events: ConversationEventStore
     branes: BraneStore
+    brane_commands: BraneCommands
     relations: RelationStore
     idempotency: CommandIdempotencyRegistry
     managed_identities: ManagedIdentityStore

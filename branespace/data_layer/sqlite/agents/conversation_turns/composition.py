@@ -203,7 +203,10 @@ from branespace.data_layer.transactions.admission import (
     participant_admission,
     require_admitted_participants,
 )
-from branespace.data_layer.transactions.runtime_jobs import ObservedRuntimeJobCommands
+from branespace.data_layer.transactions.canonical_commands import (
+    ObservedBraneCommands,
+    ObservedRuntimeCommands,
+)
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageUnavailable,
@@ -383,8 +386,12 @@ class SQLiteConversationSession:
             connection, transactions=self.transactions
         )
         self.runtime = SQLiteRuntimeStore(connection)
-        self.runtime_jobs = ObservedRuntimeJobCommands(
+        self.runtime_commands = ObservedRuntimeCommands(
             runtime=self.runtime, events=self.events, transactions=self.transactions
+        )
+        self.brane_commands = ObservedBraneCommands(
+            branes=self.branes, relations=self.relations, events=self.events,
+            transactions=self.transactions,
         )
         self.memory_authorizations = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
         self.background_work = SQLiteBackgroundWorkReader(

@@ -72,6 +72,11 @@ class SequentialAgentModelFactLedgerAdapter:
         payload: Mapping[str, Any],
     ) -> Event:
         self._require_live()
+        if self._phase is not None:
+            return self._events.append_in_current_transaction(
+                scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
+                source=source, payload=payload,
+            )
         return self._events.append(
             event_type=event_type,
             actor_id=actor_id,

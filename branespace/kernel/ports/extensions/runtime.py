@@ -21,8 +21,8 @@ class RuntimeReadError(RuntimeError):
 RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
 
 
-class RuntimeJobCommands(Protocol):
-    """Fixed Job/event writes within the caller's already admitted transaction.
+class RuntimeCommands(Protocol):
+    """Fixed Job/Run/Move and event writes in the caller's admitted transaction.
 
     Existing RuntimeService rules govern these commands. A storage observation
     acknowledges their complete successful writes, never arbitrary caller work.
@@ -45,6 +45,25 @@ class RuntimeJobCommands(Protocol):
         state: JobState | str,
         actor_id: str | None,
     ) -> Job: ...
+
+    def create_run_in_current_transaction(
+        self, *, scope: TransactionScope, job_id: str, actor_id: str | None,
+    ) -> Run: ...
+
+    def transition_run_in_current_transaction(
+        self, *, scope: TransactionScope, run_id: str, state: RunState | str,
+        actor_id: str | None,
+    ) -> Run: ...
+
+    def create_move_in_current_transaction(
+        self, *, scope: TransactionScope, run_id: str, move_type: str,
+        payload: Mapping[str, Any], actor_id: str | None,
+    ) -> Move: ...
+
+    def transition_move_in_current_transaction(
+        self, *, scope: TransactionScope, move_id: str, state: MoveState | str,
+        actor_id: str | None,
+    ) -> Move: ...
 
 
 class RuntimeStore(Protocol):

@@ -6,6 +6,16 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_canonical_commands_share_admission_without_accepting_callback_writes(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("canonical-command clarification", (ADR_DIRECTORY / "README.md").read_text())
+        for clause in (
+            "materialize caller inputs", "existing kernel domain services", "arbitrary callback",
+        ):
+            self.assertIn(clause, records["175"])
+
     def test_memory_fanout_metadata_owns_no_authority_acquisition(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

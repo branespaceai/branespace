@@ -1,5 +1,6 @@
 """Exact structured payloads in the selected PostgreSQL transaction, never JSONB reserialization."""
 
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
@@ -21,40 +22,41 @@ class PostgreSQLStructuredContentStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         require_structured_content_reference(brane_id, schema_id)
         stored, text = structured_content_identity(content)
-        if (
-            self._connection.execute("SELECT 1 FROM branes WHERE id=%s", (brane_id,)).fetchone()
-            is None
-        ):
-            raise ObjectNotFoundError("Structured content parent is unavailable.")
-        row = self._connection.execute(
-            "SELECT size_bytes, substring(payload_text,1,%s) AS payload_text "
-            "FROM structured_content_objects WHERE object_id=%s",
-            (stored.size_bytes, stored.object_id.value),
-        ).fetchone()
-        if row is None:
-            self._connection.execute(
-                "INSERT INTO structured_content_objects (object_id,size_bytes,payload_text) "
-                "VALUES (%s,%s,%s)",
-                (stored.object_id.value, stored.size_bytes, text),
-            )
-        elif (
-            verified_structured_content(stored.object_id, row["size_bytes"], row["payload_text"])
-            != content
-        ):
-            raise ObjectStoreIntegrityError("Structured content identity conflicts.")
-        reference = self._connection.execute(
-            "SELECT schema_id FROM structured_content_references WHERE brane_id=%s AND object_id=%s",
-            (brane_id, stored.object_id.value),
-        ).fetchone()
-        if reference is None:
-            self._connection.execute(
-                "INSERT INTO structured_content_references (brane_id,object_id,schema_id) "
-                "VALUES (%s,%s,%s)",
-                (brane_id, stored.object_id.value, schema_id),
-            )
-        elif reference["schema_id"] != schema_id:
-            raise ObjectStoreIntegrityError("Structured content reference conflicts.")
-        return stored
+        with repository_write(self, scope):
+            if (
+                self._connection.execute("SELECT 1 FROM branes WHERE id=%s", (brane_id,)).fetchone()
+                is None
+            ):
+                raise ObjectNotFoundError("Structured content parent is unavailable.")
+            row = self._connection.execute(
+                "SELECT size_bytes, substring(payload_text,1,%s) AS payload_text "
+                "FROM structured_content_objects WHERE object_id=%s",
+                (stored.size_bytes, stored.object_id.value),
+            ).fetchone()
+            if row is None:
+                self._connection.execute(
+                    "INSERT INTO structured_content_objects (object_id,size_bytes,payload_text) "
+                    "VALUES (%s,%s,%s)",
+                    (stored.object_id.value, stored.size_bytes, text),
+                )
+            elif (
+                verified_structured_content(stored.object_id, row["size_bytes"], row["payload_text"])
+                != content
+            ):
+                raise ObjectStoreIntegrityError("Structured content identity conflicts.")
+            reference = self._connection.execute(
+                "SELECT schema_id FROM structured_content_references WHERE brane_id=%s AND object_id=%s",
+                (brane_id, stored.object_id.value),
+            ).fetchone()
+            if reference is None:
+                self._connection.execute(
+                    "INSERT INTO structured_content_references (brane_id,object_id,schema_id) "
+                    "VALUES (%s,%s,%s)",
+                    (brane_id, stored.object_id.value, schema_id),
+                )
+            elif reference["schema_id"] != schema_id:
+                raise ObjectStoreIntegrityError("Structured content reference conflicts.")
+            return stored
 
     def read(self, *, brane_id, schema_id, object_id, max_bytes):
         self._require_readable()

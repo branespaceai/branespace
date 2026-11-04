@@ -95,8 +95,6 @@ from branespace.kernel.ports.tools.currentness import ModelMoveReceiptRequest
 from branespace.kernel.ports.tools.model_start import (
     FunctionToolModelStartCommand,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 __all__: tuple[str, ...] = ()
 
@@ -183,18 +181,11 @@ class FunctionToolModelMoves:
 
     def _runtime(self, phase):
         session = phase.session
-        return RuntimeService(
-            runtime=session.runtime, events=session.events, transactions=session.transactions
-        )
+        return session.runtime_commands
 
     def _ledger(self, phase):
         session = phase.session
-        registry = BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=session.events,
-            transactions=session.transactions,
-        )
+        registry = session.brane_commands
         return SequentialAgentModelFactLedgerAdapter(
             transactions=session.transactions,
             storage_phase=phase,
@@ -529,7 +520,7 @@ class FunctionToolModelMoves:
                         )
                     )
                     event = record_model_invocation_terminal_event_in_current_transaction(
-                        events=phase.session.events,
+                        events=self._ledger(phase),
                         context=context,
                         terminal_state=metadata.terminal_state,
                         terminal_reason=metadata.terminal_reason,
@@ -565,7 +556,8 @@ class FunctionToolModelMoves:
                             )
                         )
                     )
-                    trace = phase.session.events.append(
+                    trace = phase.session.events.append_in_current_transaction(
+                        scope=scope,
                         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                         actor_id=context.caller_plugin_id,
                         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,

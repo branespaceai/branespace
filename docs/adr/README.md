@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-175's 2026-11-04 canonical-command clarification assigns scoped Job/Run/Move,
+brane/relation and event writes to selected adapter command participants. They
+materialize caller inputs before acknowledging fixed writes and use the existing
+kernel domain services for rules. Run and conversation writers share their
+admitted history; arbitrary callback writes remain outside command ownership.
+
 ADR-121/175's 2026-11-04 fanout-metadata clarification makes claiming a prepared
 Memory plan and collecting its exact lanes local custody operations. Supplied
 claim-writer runtime facts may be validated; those operations open no storage

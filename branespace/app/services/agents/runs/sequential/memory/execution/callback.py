@@ -32,7 +32,6 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .callback_adr121 import (
     SequentialADR121MemoryRecallOwner,
@@ -77,7 +76,7 @@ __all__ = (
 class SequentialMemoryRecallFactLedgerAdapter:
     """Compose exact Memory facts from transaction, event, and relation ports."""
 
-    __slots__ = ("_events", "_relation_store", "_relation_writer", "_transactions")
+    __slots__ = ("_events", "_relation_store", "_relation_writer", "_transactions", "_phase")
 
     def __init__(
         self,
@@ -86,6 +85,7 @@ class SequentialMemoryRecallFactLedgerAdapter:
         events: object,
         relation_writer: object,
         relation_store: object,
+        storage_phase=None,
     ) -> None:
         required = (
             (transactions, "require_active"),
@@ -101,6 +101,18 @@ class SequentialMemoryRecallFactLedgerAdapter:
         self._events = events
         self._relation_writer = relation_writer
         self._relation_store = relation_store
+        self._phase = storage_phase
+
+    def _append_event(self, *, scope, **fields):
+        if self._phase is None:
+            return self._events.append(**fields)
+        self._phase.require(scope=scope)
+        session = self._phase.session
+        if (self._events is not session.events or self._transactions is not session.transactions
+                or self._relation_store is not session.relations
+                or self._relation_writer is not session.brane_commands):
+            raise ValueError("Memory fact ledger differs from its storage phase.")
+        return self._events.append_in_current_transaction(scope=scope, **fields)
 
     def append_intent_in_current_transaction(
         self,
@@ -114,7 +126,8 @@ class SequentialMemoryRecallFactLedgerAdapter:
         intents, outcomes = self._operation_facts(operation_id)
         if intents or outcomes:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        return self._events.append(
+        return self._append_event(
+            scope=scope,
             event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
             actor_id=actor_id,
             source=MEMORY_OPERATION_EVENT_SOURCE,
@@ -140,7 +153,8 @@ class SequentialMemoryRecallFactLedgerAdapter:
             )
         ):
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        return self._events.append(
+        return self._append_event(
+            scope=scope,
             event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
             actor_id=actor_id,
             source=MEMORY_OPERATION_EVENT_SOURCE,
@@ -251,12 +265,8 @@ class SequentialMemoryRecallFacts:
         return SequentialMemoryRecallFactLedgerAdapter(
             transactions=session.transactions,
             events=session.events,
-            relation_writer=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ),
+            relation_writer=session.brane_commands,
+            storage_phase=storage_phase,
             relation_store=session.relations,
         )
 

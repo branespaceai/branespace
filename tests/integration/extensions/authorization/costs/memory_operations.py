@@ -36,7 +36,7 @@ _RUN_ROWS = {
 BEST_DATABASE_UNITS = 56
 BEST_ACQUISITIONS = 47
 BEST_CUTS = 56
-BEST_EXECUTES = 881
+BEST_EXECUTES = 854
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -68,7 +68,7 @@ def name_operations(meter):
                     yield value
             return phase
 
-        for name in ("read", "write", "_admitted_writer"):
+        for name in ("read", "write"):
             patches.enter_context(patch.object(RunStorage, name, phase_wrapper(getattr(RunStorage, name))))
 
         def facts_wrapper(original, name, row):

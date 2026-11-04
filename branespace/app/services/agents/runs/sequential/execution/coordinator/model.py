@@ -20,7 +20,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.ledger impor
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
     _SequentialPreparedExecution,
@@ -81,12 +80,7 @@ def _model_fact_ledger(phase) -> SequentialAgentModelFactLedgerAdapter:
     return SequentialAgentModelFactLedgerAdapter(
         transactions=session.transactions,
         events=session.events,
-        relation_writer=BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=session.events,
-            transactions=session.transactions,
-        ),
+        relation_writer=session.brane_commands,
         relation_store=session.relations,
         storage_phase=phase,
     )

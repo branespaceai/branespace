@@ -27,6 +27,7 @@ from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
@@ -65,7 +66,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_digest
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.runtime.direct_intake import (
@@ -627,6 +628,9 @@ class OraclePersonalPendingInputStore:
     def put(self, record, *, previous=None, content=None):
         self._owner(record.session_id)
         require_personal_input_change(record, previous)
+        record = PendingInput(**to_json_compatible(record.payload()))
+        if previous is not None:
+            previous = PendingInput(**to_json_compatible(previous.payload()))
         require_pending_input_content(record, previous, content)
         if self.get(record.input_id) != previous:
             raise PendingInputConflict("Personal input changed. Refresh before editing.")
@@ -637,42 +641,44 @@ class OraclePersonalPendingInputStore:
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         with self._atomic():
-            event = self._events.append(
-                event_type=INPUT_EVENT,
-                source=INPUT_SOURCE,
-                actor_id="local.node.operator",
-                payload=record.payload(),
-            )
-            if previous is None:
-                self._branes.create_brane(
-                    brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
+            with repository_write(self, self._scope):
+                event = self._events.append(
+                    event_type=INPUT_EVENT,
+                    source=INPUT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload=record.payload(),
                 )
-                self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+                if previous is None:
+                    self._branes.create_brane(
+                        brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
+                    )
+                    self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             if content is not None:
                 if record.mode == "steer":
                     self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
                 else:
                     self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
-            if previous is None or record.command_object_id != previous.command_object_id:
-                self._create_relation(
-                    record.input_id,
-                    "content:" + str(record.revision),
-                    record.command_object_id,
-                    event.id,
+            with repository_write(self, self._scope):
+                if previous is None or record.command_object_id != previous.command_object_id:
+                    self._create_relation(
+                        record.input_id,
+                        "content:" + str(record.revision),
+                        record.command_object_id,
+                        event.id,
+                    )
+                if record.turn_id is not None and (
+                    previous is None or record.turn_id != previous.turn_id
+                ):
+                    self._create_relation(record.input_id, "turn", record.turn_id, event.id)
+                project(
+                    self._connection,
+                    self._transactions,
+                    "conversation_pending_inputs",
+                    {field: getattr(record, field) for field in _FIELDS}
+                    | {"latest_event_id": event.id},
+                    keys=("input_id",),
+                    clob_parameters=("reason",),
                 )
-            if record.turn_id is not None and (
-                previous is None or record.turn_id != previous.turn_id
-            ):
-                self._create_relation(record.input_id, "turn", record.turn_id, event.id)
-            project(
-                self._connection,
-                self._transactions,
-                "conversation_pending_inputs",
-                {field: getattr(record, field) for field in _FIELDS}
-                | {"latest_event_id": event.id},
-                keys=("input_id",),
-                clob_parameters=("reason",),
-            )
             return self.get(record.input_id)
 
     @_native_operation
@@ -781,7 +787,8 @@ class OraclePersonalPendingInputStore:
                 raise PendingInputConflict(
                     "Personal model update is not an applied exact-turn input."
                 )
-        self._events.append(
+        self._events.append_in_current_transaction(
+            scope=self._scope,
             event_type="kernel.conversation_inputs.model_context.selected",
             source=INPUT_SOURCE,
             actor_id="local.node.operator",

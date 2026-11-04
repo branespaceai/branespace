@@ -286,7 +286,7 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         self.addCleanup(self.connection.close)
         self.store = SQLiteToolInvocationStore(self.connection, transactions=SQLiteUnitOfWork(self.connection))
 
-    def test_native_receipt_acquires_lineage_and_all_dependencies_in_two_reads(self):
+    def test_native_receipt_acquires_lineage_and_all_dependencies_in_one_read(self):
         statements = []
         self.connection.set_trace_callback(statements.append)
         try:
@@ -294,7 +294,7 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         finally:
             self.connection.set_trace_callback(None)
         reads = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
-        self.assertEqual(len(reads), 2)
+        self.assertEqual(len(reads), 1)
 
     def test_caught_projection_failure_cannot_commit_a_fixed_dispatch_prefix(self):
         from branespace.data_layer.sqlite.substrate.events import store as events
@@ -322,7 +322,7 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         with (patch.object(events, "project_resource_event", project),
               patch.object(events.SQLiteEventStore, "append", swallow),
               self.assertRaises(TransactionScopeError),
-              self.owner.run_storage._admitted_writer("fixture_caught_projection") as phase,
+              self.owner.run_storage.write("fixture_caught_projection") as phase,
               self.assertRaises(TransactionScopeError)):
             phase.session.tool_invocations.apply_command(command, scope=phase.scope)
         self.assertEqual(len(captured), 1)

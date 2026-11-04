@@ -18,10 +18,8 @@ from uuid import uuid4
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.function_tools.execution.persistence import (
     RunStorage,
-    RunStoragePhase,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.run_admission import (
@@ -33,11 +31,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.execution.operations import (
-    TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     RunToolLimits,
-    ToolInvocationReservation,
-    tool_invocation_move_metadata,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
@@ -56,7 +51,6 @@ from branespace.kernel.ports.tools.invocation_commands import (
     ToolInvocationSettleCommand,
 )
 from branespace.kernel.ports.tools.invocations import ToolInvocationRecord
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class ToolInvocationJournalError(RuntimeError):
@@ -184,11 +178,7 @@ class FunctionToolInvocationJournal:
         # These commands already carry the exact Run's host-owned guard. Admit
         # the native writer once and share it with its repositories; the phase
         # still confirms current storage authority independently before commit.
-        selected = operation in {
-            "tool_reservation", "tool_dispatch_marker", "tool_settlement",
-        } and self._uses_selected_revalidation(settlement=operation == "tool_settlement")
-        writer = self._storage._admitted_writer if selected else self._storage.write
-        with writer(operation) as phase:
+        with self._storage.write(operation) as phase:
             self._require_storage(phase)
             yield phase
             self._require_storage(phase)
@@ -200,15 +190,6 @@ class FunctionToolInvocationJournal:
         with self._storage.read("tool_invocation_readback") as phase:
             self._require_storage(phase)
             return phase.session.tool_invocations.get(invocation_id)
-
-    def _runtime_service(self, phase: RunStoragePhase):
-        self._require_storage(phase)
-        session = phase.session
-        return RuntimeService(
-            runtime=session.runtime,
-            events=session.events,
-            transactions=session.transactions,
-        )
 
     def _check(self) -> None:
         if self._closed or self._busy or get_ident() != self._thread:
@@ -361,7 +342,7 @@ class FunctionToolInvocationJournal:
                     "deadline": deadline,
                     "nonce": str(uuid4()),
                 }
-                record = self._reserve_record(phase, operation_fields, approval, oauth_fences)
+                record = self._reserve_record(phase, operation_fields, oauth_fences)
                 seal = _InvocationSeal()
             if self._read_record(invocation_id) != record:
                 raise ToolInvocationJournalError("tool_journal_reservation_readback_uncertain")
@@ -421,17 +402,11 @@ class FunctionToolInvocationJournal:
                 ):
                     raise ToolInvocationJournalError("tool_journal_deadline_expired")
                 dispatched_at = self._now()
-                if self._uses_selected_revalidation(settlement=False):
-                    command = ToolInvocationDispatchCommand.capture(
-                        self._history, record, dispatched_at=dispatched_at,
-                        protected_resource_dispatch=protected_resource_dispatch,
-                    )
-                    dispatched = phase.session.tool_invocations.apply_command(command, scope=scope)
-                else:
-                    dispatched = phase.session.tool_invocations.mark_dispatch_started(
-                        scope=scope, expected=record, dispatched_at=dispatched_at,
-                        protected_resource_dispatch=protected_resource_dispatch,
-                    )
+                command = ToolInvocationDispatchCommand.capture(
+                    self._history, record, dispatched_at=dispatched_at,
+                    protected_resource_dispatch=protected_resource_dispatch,
+                )
+                dispatched = phase.session.tool_invocations.apply_command(command, scope=scope)
             if self._read_record(record.reservation.payload["invocation_id"]) != dispatched:
                 raise ToolInvocationJournalError("tool_journal_dispatch_readback_uncertain")
             self._record = dispatched
@@ -552,23 +527,12 @@ class FunctionToolInvocationJournal:
                         raise ToolSettlementAuthorityUnavailable(
                             "tool_settlement_authority_unavailable"
                         ) from None
-                if self._uses_selected_revalidation(settlement=True):
-                    command = ToolInvocationSettleCommand.capture(
-                        self._history, record, observation=observation,
-                        response_admission_digest=response_admission_digest,
-                        result_bytes=result_bytes, settled_at=self._now(),
-                    )
-                    settled = phase.session.tool_invocations.apply_command(command, scope=scope)
-                else:
-                    self._runtime_service(phase).transition_move_in_current_transaction(
-                        scope=scope, move_id=record.reservation.payload["move_id"],
-                        state=MoveState.COMPLETED, actor_id=record.reservation.approval.actor_id,
-                    )
-                    settled = phase.session.tool_invocations.record_settlement(
-                        scope=scope, expected=record, observation=observation,
-                        response_admission_digest=response_admission_digest,
-                        result_bytes=result_bytes, settled_at=self._now(),
-                    )
+                command = ToolInvocationSettleCommand.capture(
+                    self._history, record, observation=observation,
+                    response_admission_digest=response_admission_digest,
+                    result_bytes=result_bytes, settled_at=self._now(),
+                )
+                settled = phase.session.tool_invocations.apply_command(command, scope=scope)
             if self._read_record(record.reservation.payload["invocation_id"]) != settled:
                 raise ToolInvocationJournalError("tool_journal_settlement_readback_uncertain")
             self._stopped = settled.settlement["recovery"] == "stop"
@@ -609,38 +573,11 @@ class FunctionToolInvocationJournal:
     def __deepcopy__(self, memo):
         raise TypeError("tool_invocation_journal_is_identity_only")
 
-    def _reserve_record(self, phase, operation_fields, approval, oauth_fences):
-        if self._uses_selected_revalidation(settlement=False):
-            command = ToolInvocationReserveCommand.capture(
-                self._history, operation_fields, expected_oauth_fences=oauth_fences,
-            )
-            return phase.session.tool_invocations.apply_command(command, scope=phase.scope)
-        # Replacement/custom guards retain the original generic transaction.
-        scope = phase.scope
-        approval.transition("consumed", expected_revision=2, now=operation_fields["issued_at"])
-        move = self._runtime_service(phase).create_move_in_current_transaction(
-            scope=scope, run_id=self._run_id, move_type=TOOL_INVOCATION_MOVE_TYPE,
-            payload=tool_invocation_move_metadata(
-                invocation_id=operation_fields["invocation_id"], approval=approval,
-            ), actor_id=approval.actor_id,
+    def _reserve_record(self, phase, operation_fields, oauth_fences):
+        command = ToolInvocationReserveCommand.capture(
+            self._history, operation_fields, expected_oauth_fences=oauth_fences,
         )
-        self._runtime_service(phase).transition_move_in_current_transaction(
-            scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
-        )
-        operation_fields = operation_fields | {"move_id": move.id}
-        if approval.payload["authentication_class"] == "oauth_bearer":
-            derived = phase.session.tool_invocations.prepare_oauth_fences(
-                scope=scope, operation_fields=operation_fields,
-            )
-            if oauth_fences is not None and oauth_fences != derived:
-                raise ToolInvocationJournalError("tool_oauth_fence_invalid")
-            oauth_fences = derived
-        reservation = ToolInvocationReservation(operation_fields | {
-            "oauth_fences": oauth_fences if oauth_fences is not None else dict.fromkeys((
-                "credential_revision", "access_token_release_seal_digest", "credential_use_fence_digest",
-            )),
-        })
-        return phase.session.tool_invocations.create_reserved(scope=scope, reservation=reservation)
+        return phase.session.tool_invocations.apply_command(command, scope=phase.scope)
 
     def _uses_selected_revalidation(self, *, settlement):
         """Choose exact original callbacks before acquiring any native owner."""

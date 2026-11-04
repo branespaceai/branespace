@@ -216,6 +216,8 @@ class SQLiteToolOperationApprovalStore:
         transitioned_at: str,
         reservation: ToolInvocationReservation | None = None,
     ) -> ToolOperationApproval:
+        if isinstance(transitioned_at, str):
+            transitioned_at = str.__str__(transitioned_at)
         with self._mutation(scope):
             if (
                 type(expected) is not ToolOperationApproval
@@ -301,7 +303,7 @@ class SQLiteToolOperationApprovalStore:
         self, *, scope: TransactionScope, approval_id: str
     ) -> ToolOperationApproval:
         """Replay without granting, approving, dispatching, or renewing anything."""
-        require_correlation_id(approval_id)
+        approval_id = str.__str__(require_correlation_id(approval_id))
         with self._mutation(scope):
             canonical, latest, first = self._lineage(approval_id)
             if canonical is None:
@@ -399,14 +401,17 @@ class SQLiteToolOperationApprovalStore:
         from branespace.data_layer.agent_custody.tool_invocations.commands import (
             invocation_fragment_owner,
         )
-        from branespace.data_layer.transactions.phase import poison_failed_fragment
+        from branespace.data_layer.transactions.phase import (
+            poison_failed_fragment,
+            repository_write,
+        )
 
         phase = invocation_fragment_owner(self, scope)
         if phase is not None:
             with self._read_boundary(), poison_failed_fragment(phase):
                 yield
             return
-        with self._read_boundary():
+        with repository_write(self, scope), self._read_boundary():
             self._connection.execute("SAVEPOINT agent_tool_approval_mutation")
             try:
                 yield

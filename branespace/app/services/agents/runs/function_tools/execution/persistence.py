@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from threading import get_ident
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
 )
@@ -86,14 +86,6 @@ class RunStoragePhase:
         if self._scope is not None:
             self._session.require_participants(self._scope)
         self._session.history.require_current(self._owner.history, scope=self._scope)
-
-    def _require_admitted_writer(self):
-        """Bind this wrapper locally; its native transaction owns admission."""
-        self.require()
-        if self._scope is None:
-            raise TransactionScopeError("Run writer has no transaction scope.")
-        if self._session.admitted_history != self._owner.history:
-            raise CoreStorageUnavailable("Run writer differs from its captured history.")
 
     def require_rolled_back(self):
         """Read a completed native rollback proof without touching a retired handle."""
@@ -195,7 +187,7 @@ class RunStorage:
 
     def model_start_writer(self):
         """Current claim checks and fixed writes share one serialized owner."""
-        return self._admitted_writer("model_move_start_command")
+        return self.write("model_move_start_command")
 
     def inspect_model_move_receipt(self, request, *, phase):
         """Provisional facts belong to this writer, never an independent readback."""
@@ -210,7 +202,7 @@ class RunStorage:
         return facts
 
     def native_intent_writer(self):
-        return self._admitted_writer("move.intent")
+        return self.write("move.intent")
 
     def start_native_move(self, command, *, phase):
         self.require_phase(phase)
@@ -222,10 +214,11 @@ class RunStorage:
         return result
 
     def terminal_commit_writer(self):
-        return self._admitted_writer("run_terminal_commit")
+        return self.write("run_terminal_commit")
 
     @contextmanager
-    def _admitted_writer(self, operation):
+    def write(self, operation):
+        """One admitted writer owns every Run command and its raw facts."""
         self._require_available(operation)
         committed, phase, session = False, None, None
         try:
@@ -287,46 +280,6 @@ class RunStorage:
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is not None and cleanup.confirmed is not True:
                 raise TransactionScopeError("Run read cleanup is unconfirmed.")
-        finally:
-            self._phase = None
-
-    @contextmanager
-    def write(self, operation):
-        self._require_available(operation)
-        committed, session, phase = False, None, None
-        try:
-            with (
-                plugin_runtime_callback_gate(),
-                self._provider.phase_session(expected_history=self._history) as owner,
-            ):
-                try:
-                    with owner.transaction() as (session, scope):
-                        phase = self._phase = RunStoragePhase(self, session, scope, operation)
-                        try:
-                            phase._require_admitted_writer()
-                            yield phase
-                            phase._require_admitted_writer()
-                        finally:
-                            phase._active = False
-                    committed = True
-                except BaseException:
-                    if phase is not None:
-                        try:
-                            session.transactions.require_rolled_back(phase._scope)
-                        except BaseException:
-                            pass
-                        else:
-                            phase._rollback_proven = True
-                    raise
-            cleanup = getattr(session, "_fact_cleanup_receipt", None)
-            if cleanup is None or cleanup.confirmed is not True:
-                raise TransactionOutcomeUnknownError("Committed Run cleanup is unconfirmed.")
-        except TransactionOutcomeUnknownError:
-            raise
-        except BaseException as error:
-            if committed:
-                raise TransactionOutcomeUnknownError("Committed Run owner is uncertain.") from error
-            raise
         finally:
             self._phase = None
 

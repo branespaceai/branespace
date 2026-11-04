@@ -485,6 +485,35 @@ class SelectedModelContract(SelectedModelFixture):
             self.assertNotIn(text, repr([e.payload for e in reader.events.list_events()]))
         self.assertIsNone(self.inputs().claim(self.turn.conversation_id))
 
+    def test_steering_content_and_projection_share_the_admitted_writer(self):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+
+        self.arrange()
+        service = self.inputs()
+        text = "synthetic update created inside its owning writer"
+
+        @contextmanager
+        def transaction():
+            with self.storage.write("fixture_steering_enqueue") as phase:
+                principal = require_personal_scope(phase.session)
+                yield None, phase.session.personal_inputs.bound(principal, phase.scope)
+
+        with patch.object(service, "content_transaction", transaction):
+            item = service.enqueue(
+                session_id=self.turn.conversation_id, input_id=str(uuid4()), mode="steer",
+                target_turn_id=self.turn.turn_id,
+                command={"family": "steer", "submission": {"text": text}},
+            )
+        self.assertEqual(service.snapshot(self.turn.conversation_id)["items"][0]["input_id"],
+                         item.input_id)
+        self.invoke()
+        self.assertIn(text, repr(self.requests()[0]["input"]))
+        retained = service.snapshot(self.turn.conversation_id)["items"]
+        self.assertEqual([(row["input_id"], row["state"]) for row in retained],
+                         [(item.input_id, "applied")])
+
     def test_unrecognized_steering_cannot_capture_other_execution_arguments(self):
         self.arrange()
         with self.assertRaises(AgentSessionUnavailable):
