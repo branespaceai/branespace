@@ -872,3 +872,101 @@ class TerminalReceiptOwnershipContract:
         self.assertEqual(len(reached), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(reached[0]).state, RunState.RUNNING)
+
+    def test_rejected_late_cancellation_preserves_the_completed_answer(self):
+        self._assert_late_cancellation("missing")
+
+    def test_stale_late_cancellation_still_settles_the_durable_request(self):
+        self._assert_late_cancellation("stale")
+
+    def test_late_revocation_after_model_completion_withholds_the_answer(self):
+        self._assert_late_cancellation("revoked")
+
+    def test_cancellation_reaps_returned_worker_before_normal_close(self):
+        self._assert_late_cancellation("reaped")
+
+    def _assert_late_cancellation(self, mode):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from branespace.app.runtime.agent_worker.session import (
+            AgentRunSequentialWorkerBootstrapSession,
+        )
+        from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+            FunctionToolWorkerHostSession,
+        )
+
+        custody = self.consume()
+        original_turn = custody._turn
+        controls, futures, publications = [], [], []
+        reserved, entered, release = Event(), Event(), Event()
+        execute = AgentRunSequentialWorkerBootstrapSession.execute
+        reserve = FunctionToolWorkerHostSession.reserve_cancellation_attempt
+        publish = FunctionToolWorkerHostSession.publish_cancellation_result
+        claim = FunctionToolWorkerHostSession.claim_cancellation_continuation
+
+        def reserved_attempt(host):
+            value = reserve(host)
+            if value is not None:
+                reserved.set()
+            return value
+
+        def cancel():
+            if mode != "missing":
+                self.sessions.cancel_turn(session_id=original_turn.conversation_id,
+                    turn_id=original_turn.turn_id, command_origin="local.cli",
+                    authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()))
+            revision = None
+            if mode == "stale":
+                with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+                    revision = reader.sequential_delegations.get(controls[0]._delegation.delegation_id).revision + 1
+            return controls[0].cancel(reason_code="operator_cancelled",
+                                      expected_delegation_revision=revision)
+
+        def after_execute(worker, **values):
+            result = execute(worker, **values)
+            futures.append(pool.submit(cancel))
+            self.assertTrue(reserved.wait(20))
+            if mode == "reaped":
+                self.assertTrue(entered.wait(20))
+            return result
+
+        def delayed(host, reservation, result):
+            publications.append(result.state)
+            entered.set()
+            self.assertTrue(release.wait(20))
+            return publish(host, reservation, result)
+
+        def returned(host, **values):
+            self.assertTrue(entered.wait(20))
+            release.set()
+            return claim(host, **values)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with (patch.object(AgentRunSequentialWorkerBootstrapSession, "execute", after_execute),
+                  patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserved_attempt),
+                  patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
+                  patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", returned)):
+                try:
+                    turn = self.execute(custody, live_control_ready=controls.append)
+                finally:
+                    release.set()
+            self.assertEqual(len(futures), 1)
+            attempt = futures[0].result(timeout=20)
+        self.assertEqual(attempt.state, {"missing": "unavailable", "stale": "revision_conflict",
+                                        "revoked": "revoked", "reaped": "revoked"}[mode])
+        self.assertEqual(publications, [attempt.state] + (["revoked"] if mode == "stale" else []))
+        self.assertEqual(len(self.source.requests()), 1)
+        if mode == "missing":
+            self.assert_published(turn)
+        else:
+            self.assertIs(turn.state, AgentSessionTurnState.CANCELLED)
+            self.assertIsNone(turn.output_message_id)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state,
+                          RunState.COMPLETED if mode == "missing" else RunState.CANCELLED)
+            moves = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertEqual(len(moves), 2)
+            self.assertEqual([move.state.value for move in moves], ["completed", "completed"])
+        self.assertEqual(self.memory_log.read_text().splitlines(),
+                         ["recall provider call sentinel", "observe provider call sentinel"])

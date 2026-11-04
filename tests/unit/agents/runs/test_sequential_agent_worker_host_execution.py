@@ -232,6 +232,39 @@ class SequentialAgentWorkerHostExecutionTests(unittest.TestCase):
         self.assertIsNone(host.reserve_cancellation_attempt())
         self.assertEqual(worker.terminate_count, 0)
 
+    def test_terminal_cancellation_reservation_requires_the_original_returned_owner(self):
+        host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
+        with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
+            host._reserve_terminal_cancellation_attempt()
+        host.mark_worker_execution_started()
+        with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
+            host._reserve_terminal_cancellation_attempt()
+        host.mark_worker_execution_returned()
+        failures = []
+
+        def foreign():
+            try:
+                host._reserve_terminal_cancellation_attempt()
+            except SequentialAgentWorkerHostSessionUnavailable as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=foreign)
+        thread.start()
+        thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertIsNone(host.reserve_cancellation_attempt())
+        reservation = host._reserve_terminal_cancellation_attempt()
+        self.assertIsNotNone(reservation)
+        self.assertIsNone(host._reserve_terminal_cancellation_attempt())
+        host.publish_cancellation_result(reservation, SequentialCancellationResult(
+            state="unavailable", reason_code="sequential agent cancellation is unavailable.",
+        ))
+        self.assertIsNone(host.claim_cancellation_continuation(timeout_seconds=0))
+        host.finish_execution_ownership()
+        with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
+            host._reserve_terminal_cancellation_attempt()
+
     def test_execution_wait_and_claim_remain_owner_thread_affine(self) -> None:
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
         host.mark_worker_execution_started()

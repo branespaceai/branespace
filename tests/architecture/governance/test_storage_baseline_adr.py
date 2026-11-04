@@ -128,6 +128,16 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("2026-11-04 preparation clarification", companion)
         self.assertIn("preparation-result amendment", (ADR_DIRECTORY / "README.md").read_text())
 
+    def test_cancel_reservation_does_not_replace_durable_terminal_authority(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("a local cancellation reservation does not suppress normal terminalization", records["123"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("External attempts remain closed", companion)
+        self.assertIn("cancellation-completion clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_native_request_consumption_retains_current_authority(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

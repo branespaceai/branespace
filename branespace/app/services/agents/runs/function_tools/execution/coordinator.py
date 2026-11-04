@@ -794,34 +794,39 @@ def _execute(
             except AgentRunSequentialWorkerUnavailableError:
                 worker.terminate()
                 failure = failure or "worker_failed"
+            # Cancellation may have reaped this child before close() acquired it.
+            # Its known termination cannot serve as proof of a clean exit.
+            if failure is None and worker.clean_termination_evidence is None:
+                failure = "worker_failed"
             host.freeze_callbacks()
-        if not host.cancellation_requested():
-            mint = (
-                _mint_clean_sequential_worker_termination_proof
-                if failure is None
-                else _mint_known_sequential_worker_termination_proof
-            )
-            proof = mint(
-                session=worker,
-                runtime_evidence=worker.clean_termination_evidence
-                if failure is None
-                else worker.termination_evidence,
-                callbacks=host.freeze_callbacks(),
-            )
-            values = dict(
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                delegation_id=claim.delegation.delegation_id,
-                expected_delegation_revision=None,
-                lifecycle_owner=host,
-                worker=proof,
-                recorded_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            )
-            terminal = (
-                terminalizer.terminalize_success(**values, provider_result=provider_result)
-                if failure is None
-                else terminalizer.terminalize_failure(**values, reason_code=failure)
-            )
+        # A process-local attempt can still be rejected. The terminal writer
+        # owns the durable cancellation decision and the delegation CAS.
+        mint = (
+            _mint_clean_sequential_worker_termination_proof
+            if failure is None
+            else _mint_known_sequential_worker_termination_proof
+        )
+        proof = mint(
+            session=worker,
+            runtime_evidence=worker.clean_termination_evidence
+            if failure is None
+            else worker.termination_evidence,
+            callbacks=host.freeze_callbacks(),
+        )
+        values = dict(
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            delegation_id=claim.delegation.delegation_id,
+            expected_delegation_revision=None,
+            lifecycle_owner=host,
+            worker=proof,
+            recorded_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        terminal = (
+            terminalizer.terminalize_success(**values, provider_result=provider_result)
+            if failure is None
+            else terminalizer.terminalize_failure(**values, reason_code=failure)
+        )
         if terminal is None or terminal.state not in {"succeeded", "failed", "cancelled"}:
             if host.cancellation_requested():
                 cancellation = _compose_sequential_agent_run_cancellation(
@@ -830,7 +835,16 @@ def _execute(
             elif terminal is not None and terminal.reason_code == "cancellation_requested":
                 cancellation = _begin_requested_cancellation(host, claim, live, terminalizer)
     if cancellation is not None:
-        return _finish_requested_cancellation(host, claim, cancellation)
+        result = _finish_requested_cancellation(host, claim, cancellation)
+        if result is not None:
+            return result
+        if terminal is not None and terminal.reason_code == "cancellation_requested":
+            cancellation = _begin_requested_cancellation(
+                host, claim, live, terminalizer, after_worker_return=True,
+            )
+            result = _finish_requested_cancellation(host, claim, cancellation)
+            if result is not None:
+                return result
     if terminal is None:
         raise RuntimeError(_UNAVAILABLE)
     # A concurrent cancellation can reserve while completion owns the writer.
@@ -848,10 +862,11 @@ def _execute(
     return _terminal_result(terminal, claim, native=host._native)
 
 
-def _begin_requested_cancellation(host, claim, live, terminalizer):
-    # The bounded callback has settled and the worker has been reaped. Reserve
-    # before the existing worker-return linearizer closes cancellation admission.
-    reservation = host.reserve_cancellation_attempt()
+def _begin_requested_cancellation(host, claim, live, terminalizer, *, after_worker_return=False):
+    # The reaped worker has no remaining callbacks. External attempts close at
+    # return; only its original owner can finish the observed durable request.
+    reservation = (host._reserve_terminal_cancellation_attempt() if after_worker_return
+                   else host.reserve_cancellation_attempt())
     if reservation is None:
         if host.cancellation_requested():
             return _compose_sequential_agent_run_cancellation(
@@ -895,8 +910,10 @@ def _claim_cancellation_continuation(host, claim):
 
 def _finish_requested_cancellation(host, claim, cancellation):
     continuation = _claim_cancellation_continuation(host, claim)
-    result = None if continuation is None else continuation.result
-    if continuation is not None and continuation.custody is not None:
+    if continuation is None:
+        return None  # The settled attempt proved no effect and released its reservation.
+    result = continuation.result
+    if continuation.custody is not None:
         result = cancellation.finish_cancellation(continuation.custody)
     terminal = None if result is None else result.terminalization
     if result is not None and result.state == "cancelled" and terminal is not None:

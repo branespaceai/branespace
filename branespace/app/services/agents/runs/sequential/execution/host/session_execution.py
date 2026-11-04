@@ -289,22 +289,18 @@ class _SequentialHostExecutionCoordination:
             if (
                 state.execution_phase != "executing"
                 or state.attempt_admission_closed
-                or state.active_reservation is not None
-                or state.request_seen
-                or state.handoff_closed
             ):
                 return None
-            reservation = SequentialAgentCancellationAttemptReservation(
-                run_id=state.run_id,
-                session_id=state.session_id,
-                worker_generation_id=state.worker_generation_id,
-                publisher_thread_id=get_ident(),
-                _seal=_RESERVATION_SEAL,
-            )
-            state.active_reservation = reservation
-            state.request_seen = True
-            state.condition.notify_all()
-            return reservation
+            return _reserve_cancellation_attempt(state)
+
+    def _reserve_terminal_cancellation_attempt(self):
+        """Continue this owner's durable cancellation after external admission closes."""
+        state = self._execution_state()
+        state.require_owner_thread()
+        with state.condition:
+            if state.execution_phase != "returned" or not state.attempt_admission_closed:
+                raise _unavailable()
+            return _reserve_cancellation_attempt(state)
 
     def mark_worker_execution_returned(self) -> None:
         """Close cancellation admission at the worker-return linearization point."""
@@ -509,6 +505,20 @@ class _SequentialHostExecutionCoordination:
         if type(state) is not _ExecutionCoordinationState:
             raise _unavailable()
         return state
+
+
+def _reserve_cancellation_attempt(state):
+    if state.active_reservation is not None or state.request_seen or state.handoff_closed:
+        return None
+    reservation = SequentialAgentCancellationAttemptReservation(
+        run_id=state.run_id, session_id=state.session_id,
+        worker_generation_id=state.worker_generation_id,
+        publisher_thread_id=get_ident(), _seal=_RESERVATION_SEAL,
+    )
+    state.active_reservation = reservation
+    state.request_seen = True
+    state.condition.notify_all()
+    return reservation
 
 
 def _validate_cancellation_result(

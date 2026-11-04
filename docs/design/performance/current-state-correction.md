@@ -220,12 +220,13 @@ The disagreements and qualifications matter:
   It does not establish successful cancellation, or erase a possible prior
   provider effect. Acknowledged revocation and known terminal outcomes must be
   distinguished from genuinely uncertain effects or commit acknowledgements.
-- The late-cancellation branch now has an independent reproduction: a live
-  cancellation attempt without a durable request is correctly rejected, but
-  publishing that no-effect result after worker return loses normal Run
-  completion. The turn becomes unknown with a running Run and no answer despite
-  one completed model request. The earlier Recall cancellation-publication test
-  passes after the separate storage-owner repair; it does not cover this loser.
+- The late-cancellation branch had an independent reproduction: a live
+  cancellation attempt without a durable request was correctly rejected, but
+  publishing that no-effect result after worker return lost normal Run
+  completion. The repaired owner now preserves that completion and finishes a
+  real durable cancellation through the existing CAS. The earlier Recall
+  cancellation-publication test did not cover this loser; dedicated cases below
+  distinguish rejection, stale revision, revocation and concurrent worker reaping.
 - The two hardcoded diagnostic scripts cannot establish pristine baseline
   behavior. Their recorded candidate-only use is not itself proof of a false
   baseline claim. Every future comparison must identify and verify its sources.
@@ -249,7 +250,7 @@ items; it does not claim an exhaustive repository test result.
 | Participant lifetimes | Current failures reproduced; individual origins untraced | Complete SQLite class 20/20 passing. Positive fixtures use the scoped write command; rejection of arbitrary participant writes remains tested. Known committed cleanup failure retains its distinct exception. |
 | Shared Move prefix | Current failures reproduced; individual origins untraced | Complete module 10/10 passing. Fixtures consume the production scoped ledger and relation command; receipt and cleanup failure coverage remains. |
 | Sequential model storage unit module | Current failures reproduced; individual origins untraced | Fixture now consumes the same scoped brane command as production. Four cases pass, including rejection of a retired relation writer. |
-| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication now passes on SQLite. Stale source-edit expectation remains open. A separately reproduced delayed no-effect cancellation loses normal Run completion; its repair remains open. |
+| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication passes on SQLite. Late-return completion and revocation repaired with four dedicated real-worker cases, including reaping before normal close; final native results are recorded below. Stale source-edit expectation remains open. |
 | Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Replace unreachable hook with real revocation at each delivery window; assert injection reached. |
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
@@ -258,6 +259,7 @@ items; it does not claim an exhaustive repository test result.
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Preserve separate knowledge of provider effect, transaction commit and delivery; resolve known outcomes without granting replay. |
 | Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Keep batched SQL but return canonical relation policy to the kernel service. Shared validators alone do not remove duplicated ownership. |
 | ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
+| ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | The below-450-line check fails in both the pristine `cfc080617` archive and the late-cancellation candidate. Consolidation remains open; no limit was raised. |
 | Repository structural-policy expiry | Existing exceptions have `review_on: 2026-11-01`; introducing commit untraced | The registered policy refuses to run after expiry. No exception was renewed. All 36 affected directory scopes pass the stricter default policy with no exceptions; this does not qualify the whole repository. |
 | Managed completion / turn admission / private deletion | First-failing commit untraced; two representative failures reproduced in the pristine reviewed HEAD archive, with all 8,345 tracked blobs reverified afterwards | Ordinary SQLite namespace admission replaced the existing phase authorizer, losing its transaction observation. Admission now preserves that owner's guard. All 30 SQLite cases across the three classes pass. Native managed/deletion coverage was not run in this repair. |
 | Memory pair identity mutation / Standard Agent Context | Recorded in prior ledgers; individual origins untraced here | Remain open. |
@@ -334,6 +336,51 @@ The independent `late_cancel_probe.py` uses the real worker, live cancellation
 control and cancellation owner, delaying only result publication. Its preserved
 JSON shows `unavailable` cancellation, `outcome_unknown` turn, `running` Run,
 one model call and no published answer. No cancellation request was durably
-accepted, so normal terminalization should have continued. This is the next
-correctness repair; the probe does not establish every terminal-versus-revocation
+accepted, so normal terminalization should have continued. The repair below
+addresses this case; the probe does not establish every terminal-versus-revocation
 race or justify converting genuinely uncertain effects to success.
+
+### Late cancellation completion
+
+Evidence: `/private/tmp/brane-late-cancellation-slal2sa9/`, based on
+`cfc080617` plus the separately preserved Recall work. The normal terminal writer
+now decides from durable cancellation and delegation facts even when a local
+attempt is pending. A settled no-effect loser preserves the normal result. When
+the writer has already observed a durable cancellation request, the original
+Run owner can finish it after external attempt admission closes. This uses the
+existing cancellation CAS and handoff; it does not reopen callbacks, restart a
+worker, replay a provider call or relabel an uncertain effect as success.
+
+The first candidate passed three late-return scenarios, but a separate adversarial
+probe found cancellation could reap the worker before normal close. That ordering
+lacks a clean-exit proof even though termination and revocation are known. The
+fourth regression first failed and then passed after selecting the existing known
+termination proof. No clean proof is fabricated. The stale-revision test's first
+fixture mistakenly supplied revision 1, which was still current; its corrected
+version reads the real revision and supplies a different one. Both initial and
+corrected failure evidence are retained rather than combined into a pass claim.
+
+`final-command.json` records the exact focused invocation: **51/51 pass**, including
+all four late-return cases, the full SQLite cancellation class, owner-thread and
+late-admission unit cases, the Recall publication race and ADR checks. No foreign
+project modules were loaded. The same Memory capture remains **31 operations,
+31 acquisitions, 31 snapshots, 674 executes and 12 batches**, with zero
+unattributed and seven unbudgeted operations. The unchanged **29/668** ratchet
+still fails; **19** remains the target. This is a correctness repair, not an
+accepted performance checkpoint or a latency claim.
+
+The final candidate's native checks and source hashes are under `final-native/`:
+**4/4 pass on each engine**. PostgreSQL took 62.16 seconds, MySQL 146.58 seconds,
+Oracle 188.34 seconds and SQL Server 197.84 seconds inside their test runners;
+these are verification durations, not operation latency. The tested source
+hashes were rechecked unchanged, and all owned disposable containers were removed.
+The first copied MySQL/Oracle launchers had an incorrect temporary script path;
+those attempts did not run tests and their disposable fixtures were removed.
+Their corrected invocations retain separate logs. No timeout limit was raised.
+
+Ruff, `git diff --check` and the strict default structure check of all five
+affected source-directory scopes pass. The broader runtime/tool ADR modules run
+43 cases with one failure: ADR-159 has 455 lines against its below-450 invariant.
+The same failure occurs in a pristine `cfc080617` archive, with all 8,345 tracked
+blobs verified afterwards and no foreign project modules loaded. It remains in
+the single repair inventory above; this baseline comparison does not excuse it.

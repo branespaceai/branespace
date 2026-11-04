@@ -3368,6 +3368,15 @@ redispatch. No observer runs for an agent `outcome_unknown` classification.
 
 ## 11. Cancellation, Restart, And Inspection
 
+The 2026-11-04 cancellation-completion clarification distinguishes external
+attempt admission from the original Run owner's remaining terminal work. A
+local reservation cannot suppress the normal terminal writer's durable decision.
+A rejected no-effect attempt preserves normal completion. If that writer already
+observed a durable cancellation request, the original owner may reserve its one
+completion attempt after worker return, using the existing cancellation CAS and
+handoff. External attempts remain closed; no callback, provider effect or worker
+is restarted. An uncertain attempt is never retried as a no-effect rejection.
+
 Cancellation revalidates the exact
 `agent.run.cancel_request.sequential_trusted_host.v1`, authority, Job, Run,
 delegation id, and expected revision. Its CAS transaction freezes later

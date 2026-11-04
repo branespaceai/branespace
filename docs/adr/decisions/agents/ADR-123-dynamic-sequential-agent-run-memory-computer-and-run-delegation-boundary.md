@@ -6,6 +6,13 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 after regression review: a local cancellation reservation
+does not suppress normal terminalization; its writer decides from durable facts.
+A known no-effect cancellation result preserves that terminal outcome. After
+worker return closes external attempt admission, the original Run owner may
+finish an already observed durable cancellation request through the same CAS
+and handoff, without reopening callbacks or permitting another external attempt.
+
 Clarified 2026-11-04 with ADR-121: a Run-owned Recall result passes from the
 semantic provider to its existing settlement owner without an intermediate
 disclosure read. Exact committed intent custody binds this internal handoff;

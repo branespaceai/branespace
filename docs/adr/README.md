@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123's 2026-11-04 cancellation-completion clarification keeps the normal
+terminal decision in its durable writer despite a pending local attempt. After
+worker return, only the original Run owner may finish an already observed durable
+cancellation request; external attempt admission and callbacks stay closed.
+Known no-effect rejection preserves completion, and uncertainty permits no retry.
+
 ADR-071/121/175's 2026-11-04 child-construction clarification makes bound
 inference preparation an inert local binding. Actual child invocation owns fresh
 runtime/grant admission; construction neither reads storage nor advances a
