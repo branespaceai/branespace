@@ -72,8 +72,8 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
@@ -160,7 +160,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
             _SequentialMemoryProfileCallerConstructionPairCustody | None
         ) = None
         self.__memory_provider_ids: tuple[str, str] | None = None
-        self.__memory_active_generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = (
+        self.__memory_active_generation_fence: MemoryActiveGenerationFenceCustody | None = (
             None
         )
         self.__response_construction_fence_receipt: object | None = None
@@ -248,7 +248,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                 or self.__construction_pair_custody is not None
                 or self.__memory_provider_ids is None
                 or type(self.__memory_active_generation_fence)
-                is not SQLiteMemoryActiveGenerationFenceCustody
+                is not MemoryActiveGenerationFenceCustody
                 or self.__memory_activation is None
                 or self.__memory_activation_snapshot is None
                 or type(custody) is not _SequentialMemoryProfileCallerConstructionPairCustody
@@ -437,7 +437,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
         if (
             retained_activation is None
             or activation_snapshot is None
-            or (fence is not None and type(fence) is not SQLiteMemoryActiveGenerationFenceCustody)
+            or (fence is not None and type(fence) is not MemoryActiveGenerationFenceCustody)
         ):
             raise _unavailable()
         if fence is not None:

@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/175's 2026-11-04 coordination clarification replaces local Memory lock
+databases with native shared/exclusive file locks. Existing exclusion, private
+file custody and authority admission after waiting remain; selected database
+transactions still own corpus generations and mutations. This introduces no
+permission cache, plugin SQL access or mixed-version home support.
+
 ADR-175's 2026-11-04 relation-set clarification assigns bounded canonical graph
 creation to one existing writer command. Distinct brane targets are validated
 once; canonical event ordering, projection atomicity, kernel validation and

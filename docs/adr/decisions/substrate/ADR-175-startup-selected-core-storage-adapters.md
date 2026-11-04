@@ -6,6 +6,15 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121: local Memory generation coordination uses
+operating-system shared/exclusive file locks, not independent SQLite databases.
+Provider-before-scope exclusion, private persistent file identity, process-death
+release and post-wait authority admission remain unchanged. These content-free
+coordination files hold no corpus or permission state. Native corpus transactions
+still own generation predicates and writes on every selected engine. The new
+coordination format requires one running code generation per home; mixed old/new
+processes are not supported, and old coordination files are not rewritten.
+
 Clarified 2026-11-04 with ADR-123: fixed aggregate terminal commands return exact
 validated native write results. Their owner retains its already proven Move
 prefix within the same writer; the command cannot change those prefix facts.

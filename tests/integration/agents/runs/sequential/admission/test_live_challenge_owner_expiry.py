@@ -37,7 +37,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
     access_durable_challenge,
     read_durable_challenge,
 )
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
+from branespace.data_layer.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

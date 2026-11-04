@@ -33,8 +33,8 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
+from branespace.data_layer.memory_corpus import coordination as fences
 from branespace.data_layer.sqlite.database import manager
-from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.integration.agents.function_tool_preparation.profiles import (
@@ -219,7 +219,7 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
             all(item.grant_status == "active" for item in reviewed.inspection.requirements)
         )
         self.assertEqual(self.http.h.events.list_events(), before_review)
-        with patch.object(fences, "_BUSY_TIMEOUT_MS", 100):
+        with patch.object(fences, "_LOCK_TIMEOUT_MS", 100):
             fence = fences.acquire_memory_active_generation_exclusive_scope_fence(
                 app_home=profile.home,
                 provider_plugin_id=profile.record.document.memory_plugin_id,

@@ -51,8 +51,8 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _seal_memory_profile_coordination_pair_currentness,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
@@ -118,7 +118,7 @@ class _SequentialResponseConstructionBoundMemoryRuntimeTransfer:
         recall_prepared_owner: _PreparedMemoryRecallProfileCoordination,
         observe_prepared_owner: _PreparedMemoryObserveProfileCoordination,
         recall_revalidate: Callable[[], str | None],
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
         handoff_source: object,
         handoff_destination: object,
     ) -> None:
@@ -128,7 +128,7 @@ class _SequentialResponseConstructionBoundMemoryRuntimeTransfer:
             or type(observe_owner) is not SequentialADR121MemoryObserveOwner
             or type(recall_prepared_owner) is not _PreparedMemoryRecallProfileCoordination
             or type(observe_prepared_owner) is not _PreparedMemoryObserveProfileCoordination
-            or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+            or type(generation_fence) is not MemoryActiveGenerationFenceCustody
             or not callable(recall_revalidate)
             or not callable(getattr(handoff_source, "_retain_memory_runtime_for_handoff", None))
         ):
@@ -216,7 +216,7 @@ class _SequentialResponseConstructionBoundMemoryRuntimeTransfer:
                 or recall_owner is not self._recall_owner
                 or observe_owner is not self._observe_owner
                 or recall_revalidate is not self._recall_revalidate
-                or type(self._generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+                or type(self._generation_fence) is not MemoryActiveGenerationFenceCustody
             ):
                 raise RuntimeError(_MEMORY_RUNTIME_UNAVAILABLE) from None
             generation_fence = self._generation_fence
@@ -434,11 +434,11 @@ def _revoke_sequential_response_construction_memory_pair(
 
 def _revoke_sequential_response_construction_initial_memory_resources(
     *,
-    generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None,
+    generation_fence: MemoryActiveGenerationFenceCustody | None,
     recall: _PreparedMemoryRecallProfileCoordination | None,
     observe: _PreparedMemoryObserveProfileCoordination | None,
 ) -> tuple[
-    SQLiteMemoryActiveGenerationFenceCustody | None,
+    MemoryActiveGenerationFenceCustody | None,
     _PreparedMemoryRecallProfileCoordination | None,
     _PreparedMemoryObserveProfileCoordination | None,
 ]:
@@ -518,7 +518,7 @@ def _mint_sequential_response_construction_bound_memory_initial_owner(
         SequentialResponseConstructionBoundMemoryInitialOwner,
     )
 
-    generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = None
+    generation_fence: MemoryActiveGenerationFenceCustody | None = None
     try:
         home = resolve_home(app_home)
         roots = tuple(root.expanduser().resolve() for root in plugin_source_roots)
@@ -610,7 +610,7 @@ def _build_sequential_response_construction_memory_runtime_owners(
     recall_prepared_owner: _PreparedMemoryRecallProfileCoordination,
     observe_prepared_owner: _PreparedMemoryObserveProfileCoordination,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
-    generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+    generation_fence: MemoryActiveGenerationFenceCustody,
     observe_plan: PreparedMemoryObservePlan,
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
@@ -630,7 +630,7 @@ def _build_sequential_response_construction_memory_runtime_owners(
         or not callable(getattr(event_reader, "get_event", None))
         or not callable(getattr(event_reader, "list_events_by_type", None))
         or command_origin not in {"local.cli", "local.http"}
-        or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+        or type(generation_fence) is not MemoryActiveGenerationFenceCustody
     ):
         raise RuntimeError(_MEMORY_RUNTIME_UNAVAILABLE)
     generation_fence._require_active()

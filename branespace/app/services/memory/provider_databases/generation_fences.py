@@ -6,8 +6,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import NoReturn
 
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_exclusive_scope_fence,
 )
 
@@ -24,11 +24,11 @@ class _MemoryActiveGenerationScopeWriterFence:
         self,
         *,
         _guard: object,
-        custody: SQLiteMemoryActiveGenerationFenceCustody,
+        custody: MemoryActiveGenerationFenceCustody,
     ) -> None:
         if (
             _guard is not _FENCE_GUARD
-            or type(custody) is not SQLiteMemoryActiveGenerationFenceCustody
+            or type(custody) is not MemoryActiveGenerationFenceCustody
         ):
             raise TypeError(_FENCE_UNAVAILABLE)
         custody._require_active()
@@ -64,7 +64,7 @@ def _acquire_memory_active_generation_scope_writer_fence(
 ) -> _MemoryActiveGenerationScopeWriterFence:
     """Acquire one typed writer fence without leaking SQLite custody upward."""
 
-    custody: SQLiteMemoryActiveGenerationFenceCustody | None = None
+    custody: MemoryActiveGenerationFenceCustody | None = None
     try:
         custody = acquire_memory_active_generation_exclusive_scope_fence(
             app_home=app_home,

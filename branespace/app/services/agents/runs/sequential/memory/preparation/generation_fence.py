@@ -23,8 +23,8 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_shared_scope_fence,
 )
 from branespace.kernel.domain.models.model_inference import (
@@ -41,7 +41,7 @@ class _SequentialMemoryGenerationFenceEvidence:
     provider_ids: tuple[str, str]
     activation: ActivatedPluginManifestDigest = field(repr=False, compare=False)
     activation_snapshot: ActivatedPluginManifestDigest
-    custody: SQLiteMemoryActiveGenerationFenceCustody = field(
+    custody: MemoryActiveGenerationFenceCustody = field(
         repr=False,
         compare=False,
     )

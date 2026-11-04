@@ -2931,3 +2931,67 @@ are not complete.
 Evidence, exact commands, baseline archive, full census and statement traces,
 failure logs and timings are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-preparation-owner-rjpro0lw/`.
+
+## Native file locks replace Memory coordination databases — 2026-11-04
+
+R&D continuation from `51ac9d48a`. Each Observe corpus callback opened two
+SQLite databases solely to obtain provider/scope exclusion. The same SQLite
+coordination ran even when Core and the corpus used a native engine. These
+were real connections and SQL submissions, not corpus queries.
+
+The common Memory coordination owner now uses native shared/exclusive file
+locks: `flock` on POSIX and `LockFileEx` on Windows. Persistent private files
+contain a bounded, content-free hashed identity. Provider-before-scope ordering,
+shared preflight, exclusive scope writers, provider-wide exclusion, owner-thread
+inspection, cross-thread cleanup and process-death release remain. Existing
+Windows ancestor/ACL/reparse custody is retained. Established files are never
+rewritten or replaced; foreign or partial nonempty identity content fails closed.
+Native corpus generation predicates, mutations and post-wait authority checks
+are unchanged. No kernel or plugin contract is added. ADR-121/175 and the spine
+record this coordination change; the old SQLite implementation is removed.
+
+The coordination files use a new format/directory. Only one code generation may
+run against a home; old/new concurrent processes are unsupported. Existing old
+coordination files are left untouched. This does not migrate or reset corpus data.
+
+| Counter, unchanged complete Memory turn | Before | After |
+| --- | ---: | ---: |
+| Database boundaries / acquisitions / cuts | 35 / 35 / 35 | 31 / 31 / 31 |
+| Unbudgeted acquisitions | 13 | 9 |
+| Python `execute()` | 709 | 669 |
+| Python `executemany()` | 12 | 12 |
+| New physical database connections during the action | 4 | 0 |
+| Live database connections, start / peak / end | 6 / 8 / 6 | 6 / 6 / 6 |
+| Provider/scope coordination locks during the action | 4 | 4 |
+
+The measurement explicitly records the four file locks separately and asserts
+both Observe callbacks retain their original exclusion. It includes all corpus
+callbacks and completion notification. Database counts exclude no remaining SQL
+owner; attribution and observer errors are zero. The ratchet is lowered to
+31/669/12. The unmodified target remains red (`31 > 19`), with six other budget
+checks passing. The six pre-existing fixture-prepared connections are reused;
+this does not establish that all application connection lifetimes are correct.
+
+Seventeen lock tests pass on each of macOS and Linux, including process contention,
+crash release, concurrent first use, hostile identity and file replacement,
+thread/fork custody, zero SQLite use and the portable Windows call/ABI check.
+Three Windows-only tests are skipped on each host: native Windows behavior is
+not verified. The disposable Linux container used an existing image, no network
+and a read-only source mount, and was removed. Three real writer-path tests pass
+for standalone Observe, profile Observe and revectorization, including revocation
+after waiting. Fifteen consumer lifecycle/cleanup cases pass. One Memory pair
+identity-mutation assertion fails identically on the isolated unchanged baseline;
+it remains open. Sixty-four architecture/metadata checks pass. Ruff, whitespace
+and affected source/directory structure checks pass.
+
+Three alternating unprofiled baseline/current pairs measure median action time
+1.311 → 1.297 s, Recall 0.162 → 0.159 s, model 0.343 → 0.343 s and Observe
+0.056 → 0.054 s. This does not demonstrate a general latency gain. The common
+coordination implementation serves every selected database; full native-engine
+Memory workflows, native Windows and release qualification were not rerun.
+The remaining boundary/statement defects and previously recorded failures remain
+open; this is not completion of the overall objective.
+
+Exact commands, complete census/driver traces, baseline failure reproduction,
+macOS/Linux results and timings are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-generation-file-locks-2dtxza9r/`.

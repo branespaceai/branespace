@@ -27,14 +27,14 @@ def _require_exact_prepared_execution_memory_destination_attempt(
         _CLEANUP_UNAVAILABLE,
         _SequentialResponseConstructionPreparedExecutionOwner,
     )
-    from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-        SQLiteMemoryActiveGenerationFenceCustody,
+    from branespace.data_layer.memory_corpus.coordination import (
+        MemoryActiveGenerationFenceCustody,
     )
 
     if (
         type(destination) is not _SequentialResponseConstructionPreparedExecutionOwner
         or type(runtime) is not _SequentialResponseConstructionBoundMemoryRuntimeTransfer
-        or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+        or type(generation_fence) is not MemoryActiveGenerationFenceCustody
     ):
         raise RuntimeError(_CLEANUP_UNAVAILABLE)
     generation_fence._require_active()
@@ -143,14 +143,14 @@ def _require_prepared_memory_fence_release_journal(
     from branespace.app.services.agents.runs.sequential.construction.production.cleanup import (
         _CLEANUP_UNAVAILABLE,
     )
-    from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-        SQLiteMemoryActiveGenerationFenceCustody,
+    from branespace.data_layer.memory_corpus.coordination import (
+        MemoryActiveGenerationFenceCustody,
     )
 
     if (
         type(journal) is not tuple
         or len(journal) != 3
-        or type(journal[0]) is not SQLiteMemoryActiveGenerationFenceCustody
+        or type(journal[0]) is not MemoryActiveGenerationFenceCustody
         or type(journal[1]) is not _SequentialResponseConstructionMemoryExecutionTransferToken
         or journal[1] is not owner._memory_transfer_token
         or journal[2] not in {"retained", "released"}
@@ -169,8 +169,8 @@ def _claim_prepared_execution_for_foreground_run(owner: object):
     from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
         _SequentialAgentRunExecutionCustody,
     )
-    from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-        SQLiteMemoryActiveGenerationFenceCustody,
+    from branespace.data_layer.memory_corpus.coordination import (
+        MemoryActiveGenerationFenceCustody,
     )
 
     if type(owner) is not _SequentialResponseConstructionPreparedExecutionOwner:
@@ -224,7 +224,7 @@ def _claim_prepared_execution_for_foreground_run(owner: object):
                 return custody
             if (
                 memory_mode != "bound"
-                or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+                or type(generation_fence) is not MemoryActiveGenerationFenceCustody
             ):
                 raise RuntimeError(_CLEANUP_UNAVAILABLE) from None
             release_journal = (generation_fence, transfer_token, "retained")

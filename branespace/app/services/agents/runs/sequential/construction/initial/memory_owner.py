@@ -39,8 +39,8 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _MemoryProfileCoordinationCurrentnessPhase,
     _MemoryProfileCoordinationPairCurrentnessSeal,
 )
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionConsumedChallengeClaim,
@@ -108,7 +108,7 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
         recall_owner: _PreparedMemoryRecallProfileCoordination,
         observe_owner: _PreparedMemoryObserveProfileCoordination,
         execution_identity: _MemoryProfileCallerExecutionIdentity,
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
         observe_plan: PreparedMemoryObservePlan,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
@@ -124,7 +124,7 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
         if (
             _guard is not _RUN_CUSTODY_GUARD
             or type(initial_owner) is not SequentialResponseConstructionBoundMemoryInitialOwner
-            or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+            or type(generation_fence) is not MemoryActiveGenerationFenceCustody
             or any(
                 type(value) is not str or not value
                 for value in (
@@ -235,7 +235,7 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
         *,
         runtime: _SequentialResponseConstructionBoundMemoryRuntimeTransfer,
         destination: object,
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
     ) -> None:
         """Retain runtime cleanup before its constructor may return."""
 
@@ -245,7 +245,7 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
                 or self._runtime_cleanup_delegate is not None
                 or destination is not self._runtime_handoff_destination
                 or type(runtime) is not _SequentialResponseConstructionBoundMemoryRuntimeTransfer
-                or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+                or type(generation_fence) is not MemoryActiveGenerationFenceCustody
                 or generation_fence is not self._generation_fence
                 or runtime._generation_fence is not generation_fence
             ):
@@ -421,7 +421,7 @@ class SequentialResponseConstructionBoundMemoryInitialOwner(_SelectedV2MemoryNon
         recall_owner: _PreparedMemoryRecallProfileCoordination,
         observe_owner: _PreparedMemoryObserveProfileCoordination,
         execution_identity: _MemoryProfileCallerExecutionIdentity,
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
         observe_plan: PreparedMemoryObservePlan,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
@@ -432,7 +432,7 @@ class SequentialResponseConstructionBoundMemoryInitialOwner(_SelectedV2MemoryNon
     ) -> None:
         if (
             _guard is not _INITIAL_OWNER_GUARD
-            or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+            or type(generation_fence) is not MemoryActiveGenerationFenceCustody
             or type(prepare_result) is not SequentialRunResponseConstructionPrepareResult
             or type(source_fence_receipt) is not object
         ):
@@ -481,14 +481,14 @@ class SequentialResponseConstructionBoundMemoryInitialOwner(_SelectedV2MemoryNon
         self,
         *,
         custody: SequentialResponseConstructionBoundMemoryRunCustody,
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
     ) -> None:
         """Deposit the destination before the initial source may clear aliases."""
 
         with self._lock:
             if (
                 type(custody) is not SequentialResponseConstructionBoundMemoryRunCustody
-                or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+                or type(generation_fence) is not MemoryActiveGenerationFenceCustody
                 or generation_fence is not self._generation_fence
                 or custody._generation_fence is not generation_fence
             ):

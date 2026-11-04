@@ -6,6 +6,16 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_memory_coordination_is_not_an_independent_database(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("coordination clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn("file locks instead of SQLite lock databases", records["121"])
+        self.assertIn("admits current authority after acquisition", records["121"])
+        self.assertIn("not independent SQLite databases", records["175"])
+        self.assertIn("Native corpus transactions still own generation predicates", records["175"])
+
     def test_failure_reporter_construction_uses_history_without_granting_authority(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

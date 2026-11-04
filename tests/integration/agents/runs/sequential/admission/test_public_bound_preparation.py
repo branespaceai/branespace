@@ -33,11 +33,11 @@ from branespace.app.services.computer_executions.custody import live_challenge_o
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
+from branespace.data_layer.memory_corpus import coordination as active_generation_fences
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -926,7 +926,7 @@ def _assert_memory_fence_released(
     test: unittest.TestCase,
     fixture: SequentialRuntimeFixture,
 ) -> None:
-    with patch.object(active_generation_fences, "_BUSY_TIMEOUT_MS", 100):
+    with patch.object(active_generation_fences, "_LOCK_TIMEOUT_MS", 100):
         fence = active_generation_fences.acquire_memory_active_generation_exclusive_scope_fence(
             app_home=fixture.app_home,
             provider_plugin_id=PROVIDER_ONE_PLUGIN_ID,

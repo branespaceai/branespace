@@ -16,7 +16,7 @@ from branespace.app.services.memory.provider_databases.rebuild_binding import (
     MemoryRebuildOperationBinding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
+from branespace.data_layer.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
 from branespace.kernel.domain.extensions.runtime import JobState

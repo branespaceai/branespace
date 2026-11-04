@@ -6,6 +6,13 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: local provider/scope coordination uses native
+file locks instead of SQLite lock databases. Shared preflight, exclusive scope
+writers and provider-wide exclusion retain their ordering and lifetime. Corpus
+generation comparison and atomic mutation remain selected-database operations;
+file custody carries no content or authority. Every waiting writer still admits
+current authority after acquisition. Only one code generation may run per home.
+
 Clarified 2026-11-04 with ADR-123: when a Run owns the exact committed Recall
 intent and outcome settlement, a validated provider result returns to that
 host owner as internal value data. This handoff acquires no separate disclosure

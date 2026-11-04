@@ -38,8 +38,8 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
 )
 
 from .thread_guard import (
@@ -82,7 +82,7 @@ class _SequentialResponseConstructionProductionCleanupCustody:
         memory_run: SequentialResponseConstructionBoundMemoryRunCustody | None,
         memory_runtime: _SequentialResponseConstructionBoundMemoryRuntimeTransfer | None,
         memory_currentness: SequentialADR121MemoryPairCurrentness | None,
-        memory_generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None,
+        memory_generation_fence: MemoryActiveGenerationFenceCustody | None,
         memory_recall: SequentialADR121MemoryRecallOwner | None,
         memory_observe: SequentialADR121MemoryObserveOwner | None,
         computer_cleanup: str,
@@ -123,7 +123,7 @@ class _SequentialResponseConstructionProductionCleanupCustody:
             or not valid_execution
             or (
                 memory_generation_fence is not None
-                and type(memory_generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+                and type(memory_generation_fence) is not MemoryActiveGenerationFenceCustody
             )
             or (memory_generation_fence is not None and not memory_execution)
             or memory_kinds > 1
@@ -559,7 +559,7 @@ def _cleanup_from_prepared(
     *,
     memory_runtime: _SequentialResponseConstructionBoundMemoryRuntimeTransfer | None,
     coordinator_started: bool,
-    memory_generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = None,
+    memory_generation_fence: MemoryActiveGenerationFenceCustody | None = None,
     memory_only: bool = False,
 ) -> _SequentialResponseConstructionProductionCleanupCustody:
     if type(prepared) is not _SequentialPreparedExecution:

@@ -26,7 +26,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
+from branespace.data_layer.memory_corpus import coordination as fences
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
@@ -107,7 +107,7 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         if memory:
             # A 100 ms SQLite fence budget makes a retained review fail promptly,
             # instead of waiting for production's 60-second lock timeout.
-            with patch.object(fences, "_BUSY_TIMEOUT_MS", 100):
+            with patch.object(fences, "_LOCK_TIMEOUT_MS", 100):
                 fence = fences.acquire_memory_active_generation_exclusive_scope_fence(
                     app_home=harness.home,
                     provider_plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,

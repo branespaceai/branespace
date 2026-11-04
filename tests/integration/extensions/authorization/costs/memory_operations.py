@@ -7,6 +7,7 @@ Unconverted owners remain attributed violations in the whole-turn census.
 
 import functools
 import io
+import time
 import unittest
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
@@ -33,10 +34,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 35
-BEST_ACQUISITIONS = 35
-BEST_CUTS = 35
-BEST_EXECUTES = 709
+BEST_DATABASE_UNITS = 31
+BEST_ACQUISITIONS = 31
+BEST_CUTS = 31
+BEST_EXECUTES = 669
 BEST_BATCHES = 12
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -172,6 +173,7 @@ def name_operations(meter):
 
 
 def capture_memory_turn(*, strict=False):
+    from branespace.data_layer.memory_corpus import coordination
     from tests.integration.agents.function_tools.native_storage import test_memory
 
     meter = AcquisitionFence(strict=strict, budget_rows=BUDGET_ROWS)
@@ -180,14 +182,29 @@ def capture_memory_turn(*, strict=False):
         "test_memory_corpus_and_conversation_use_the_same_selected_database"
     )
     state = None
+    active = False
+    locks = []
+    acquire_lock = coordination._acquire_file_fence
+
+    def file_lock(*args, **kwargs):
+        started = time.monotonic()
+        result = acquire_lock(*args, **kwargs)
+        if active:
+            locks.append(dict(kind=kwargs["fence_kind"], exclusive=kwargs["exclusive"],
+                              elapsed_seconds=time.monotonic() - started))
+        return result
 
     @functools.wraps(original)
     def measured(*args, **kwargs):
-        nonlocal state
+        nonlocal state, active
         with meter.turn(case.provider):
-            result = original(*args, **kwargs)
-            state = result.state.value
-            return result
+            active = True
+            try:
+                result = original(*args, **kwargs)
+                state = result.state.value
+                return result
+            finally:
+                active = False
 
     # Keep failure diagnostics separate from SQL evidence; the fixture uses
     # synthetic inputs only. Its own assertion verifies real publication.
@@ -195,9 +212,9 @@ def capture_memory_turn(*, strict=False):
     instrumentation_failure = None
     result = unittest.TestResult()
     try:
-        with meter.enabled(), name_operations(meter), patch.object(
-            test_memory, "execute_function_tool_cli_turn", measured
-        ):
+        with (meter.enabled(), name_operations(meter),
+              patch.object(test_memory, "execute_function_tool_cli_turn", measured),
+              patch.object(coordination, "_acquire_file_fence", file_lock)):
             result = unittest.TextTestRunner(stream=output, verbosity=1).run(case)
     except Exception as error:
         # Preserve incomplete diagnostics; assertions below forbid treating
@@ -206,7 +223,7 @@ def capture_memory_turn(*, strict=False):
     report = meter.acquisition_report()
     report.update(complete=result.wasSuccessful() and instrumentation_failure is None,
                   instrumentation_failure=instrumentation_failure, state=state, target=TARGET_OPERATIONS,
-                  budget_rows=BUDGET_ROWS, case=case.id())
+                  budget_rows=BUDGET_ROWS, case=case.id(), coordination_file_locks=locks)
     return report, output.getvalue()
 
 
@@ -215,6 +232,9 @@ def assert_complete_census(case, report):
     case.assertEqual(report["state"], "completed")
     case.assertEqual(report["observer_errors"], {})
     case.assertEqual(report["counts"]["unattributed"], 0)
+    case.assertEqual([(r["kind"], r["exclusive"]) for r in report["coordination_file_locks"]],
+                     [("provider", False), ("scope", True)] * 2,
+                     "Both Observe callbacks must retain their provider/scope exclusion")
     coverage = {"missing_provider_hook", "unobserved_borrow", "native_without_acquisition",
                 "unclassified_native_call", "acquisition_profile_changed", "unbounded_script",
                 "acquisition_actor_changed", "autocommit_batch"}

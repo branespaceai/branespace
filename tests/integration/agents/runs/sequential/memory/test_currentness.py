@@ -20,7 +20,7 @@ from branespace.app.services.memory.operation_authority.caller_execution_identit
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )
-from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences
+from branespace.data_layer.memory_corpus import coordination as active_generation_fences
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
@@ -98,7 +98,7 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as temporary,
-            patch.object(active_generation_fences, "_BUSY_TIMEOUT_MS", 100),
+            patch.object(active_generation_fences, "_LOCK_TIMEOUT_MS", 100),
             sequential_runtime_fixture(
                 Path(temporary),
                 handler_source=source,

@@ -59,8 +59,8 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _seal_memory_profile_coordination_pair_currentness,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    SQLiteMemoryActiveGenerationFenceCustody,
+from branespace.data_layer.memory_corpus.coordination import (
+    MemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -155,7 +155,7 @@ class SequentialMemoryPrebindingAdmissionCustody(
         execution_identity: _MemoryProfileCallerExecutionIdentity,
         recall_owner: _PreparedMemoryRecallProfileCoordination,
         observe_owner: _PreparedMemoryObserveProfileCoordination,
-    ) -> SQLiteMemoryActiveGenerationFenceCustody:
+    ) -> MemoryActiveGenerationFenceCustody:
         with self._lock:
             if get_ident() != self._owner_thread_id or self._claimed:
                 raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE)
@@ -475,7 +475,7 @@ class SequentialBoundMemoryInitialOwner:
         recall_owner: _PreparedMemoryRecallProfileCoordination,
         observe_owner: _PreparedMemoryObserveProfileCoordination,
         execution_identity: _MemoryProfileCallerExecutionIdentity,
-        generation_fence: SQLiteMemoryActiveGenerationFenceCustody,
+        generation_fence: MemoryActiveGenerationFenceCustody,
         observe_plan: PreparedMemoryObservePlan,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
@@ -484,7 +484,7 @@ class SequentialBoundMemoryInitialOwner:
     ) -> None:
         if (
             _guard is not _INITIAL_OWNER_GUARD
-            or type(generation_fence) is not SQLiteMemoryActiveGenerationFenceCustody
+            or type(generation_fence) is not MemoryActiveGenerationFenceCustody
         ):
             raise TypeError(_MEMORY_OWNER_UNAVAILABLE)
         generation_fence._require_active()
@@ -729,7 +729,7 @@ def _mint_sequential_bound_memory_initial_owner(
 ) -> SequentialBoundMemoryInitialOwner:
     """Seal the exact pair and original-input envelope before challenge commit."""
 
-    generation_fence: SQLiteMemoryActiveGenerationFenceCustody | None = None
+    generation_fence: MemoryActiveGenerationFenceCustody | None = None
     try:
         home = resolve_home(app_home)
         roots = tuple(root.expanduser().resolve() for root in plugin_source_roots)

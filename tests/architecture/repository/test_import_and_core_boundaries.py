@@ -768,10 +768,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertFalse((storage / module).exists())
 
     def test_core_consumers_receive_ports_instead_of_native_storage(self):
-        # These are filesystem health markers and the explicitly SQLite
-        # file-backup format. Neither selects or opens Core.
+        # These are local file locks, filesystem health markers and the
+        # explicitly SQLite backup format. None selects or opens Core.
         separate_storage = {
-            "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
+            "branespace.data_layer.memory_corpus.coordination",
             "branespace.data_layer.sqlite.operational_failures.reporting_health",
             "branespace.data_layer.sqlite.database.snapshot_inspection",
         }
