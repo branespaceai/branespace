@@ -655,13 +655,13 @@ class ClosedContextApplicationTests(unittest.TestCase):
         self.assertTrue(denied)
         self.assertEqual(case.source.requests(), [])
 
-    def test_compaction_revoked_after_model_entry_is_denied_at_native_consumption(self):
-        self._assert_revoked_at_native_consumption("context.compact")
+    def test_compaction_revoked_by_last_host_callback_blocks_model_entry(self):
+        self._assert_revoked_before_model_entry("context.compact")
 
-    def test_model_revoked_after_model_entry_is_denied_at_native_consumption(self):
-        self._assert_revoked_at_native_consumption("model.infer")
+    def test_model_revoked_by_last_host_callback_blocks_model_entry(self):
+        self._assert_revoked_before_model_entry("model.infer")
 
-    def _assert_revoked_at_native_consumption(self, capability):
+    def _assert_revoked_before_model_entry(self, capability):
         from dataclasses import asdict
 
         from branespace.app.services.agents.tools.execution import model
@@ -688,7 +688,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
                                       if value.capability_name == capability))
             return acquire(provider, request)
 
-        def revoke_after_entry(*args, **kwargs):
+        def revoke_before_entry(*args, **kwargs):
             capture(*args, **kwargs)
             with case.provider.session() as writer:
                 ScopedPermissionGrantService(
@@ -699,7 +699,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
 
         with (
             patch.object(type(case.provider), "function_tool_currentness_facts", observed),
-            patch.object(model, "capture_model_input", revoke_after_entry),
+            patch.object(model, "capture_model_input", revoke_before_entry),
         ):
             result = execute_function_tool_cli_launch(case.consume())
         self.assertNotEqual(result.state, "succeeded")

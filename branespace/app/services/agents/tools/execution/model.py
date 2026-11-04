@@ -378,7 +378,7 @@ class _BoundFunctionToolModel:
 
     def _require_closed_currentness(
         self, *, moves, parents, model_policy, model_round_ordinal, read_steering_inputs=False,
-        context_request=None,
+        context_request=None, provider_entry=False,
     ) -> FunctionToolCurrentnessFacts:
         self._require_configured_model_identity()
         self.prepared._require_loaded_route(self.document)
@@ -391,6 +391,7 @@ class _BoundFunctionToolModel:
             sources=self.custody.result_source_binding_digests(),
             read_steering_inputs=read_steering_inputs,
             context_request=context_request,
+            provider_entry=provider_entry,
         )
         self._require_configured_model_identity()
         self.prepared._require_loaded_route(self.document)
@@ -401,13 +402,14 @@ class _BoundFunctionToolModel:
 
     def _require_current_boundary(
         self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
-        context_request=None,
+        context_request=None, provider_entry=False,
     ):
         return self._require_closed_current_boundary(
             move=move, require_move=require_move, require_closed_current=require_closed_current,
             artifacts=artifacts,
             read_steering_inputs=read_steering_inputs,
             context_request=context_request,
+            provider_entry=provider_entry,
         )
 
     def _require_generic_current_boundary(
@@ -426,7 +428,7 @@ class _BoundFunctionToolModel:
 
     def _require_closed_current_boundary(
         self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
-        context_request=None,
+        context_request=None, provider_entry=False,
     ):
         """Share current raw facts while preserving participant callback boundaries."""
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
@@ -456,7 +458,9 @@ class _BoundFunctionToolModel:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
         try:
             if context_request is not None:
-                return require_closed_current(context_request=context_request).context
+                return require_closed_current(
+                    context_request=context_request, provider_entry=provider_entry,
+                ).context
             if read_steering_inputs:
                 return require_closed_current(read_steering_inputs=True)
             require_closed_current()
@@ -557,12 +561,13 @@ class _BoundFunctionToolModel:
         if self.request_version == 4 and self.unified_custody is None:
             raise SequentialAgentModelCallbackUnavailable("unified_tool_custody_unavailable")
 
-        def current(*, read_steering_inputs=False, context_request=None):
+        def current(*, read_steering_inputs=False, context_request=None, provider_entry=False):
             return self._require_current_boundary(
                 move=move, require_move=require_move, require_closed_current=require_closed_current,
                 artifacts=artifacts,
                 read_steering_inputs=read_steering_inputs,
                 context_request=context_request,
+                provider_entry=provider_entry,
             )
 
         artifacts = self.artifacts
@@ -716,6 +721,10 @@ class _BoundFunctionToolModel:
                         (lambda request: current(context_request=request))
                         if context_layout.owner.storage_provider is self._storage.provider else None
                     ),
+                    read_model_context_dispatch=(
+                        (lambda request: current(context_request=request, provider_entry=True))
+                        if context_layout.owner.storage_provider is self._storage.provider else None
+                    ),
                     vault=self.vault,
                     retain_sources=retain_sources,
                     usage_scope=AgentRunStatsScope(
@@ -732,13 +741,6 @@ class _BoundFunctionToolModel:
 
         def pre_handler():
             nonlocal fence_unknown
-            try:
-                current()
-            except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
-                # The shared membrane sanitizes pre-handler exceptions. Retain
-                # uncertainty separately so it cannot become a known denial.
-                fence_unknown = True
-                raise
             capture_model_input(
                 self._model_input_capture,
                 profile=self._capture_profile,
@@ -750,6 +752,15 @@ class _BoundFunctionToolModel:
                 model_contract_id=self.prepared.provider_contract.contract_id,
                 model_contract_digest=self.prepared.provider_contract.contract_digest,
             )
+            try:
+                # The admission cut follows all host callbacks, including the
+                # separately opted-in passive input observer.
+                authority_guard()
+            except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
+                # The shared membrane sanitizes pre-handler exceptions. Retain
+                # uncertainty separately so it cannot become a known denial.
+                fence_unknown = True
+                raise
             return None
 
         def authority_guard():

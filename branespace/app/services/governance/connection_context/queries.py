@@ -36,6 +36,8 @@ from branespace.kernel.services.extensions.plugins.source_catalog import SourceP
 
 from .dtos import RuntimeConnectionResolutionError
 
+_LOCAL_NATIVE_REQUEST = object()
+
 
 def _same_authority_guard(first, second):
     """Compare callable ownership without invoking caller-defined equality."""
@@ -48,8 +50,9 @@ def _same_authority_guard(first, second):
 
 
 class _OperationScope:
-    """Revoke or reauthorize each new Core-mediated callback dispatch.
+    """Scope callbacks and reauthorize new host access or effects.
 
+    The admitted provider's prepared-request handoff checks only local custody.
     This does not cancel provider code or revoke a value/effect already released.
     """
 
@@ -68,7 +71,7 @@ class _OperationScope:
             raise RuntimeConnectionResolutionError("provider operation unavailable") from None
         self._active = True
         self._authority_guard = authority_guard
-        self._callbacks: dict[int, tuple[Callable[[Any], Any], Callable | None]] = {}
+        self._callbacks: dict[int, tuple[Callable[[Any], Any], object]] = {}
         self._condition = Condition(Lock())
         self._in_flight = 0
         self._next_token = 0
@@ -98,6 +101,18 @@ class _OperationScope:
             callback, unavailable_message=unavailable_message, authority_owner=authority_guard
         )
 
+    def register_native_request(self, custody) -> _OperationScopedCallback:
+        """Hand back the admitted provider's own prepared value, once and locally."""
+        from .native_model import NativeModelRequestCustody
+
+        if type(custody) is not NativeModelRequestCustody:
+            raise RuntimeConnectionResolutionError("prepared model request unavailable") from None
+        return self._register(
+            lambda args: custody.consume(args[0], model_revision=args[1]),
+            unavailable_message="prepared model request unavailable",
+            authority_owner=_LOCAL_NATIVE_REQUEST,
+        )
+
     def _register(self, callback, *, unavailable_message, authority_owner=None):
         with self._condition:
             if not self._active or get_ident() != self._owner_thread_id:
@@ -118,7 +133,9 @@ class _OperationScope:
                 raise RuntimeConnectionResolutionError(unavailable_message) from None
             callback, authority_owner = registered
             authority_guard = self._authority_guard
-            if authority_owner is not None and _same_authority_guard(authority_owner, authority_guard):
+            if authority_owner is _LOCAL_NATIVE_REQUEST or (
+                authority_owner is not None and _same_authority_guard(authority_owner, authority_guard)
+            ):
                 authority_guard = None
             self._in_flight += 1
 
@@ -244,10 +261,7 @@ class ProviderInvocationContext:
         self._prepared_model_request = (
             None
             if native_model_request is None
-            else operation_scope.register(
-                lambda args: native_model_request.consume(args[0], model_revision=args[1]),
-                unavailable_message="prepared model request unavailable",
-            )
+            else operation_scope.register_native_request(native_model_request)
         )
         self._compaction_context = None
         if compaction_context is not None:

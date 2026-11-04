@@ -158,11 +158,18 @@ def execute_strict_model_child(
 
         model_activity_sink = emit_model_activity
 
+    def admit_provider():
+        if native_model_request is not None:
+            if native_authority_guard is None or native_authority_guard() is not True:
+                return "unavailable"
+            return None
+        return None if pre_provider_revalidation is None else pre_provider_revalidation()
+
     try:
         result = _invoke_untyped_prepared_capability_provider(
             prepared,
             revalidate=False,
-            pre_handler_check=pre_provider_revalidation,
+            pre_handler_check=admit_provider,
             activity_sink=model_activity_sink,
             native_model_request=native_model_request,
             operation_authority_guard=native_authority_guard,

@@ -36,6 +36,7 @@ class ModelMeasurementSession:
         authority_scope,
         require_current,
         release_revision,
+        require_dispatch_current=None,
         streaming=False,
         vault=None,
     ):
@@ -43,6 +44,7 @@ class ModelMeasurementSession:
             type(handler) is not ProviderHandlerReference
             or type(authority_scope) not in (ModelInferenceAuthorityScope, ModelToolsAuthorityScope)
             or not callable(require_current)
+            or (require_dispatch_current is not None and not callable(require_dispatch_current))
             or not callable(handler.model_request_preparer)
             or not release_revision
         ):
@@ -68,6 +70,7 @@ class ModelMeasurementSession:
             release_revision,
             vault,
         )
+        self._dispatch_current = require_current if require_dispatch_current is None else require_dispatch_current
         self._connection = None
         self._connection_id = None
         self._plan = None
@@ -166,7 +169,8 @@ class ModelMeasurementSession:
             context._invalidate_operation_scope()
 
     def require_dispatch(self, prepared):
-        self._guard()
+        self._require_live()
+        self._dispatch_current()
         self.require_prepared_identity(prepared)
 
     def require_prepared_identity(self, prepared):

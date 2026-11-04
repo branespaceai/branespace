@@ -584,6 +584,12 @@ def _invoke_typed_model_inference_provider(
                 before_provider_dispatch()
         except Exception:
             pass  # A passive diagnostic observer cannot change invocation or retry it.
+        # Native consumption is local custody. Admit after the last host callback
+        # and before provider entry, including ordinary inference and summaries.
+        if native_model_request is not None and (
+            operation_authority_guard is None or operation_authority_guard() is not True
+        ):
+            return "unavailable"
         return None
 
     return _invoke_provider_handler_membrane(
@@ -600,7 +606,8 @@ def _invoke_typed_model_inference_provider(
             "connection_type_id"
         ],
         provider_exception_is_outcome_unknown=True,
-        pre_handler_check=observe_dispatch if before_provider_dispatch is not None else None,
+        pre_handler_check=(observe_dispatch if native_model_request is not None
+                           or before_provider_dispatch is not None else None),
         native_model_request=native_model_request,
         operation_authority_guard=operation_authority_guard,
         connection_record_validator=connection_record_validator,

@@ -213,7 +213,7 @@ class FunctionToolRunCurrentness:
 
     def require_closed_model_currentness(
         self, *, admission, moves, parents, model_policy, model_round_ordinal, sources,
-        read_steering_inputs=False, context_request=None,
+        read_steering_inputs=False, context_request=None, provider_entry=False,
     ):
         """One host boundary, with fresh facts on both sides of runtime callbacks."""
         self._check()
@@ -233,6 +233,7 @@ class FunctionToolRunCurrentness:
                     model_policy=model_policy, model_round_ordinal=model_round_ordinal,
                     sources=sources, selectors=selectors,
                     read_steering_inputs=read_steering_inputs, context_request=context_request,
+                    provider_entry=provider_entry,
                 )
             )
         finally:

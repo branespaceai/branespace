@@ -15,6 +15,12 @@ Amended 2026-11-04 with ADR-095 under the approved operation-owned storage plan:
 native measurement result validation is local. Fresh authority belongs before
 each provider disclosure and credential callback, not after returning inert
 measurement facts. Revocation still blocks the next disclosure or publication.
+Clarified 2026-11-04 with ADR-095: actual native inference entry owns the fresh
+model/Context admission. Handing that provider its exact prepared request is a
+local, single-use custody operation within the admitted invocation, not another
+authority acquisition. Payload/model identity, operation lifetime and thread
+custody remain mandatory; new credentials, source reads and child effects retain
+their own current-authority checks.
 
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,

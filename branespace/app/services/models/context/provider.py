@@ -274,7 +274,7 @@ class BoundCompactionProvider:
         )
         return publication, request
 
-    def require_current(self):
+    def require_current(self, *, read_model_current=None):
         """One explicit fact contract for every model-context consumer.
 
         The model owner runs its real participant callbacks and may include this
@@ -283,7 +283,8 @@ class BoundCompactionProvider:
         """
         owner = self._context_owner
         publication, request = self._context_request(owner)
-        facts = self._model_current(request)
+        read_model_current = self._model_current if read_model_current is None else read_model_current
+        facts = read_model_current(request)
         current_publication, current_request = self._context_request(
             self._context_owner, acquisition_id=request.acquisition_id,
         )

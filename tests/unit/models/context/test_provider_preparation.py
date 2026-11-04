@@ -220,6 +220,8 @@ class CompactionCurrentnessTests(unittest.TestCase):
         self.bound.caller, self.bound.plugin_id = "engine", "compactor"
         self.bound._model_current, self.bound._settings = self.model, self.settings
         self.bound.authority = SimpleNamespace(schema_id="scope", digest="sha256:" + "0" * 64, payload={})
+        self.bound._selection = SimpleNamespace(authority=self.bound.authority)
+        self.bound.profile_record = "profile"
         self.bound.storage = SimpleNamespace(context_currentness_facts=self.acquire)
         self.bound._context_owner = SimpleNamespace(require_closed_facts=self.profile_current)
         cursor = object()

@@ -2673,3 +2673,75 @@ and three native checks. The four `native/*launch.py` scripts provide bounded,
 disposable engine runs. `budget-assertions.log`, `architecture.log`,
 `adr-format-links.log`, `structure.json`, `ruff.log` and the six `latency-*.json`
 files preserve the reported checks. The full performance objective remains open.
+
+## Native inference admission and local request handoff — 2026-11-04
+
+R&D continuation from `77017a2c5`. The model provider's consumption of its own
+prepared native request was incorrectly opening another currentness acquisition.
+Actual provider entry now owns the fresh model/Context check, after the last host
+callback. Function-tool admission includes Context facts in its final existing
+model observation and still resolves Computer participants between observations.
+Ordinary inference, summary children and strict model children also admit native
+requests before entering their provider. Credential and source callbacks retain
+their fresh authority checks. No SQL, adapter contract or plugin API changed.
+
+The subsequent native-request handoff validates exact payload/model identity,
+single use, live scope and thread custody without opening storage. Its private
+registration accepts only the exact native custody type; it is not a generic
+unguarded callback facility. ADR-071/095 and the decision spine clarify this
+ownership. Two existing revocation tests retain the same normal-owner mutation
+and no-provider-call assertions; their names now correctly identify the last
+host callback before provider entry as the mutation point.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 40 | 39 |
+| Acquisitions | 39 | 38 |
+| Read/transaction starts | 40 | 39 |
+| Unbudgeted acquisitions | 16 | 16 |
+| Python `execute()` | 733 | 730 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete SQLite Memory turn passes. The lowered ratchet passes,
+with zero unattributed acquisitions and zero observer errors. Seven budget
+assertions applied to the saved complete capture yield six passes and the
+unchanged target failure (`39 > 19`). The new assertion rejects any acquisition
+from prepared native-request consumption. The model still owns five currentness
+acquisitions across preparation, compaction and actual entry. This removes one
+redundant boundary; it does not close the model budget row or SQL-density gap.
+
+Thirty-nine focused custody/preparation and Memory authority cases pass. They
+include a complete turn with storage acquisitions forbidden during handoff and
+a real Context grant revocation committed by the normal owner inside the actual
+model-entry Computer resolver. The latter blocks inference after the resolver
+returns. Fourteen Context application cases pass, including three Basic turns
+with real registered compaction/summary providers. The existing strict-child
+success case passes. Forty-six provider-boundary and ADR/register checks pass.
+Changed Python Ruff, whitespace and structure checks pass for 16 files and ten
+directories. No native-engine or release-qualification suite ran; the changed
+application paths are shared, and the new Memory cases are inherited by all five
+engine fixtures. A whole model budget row has not yet been converted.
+
+Two old unit fixtures produced ten error records on both the working tree and
+the isolated unchanged baseline: their hand-built compactor omitted already
+required runtime publication and selected configuration fields. Supplying those
+fixture fields repairs the tests without changing their assertions or product
+fallbacks. The Standard Agent Context test still fails during selected-runtime
+setup before reaching this change, identically on the baseline with the same
+external plugin catalog. The first baseline attempt lacked that catalog and is
+preserved separately. That Standard Agent case remains unverified, not a pass.
+
+Three alternating, unprofiled baseline/current action samples exclude fixture
+and assertion activity. Median total is 1.064 → 1.080 s, Recall 0.135 → 0.133 s,
+model 0.302 → 0.281 s and Observe 0.044 → 0.044 s. These small samples show a
+lower model-phase time but no total-turn improvement. The sixteen unbudgeted
+acquisitions, repeated SQL within remaining owners, broader Computer failures
+and previously recorded connection-cleanup warnings still prevent closure.
+
+Evidence, unchanged baseline, initial failures, exact captures and repeat scripts
+are under `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-native-custody-r828grin/`.
+`capture.py`, `after-census.json` and `sqlite-driver.json` preserve the complete
+measurement; `budget-assertions.log` retains the red target. `ownership-checks.log`,
+`consumer-checks.log`, `additional-consumers.log`, `architecture.log` and the
+baseline failure logs preserve the reported coverage. `run-latency.py` and six
+timing files preserve the comparisons. No timeout, target or fixture scope changed.

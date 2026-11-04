@@ -434,7 +434,7 @@ class SelectedFunctionToolCurrentness:
 
     def observe_model_currentness(
         self, live, *, admission, moves, parents, model_policy, model_round_ordinal,
-        sources, selectors, read_steering_inputs=False, context_request=None,
+        sources, selectors, read_steering_inputs=False, context_request=None, provider_entry=False,
     ):
         """Context consumes one fresh read; role admission brackets its callbacks."""
         from branespace.app.services.agents.tools.authority.admission import (
@@ -478,7 +478,8 @@ class SelectedFunctionToolCurrentness:
             # They do not resolve a Computer resource. Retained tool sources
             # and remote parents still own real callbacks; actual model
             # admission also resolves participants before its final read.
-            pure_context = context_request is not None and not sources and self._remote_context is None
+            pure_context = (context_request is not None and not provider_entry
+                            and not sources and self._remote_context is None)
             boundaries = (1,) if pure_context else (0, 1)
             for boundary in boundaries:
                 runtime.require_current()

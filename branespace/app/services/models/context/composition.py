@@ -25,6 +25,7 @@ def prepare_conversation_request(
     model_scope,
     require_model_current,
     read_model_context_current=None,
+    read_model_context_dispatch=None,
     activity_sink=None,
     vault=None,
     retain_sources=None,
@@ -44,6 +45,9 @@ def prepare_conversation_request(
         if reason is not None:
             raise ContextBudgetError("model authority changed")
         return None
+
+    def dispatch_current():
+        return compactor.require_current(read_model_current=read_model_context_dispatch)
 
     compactor = BoundCompactionProvider(
         home=home,
@@ -82,6 +86,7 @@ def prepare_conversation_request(
         envelope=request,
         authority_scope=model_scope,
         require_current=compactor.require_current,
+        require_dispatch_current=dispatch_current,
         release_revision=activation.runtime_artifact_revision,
         vault=vault,
         streaming=activity_sink is not None,

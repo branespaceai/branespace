@@ -255,7 +255,7 @@ class FunctionToolModelMoves:
                 self._clock()
                 self._require_snapshot(phase, prefix + (expected,), parents)
 
-            def require_closed_current(*, read_steering_inputs=False, context_request=None):
+            def require_closed_current(*, read_steering_inputs=False, context_request=None, provider_entry=False):
                 if self._closed or get_ident() != self._thread or self._storage.history != self._history:
                     raise SequentialAgentModelCallbackUnavailable("unavailable")
                 self._clock()
@@ -263,6 +263,7 @@ class FunctionToolModelMoves:
                     moves=prefix + (move,), parents=parents,
                     model_policy=self._model_policy, model_round_ordinal=self._calls,
                     read_steering_inputs=read_steering_inputs, context_request=context_request,
+                    provider_entry=provider_entry,
                 )
                 self._clock()
                 return facts

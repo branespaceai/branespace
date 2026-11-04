@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-071/095's 2026-11-04 native-handoff clarification places fresh model/Context
+authority at actual provider entry. Consuming that invocation's exact prepared
+request checks local identity, single use and lifetime without acquiring storage.
+Actual participant callbacks, credential access and new disclosures retain their
+current-authority owners; preparation data never grants a later invocation.
+
 ADR-123/175's 2026-11-04 aggregate-prefix clarification retains the same writer's
 validated Move facts through its fixed terminal command. Exact native command
 results and detached prefix evidence replace repeated receipt reads, with

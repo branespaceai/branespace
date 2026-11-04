@@ -38,6 +38,62 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class ContextWriteOwnershipContract:
+    def test_model_entry_rechecks_context_revoked_by_participant_resolver(self):
+        from branespace.app.services.agents.tools.execution import model
+        from branespace.app.services.extensions.runtime.facets.computer_facets import (
+            ComputerResourceResolverReference,
+        )
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+
+        custody, captured, contexts, revoked = self.consume(), [], [], []
+        initialize, resolve = BoundCompactionProvider.__init__, ComputerResourceResolverReference.resolve
+        capture = model.capture_model_input
+
+        def initialized(owner, **kwargs):
+            initialize(owner, **kwargs)
+            contexts.append(owner)
+
+        def before_admission(*args, **kwargs):
+            capture(*args, **kwargs)
+            captured.append(True)
+
+        def resolved(resolver):
+            result = resolve(resolver)
+            if captured and not revoked:
+                owner = contexts[-1]
+                self._revoke_context_test_grant(owner.caller, "context.compact", owner.authority)
+                revoked.append(True)
+            return result
+
+        with (patch.object(BoundCompactionProvider, "__init__", initialized),
+              patch.object(model, "capture_model_input", before_admission),
+              patch.object(ComputerResourceResolverReference, "resolve", resolved)):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(self.source.requests(), [])
+
+    def test_native_request_handoff_opens_no_database_boundary(self):
+        from branespace.app.services.governance.connection_context import ProviderInvocationContext
+
+        custody = self.consume()
+        consume, handed = ProviderInvocationContext.consume_prepared_model_request, []
+
+        def local(context, *args, **kwargs):
+            with ExitStack() as stack:
+                for method in ("session", "phase_session", "_resource_read_phase"):
+                    stack.enter_context(patch.object(
+                        type(self.provider), method,
+                        side_effect=AssertionError("native handoff opened storage"),
+                    ))
+                result = consume(context, *args, **kwargs)
+            handed.append(True)
+            return result
+
+        with patch.object(ProviderInvocationContext, "consume_prepared_model_request", local):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(handed, [True])
+
     def _terminal_turn_values(self, session, scope, turn):
         event = session.events.append_in_current_transaction(
             scope=scope, event_type="kernel.conversation.turn.outcome_unknown",

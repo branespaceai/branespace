@@ -62,6 +62,11 @@ class MemoryOperationBudgetTests(unittest.TestCase):
         deliveries = [row for row in self.report["operations"] if row["name"] == "callback.delivery"]
         self.assertEqual(len(deliveries), 2, "Recall and model each have one actual frame disclosure")
 
+    def test_prepared_native_request_handoff_does_not_acquire_storage(self):
+        for acquisition in self.report["acquisitions"]:
+            self.assertNotIn("consume_prepared_model_request",
+                             [site.rsplit(":", 1)[-1] for site in acquisition["sites"]])
+
     def test_memory_fanout_metadata_opens_no_storage(self):
         for acquisition in self.report["acquisitions"]:
             methods = {site.rsplit(":", 1)[-1] for site in acquisition["sites"]}

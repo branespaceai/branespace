@@ -23,6 +23,67 @@ from branespace.kernel.domain.model_context.preparation import ModelRequestMeasu
 from . import test_compaction_custody as custody_fixture
 
 
+class NativeRequestCustodyTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.app.services.governance.connection_context.native_model import (
+            NativeModelRequestCustody,
+        )
+        from branespace.plugin_api.model_context import (
+            ModelContextFacts,
+            prepared_native_model_request,
+        )
+
+        self.payload = {"input": [{"type": "text", "text": "fixture"}]}
+        self.custody = NativeModelRequestCustody(prepared_native_model_request(
+            core_request=self.payload, native_request={"input": "fixture"},
+            facts=ModelContextFacts("fixture", model_revision="revision-1"),
+            input_tokens=1, kind="estimated", method="fixture",
+        ))
+        self.checks = []
+        self.scope = _OperationScope(authority_guard=lambda: self.checks.append(True) or True)
+        self.consume = self.scope.register_native_request(self.custody)
+
+    def test_handoff_is_local_but_new_callbacks_keep_their_authority(self):
+        self.assertEqual(self.consume((self.payload, "revision-1")), {"input": "fixture"})
+        self.assertEqual(self.checks, [])
+        ordinary = self.scope.register(lambda value: value, unavailable_message="unavailable")
+        self.assertEqual(ordinary("callback"), "callback")
+        self.assertEqual(self.checks, [True])
+        self.custody.require_consumed()
+        with self.assertRaises(ValueError):
+            self.consume((self.payload, None))
+
+    def test_exact_payload_and_model_revision_remain_mandatory(self):
+        for payload, revision in (({}, None), (self.payload, "other")):
+            with self.subTest(payload=payload, revision=revision), self.assertRaises(ValueError):
+                self.consume((payload, revision))
+            self.assertFalse(self.custody.consumed)
+        self.assertEqual(self.checks, [])
+
+    def test_closed_scope_and_foreign_thread_cannot_consume(self):
+        errors = []
+
+        def foreign():
+            try:
+                self.consume((self.payload, None))
+            except RuntimeConnectionResolutionError as error:
+                errors.append(error)
+
+        thread = Thread(target=foreign)
+        thread.start()
+        thread.join()
+        self.assertEqual(len(errors), 1)
+        self.assertFalse(self.custody.consumed)
+        self.scope.invalidate()
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            self.consume((self.payload, None))
+        self.assertFalse(self.custody.consumed)
+
+    def test_local_handoff_cannot_register_an_arbitrary_callback(self):
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            self.scope.register_native_request(lambda: None)
+
+
 class CompactionCallbackAuthorityTests(unittest.TestCase):
     def setUp(self):
         fixture = custody_fixture.CompactionCustodyTests()
@@ -102,6 +163,9 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         bound.origin, bound.caller = "local.cli", "fixture.caller"
         bound.provider_id, bound.plugin_id = "fixture.compactor", "fixture.plugin"
         bound.handler = bound.vault = bound.storage = None
+        bound.runtime = SimpleNamespace(_publication_metadata=SimpleNamespace(
+            home=bound.home, storage_provider=bound.storage, history=object(),
+        ))
 
         def invoke(**kwargs):
             self.assertIs(kwargs["compaction_context"], self.operation)
