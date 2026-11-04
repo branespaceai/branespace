@@ -31,6 +31,86 @@ PROVIDER_PLUGIN_ID = "ai.example.pre_handler_plugin"
 
 
 class PreHandlerRevalidationTests(unittest.TestCase):
+    def test_native_request_refusal_is_known_only_before_release(self):
+        for mode, expected in (
+            ("denied", "admission_denied"),
+            ("swallowed", "admission_denied"),
+            ("reapproved", "admission_denied"),
+            ("guard_error", "outcome_unknown"),
+            ("guard_not_boolean", "outcome_unknown"),
+            ("provider_error", "outcome_unknown"),
+            ("released", "outcome_unknown"),
+            ("released_error", "outcome_unknown"),
+            ("cleanup_error", "outcome_unknown"),
+        ):
+            with self.subTest(mode=mode):
+                self._assert_native_request_refusal(mode, expected)
+
+    def _assert_native_request_refusal(self, mode, expected):
+        from branespace.plugin_api.model_context import (
+            ModelContextFacts,
+            prepared_native_model_request,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            preparation, request = invocation_inputs(Path(tmpdir))
+            request = replace(request, capability_name="model.infer",
+                              selected_capability_name="model.infer")
+            preparation.capability_name = "model.infer"
+            preparation.request_envelope = request
+            prepared = prepared_native_model_request(
+                core_request=request.payload, native_request={"input": "fixture"},
+                facts=ModelContextFacts("fixture"), input_tokens=1,
+                kind="estimated", method="fixture",
+            )
+            allowed, released, checked = [mode in {"released", "released_error"}], [], []
+
+            def authority():
+                checked.append(True)
+                if mode == "guard_error":
+                    raise RuntimeError("authority observation unavailable")
+                return None if mode == "guard_not_boolean" else allowed[0]
+
+            def handler(envelope, context):
+                if mode == "provider_error":
+                    raise RuntimeError("unknown provider outcome")
+                try:
+                    released.append(context.consume_prepared_model_request(envelope.payload))
+                except RuntimeError:
+                    if mode == "swallowed":
+                        return {}
+                    if mode == "reapproved":
+                        allowed[0] = True
+                        released.append(context.consume_prepared_model_request(envelope.payload))
+                    raise
+                if mode == "released_error":
+                    raise RuntimeError("provider failed after request release")
+                allowed[0] = False
+                context.consume_prepared_model_request(envelope.payload)
+
+            invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+            def cleanup(context):
+                invalidate(context)
+                if mode == "cleanup_error":
+                    raise RuntimeError("cleanup unavailable")
+
+            with patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup):
+                result = invoke_provider_handler(
+                    preparation=preparation, request_envelope=request,
+                    handler_ref=ProviderHandlerReference(provider_id=PROVIDER_ID,
+                        provider_plugin_id=PROVIDER_PLUGIN_ID,
+                        capability_name="model.infer", handler=handler),
+                    plugin_source_roots=(), vault=None, storage_provider=object(),
+                    native_model_request=prepared, operation_authority_guard=authority,
+                    provider_exception_is_outcome_unknown=True,
+                )
+            self.assertEqual(result.invocation_state, expected)
+            self.assertIsNone(result.response_envelope)
+            self.assertEqual(len(released), int(mode in {"released", "released_error"}))
+            self.assertEqual(len(checked), 0 if mode == "provider_error"
+                             else 2 if mode == "released" else 1)
+
     def test_cleanup_failure_after_denial_does_not_invent_provider_uncertainty(self) -> None:
         calls = []
         invalidate = ProviderInvocationContext._invalidate_operation_scope

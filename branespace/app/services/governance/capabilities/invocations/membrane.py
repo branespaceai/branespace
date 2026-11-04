@@ -100,6 +100,11 @@ def _invoke_provider_handler_membrane(
         )
 
         native_model_request = NativeModelRequestCustody(native_model_request)
+        if operation_authority_guard is not None:
+            original_authority_guard = operation_authority_guard
+
+            def operation_authority_guard():
+                return native_model_request.require_authority(original_authority_guard)
     activity_guard = _ProviderActivitySecretGuard(activity_sink)
     phase, handler_entered = "context_setup", False
     try:
@@ -160,6 +165,14 @@ def _invoke_provider_handler_membrane(
                 provider_return = handler_ref.handler(request_envelope)
     except Exception:
         activity_guard.discard()
+        if (phase == "provider_handler" and native_model_request is not None
+                and native_model_request.authority_denied and not native_model_request.consumed):
+            # The host refused release of this exact request. Entering provider
+            # code is not evidence that this unreleased model request was sent.
+            return _pre_handler_revalidation_result(
+                preparation=preparation, request_envelope=request_envelope,
+                pre_handler_check=lambda: "authority_denied",
+            )
         state = (
             "outcome_unknown"
             if handler_entered and provider_exception_is_outcome_unknown

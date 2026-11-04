@@ -331,3 +331,111 @@ class TerminalReceiptOwnershipContract:
             self.assertEqual([move.state.value for move in moves], ["completed", "completed"])
         self.assertEqual(self.memory_log.read_text().splitlines(),
                          ["recall provider call sentinel", "observe provider call sentinel"])
+
+    def test_completion_drains_late_cancellation_loser_without_replaying_effects(self):
+        self._assert_completion_drains_cancellation_loser()
+
+    def test_late_cancellation_uncertainty_preserves_acknowledged_completion(self):
+        self._assert_completion_drains_cancellation_loser(uncertain_loser=True)
+
+    def test_late_cancellation_uncertainty_does_not_resolve_terminal_commit_loss(self):
+        self._assert_completion_drains_cancellation_loser(uncertain_loser=True, lose_ack=True)
+
+    def _assert_completion_drains_cancellation_loser(self, *, uncertain_loser=False, lose_ack=False):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+            FunctionToolWorkerHostSession,
+        )
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle import (
+            live_cancellation,
+        )
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+        )
+
+        custody = self.consume()
+        controls, requests, results = [], [], []
+        reserved, publication, release = Event(), Event(), Event()
+        receipt = integrity.SequentialAgentRunTerminalIntegrityFence.require_terminal_readback
+        reserve = FunctionToolWorkerHostSession.reserve_cancellation_attempt
+        publish = FunctionToolWorkerHostSession.publish_cancellation_result
+        claim = FunctionToolWorkerHostSession.claim_cancellation_continuation
+
+        compose = live_cancellation._compose_sequential_agent_run_cancellation
+        begin_results = []
+
+        def composed(**values):
+            owner = compose(**values)
+            begin = owner.begin_cancellation
+
+            def classified(**kwargs):
+                result = begin(**kwargs)
+                begin_results.append(result.state)
+                if uncertain_loser:
+                    raise RuntimeError("cancellation loser classification unavailable")
+                return result
+
+            owner.begin_cancellation = classified
+            return owner
+
+        writer = RunStorage.terminal_commit_writer
+
+        @contextmanager
+        def terminal_writer(owner):
+            with writer(owner) as phase:
+                yield phase
+            if lose_ack:
+                raise TransactionCommitOutcomeUnknownError("terminal acknowledgement lost")
+
+        def reserve_once(host):
+            result = reserve(host)
+            if result is not None:
+                reserved.set()
+            return result
+
+        def complete(fence, **values):
+            receipt(fence, **values)
+            requests.append(pool.submit(controls[0].cancel, reason_code="operator_cancelled"))
+            self.assertTrue(reserved.wait(5))
+
+        def delayed(host, reservation, result):
+            results.append(result.state)
+            publication.set()
+            self.assertTrue(release.wait(5))
+            return publish(host, reservation, result)
+
+        def drain(host, **values):
+            self.assertTrue(publication.wait(5))
+            release.set()
+            return claim(host, **values)
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(integrity.SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", complete),
+              patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once),
+              patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
+              patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", drain),
+              patch.object(live_cancellation, "_compose_sequential_agent_run_cancellation", composed),
+              patch.object(RunStorage, "terminal_commit_writer", terminal_writer)):
+            try:
+                turn = self.execute(custody, live_control_ready=controls.append)
+            finally:
+                release.set()
+            self.assertEqual(len(requests), 1)
+            expected = "outcome_unknown" if uncertain_loser else "already_terminal"
+            self.assertEqual(requests[0].result(timeout=5).state, expected)
+        self.assertEqual(begin_results, ["already_terminal"])
+        self.assertEqual(results, [expected])
+        if lose_ack:
+            self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+            self.assertIsNone(turn.output_message_id)
+            self.assertEqual(self.observations, [])
+        else:
+            self.assert_published(turn)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)

@@ -472,28 +472,31 @@ class SelectedMemoryContract(
         self.assertEqual(stages, ["revision", "provider"])
 
     def test_memory_authority_reads_one_set_in_its_admitted_phase(self):
+        from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
+            _MemoryProfileCoordinationPairCurrentnessSeal as Pair,
+        )
+
         custody = self.consume()
         provider = type(self.mounted.loading_result._publication_metadata.storage_provider)
-        acquire, opened = provider.memory_pair_authority_facts, provider.phase_session
+        inspect = Pair._inspect_agent_execution_pair_currentness
         acquired = []
 
-        def read_pair(selected, request):
-            modes = []
-
-            @contextmanager
-            def phase(owner, **options):
-                modes.append(options.get("readonly", False))
-                with opened(owner, **options) as current:
-                    yield current
-
-            with patch.object(provider, "phase_session", phase):
-                result = acquire(selected, request)
-            self.assertEqual(modes, [True])
-            self.assertEqual(result.request, request)
-            acquired.append(request.scoped_grants)
+        def read_pair(pair, **values):
+            session = values.get("storage_session")
+            if session is None:
+                return inspect(pair, **values)
+            store = session.scoped_permissions
+            with (patch.object(store, "get_current_set_with_event_revisions",
+                               wraps=store.get_current_set_with_event_revisions) as read,
+                  patch.object(provider, "phase_session", side_effect=AssertionError("nested acquisition"))):
+                result = inspect(pair, **values)
+            self.assertEqual(read.call_count, 1)
+            acquired.append(read.call_args.kwargs["grants"])
             return result
 
-        with patch.object(provider, "memory_pair_authority_facts", read_pair):
+        with (patch.object(Pair, "_inspect_agent_execution_pair_currentness", read_pair),
+              patch.object(provider, "memory_pair_authority_facts",
+                           side_effect=AssertionError("standalone pair read"))):
             self.assert_published(self.execute(custody))
         self.assertTrue(acquired)
         self.assertTrue(all({"memory.recall", "memory.observe"} <=
@@ -675,53 +678,52 @@ class SelectedMemoryContract(
         self.assertEqual(revoked, [True])
         self.assertEqual(actions, [], "Revocation must precede every corpus action in the admitted phase")
 
-    def test_embedding_definition_is_resolved_once_during_the_turn(self):
-        from branespace.app.services.models.embedding import bound_invocations
+    def test_embedding_claim_uses_one_preparation_of_the_captured_definition(self):
+        from branespace.app.services.models.embedding import bound_invocations, bound_operation
 
         custody = self.consume()
-        resolve = bound_invocations._resolve_profile_scoped_model_embedding_operation_binding
-        with patch.object(bound_invocations, "_resolve_profile_scoped_model_embedding_operation_binding",
-                          wraps=resolve) as resolved:
+        claim, claims = bound_operation._BoundEmbeddingOperation.claim, []
+
+        def claimed(owner):
+            claims.append(owner.inputs.binding_seal.binding)
+            return claim(owner)
+
+        with (patch.object(bound_operation._BoundEmbeddingOperation, "claim", claimed),
+              patch.object(bound_invocations, "_prepared_child_invocation",
+                           wraps=bound_invocations._prepared_child_invocation) as prepared,
+              patch.object(bound_invocations, "_resolve_profile_scoped_model_embedding_operation_binding",
+                           side_effect=AssertionError("repeated definition resolution"))):
             self.assert_published(self.execute(custody))
-        self.assertEqual(resolved.call_count, 1)
+        self.assertEqual(prepared.call_count, 1)
+        self.assertEqual(claims, [prepared.call_args.kwargs["child"].binding])
 
-    def test_embedding_dependency_settings_change_during_outer_callback_blocks_dispatch(self):
-        from branespace.app.services.models.embedding import bound_invocations
+    def test_embedding_dependency_settings_change_before_claim_blocks_dispatch(self):
+        from branespace.app.services.models.embedding import bound_operation
 
         custody = self.consume()
-        invoke = bound_invocations._invoke_current_model_embedding
+        claim = bound_operation._BoundEmbeddingOperation.claim
         plugin_id = memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
         changes = []
+        calls = self.home / "embedding-calls"
+        before = calls.read_bytes() if calls.exists() else b""
 
-        def invoke_with_change(**values):
-            callback = values["pre_provider_revalidation"]
+        def changed(owner):
+            with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+                settings = reader.settings.get(plugin_id=plugin_id)
+            self.assertIsNotNone(settings)
+            replace_plugin_settings(
+                home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
+                expected_revision=settings.revision, command_origin="local.cli",
+                runtime_snapshot=self.generation, storage_provider=self.provider,
+                settings=settings.settings,
+            )
+            changes.append(plugin_id)
+            return claim(owner)
 
-            def change_after_callback():
-                result = callback()
-                if result is None and not changes:
-                    with self.provider.session(readonly=True) as reader, reader.read_snapshot():
-                        settings = reader.settings.get(plugin_id=plugin_id)
-                    self.assertIsNotNone(settings)
-                    replace_plugin_settings(
-                        home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
-                        expected_revision=settings.revision,
-                        command_origin="local.cli", runtime_snapshot=self.generation,
-                        storage_provider=self.provider, settings=settings.settings,
-                    )
-                    changes.append(plugin_id)
-                return result
-
-            values["pre_provider_revalidation"] = change_after_callback
-            return invoke(**values)
-
-        with (
-            patch.object(bound_invocations, "_invoke_current_model_embedding", invoke_with_change),
-            patch.object(bound_invocations, "_invoke_typed_model_embedding_provider",
-                         wraps=bound_invocations._invoke_typed_model_embedding_provider) as dispatch,
-        ):
+        with patch.object(bound_operation._BoundEmbeddingOperation, "claim", changed):
             turn = self.execute(custody)
         self.assertEqual(changes, [plugin_id])
-        dispatch.assert_not_called()
+        self.assertEqual(calls.read_bytes() if calls.exists() else b"", before)
         self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
         self.assertFalse(self.source.requests())
 

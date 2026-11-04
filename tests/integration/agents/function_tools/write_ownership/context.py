@@ -77,13 +77,17 @@ class ContextWriteOwnershipContract:
     def test_native_request_handoff_rechecks_context_grant(self):
         self._assert_native_handoff_revocation(model=False)
 
-    def _assert_native_handoff_revocation(self, *, model):
+    def test_native_request_handoff_denial_survives_reapproval(self):
+        self._assert_native_handoff_revocation(model=True, reapprove=True)
+
+    def _assert_native_handoff_revocation(self, *, model, reapprove=False):
         from branespace.app.services.governance.connection_context import ProviderInvocationContext
         from branespace.app.services.models.context.measurement import ModelMeasurementSession
         from branespace.app.services.models.context.provider import BoundCompactionProvider
 
         custody = self.consume()
         consume, handed, revoked, owners = ProviderInvocationContext.consume_prepared_model_request, [], [], []
+        restored = []
         owner_type = ModelMeasurementSession if model else BoundCompactionProvider
         initialize = owner_type.__init__
 
@@ -99,7 +103,19 @@ class ContextWriteOwnershipContract:
                 owner.scope if model else owner.authority,
             )
             revoked.append(True)
-            result = consume(context, *args, **kwargs)
+            try:
+                result = consume(context, *args, **kwargs)
+            finally:
+                if reapprove:
+                    authority = owner.scope
+                    with self.provider.session() as writer:
+                        restored.append(ScopedPermissionGrantService(
+                            grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                        ).grant(caller_plugin_id=owner.envelope.caller_plugin_id,
+                            capability_name="model.infer", risk_class=RiskClass.HIGH,
+                            authority_scope_schema_id=authority.schema_id,
+                            authority_scope=authority.payload, authority_scope_digest=authority.digest,
+                            actor_id="fixture.admin"))
             handed.append(True)
             return result
 
@@ -107,9 +123,20 @@ class ContextWriteOwnershipContract:
               patch.object(ProviderInvocationContext, "consume_prepared_model_request", revoke_then_consume)):
             turn = self.execute(custody)
         self.assertEqual(revoked, [True])
+        self.assertEqual(len(restored), int(reapprove))
         self.assertEqual(handed, [])
         self.assertEqual(self.source.requests(), [])
-        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertIs(turn.state, AgentSessionTurnState.FAILED)
+        self.assertIsNone(turn.output_message_id)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            run = reader.runtime.get_run(turn.run_id)
+            self.assertIs(run.state, RunState.FAILED)
+            self.assertEqual(reader.runtime.get_job(run.job_id).state.value, run.state.value)
+            self.assertEqual([move.state.value for move in reader.runtime.list_moves_for_run(run.id)],
+                             ["completed", "failed"])
+            (closure,) = reader.events.list_events_by_type(
+                event_types=("kernel.agent.run.sequential.failure_closed",))
+            self.assertEqual(closure.payload["reason_code"], "binding_or_authority_changed")
 
     def _terminal_turn_values(self, session, scope, turn):
         event = session.events.append_in_current_transaction(
@@ -529,9 +556,8 @@ class ContextWriteOwnershipContract:
             turn = self.execute(custody)
         self.assertEqual(attempts, [True])
         self.assertEqual(len(self.source.requests()), 1)
-        # The existing worker protocol classifies this withheld callback as
-        # uncertain. Its known model outcome and lineage must still be durable.
-        self.assertEqual(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        # A known result is retained, while its revoked delivery closes as failure.
+        self.assertEqual(turn.state, AgentSessionTurnState.FAILED)
         view = self.sessions.get_turn(session_id=turn.conversation_id, turn_id=turn.turn_id)
         self.assertFalse(view.output_text_blocks)
         self._assert_model_context_settlement(committed=True)

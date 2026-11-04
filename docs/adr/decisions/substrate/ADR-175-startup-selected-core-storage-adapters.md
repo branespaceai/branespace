@@ -6,13 +6,14 @@ Date: 2026-10-05
 
 Accepted
 
-Consolidated 2026-11-04: dated clarifications are incorporated into the decision below;
-this editorial consolidation changes no authority, outcome or qualification rule.
+Consolidated 2026-11-04: editorial only; prior authority, outcome and qualification rules remain.
 Owner-approved 2026-10-24 with ADR-162: bounded native setup renewal.
 Owner-approved 2026-10-30: retained services, reusable connections and host-owned closure.
 Owner-approved 2026-10-31 with ADR-161: immutable artifacts, two serving slots and unreleased v1 replacement.
 Owner-approved 2026-10-31 with ADR-160: operation-owned facts, generation admission and closed commands.
 Owner-approved 2026-11-03 with ADR-123: canonical-event/model-start acknowledged results.
+Amended 2026-11-03 with ADR-123: aggregate terminal observation, writes and receipt validation
+share one writer; local acknowledgement and normal post-commit release open no snapshots.
 Clarified 2026-10-09 and 2026-11-02–04: selected persistence preserves ADR-010/121/122 authority and uncertainty,
 ADR-162 native pairing and ADR-134/171/172 historical work without replay. They coordinate operation
 ownership with ADR-095/121/123/159/167/169, retaining ordinary Shell, vault and onboarding authority.
@@ -22,10 +23,9 @@ Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Context
 
-Core needs equivalent persistence behavior on bundled SQLite and selected server
-databases. Selecting the adapter cannot depend on the feature-plugin lifecycle
-that requires that database to be open. Storage replacement must preserve Core
-history, atomicity, authority and uncertain-outcome semantics.
+Core needs equivalent persistence on bundled SQLite and selected server databases.
+Adapter selection cannot depend on the feature-plugin lifecycle that requires an open
+database. Replacement must preserve Core history, atomicity, authority and uncertain outcomes.
 
 ## Admission Gate
 

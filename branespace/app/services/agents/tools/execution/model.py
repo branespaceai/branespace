@@ -27,7 +27,10 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.agents.tools.authority.admission import FunctionToolRunAdmission
+from branespace.app.services.agents.tools.authority.admission import (
+    FunctionToolAdmissionError,
+    FunctionToolRunAdmission,
+)
 from branespace.app.services.agents.tools.execution.artifact_custody import (
     RunArtifactCustody,
     RunArtifactCustodyUnavailable,
@@ -53,6 +56,7 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
+from branespace.app.services.models.context.provider import ContextAuthorityDenied
 from branespace.app.services.models.inference.invocation_events import ModelInvocationEventContext
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
@@ -755,7 +759,8 @@ class _BoundFunctionToolModel:
             try:
                 # The admission cut follows all host callbacks, including the
                 # separately opted-in passive input observer.
-                authority_guard()
+                if authority_guard() is not True:
+                    return "authority_denied"
             except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
                 # The shared membrane sanitizes pre-handler exceptions. Retain
                 # uncertainty separately so it cannot become a known denial.
@@ -764,12 +769,23 @@ class _BoundFunctionToolModel:
             return None
 
         def authority_guard():
-            if native is not None:
-                # This preparation owns the combined model/Context boundary;
-                # its fresh check already invokes this exact model's current().
-                native.require_dispatch()
-            else:
-                current()
+            try:
+                if native is not None:
+                    # This preparation owns the combined model/Context boundary;
+                    # its fresh check already invokes this exact model's current().
+                    native.require_dispatch()
+                else:
+                    current()
+            except ContextAuthorityDenied:
+                return False
+            except FunctionToolAdmissionError as error:
+                if error.args not in (("tool_scoped_grant_required",), ("tool_scoped_grant_invalid",)):
+                    raise
+                return False
+            except SequentialAgentModelCallbackUnavailable as error:
+                if error.reason_code not in {"authority_denied", "binding_changed"}:
+                    raise
+                return False
             return True
 
         try:
@@ -813,7 +829,9 @@ class _BoundFunctionToolModel:
                 phase="model_authority",
                 outcome=raw.invocation_state,
             )
-            raise SequentialAgentModelCallbackUnavailable("unavailable")
+            raise SequentialAgentModelCallbackUnavailable(
+                "authority_denied" if raw.invocation_state == "admission_denied" else "unavailable"
+            )
         try:
             classified = _classify_model_response(
                 raw,

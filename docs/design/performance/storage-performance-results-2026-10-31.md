@@ -1,8 +1,11 @@
 # Storage performance: current standing and historical results
 
-Updated: 2026-11-04. Mode: R&D. **The confirmed regression repairs are complete
-under the focused verification recorded below; the performance goal is not.**
-This report supports manual retesting. It is not architecture authority, release
+Updated: 2026-11-04. Mode: R&D. **The follow-up review reopens correctness work;
+neither the bug pass nor the performance goal is complete.** The pristine
+`aa3ee1161` review confirms native-handoff and late-cancellation misclassification,
+plus additional failing modules. The two classification repairs have focused
+verification; the remaining inventory is still open. See the [follow-up findings and inventory](current-state-correction.md#follow-up-adjudication-of-aa3ee1161).
+This is not a clean manual-retest handoff. It is not architecture authority, release
 qualification, or evidence that every product workflow has passed on every engine.
 The earlier unqualified “implementation complete” status was too broad and is
 withdrawn. The dated foundation results remain below as historical evidence.

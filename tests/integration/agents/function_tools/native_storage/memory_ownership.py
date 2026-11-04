@@ -1,9 +1,7 @@
 """Selected-engine contracts for Memory turn persistence and result delivery."""
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -526,51 +524,6 @@ class MemoryOwnershipContract:
             moves = reader.runtime.list_moves_for_run(turn.run_id)
             self.assertEqual(len(moves), 2)
             self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
-
-    def test_completion_drains_late_cancellation_loser_without_replaying_effects(self):
-        custody = self.consume()
-        controls, requests, results = [], [], []
-        reserved, publication, release = Event(), Event(), Event()
-        receipt = SequentialAgentRunTerminalIntegrityFence.require_terminal_readback
-        reserve = FunctionToolWorkerHostSession.reserve_cancellation_attempt
-        publish = FunctionToolWorkerHostSession.publish_cancellation_result
-        claim = FunctionToolWorkerHostSession.claim_cancellation_continuation
-
-        def reserve_once(host):
-            result = reserve(host)
-            if result is not None:
-                reserved.set()
-            return result
-
-        def complete(fence, **values):
-            receipt(fence, **values)
-            requests.append(pool.submit(controls[0].cancel, reason_code="operator_cancelled"))
-            self.assertTrue(reserved.wait(5))
-
-        def delayed(host, reservation, result):
-            results.append(result.state)
-            publication.set()
-            self.assertTrue(release.wait(5))
-            return publish(host, reservation, result)
-
-        def drain(host, **values):
-            self.assertTrue(publication.wait(5))
-            release.set()
-            return claim(host, **values)
-
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", complete),
-              patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once),
-              patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
-              patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", drain)):
-            try:
-                turn = self.execute(custody, live_control_ready=controls.append)
-            finally:
-                release.set()
-            self.assertEqual(len(requests), 1)
-            self.assertEqual(requests[0].result(timeout=5).state, "already_terminal")
-        self.assertEqual(results, ["already_terminal"])
-        self.assert_published(turn)
 
     def test_run_terminal_receipt_mutation_rolls_back_without_replaying_effects(self):
         custody = self.consume()

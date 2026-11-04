@@ -5,13 +5,15 @@ the confirmed behavioral regressions. The [review and repair inventory](#regress
 below supersedes any implication that a lower statement count establishes a
 working composed system. The earlier dated read-model record remains historical.
 
-**Latest repair result:** confirmed product regressions are repaired under the
-focused checks below, including representative native-engine cases. The existing
-runtime-import architecture guard now passes after distinguishing internal adapter
-composition from plugin loading; its adversarial checks remain enforced. The subsequent
-turn-reader consolidation checkpoint measures 31 operations, 622 executes and 12 batches;
-both the operation ratchet and the 19-operation target
-remain red. Bug repair does not close the performance goal or qualify a release.
+**Latest review, 2026-11-04:** the claim that confirmed regression repairs are
+complete is withdrawn. A pristine `aa3ee1161` replay confirms additional test
+failures and two product classification defects: native handoff denial left a
+Run running, and a late cancellation loser's uncertainty hid an acknowledged
+completed answer. Both now have focused repairs; the remaining inventory stays
+open. The follow-up findings below supersede broader readiness claims.
+The committed turn-reader checkpoint remains 31 operations, 622 executes and
+12 batches; both the operation ratchet and the 19-operation target remain red.
+The uncommitted notification batch is paused during this correctness review.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
 now collect the fresh Memory/OAuth measurements and remaining work; this document
 retains the detailed repair evidence.
@@ -293,7 +295,7 @@ items; it does not claim an exhaustive repository test result.
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Complete module passes 13/13 after repairing three stale methods. Tests verify shared logical ownership, released leases, warm physical reuse, fresh historical/stage validation, database replacement/changeback and permanent owner fencing after failed rollback. |
 | Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Repaired stale assertion and strengthened rollback proof: failed provisional receipt leaves the Move RUNNING with no terminal event, trace or relation; one attempted model call is never replayed. Lost acknowledgement remains a distinct committed-but-unacknowledged case. Complete selected SQLite model class passes 23/23. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Complete module passes 17/17. The optional-trace hook now accepts the current explicit session/scope parameters; both IMMEDIATE and EXCLUSIVE contention injections are reached, return within the unchanged 0.5-second bound, preserve successful vectors and cause no provider replay. |
-| Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
+| Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Pristine `aa3ee1161` probes exposed zero handoffs/requests but an unknown turn and RUNNING Run; the older non-completion assertion missed classification. The current repair retains the exact explicit pre-release refusal, closes the known failure as `binding_or_authority_changed`, and preserves it through reapproval. Guard exceptions, post-release failures and uncertain cleanup remain unknown. See the native-handoff and cancellation verification below. |
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Classification review complete: the terminal writer reports proven rollback as unavailable; the aggregate turn stays unknown while its Run lacks committed closure. Five receipt-corruption cases assert both levels, with two representative cases passing on every native engine. Host acknowledged-prefix loss and unavailable durable readback still withhold unsupported results; the complete host/delivery classes pass 22/22. No new closure, replay or failure reason was invented. |
 | Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Repaired: scoped relation reader exercises exact model lineage, and ordered flat input follows the current contract. Both formerly failing cases and the complete module pass. |
 | Terminal-storage unit module | Separate readback/candidate methods removed in `f8bc333f0`; source history | Repaired: fault injections reach the actual single-writer receipt boundary; rollback, forged-input and lost-acknowledgement checks remain. All four formerly failing methods and the complete module pass. |
@@ -312,6 +314,70 @@ items; it does not claim an exhaustive repository test result.
 | Turn graph/binding fixture drift | Reproduced from a pristine `4916c3346` archive; introducing commits untraced | Graph metering expected two event-ID queries despite deduplication, and its progress instrumentation escaped the runtime lease. Binding used the retired Context v1 key and unnormalized selection event, an absent connection hook and obsolete object-read hooks. Fixtures now use the current Context writer and content reader, assert fault hooks are reached, and close selected owners. The complete SQLite graph and binding classes pass 19/19. No product guard was relaxed. |
 | Legacy function-tool turn inspection | Two failures reproduce on pristine `4916c3346`; introducing commits untraced | The synthetic worker fixture lacked the canonical bound turn required by production model authority. The three cases now use public conversation intake, worker execution and publication. Actual unclosed dispatch remains unknown; denied network entry records no effect and permits known completion. Restart, HTTP, CLI, receipt cursors and all four corrupt-copy rejections pass. No production guard or outcome expectation changed. |
 | Debugging-history fixture | Dependent synthetic-turn helper was replaced with the public lifecycle above. Its separate missing HTTP `resources` argument also reproduces on pristine `4916c3346`; introducing commit untraced. | Real public model and MCP turns now supply history; the active ordinary-Run fixture retains and closes its explicit resource owner. All seven cases pass, including profile isolation, snapshot consistency and bounded history. |
+| Late cancellation loser classification | Pristine `aa3ee1161`, Fable's supplied real-owner probe; earlier ordinary `already_terminal` test did not reach classification failure | Repaired in the completion coordinator: its acknowledged terminal CAS survives an uncertain losing attempt. The attempt itself still reports unknown. Committed cancellation and unacknowledged terminal commit retain their existing behavior; reached adversarial coverage verifies both. |
+| Complete SQLite Memory class | Pristine `aa3ee1161`: 99 tests, 95 passes and four failures in 540.07 seconds; embedding-hook changes present in `5db8ece60` and in-session pair reads in `3c06ca103` by source history, not first-failure bisection | The four assertions/hooks are repaired without relaxing denial, lineage or effect-count checks. The complete class now passes 102/102 in 597.33 seconds, including three added regressions. The prior focused cases did not establish whole-class success; this run does. |
+| Invocation-history reuse | Pristine `aa3ee1161`: 20 tests, 15 passes, three failures and two errors; introducing commits untraced | Open. Two malformed/duplicate dispatch fixtures are rejected at canonical append before their intended read; three decode/index assertions pin obsolete paths. The previously cited invocation-journal result is a different module and does not cover these cases. |
+| Receipt pages | Pristine `aa3ee1161`: 12 SQLite tests, nine passes, one failure and two errors; introducing commits untraced | Open. The duplicate-dispatch append and removed inspection hook need migration. The CLI failure uses a fake selected owner with no `close()`; the same real command with the actual selected-storage owner passes and closes successfully. This reproduction does not establish a product cleanup defect. |
+| Artifact callback cleanup | Pristine `aa3ee1161`: three tests, two failures and one error; introducing commit untraced | Open. Fixture ledger omits `storage_phase` and supplies a standalone relation writer inside an admitted phase, so its intent rolls back before acquisition. Production model composition supplies the phase and its canonical writer. Migrate the fixture and rerun cancellation, delivery revocation and lost receipt assertions. |
+| Web Memory coordinator | Pristine `aa3ee1161`: seven tests, four passes, two failures and one error with real loopback fixtures; introducing commits untraced | Open. Tool-presenter readiness fails in two workflows and a post-response approval read returns unavailable. Root cause remains unresolved; these are not dismissed as stale assertions. The earlier sandbox socket denials are retained separately and are not product failures. |
+| Personal-turn storage | Pristine `aa3ee1161`: 30 SQLite tests, 28 passes and two errors; introducing commits untraced | Open. Closed leased cursor raises the scope error before the raw driver error expected by the fixture. Foreign-participant poisoning is detected, but the fixture does not account for failed owner cleanup. Preserve both rejection and cleanup checks when migrating. |
+| Selected notification completion | Pristine `aa3ee1161`: all three fail; introducing commit untraced | Candidate fixture repair uses the existing public-launch setup, including canonical Context and conversation preparation; all three pass within the 100-case SQLite/architecture run. This fix is uncommitted with the paused graph-batch work. |
+| Public bound preparation | Pristine `aa3ee1161`: 12 tests, 11 passes and one error; introducing commit untraced | Open. The failing test patches a removed `queries` target. Retarget the real owner and preserve the complete Recall/model/Observe and vault-lifetime assertions. |
+| Live challenge owner expiry | Pristine `aa3ee1161`: 11 tests, nine passes, one failure and one error; introducing commits untraced | Open. Direct Computer service fixture omits required `storage_provider`. Forward-clock expiry also failed in the whole module but passed in isolation; cause remains unproved, so the initial failure is retained. |
+| Terminal prefix-count classification | `4916c3346` introduces the common terminal fact loader, by source history; controlled real-row corruption reproduced on pristine `aa3ee1161` | Open. Contradictory prefix counts raise `TransactionScopeError`, which the terminalizer maps to generic unavailability rather than `structural_invalid`. The outer turn raises `AgentSessionOutcomeUnknown`. Rejection remains enforced; the diagnostic distinction must be restored and covered. |
+
+### Follow-up adjudication of `aa3ee1161`
+
+Evidence: `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-review-followup-1f1h7dmo/`.
+The baseline is a Git archive, verified against all 8,354 tracked blobs before
+and after execution, with no differences. Each runner records exact selectors
+and reports no foreign project source modules; the
+pending graph implementation is not part of this baseline. No product or test
+source was changed for this review. Temporary probes strengthen outcome checks
+and preserve their failures rather than changing repository expectations.
+
+- **Late cancellation, corrected after the supplied probe:** the ordinary
+  `already_terminal` loser passed, but that did not cover failure during the
+  loser's later classification. Fable supplied `/private/tmp/fable-probes/late_cancel_probe.py`;
+  pristine `aa3ee1161` reproduces `already_terminal` followed by `outcome_unknown`,
+  an unpublished answer and a completed Run. The earlier non-reproduction is
+  withdrawn for this schedule. The coordinator must retain its acknowledged
+  terminal CAS while draining the losing attempt; missing terminal acknowledgement
+  or committed revocation custody still prohibits this promotion. Regression
+  repair and verification are recorded below.
+- **Operation ratchet:** a permanently red ratchet cannot detect the next
+  regression reliably. `3c06ca103` lowered its ceiling to 29 while its recorded
+  guarded action still measured 31. After the correctness repairs, establish a
+  dated, passing regression baseline from the complete measured action, retaining
+  the separate 19-operation target and unresolved operation justifications.
+  Resetting a regression baseline does not approve 31 as the architectural goal.
+  No test ceiling is changed by this review.
+- **Prefix coverage:** `3c06ca103` replaced direct tests of the retained SQLite
+  chunk helper with tests of the current selected reader. Those new tests cover
+  a 257-Move prefix, but do not cover the old helper still used by test-support
+  readers. Restore its bounded/corruption coverage or explicitly retire it after
+  migrating its remaining consumers.
+- **OAuth checkpoint assertion:** `[1] * len(checks)` verifies one source renewal
+  per reached checkpoint; `set(modes) == {False, True}` prevents a vacuous zero-call
+  pass. It no longer asserts twelve boundaries. Keep reached credential-release,
+  dispatch and settlement tests; a fixed obsolete boundary count is not an
+  authority invariant or a useful performance target.
+- **Runtime import guard:** `b6e81ac54` also fixes a three-part slice compared with
+  a four-part allowed prefix. This activates the whole existing runtime-directory
+  exemption, in addition to admitting fixed data-layer imports. No current
+  flagged imports were found in that runtime directory, but future imports there
+  are exempt from this guard. Earlier descriptions mentioning only adapter
+  composition were incomplete; this boundary needs explicit coverage.
+- **ADR provenance:** the October 24 owner-approval label already exists in
+  `5603d6281`, is removed in `dd129000a`, then restored in `d0bd6faa8`; it was not
+  invented during the latest consolidation. The November 3 aggregate-terminal
+  amendment was folded into clarification metadata. Its `Amended 2026-11-03`
+  identity is now restored without changing the decision. The SQLite namespace repair is in `50be02343`, not
+  `c7c40e2c0`; the current inventory now names that exact repair coordinate here.
+
+Known-denial classification and the unresolved composed Web failures take
+precedence over further statement reductions. Broader manual retesting may
+discover more issues, but this review is not a clean bug-pass handoff.
 
 The scoped-write audit found 16 direct application event appends: three in Run
 writers, eight receiving caller-owned transactions and five owning ordinary
@@ -830,3 +896,59 @@ measurement provenance; neither native scenarios nor performance were rerun for
 these test-only changes. Whole-repository and release qualification remain unrun.
 Exact baseline/final commands, source hashes and limits are recorded in
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/inspection-verification.json`.
+
+### Native handoff and late cancellation repair — 2026-11-04
+
+Fable's two supplied probes both reproduce on pristine `aa3ee1161`. The late
+cancellation probe reaches the real owner returning `already_terminal`, then
+injects a failure in the loser's classification; this is the failure window the
+previous passing test missed. Its unknown result hid a completed Run's answer.
+The native handoff probe commits a normal grant revocation, prevents all request
+release and provider traffic, but incorrectly leaves the turn unknown.
+
+The completion coordinator now drains the losing attempt without erasing its
+own acknowledged terminal CAS. The cancellation attempt still reports unknown;
+this is not a retry or an inferred cancellation success. Missing terminal commit
+acknowledgement and committed revocation custody retain the withholding path.
+The new race tests execute the real cancellation owner and cover completion,
+cancellation winning first, and terminal commit acknowledgement loss.
+
+Native request custody now retains an explicit authority refusal before releasing
+the exact prepared request. The original owner closes the known failed Move, Run,
+Job and turn with `binding_or_authority_changed`; reapproval cannot erase that
+attempt. Guard exceptions, non-Boolean decisions, provider errors after request
+release and uncertain cleanup remain unknown. No SQL, additional observation or
+permission cache was introduced by either repair. Plugin authority and request
+release checks remain in their existing owners.
+
+The four stale Memory methods now observe the current pair-read and embedding
+claim boundaries. The dependency-change test uses normal `replace_plugin_settings`
+and verifies the actual embedding fixture receives no new request. Known
+post-response revocation expects failed closure while retaining its lineage checks.
+
+Verification evidence is under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-native-denial-repair-u7ktil9q/`.
+`candidate-source.json` records the full working tree, including the paused graph
+batch. A separate pristine archive plus only the ten correctness source/test files
+passes all ten focused cases; its manifest has no unexpected differences and no
+pending graph code. Each test runner records exact selectors and rejects foreign
+project modules. These are R&D results, not release qualification.
+
+| Check | Result |
+| --- | --- |
+| Whole SQLite Memory class | 102/102 pass, 597.33 s |
+| Whole SQLite model class | 23/23 pass, 60.09 s |
+| Isolated correctness cases | 10/10 pass, 67.65 s |
+| PostgreSQL focused contract | 6/6 pass, 78.37 s |
+| MySQL focused contract | 6/6 pass, 184.98 s |
+| Oracle focused contract | 6/6 pass, 265.10 s |
+| SQL Server focused contract | 6/6 pass, 272.91 s |
+| Native request/context unit checks | 32/32 pass |
+| Host coordination and architecture modules | 117/117 pass |
+
+The whole Memory class passes; no new performance checkpoint is claimed.
+The 29-operation regression ceiling remains unchanged in this correctness slice.
+After the remaining repairs, replace that permanently red ceiling with a dated,
+measured passing baseline while preserving the separate 19-operation target.
+Web Memory, prefix-corruption classification and the other open inventory rows
+still prevent an all-clear for manual retesting.

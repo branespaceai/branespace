@@ -18,6 +18,10 @@ A known no-effect cancellation result preserves that terminal outcome. After
 worker return closes external attempt admission, the original Run owner may
 finish an already observed durable cancellation request through the same CAS
 and handoff, without reopening callbacks or permitting another external attempt.
+An acknowledged terminal CAS also survives uncertainty in a later losing
+attempt's classification. That uncertainty belongs to the cancellation attempt;
+it cannot erase the owner's acknowledged terminal. Missing terminal acknowledgement
+or committed revocation custody still withholds publication through the existing path.
 
 Clarified 2026-11-04 with ADR-121: a Run-owned Recall result passes from the
 semantic provider to its existing settlement owner without an intermediate

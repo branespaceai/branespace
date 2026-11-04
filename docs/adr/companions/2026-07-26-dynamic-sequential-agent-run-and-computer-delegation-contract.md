@@ -3058,6 +3058,11 @@ rolled-back savepoints. Acknowledged commit and confirmed cleanup precede result
 release; no separate normal readback transaction is required. Unknown commit or
 unconfirmed cleanup withholds the result and cannot authorize a retry.
 
+After acknowledged terminal commit and confirmed cleanup, the execution owner
+drains any reserved cancellation handoff. A losing attempt's uncertain classification
+cannot invalidate that terminal CAS. Committed revocation custody still follows
+the cancellation owner; an unacknowledged terminal cannot use this rule to publish.
+
 The 2026-11-04 aggregate-prefix clarification retains the writer's detached
 validated Move/provenance facts for its own receipt validation. The fixed command
 validates the exact terminal event and delegation/Run/Job results; it changes no

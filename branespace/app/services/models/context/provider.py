@@ -29,6 +29,10 @@ from branespace.kernel.domain.model_context.native_request import native_request
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 
 
+class ContextAuthorityDenied(ContextBudgetError):
+    """Current grant evidence refuses the captured Context authority."""
+
+
 def compaction_binding(runtime, provider_id, plugin_id):
     """Only an active exact contract counts as a selectable compaction role."""
     providers = tuple(
@@ -439,4 +443,4 @@ def _require_scoped_context_grant(authority, selector, payload):
         ))
         or canonical_json_bytes(record.authority_scope) != canonical_json_bytes(payload)
     ):
-        raise ContextBudgetError("exact Profile compaction authority required")
+        raise ContextAuthorityDenied("exact Profile compaction authority required")

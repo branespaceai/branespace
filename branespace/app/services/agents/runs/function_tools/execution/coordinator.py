@@ -846,9 +846,16 @@ def _execute(
     if terminal is None:
         raise RuntimeError(_UNAVAILABLE)
     # A concurrent cancellation can reserve while completion owns the writer.
-    # Drain its handoff after closing admission; a known no-effect loser clears
-    # the reservation. An uncertain result cannot authorize publication.
-    if host.cancellation_requested() and _claim_cancellation_continuation(host, claim) is not None:
+    # Drain its handoff after closing admission. An acknowledged terminal CAS
+    # proves a later attempt cannot revoke this Run. That attempt's uncertain
+    # classification does not erase our terminal receipt. Revocation custody or
+    # an unacknowledged terminal still requires the cancellation outcome.
+    continuation = (
+        _claim_cancellation_continuation(host, claim) if host.cancellation_requested() else None
+    )
+    if continuation is not None and (
+        continuation.custody is not None or terminal.state not in {"succeeded", "failed", "cancelled"}
+    ):
         return SequentialAgentRunExecutionResult(
             state="outcome_unknown", reason_code="function_tool_cancellation_unknown",
             job_id=claim.job.id, run_id=claim.run.id, terminalization=terminal,
