@@ -47,6 +47,9 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
+    SequentialADR121MemoryRecallOwner,
+)
+from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
     SequentialMemoryRecallCallback as _MemoryCallback,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
@@ -580,13 +583,11 @@ def _require_host_collaborators(
             memory_callback_mode = object.__getattribute__(memory_callback, "_memory_mode")
             memory_input = object.__getattribute__(memory_callback, "_original_input")
             memory_thread = object.__getattribute__(memory_callback, "_owner_thread_id")
-            memory_session = object.__getattribute__(memory_callback, "_session")
-            memory_worker_generation = object.__getattribute__(
-                memory_callback,
-                "_worker_generation_id",
-            )
+            memory_owner = object.__getattribute__(memory_callback, "_owner")
+            memory_revalidate = object.__getattribute__(memory_callback, "_revalidate")
             memory_facts = object.__getattribute__(memory_callback, "_facts")
             facts_identity = object.__getattribute__(memory_facts, "_identity")
+            facts_owner = object.__getattribute__(memory_facts, "_owner")
         except Exception:
             raise TypeError("worker-host Memory affinity is unavailable.") from None
         try:
@@ -598,8 +599,11 @@ def _require_host_collaborators(
                 or memory_callback_mode != memory_mode
                 or memory_input != original_input
                 or memory_thread != thread_id
-                or memory_session is not currentness
-                or memory_worker_generation != worker_generation_id
+                or type(memory_owner) is not SequentialADR121MemoryRecallOwner
+                or facts_owner is not memory_owner
+                or memory_revalidate is not memory_owner.revalidate
+                or memory_owner._pair_currentness is None
+                or memory_owner._pair_currentness is not currentness._memory_currentness
                 or memory_identity.invocation_id != delegation.scope.invocation_id
                 or memory_identity.run_id != run.id
                 or memory_identity.delegation_id != delegation.delegation_id

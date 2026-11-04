@@ -15,7 +15,6 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_GENERATION_USED,
 )
-from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.agents.sequential.selected_runtime import (
     SelectedStandardAgentFixture,
@@ -32,7 +31,7 @@ class StandardAgentContextTests(SelectedStandardAgentFixture, unittest.TestCase)
         runtime_fixture.SQLiteRuntimeStorageTests.setUp(self)
         self.statistics = SQLiteNativeStatsRepository(self.path)
 
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
     def test_completed_computer_result_has_canonical_context_lineage(self):
         from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

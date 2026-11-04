@@ -80,8 +80,9 @@ def _memory_callback(
     else:
         if type(storage) is not RunStorage or any(
             value is not None for value in (transactions, events, relations, branes)
-        ):
+        ) or storage.provider is not claim._storage_provider or storage.history != claim._history:
             raise ValueError("Memory Recall storage participants are inconsistent.")
+        owner._bind_run_storage(storage)
         facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, storage=storage)
     return SequentialMemoryRecallCallback(
         memory_mode="bound",

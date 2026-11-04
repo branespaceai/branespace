@@ -250,7 +250,7 @@ items; it does not claim an exhaustive repository test result.
 | Participant lifetimes | Current failures reproduced; individual origins untraced | Complete SQLite class 20/20 passing. Positive fixtures use the scoped write command; rejection of arbitrary participant writes remains tested. Known committed cleanup failure retains its distinct exception. |
 | Shared Move prefix | Current failures reproduced; individual origins untraced | Complete module 10/10 passing. Fixtures consume the production scoped ledger and relation command; receipt and cleanup failure coverage remains. |
 | Sequential model storage unit module | Current failures reproduced; individual origins untraced | Fixture now consumes the same scoped brane command as production. Four cases pass, including rejection of a retired relation writer. |
-| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication passes on SQLite. Late-return completion and revocation repaired with four dedicated real-worker cases, including reaping before normal close; final native results are recorded below. Stale source-edit expectation remains open. |
+| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Recall cancellation-publication passes on SQLite. Late-return completion and revocation repaired with four dedicated real-worker cases, including reaping before normal close. The obsolete observation hook now measures actual connection leases: every provider entry has zero active leases, and all observed leases retire. This behavioral check passes on all five engines. |
 | Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Reached real-grant revocation exposed a second defect: delivery was withheld but the known denial reason was dropped, leaving the Run RUNNING. The host now retains the denial through known failure closure; completed Move evidence is preserved. Both delivery-window regressions pass; native results are recorded below. |
 | Web search writer/receipt fault injections | Receipt validation moved into its writer in `592c83eb4`, by source history; all four stale methods reproduced in pristine `e3214f528` | Repaired: custom ledger callbacks run in their actual intent/terminal writers, a mismatched provisional receipt rolls back before dispatch, and lost acknowledgements are injected at the current RunStorage writer exit. The complete SQLite Web search class passes 24/24. The separate committed-cleanup test remains. |
 | Direct host fixture (`storage/test_host.SQLiteHostTests`) | All 13 setup errors reproduced in pristine `e3214f528`; first-failing commit remains untraced | Repaired: the fixture closes ordinary storage before acquiring a phase, carries real conversation Context, and uses the current callback constructor. All 13 cases pass, including committed/lost acknowledgements and foreign-participant rejection. The separate public-launch callback-delivery class passes 9/9. |
@@ -270,7 +270,8 @@ items; it does not claim an exhaustive repository test result.
 | ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | The below-450-line check fails in both the pristine `cfc080617` archive and the late-cancellation candidate. Consolidation remains open; no limit was raised. |
 | Repository structural-policy expiry | Existing exceptions have `review_on: 2026-11-01`; introducing commit untraced | The registered policy refuses to run after expiry. No exception was renewed. All 36 affected directory scopes pass the stricter default policy with no exceptions; this does not qualify the whole repository. |
 | Managed completion / turn admission / private deletion | First-failing commit untraced; two representative failures reproduced in the pristine reviewed HEAD archive, with all 8,345 tracked blobs reverified afterwards | Ordinary SQLite namespace admission replaced the existing phase authorizer, losing its transaction observation. Admission now preserves that owner's guard. All 30 SQLite cases across the three classes pass. Native managed/deletion coverage was not run in this repair. |
-| Memory pair identity mutation / Standard Agent Context | Recorded in prior ledgers; individual origins untraced here | Remain open. |
+| Memory pair identity mutation | Sealed metadata implementation present in `d2992a4d9`; earlier introduction untraced | Repaired stale test: the actual coordinator consumes its captured required-participant classification despite mutation of either the original DTO or a detached materialization. Equal foreign tokens, replaced participant tuples and revoked custody remain rejected. No provider is invoked. |
+| Standard Agent Context | Graph composition omission `320537016`; prelaunch lineage change present in `dd129000a`; invalid Memory affinity fields present in `9694eb04d`; late storage binding omitted after `8379c03f9`. Source history only, not an exhaustive first-failing-commit bisect. | Repaired four product composition defects exposed after correcting the selected-storage fixture. Ordinary submission uses the session's canonical graph commands; prelaunch captures its required lineage; Memory affinity follows the actual lifecycle/owner/pair; the ready Recall owner binds the executing RunStorage before intent. All five Standard Agent tests and three Basic Agent tests pass on SQLite. Full native Standard Agent workflows remain unrun. |
 | SQLite connection-cleanup warnings / native Windows locking | Prior evidence, not reverified by this review | Remain open; no cleanup or platform guarantee claimed. |
 
 The scoped-write audit found 16 direct application event appends: three in Run
@@ -629,3 +630,54 @@ no trace is persisted and no provider call repeats. All three final summaries
 record exact selectors and no foreign project modules. Ruff, whitespace and
 both affected directory checks pass. No product code, architecture decision,
 performance budget or native adapter changed in this fixture-only checkpoint.
+
+## Sequential conversation and Memory composition repair — 2026-11-04
+
+R&D evidence: `/private/tmp/brane-memory-authority-repair-1gse44m5/`.
+The original Standard Agent fixture overrode selected storage with a bare provider,
+so it failed before exercising ordinary submission. Restoring the selected fixture
+exposed four real product defects in sequence; none was fixed by bypassing a guard:
+
+- Ordinary submission supplied `BraneRegistryService` to the batch graph consumer.
+  It now uses the existing `storage.brane_commands` port, as other conversation
+  writers already do. There is no second kernel batch implementation.
+- Prelaunch omitted the required `SequentialRunLineage` argument. Its owner now
+  captures that lineage and passes it to the existing durable currentness check.
+- Host Memory affinity read nonexistent callback fields. It now validates the
+  exact callback lifecycle, fact owner, revalidator and retained pair against
+  currentness; the lifecycle already binds the worker and session. Unit cases
+  reject substituted pairs, fact owners and revalidators.
+- Sequential Recall was constructed before execution storage existed, then given
+  a phase without having its owner bound. The executing coordinator binds its exact
+  selected provider/history and RunStorage while Recall is still ready. Rebinding
+  to another owner or binding after retirement is rejected; binding opens no lease.
+
+The sealed Memory metadata test now exercises the real coordination consumer.
+Changing a caller DTO cannot make a required lane optional; changing a detached
+copy cannot modify later reads. Exact token identity and revocation checks remain.
+The obsolete runtime-observation hook is replaced with actual native lease tracking
+at real provider entry. The check asserts that leases and calls were observed,
+that no lease crosses provider entry, and that all observed leases retire.
+
+`context-modules.json` records **8/8 SQLite tests**: the full Standard and Basic
+Agent Context modules, including actual Computer effects, compaction, restored
+progress, uncertain Context publication/lineage, and incomplete-summary rejection.
+`owner-modules.json` records **53/53** host-session/execution, prelaunch, Memory
+currentness and callback-storage tests; the subsequently added local binding case
+passes in `late-storage-binding.json`. `memory-current-boundaries.json` retains
+an intermediate test-edit error and the passing SQLite lease check; subsequent
+results supersede the metadata-test error, not the saved failure evidence.
+
+Two cases pass separately on **each** native engine: real Memory provider-entry
+lease release and caught partial graph projection rollback in ordinary/admitted
+writers. Exact selectors and timings are in `native/*/test-result.json`.
+All 6,649 frozen Python hashes were unchanged after the runs, and all four owned
+fixtures were removed. These checks do not establish full native Standard Agent
+coverage. Test durations are not application latency measurements.
+
+Ruff, diff whitespace and the strict default structural check pass for all nine
+affected directories (`structure.json`). This checkpoint does not accept the five
+pending Recall performance files, raise any ratchet, or claim the 19-operation goal.
+The last unchanged Memory measurement remains 31 operations, 674 executes and
+12 batches against ratchets of 29/668/12. Terminal receipt/classification and ADR
+consolidation work remain open; this is not manual-retest or release qualification.

@@ -62,6 +62,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
+    SequentialADR121MemoryRecallOwner,
     SequentialMemoryRecallCallback,
     SequentialMemoryRecallFacts,
 )
@@ -646,6 +647,13 @@ class _ConcreteCollaboratorHarness:
                 object.__setattr__(memory_identity, field_name, value)
             memory_facts = object.__new__(SequentialMemoryRecallFacts)
             object.__setattr__(memory_facts, "_identity", memory_identity)
+            memory_owner = object.__new__(SequentialADR121MemoryRecallOwner)
+            pair, revalidate = object(), lambda: None
+            memory_owner._pair_currentness = pair
+            memory_owner._revalidate = revalidate
+            memory_owner._owner_thread_id = thread_id
+            currentness._memory_currentness = pair
+            memory_facts._owner = memory_owner
             for field_name, value in (
                 ("_identity", memory_identity),
                 ("_lifecycle", lifecycle_object),
@@ -653,8 +661,8 @@ class _ConcreteCollaboratorHarness:
                 ("_original_input", original_input),
                 ("_owner_thread_id", thread_id),
                 ("_facts", memory_facts),
-                ("_session", currentness),
-                ("_worker_generation_id", _WORKER_GENERATION_ID),
+                ("_owner", memory_owner),
+                ("_revalidate", revalidate),
             ):
                 object.__setattr__(memory_object, field_name, value)
         self._binding_digests[id(binding)] = _BINDING_DIGEST
@@ -700,6 +708,12 @@ class _ConcreteCollaboratorHarness:
             )
         elif substitution == "memory_original_input" and memory_object is not None:
             object.__setattr__(memory_object, "_original_input", ("different",))
+        elif substitution == "memory_pair" and memory_object is not None:
+            memory_owner._pair_currentness = object()
+        elif substitution == "memory_fact_owner" and memory_object is not None:
+            memory_facts._owner = object()
+        elif substitution == "memory_revalidate" and memory_object is not None:
+            memory_object._revalidate = lambda: None
         elif substitution == "image_missing":
             native_objects.pop(SequentialMoveRole.IMAGE_GENERATION, None)
         elif substitution == "image_lifecycle":

@@ -4,27 +4,58 @@ import copy
 import pickle
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
+    SequentialMemoryRecallUnavailable,
+)
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
     _require_exact_execution_pair,
 )
+from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
+    _AgentRunSequentialMemoryOuterPrebindingUnavailable,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
     _MemoryProfileCallerExecutionIdentityUnavailable,
-)
-from branespace.app.services.memory.operation_coordination.plans.models import (
-    MemoryOperationPlanError,
 )
 from branespace.data_layer.memory_corpus import coordination as active_generation_fences
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
+    def test_recall_binds_execution_storage_once_before_intent_without_opening_it(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary), memory_mode="bound",
+                handler_source=("def handle(request, context):\n"
+                                "    return {'schema_version': 1, 'output': []}\n"),
+            ) as arranged,
+        ):
+            owner = arranged.memory_owners.recall_owner
+            metadata = arranged.mounted_runtime.loading_result._publication_metadata
+            with (
+                closing(RunStorage(metadata.storage_provider, metadata.history)) as storage,
+                closing(RunStorage(metadata.storage_provider, metadata.history)) as foreign,
+                patch.object(type(metadata.storage_provider), "phase_session",
+                             side_effect=AssertionError("local binding opened storage")),
+            ):
+                owner._bind_run_storage(storage)
+                owner._bind_run_storage(storage)
+                with self.assertRaises(SequentialMemoryRecallUnavailable):
+                    owner._bind_run_storage(foreign)
+                self.assertIs(owner._storage, storage)
+                owner.retire_unused_for_host_freeze()
+                with self.assertRaises(SequentialMemoryRecallUnavailable):
+                    owner._bind_run_storage(storage)
+
     def test_pair_checks_structure_once_and_preserves_exact_identity_fences(self) -> None:
         source = (
             "def handle(request, context):\n"
@@ -74,16 +105,42 @@ class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
 
             participant = proof._recall_plan.participants[0]
             original_selection = participant.selection
+            self.assertTrue(original_selection.participant_required)
             try:
                 object.__setattr__(
                     participant,
                     "selection",
                     replace(original_selection, participant_required=False),
                 )
-                with self.assertRaises(MemoryOperationPlanError):
-                    _require_exact_execution_pair(**arguments)
+                _require_exact_execution_pair(**arguments)
+                # The coordinator consumes sealed metadata, never the caller's
+                # mutable DTO. Changing that DTO cannot make a lane optional.
+                coordinator = owners.recall_owner._prepared_owner
+                snapshot = coordinator._plan_snapshot()
+                detached = snapshot._materialize()
+                self.assertEqual(detached.participants[0].selection, original_selection)
+                object.__setattr__(
+                    detached.participants[0], "selection", participant.selection
+                )
+                self.assertEqual(
+                    coordinator._participant_snapshot(participant)
+                    ._materialize().selection,
+                    original_selection,
+                )
+                with self.assertRaises(ValueError):
+                    coordinator._participant_snapshot(
+                        replace(participant, selection=original_selection)
+                    )
+                self.assertIsNone(owners.recall_revalidate())
             finally:
                 object.__setattr__(participant, "selection", original_selection)
+            original_participants = proof._recall_plan.participants
+            try:
+                object.__setattr__(proof._recall_plan, "participants", (replace(participant),))
+                with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                    _require_exact_execution_pair(**arguments)
+            finally:
+                object.__setattr__(proof._recall_plan, "participants", original_participants)
             _require_exact_execution_pair(**arguments)
             proof._execution_identity._revoke()
             with self.assertRaises(_MemoryProfileCallerExecutionIdentityUnavailable):

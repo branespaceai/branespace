@@ -101,7 +101,6 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 def submit_function_tool_cli_turn(
@@ -549,12 +548,7 @@ def _submit_turn(
     try:
         with service._execution.provider.session() as storage:
             events = storage.events
-            registry = BraneRegistryService(
-                branes=storage.branes,
-                relations=storage.relations,
-                events=events,
-                transactions=storage.transactions,
-            )
+            registry = storage.brane_commands
             idempotency = storage.idempotency
             with runtime_currentness_transaction(storage) as transaction_scope:
                 storage.require_participants(transaction_scope)

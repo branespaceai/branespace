@@ -51,7 +51,7 @@ from branespace.app.services.extensions.management.settings import replace_plugi
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_validation,
 )
-from branespace.app.services.models.embedding import bindings as embedding_bindings
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
@@ -505,20 +505,18 @@ class SelectedMemoryContract(
             entry.handler.__code__ for entry in self.mounted.loading_result.provider_handlers
             if type(entry.handler) is FunctionType
         }
-        original = profile_validation.observe_runtime_publications
-        active, observations, calls, violations = [], [], [], []
+        original = ConnectionOwner.lease
+        active, leases, calls, violations = [], [], [], []
 
         @contextmanager
-        def observed(publications):
-            with original(publications) as value:
-                if value is not None:
-                    observations.append(value)
-                    active.append(value)
+        def leased(owner, *args, **kwargs):
+            with original(owner, *args, **kwargs) as lease:
+                leases.append(lease)
+                active.append(lease)
                 try:
-                    yield value
+                    yield lease
                 finally:
-                    if value is not None:
-                        active.pop()
+                    active.remove(lease)
 
         previous = sys.getprofile()
 
@@ -532,16 +530,15 @@ class SelectedMemoryContract(
 
         try:
             sys.setprofile(profile)
-            with (patch.object(profile_validation, "observe_runtime_publications", observed),
-                  patch.object(embedding_bindings, "observe_runtime_publications", observed)):
+            with patch.object(ConnectionOwner, "lease", leased):
                 self.assert_published(self.execute(custody))
         finally:
             sys.setprofile(previous)
         self.assertTrue(calls)
-        self.assertTrue(observations)
+        self.assertTrue(leases)
         self.assertFalse(violations)
         self.assertFalse(active)
-        self.assertTrue(all(value._closed for value in observations))
+        self.assertTrue(all(not lease._active for lease in leases))
 
     def test_profile_lane_authority_shares_facts_without_repreparing_the_lane(self):
         from branespace.app.services.memory.operation_coordination.active_generation import (

@@ -59,6 +59,7 @@ from .currentness import (
     _runtime_scope_belongs_to_mounted_runtime,
 )
 from .durable import (
+    SequentialRunLineage,
     _inspect_lifecycle_durable_currentness,
 )
 from .runtime import (
@@ -88,6 +89,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         "_delegation",
         "_host_generation_id",
         "_job",
+        "_lineage",
         "_lock",
         "_memory_currentness",
         "_model_child",
@@ -137,6 +139,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         self._delegation = delegation
         self._binding = binding
         self._authority_scope = authority_scope
+        self._lineage = SequentialRunLineage(job, run, delegation, binding, authority_scope)
         self._recipe = recipe
         self._model_child = model_child
         self._memory_currentness = memory_currentness
@@ -167,6 +170,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
+                lineage=self._lineage,
                 storage_provider=self._storage_provider,
                 expected_history=self._history,
                 captured_job=self._job,

@@ -130,6 +130,15 @@ class SequentialADR121MemoryRecallOwner:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         return self._revalidate
 
+    def _bind_run_storage(self, storage: RunStorage) -> None:
+        """Attach the executing Run's owner before the first intent is claimed."""
+        self._require_state("ready")
+        if (type(storage) is not RunStorage
+                or self._storage is not None and self._storage is not storage):
+            raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+        storage._require_available("memory.bind_storage")
+        self._storage = storage
+
     def prepare_intent(
         self,
         *,

@@ -76,6 +76,9 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
             "memory_mode",
             "memory_lifecycle",
             "memory_original_input",
+            "memory_pair",
+            "memory_fact_owner",
+            "memory_revalidate",
         )
         for substitution in substitutions:
             memory_mode = "bound" if substitution.startswith("memory_") else "disabled"
