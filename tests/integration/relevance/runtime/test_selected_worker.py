@@ -47,6 +47,7 @@ from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
     OracleVectorFixture,
     SQLServerVectorFixture,
+    select_initialized_native_provider,
 )
 from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
@@ -943,14 +944,18 @@ class OracleSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
         self.owner = Database.owner
         self.initialization_identity = Database.initialization_identity
         OracleVectorFixture.setUp(self)
-        self.storage = self.provider
+        self.storage = self.provider = select_initialized_native_provider(
+            self, self.provider, engine="oracle", identity=self.initialization_identity
+        )
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLSelectedWorkerTests(SelectedWorkerContract, MySQLVectorFixture, unittest.TestCase):
     def setUp(self):
         MySQLVectorFixture.setUp(self)
-        self.storage = self.provider
+        self.storage = self.provider = select_initialized_native_provider(
+            self, self.provider, engine="mysql", identity=self.native.identity
+        )
 
 
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
@@ -962,4 +967,6 @@ class SQLServerSelectedWorkerTests(
 
         SQLServerVectorFixture.setUp(self)
         self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
-        self.storage = self.provider
+        self.storage = self.provider = select_initialized_native_provider(
+            self, self.provider, engine="sqlserver", identity=self.native.identity
+        )

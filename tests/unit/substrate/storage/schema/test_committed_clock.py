@@ -26,6 +26,17 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class SQLiteCommittedClockTests(unittest.TestCase):
+    def test_runtime_availability_clock_is_readonly_and_detects_another_writer(self):
+        self.reader.set_authorizer(runtime_authorizer)
+        before = self.reader.execute("PRAGMA main.data_version").fetchone()[0]
+        self.writer.execute("CREATE TABLE availability_probe (value INTEGER)")
+        self.writer.commit()
+        after = self.reader.execute("PRAGMA main.data_version").fetchone()[0]
+        self.assertGreater(after, before)
+        for sql in ("PRAGMA data_version=1", "PRAGMA schema_version=1", "PRAGMA writable_schema=ON"):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.DatabaseError):
+                self.reader.execute(sql)
+
     def setUp(self):
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = initialize_database(Path(self.directory))

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from importlib import import_module
+from sys import modules as loaded_modules
 from types import FunctionType
 
 from branespace.data_layer.agent_custody.currentness.invocation_parts import (
@@ -116,9 +117,9 @@ class InvocationGraphAdapter:
                 else "sequential.challenge_records"
             )
         )
-        modules = {import_module(cls.__module__) for cls in classes}
+        modules = {loaded_modules[cls.__module__] for cls in classes}
         modules.update((self.identity, self.challenges))
-        self.ownership = import_module(classes[-1].__module__)
+        self.ownership = loaded_modules[classes[-1].__module__]
         modules.update((
             import_module(root + "runtime.exclusions"),
             import_module("branespace.data_layer.agent_custody.turns.candidates"),

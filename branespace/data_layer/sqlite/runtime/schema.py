@@ -173,7 +173,8 @@ def runtime_authorizer(action, first, second, database, source):
     if action in _DDL:
         return sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_PRAGMA and not (
-        first in ("busy_timeout", "database_list") or (first == "schema_version" and second is None)
+        first in ("busy_timeout", "database_list")
+        or (first in ("schema_version", "data_version") and second is None)
     ):
         return sqlite3.SQLITE_DENY
     if action in (

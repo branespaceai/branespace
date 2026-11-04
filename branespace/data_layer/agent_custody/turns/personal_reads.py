@@ -7,6 +7,7 @@ and restored histories keep their original dispatch.
 """
 
 from importlib import import_module
+from sys import modules as loaded_modules
 from types import FunctionType
 
 from branespace.data_layer.agent_custody.context_currentness.parts import (
@@ -110,9 +111,9 @@ class PersonalTurnReadAdapter:
     def __init__(self, dialect, *classes):
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
-        self.ownership = import_module(classes[3].__module__)
-        self.personal = import_module(classes[0].__module__)
-        modules = {import_module(cls.__module__) for cls in classes}
+        self.ownership = loaded_modules[classes[3].__module__]
+        self.personal = loaded_modules[classes[0].__module__]
+        modules = {loaded_modules[cls.__module__] for cls in classes}
         root = f"branespace.data_layer.{dialect}."
         self.attachments = None
         if dialect == "sqlite":

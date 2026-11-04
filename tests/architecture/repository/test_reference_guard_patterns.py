@@ -32,6 +32,100 @@ from tests.support.architecture.web_shell import (
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
+    def test_storage_import_exception_requires_explicit_owner_and_fixed_prefix(self) -> None:
+        expressions = (
+            "'branespace.data_layer.sqlite.database.statements'",
+            "f'branespace.data_layer.{dialect}.database.statements'",
+            "f'branespace.data_layer.{self.dialect}.database.statements'",
+            "'branespace.data_layer.sqlite.store' if selected else "
+            "f'branespace.data_layer.{dialect}.store'",
+            "f'branespace.data_layer.{dialect}.' + ('first' if selected else 'second')",
+        )
+        for loader, invocation in (
+            ("from importlib import import_module as load", "load"),
+            ("import importlib as loader", "loader.import_module"),
+        ):
+            for expression in expressions:
+                with self.subTest(invocation=invocation, expression=expression):
+                    path = write_temporary_source(f"{loader}\n{invocation}({expression})\n")
+                    self.assertEqual(len(runtime_loading_symbol_references(path)), 1)
+                    self.assertEqual(
+                        runtime_loading_symbol_references(path, allow_storage_imports=True), ()
+                    )
+
+    def test_storage_import_accepts_only_unambiguous_local_string_aliases(self) -> None:
+        path = write_temporary_source(
+            "from importlib import import_module\n"
+            "def components(dialect):\n"
+            "    base = f'branespace.data_layer.{dialect}.'\n"
+            "    root: str = base\n"
+            "    return import_module(root + ('first' if dialect else 'second'))\n"
+        )
+        self.assertEqual(runtime_loading_symbol_references(path, allow_storage_imports=True), ())
+
+    def test_storage_exception_keeps_unknown_or_escaping_targets_forbidden(self) -> None:
+        expressions = (
+            "plugin_name", "cls.__module__", "classes[0].__module__",
+            "'example_plugin'", "'.relative', 'branespace.data_layer'",
+            "name='branespace.data_layer.sqlite.store'",
+            "f'{root}.branespace.data_layer.sqlite.store'",
+            "'branespace.data_layer_fake.store'",
+            "'branespace.data_layer.sqlite.store' if selected else 'example_plugin'",
+            "'branespace.data_layer.' + arbitrary_object",
+            "make_target('branespace.data_layer.')",
+        )
+        for expression in expressions:
+            with self.subTest(expression=expression):
+                path = write_temporary_source(
+                    f"from importlib import import_module\nimport_module({expression})\n"
+                )
+                self.assertEqual(
+                    len(runtime_loading_symbol_references(path, allow_storage_imports=True)), 1
+                )
+
+    def test_storage_alias_rebinding_shadowing_and_indirection_remain_forbidden(self) -> None:
+        bodies = (
+            "root = 'branespace.data_layer.'\nroot = plugin_name\nimport_module(root)",
+            "root = 'branespace.data_layer.'\nroot += plugin_name\nimport_module(root)",
+            "root = 'branespace.data_layer.'\ndel root\nimport_module(root)",
+            "root = 'branespace.data_layer.'\nfrom provider import target as root\nimport_module(root)",
+            "root = 'branespace.data_layer.'\nimport provider as root\nimport_module(root)",
+            "root = 'branespace.data_layer.'\nmatch provider:\n    case root:\n        import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "match provider:\n    case [*root]:\n        import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "match provider:\n    case {**root}:\n        import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "try:\n    load()\nexcept Exception as root:\n    import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "def f(root):\n    import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "def f():\n    global root\n    import_module(root)",
+            "root = 'branespace.data_layer.'\n"
+            "def f():\n    import_module(root)",
+            "def f(root):\n    root = 'branespace.data_layer.'\n    import_module(root)",
+            "root, other = ('branespace.data_layer.', plugin_name)\nimport_module(root)",
+            "root = other\nother = root\nimport_module(root)",
+            "import_module(root)\nroot = 'branespace.data_layer.'",
+        )
+        for body in bodies:
+            with self.subTest(body=body):
+                path = write_temporary_source(f"from importlib import import_module\n{body}\n")
+                self.assertEqual(
+                    len(runtime_loading_symbol_references(path, allow_storage_imports=True)), 1
+                )
+
+    def test_storage_exception_does_not_admit_process_or_dunder_loading(self) -> None:
+        path = write_temporary_source(
+            "import subprocess\nimport runpy\n"
+            "__import__('branespace.data_layer.sqlite.store')\n"
+            "subprocess.run(['python', 'plugin.py'])\nrunpy.run_path('plugin.py')\n"
+        )
+        self.assertEqual(
+            runtime_loading_symbol_references(path, allow_storage_imports=True),
+            runtime_loading_symbol_references(path),
+        )
+
     def test_detects_importlib_import_module_alias_calls(self) -> None:
         source = "\n".join(
             (

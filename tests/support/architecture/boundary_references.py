@@ -181,10 +181,77 @@ def plugin_sibling_import_offenders(root: Path) -> tuple[str, ...]:
     return tuple(offenders)
 
 
+def _storage_module_import(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Recognize a fixed absolute storage prefix, not an arbitrary import target.
+
+    A string's fixed prefix survives interpolation. Local aliases are accepted
+    only with one preceding string assignment and no parameter/rebinding. This
+    deliberately rejects opaque expressions, relative imports and type-derived
+    module names; it does not execute source or infer trust from a filename.
+    """
+    if len(call.args) != 1 or call.keywords:
+        return False
+
+    def prefix(node, seen=frozenset()):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value, True
+        if isinstance(node, ast.JoinedStr):
+            result = ""
+            for part in node.values:
+                if not isinstance(part, ast.Constant):
+                    return result, False
+                result += part.value
+            return result, True
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = prefix(node.left, seen), prefix(node.right, seen)
+            if left is not None and right is not None:
+                return (left[0] + right[0], right[1]) if left[1] else (left[0], False)
+        if isinstance(node, ast.IfExp):
+            left, right = prefix(node.body, seen), prefix(node.orelse, seen)
+            if left is not None and right is not None:
+                shared = ""
+                for first, second in zip(left[0], right[0], strict=False):
+                    if first != second:
+                        break
+                    shared += first
+                return shared, left == right and left[1]
+        if not isinstance(node, ast.Name) or node.id in seen:
+            return None
+        scope = parents[node]
+        while not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            scope = parents[scope]
+        entries = tuple(ast.walk(scope))
+        if any(
+            isinstance(entry, ast.arg) and entry.arg == node.id
+            or isinstance(entry, (ast.Global, ast.Nonlocal)) and node.id in entry.names
+            or isinstance(entry, ast.alias) and (entry.asname or entry.name.partition('.')[0]) == node.id
+            or isinstance(entry, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                                  ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
+            and entry.name == node.id
+            or isinstance(entry, ast.MatchMapping) and entry.rest == node.id
+            for entry in entries
+        ):
+            return None
+        bindings = [entry for entry in entries if isinstance(entry, ast.Name)
+                    and entry.id == node.id and isinstance(entry.ctx, (ast.Store, ast.Del))]
+        if len(bindings) != 1 or bindings[0].lineno >= node.lineno:
+            return None
+        assignment = parents[bindings[0]]
+        if isinstance(assignment, ast.Assign) and len(assignment.targets) == 1:
+            return prefix(assignment.value, seen | {node.id})
+        if isinstance(assignment, ast.AnnAssign):
+            return prefix(assignment.value, seen | {node.id})
+        return None
+
+    result = prefix(call.args[0])
+    return result is not None and result[0].startswith("branespace.data_layer.")
+
+
 def runtime_loading_symbol_references(
-    path: Path, *, allow_subprocess: bool = False
+    path: Path, *, allow_subprocess: bool = False, allow_storage_imports: bool = False
 ) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     importlib_module_aliases: set[str] = set()
     import_module_aliases: set[str] = set()
     runtime_process_aliases: dict[str, str] = {}
@@ -243,6 +310,8 @@ def runtime_loading_symbol_references(
                 add_offender(f"{display_path(path)} calls __import__ on line {node.lineno}")
                 continue
             if node.func.id in import_module_aliases:
+                if allow_storage_imports and _storage_module_import(node, parents):
+                    continue
                 add_offender(
                     f"{display_path(path)} calls importlib.import_module "
                     f"via {node.func.id} on line {node.lineno}"
@@ -255,6 +324,8 @@ def runtime_loading_symbol_references(
         if isinstance(node.func, ast.Attribute):
             root_name = attribute_root_name(node.func)
             if root_name in importlib_module_aliases and node.func.attr == "import_module":
+                if allow_storage_imports and _storage_module_import(node, parents):
+                    continue
                 add_offender(
                     f"{display_path(path)} calls importlib.import_module "
                     f"via {root_name}.import_module on line {node.lineno}"

@@ -338,11 +338,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path.parts[:3] == allowed_prefix or relative_path in allowed_runtime_paths:
+            if (relative_path.parts[:len(allowed_prefix)] == allowed_prefix
+                    or relative_path in allowed_runtime_paths):
                 continue
             offenders.extend(
                 runtime_loading_symbol_references(
-                    path, allow_subprocess=relative_path in allowed_subprocess_paths
+                    path, allow_subprocess=relative_path in allowed_subprocess_paths,
+                    # ADR-175 native adapters compose their own database modules.
+                    # Arbitrary/relative/plugin imports remain forbidden here.
+                    allow_storage_imports=relative_path.parts[0] == "data_layer",
                 )
             )
 

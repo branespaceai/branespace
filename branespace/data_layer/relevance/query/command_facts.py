@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, fields
 from importlib import import_module
+from sys import modules as loaded_modules
 
 from branespace.data_layer.relevance.current.material import TextMaterialComponents
 from branespace.data_layer.transactions.fact_readers import (
@@ -55,7 +56,7 @@ class QueryCommandComponents:
             "relevance.queries.journal" if dialect == "sqlite" else "relevance.journal"
         ))
         self.event = journal.event_from_row if dialect == "sqlite" else journal._event
-        self.ownership = import_module(self.material.ownership.__module__)
+        self.ownership = loaded_modules[self.material.ownership.__module__]
 
     def _bind(self, name):
         return ":" + name if self.dialect in ("sqlite", "oracle") else "%(" + name + ")s"

@@ -244,11 +244,33 @@ PostgreSQL, MySQL and SQL Server ran before the final DNS-helper correction;
 Oracle ran afterward. Product composition and the four native contract assertions
 were unchanged between those passes. This is not five-engine full-MCP cost evidence.
 
-One broad architecture guard remains red: runtime-loading imports report the same
-95 references on the untouched checkpoint and candidate. The exact application
-package inventory is repaired and passes. The unchanged import guard remains in
-the single repair inventory for separate review; the repository is not claimed
-to have an entirely passing suite.
+The runtime-loading guard is now repaired. Its 95 references were internal storage
+composition: 87 fixed-prefix imports and eight inspections of already-loaded
+classes. The guard permits only a fixed absolute storage prefix inside adapters;
+unknown, relative, foreign and rebound targets remain rejected. The eight class
+inspections no longer invoke the importer. All 44 tests in the two complete
+architecture modules pass, and all five native adapter compositions load.
+
+That verification exposed two additional query defects: a stale receipt-boundary
+import and SQLite's denial of the read-only change counter used for recovery
+evidence. Both are repaired. The complete query-admission module and clock tests
+pass 32/32; eight failures/errors reproduce on verified pristine `03123a00f`.
+The focused Memory/query replay passes 18/18 without resource warnings, and the
+same complete Memory census remains 31 operations, 645 executes and 12 batches.
+Real local-vector query success and committed revocation also pass on PostgreSQL,
+MySQL, Oracle and SQL Server, two cases per engine. MySQL/Oracle required correcting
+the fixtures' missing selected revision/history; SQL Server's disposable client
+additionally required the real plugin's existing NumPy/USearch dependencies.
+The product's selection and dependency rejection remain enforced. All owned native
+containers were removed. These are focused native behavior checks, not whole-engine
+qualification or new native performance measurements.
+The final seven SQLite real-plugin query cases also pass without resource warnings.
+These plugin checks consumed the local `relevance.local_vector` 0.1.10 working copy,
+which contains uncommitted changes; this repair did not edit that repository.
+Completion source hashes are recorded, without claiming a frozen release artifact
+or source invariance across the earlier plugin runs.
+Evidence, including intermediate failures, is in `/private/tmp/brane-import-guard-XMdXBm/`.
+These checks do not establish an entirely passing repository suite.
 
 Manual retesting can start now, with a clear separation between functional
 regressions and unfinished performance work. A useful order is:

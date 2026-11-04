@@ -17,7 +17,6 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
-from branespace.app.services.relevance.persistence.operations import QueryStorage, query_storage
 from branespace.app.services.relevance.persistence.query_reads import RelevanceQueryGrantReads
 from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.coordinator import (
@@ -25,6 +24,7 @@ from branespace.app.services.relevance.query.coordinator import (
 )
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
+from branespace.data_layer.relevance.query import authority as query_authority
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -84,7 +84,9 @@ class SelectedAdmissionContract:
         assert_streamed_query_prefix(self)
 
     def test_fixed_query_commands_validate_restored_history_exclusions(self):
-        from tests.integration.relevance.commands.query_contract import assert_restored_query_commands
+        from tests.integration.relevance.commands.query_contract import (
+            assert_restored_query_commands,
+        )
 
         assert_restored_query_commands(self)
 
@@ -279,19 +281,22 @@ class SelectedAdmissionContract:
 
     @contextmanager
     def lose_first_acknowledgement(self):
-        transaction = QueryStorage.transaction
+        with self.storage.session(readonly=True) as session:
+            session_type = type(session)
+        transaction = session_type.transaction
         committed = []
 
         @contextmanager
         def lose_ack(storage):
             with transaction(storage) as scope:
                 yield scope
-            committed.append(True)
-            if len(committed) == 1:
+            if not committed:
+                committed.append(True)
                 raise TransactionCommitOutcomeUnknownError("synthetic commit acknowledgement loss")
 
-        with patch.object(QueryStorage, "transaction", lose_ack):
+        with patch.object(session_type, "transaction", lose_ack):
             yield
+        self.assertEqual(committed, [True])
 
     def test_owner_admission_dispatch_unknown_and_authenticated_status_use_selected_storage(self):
         self.arrange()
@@ -533,19 +538,17 @@ class SelectedAdmissionContract:
         owner, authority, grant, key = self._query_grant_reads()
         reads = RelevanceQueryGrantReads(owner)
         sessions, native = [], []
+        phase = query_authority.closed_read_phase
 
         @contextmanager
         def observed(*args, **kwargs):
-            with query_storage(*args, **kwargs) as storage:
-                sessions.append(storage.session)
-                native.append(storage.session._connection.native_for_validation())
+            with phase(*args, **kwargs) as storage:
+                sessions.append(storage._session)
+                native.append(storage._session._connection.native_for_validation())
                 yield storage
 
         with (
-            patch(
-                "branespace.app.services.relevance.persistence.query_reads.query_storage",
-                side_effect=observed,
-            ) as opened,
+            patch.object(query_authority, "closed_read_phase", observed),
             reads.scope(),
         ):
             first = reads.revision(grant)
@@ -571,7 +574,7 @@ class SelectedAdmissionContract:
                         grant, expected=grant, expected_revision=first, reads=reads
                     )
                 )
-            self.assertEqual(opened.call_count, 9)
+            self.assertEqual(len(sessions), 9)
         self.assertGreater(reads.revision(grant), first)
         with self.assertRaises(CoreStorageUnavailable), reads.scope():
             self.fail("a worker scope cannot reopen")
@@ -582,26 +585,13 @@ class SelectedAdmissionContract:
         with reads.scope():
             first = reads.revision(grant)
 
-            @contextmanager
-            def failed(*args, **kwargs):
-                with (
-                    query_storage(*args, **kwargs) as storage,
-                    patch.object(
-                        storage.session.scoped_permissions,
-                        "get_current_with_event_revision",
-                        side_effect=CoreStorageUnavailable("fixture observation failed"),
-                    ),
-                ):
-                    yield storage
-
             with (
-                patch(
-                    "branespace.app.services.relevance.persistence.query_reads.query_storage",
-                    side_effect=failed,
-                ),
+                patch.object(query_authority, "_read_admitted_parts",
+                    side_effect=CoreStorageUnavailable("fixture observation failed")) as failed,
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 reads.revision(grant)
+            failed.assert_called_once()
             with self.assertRaises(CoreStorageUnavailable):
                 reads.revision(grant)
         # A later explicit recovery observation opens its own session.
@@ -623,26 +613,14 @@ class SelectedAdmissionContract:
         with reads.scope():
             self.assertIsInstance(reads.revision(grant), int)
 
-            @contextmanager
-            def changed(*args, **kwargs):
-                with (
-                    query_storage(*args, **kwargs) as storage,
-                    patch.object(
-                        storage.session.history,
-                        "require_current",
-                        side_effect=CoreStorageUnavailable("fixture history changed"),
-                    ),
-                ):
-                    yield storage
-
             with (
-                patch(
-                    "branespace.app.services.relevance.persistence.query_reads.query_storage",
-                    side_effect=changed,
-                ),
+                patch.object(query_authority, "require_observation",
+                    side_effect=CoreStorageUnavailable("fixture history changed")) as changed,
                 self.assertRaises(CoreStorageUnavailable),
             ):
                 reads.revision(grant)
+            changed.assert_called_once()
+            self.assertEqual(changed.call_args.kwargs["history"], owner._storage_history)
 
     def test_lost_create_acknowledgement_keeps_exact_failed_receipt_without_dispatch(self):
         self.arrange()

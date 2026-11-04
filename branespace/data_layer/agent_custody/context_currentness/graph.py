@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from importlib import import_module
+from sys import modules as loaded_modules
 from types import FunctionType
 
 from branespace.data_layer.agent_custody.context_currentness.parts import (
@@ -66,8 +67,9 @@ class ContextGraphAdapter:
     def __init__(self, dialect, *classes):
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
-        self.ownership = import_module(classes[4].__module__)
-        modules = {import_module(cls.__module__) for cls in classes}
+        # Native composition already loaded these classes; inspection loads no code.
+        self.ownership = loaded_modules[classes[4].__module__]
+        modules = {loaded_modules[cls.__module__] for cls in classes}
         root = f"branespace.data_layer.{dialect}."
         modules.add(import_module(root + "runtime.exclusions"))
         if dialect == "sqlite":

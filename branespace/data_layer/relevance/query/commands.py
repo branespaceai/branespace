@@ -1,17 +1,16 @@
 """Closed create/bind/consume audit commands with independent exact receipts."""
 
+from contextlib import ExitStack
 from dataclasses import fields
 
-from branespace.data_layer.transactions.event_commands import (
-    _enter,
-    _read_boundary,
-)
+from branespace.data_layer.transactions.event_commands import _enter
 from branespace.data_layer.transactions.fact_readers import (
     installed_fact_components,
 )
 from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import (
     _ClosedCommandPhase,
+    fixed_read_boundary,
     read_history_pin,
     repository_write,
 )
@@ -64,8 +63,13 @@ def execute_relevance_query_command(provider, command, *, dialect):
             raise TransactionOutcomeUnknownError("Query command physical completion is unconfirmed.")
         with (
             _query_fact_owner(provider, history, dialect=dialect, snapshot=True) as (session, _),
-            _read_boundary(session, dialect=dialect),
+            fixed_read_boundary(session, dialect),
+            ExitStack() as observation,
         ):
+            # These adapters install their observation token separately from
+            # the native snapshot; the receipt must retain both until cleanup.
+            if dialect in ("sqlite", "postgresql"):
+                observation.enter_context(session.transactions.observed_snapshot())
             original = session.transactions._observation_witness()
             if original is None:
                 raise TransactionScopeError("Query receipt has no native witness.")
