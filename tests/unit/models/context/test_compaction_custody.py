@@ -57,15 +57,13 @@ class CompactionCustodyTests(unittest.TestCase):
             return True
 
         def measure(units):
-            # The host measurement port owns disclosure and result authority.
+            # The host measurement port admits disclosure; the result is data.
             if operation._require_current() is not True:
                 raise ContextBudgetError("authority changed")
             data = "|".join(item.text for item in units).encode()
             result = ModelRequestMeasurement(
                 sha256(data).hexdigest(), 10 + len(data), "measured", "fixture"
             )
-            if operation._require_current() is not True:
-                raise ContextBudgetError("authority changed")
             return result
 
         def summarize(units, instructions, maximum):
@@ -219,7 +217,7 @@ class CompactionCustodyTests(unittest.TestCase):
         operation._require_current, operation._measure = current, measured
         operation._publish = lambda *values: calls.append("publish")
         self.assertEqual(operation.run(provider), self.units)
-        self.assertEqual(calls, ["authority", "measure", "authority", "authority", "publish"])
+        self.assertEqual(calls, ["measure", "authority", "publish"])
 
     def test_summary_admission_is_not_repeated_between_pure_helpers(self):
         operation = self.operation()
@@ -250,8 +248,9 @@ class CompactionCustodyTests(unittest.TestCase):
         measure, measured = operation._measure, []
 
         def observed(units):
+            result = measure(units)
             measured.append(True)
-            return measure(units)
+            return result
 
         class ProviderResult(dict):
             def __getitem__(result, key):

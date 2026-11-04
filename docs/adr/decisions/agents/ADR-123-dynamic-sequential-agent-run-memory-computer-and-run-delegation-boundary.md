@@ -6,6 +6,12 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: model claim also owns the local steering-queue
+observation. An empty queue and local transcript materialization add no separate
+preparation acquisition. Steering committed after that observation is eligible
+for a later model round; actual input application remains an authorized writer.
+The claim grants no later provider-disclosure or result-delivery authority.
+
 Amended 2026-11-04 with ADR-175 under the approved operation-owned storage plan:
 conversation publication owns its completed Run proof, cancellation observation,
 output writes and exact turn receipt in one writer. Immutable Run facts proven in

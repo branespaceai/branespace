@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-071/095's 2026-11-04 preparation-result amendment separates fresh disclosure
+authority from local validation of returned measurement facts and compactor
+handles. The next effect or publication owns its authority. ADR-123/175's matching
+preparation clarification places steering observation in model claim; local
+materialization and an empty queue add no acquisition. Neither grants later access.
+
 ADR-123/175's 2026-11-04 turn-publication amendment keeps the completed Run proof
 and the new conversation/turn receipt in one publication writer. Its validators
 reuse that writer's immutable Run facts and read its new turn facts before commit;

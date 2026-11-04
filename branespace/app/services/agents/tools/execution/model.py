@@ -524,6 +524,24 @@ class _BoundFunctionToolModel:
                 )
         return self.request_type(payload)
 
+    def model_steering_pending(self, phase: RunStoragePhase) -> bool:
+        """Observe the local queue inside model claim, without another lease."""
+        if self.identity.command_origin not in {"local.cli", "local.http"}:
+            return False
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+
+        phase.require()
+        principal = require_personal_scope(phase.session)
+        store = phase.session.personal_inputs.bound(principal, phase.scope)
+        turn = store.turn_for_run(self.identity.run_id)
+        return turn is not None and any(
+            item.mode == "steer" and item.target_turn_id == turn.turn_id
+            and item.state in {"pending", "applied"}
+            for item in store.list(turn.conversation_id)
+        )
+
     def invoke_in_move(
         self,
         *,
@@ -537,6 +555,7 @@ class _BoundFunctionToolModel:
         deadline: str,
         require_move: Callable[[RunStoragePhase, Move], None],
         require_closed_current: Callable[..., FunctionToolCurrentnessFacts],
+        steering_pending: bool,
     ) -> tuple[CapabilityProviderInvocationResult, ModelInferenceToolsResponse | None, str | None]:
         artifacts = None
         if self.request_version == 4 and self.unified_custody is None:
@@ -567,10 +586,8 @@ class _BoundFunctionToolModel:
         # Local steering belongs to its controlling surface. A paired remote
         # Run retains route authority and cannot acquire that local queue.
         local_steering = self.identity.command_origin in {"local.cli", "local.http"}
-        # One preparation boundary owns release authority and its optional
-        # steering observation. Transcript materialization below is host-only;
+        # Claim observed steering. Transcript materialization below is host-only;
         # a steering write or provider disclosure retains its own fresh checks.
-        steering = current(read_steering_inputs=local_steering)
         exchange = self.custody.release_for_model(
             transcript,
             model_scope=self.admission.model_scope,
@@ -587,12 +604,7 @@ class _BoundFunctionToolModel:
                 PersonalExecutionStorage,
             )
 
-            if steering is not None and not any(
-                item.mode == "steer"
-                and item.target_turn_id == steering.private_turn.turn_id
-                and item.state in {"pending", "applied"}
-                for item in steering.steering_inputs
-            ):
+            if not steering_pending:
                 updates = ()
             else:
                 inputs = PendingInputs(

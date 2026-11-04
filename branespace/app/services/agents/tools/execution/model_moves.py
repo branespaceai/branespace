@@ -253,7 +253,7 @@ class FunctionToolModelMoves:
                 else None,
             )
             context = self._bound.context()
-            move, prefix, parents, intent, started = self._start(layout, context)
+            move, prefix, parents, intent, started, steering_pending = self._start(layout, context)
             self._calls += 1
 
             def require_move(phase, expected):
@@ -289,6 +289,7 @@ class FunctionToolModelMoves:
                     deadline=self._deadline,
                     require_move=require_move,
                     require_closed_current=require_closed_current,
+                    steering_pending=steering_pending,
                 )
             except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
                 raise
@@ -371,6 +372,7 @@ class FunctionToolModelMoves:
                 captured.policy.require_permits(model_round_ordinal=ordinal)
                 current_policy = facts.current_policy
                 current_policy.policy.require_permits(model_round_ordinal=ordinal)
+                steering_pending = self._bound.model_steering_pending(phase)
                 command = FunctionToolModelStartCommand(
                     self._history, *parents, delegation, prefix, captured, current_policy,
                     ordinal, identity.agent_provider_plugin_id, model_move_metadata(identity),
@@ -389,7 +391,7 @@ class FunctionToolModelMoves:
             if phase is not None:
                 phase.require_rolled_back()
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
-        return self._acknowledge_start(result, prefix, parents)
+        return (*self._acknowledge_start(result, prefix, parents), steering_pending)
 
     def _require_start_lifetime(self, identity):
         """Original local guards after writer admission; no database callbacks."""

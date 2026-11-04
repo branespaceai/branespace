@@ -34,7 +34,7 @@ def prepare(request, context):
 
 
 class ProviderPreparationTests(unittest.TestCase):
-    def test_native_measurement_owns_entry_and_result_revocation_checks(self):
+    def test_native_measurement_admits_disclosure_and_returns_only_inert_facts(self):
         for denied_initially, revoke_inside in ((True, False), (False, True), (False, False)):
             with self.subTest(denied_initially=denied_initially, revoke_inside=revoke_inside):
                 self.assert_measurement_checks(denied_initially, revoke_inside)
@@ -59,7 +59,7 @@ class ProviderPreparationTests(unittest.TestCase):
             )
 
         session, payload = self.measurement_session(native, current)
-        if denied_initially or revoke_inside:
+        if denied_initially:
             with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
                 session.prepare(payload)
             self.assertIsNone(session._plan)
@@ -67,7 +67,12 @@ class ProviderPreparationTests(unittest.TestCase):
             prepared = session.prepare(payload)
             session.require_prepared_identity(prepared)
         self.assertEqual(calls, ["authority"] if denied_initially else
-                         ["authority", "native", "authority"])
+                         ["authority", "native"])
+        if revoke_inside:
+            for action in (lambda: session.require_dispatch(prepared), lambda: session.prepare(payload)):
+                with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+                    action()
+            self.assertEqual(calls.count("native"), 1)
 
     def test_preparation_is_explicitly_bound_to_inference_registration(self):
         registration = RuntimeRegistrationContext("ai.example.provider")

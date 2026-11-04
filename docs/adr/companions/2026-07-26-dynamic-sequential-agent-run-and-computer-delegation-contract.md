@@ -2557,6 +2557,10 @@ match the intent. The owner-approved 2026-11-03 amendment places current authori
 parents, delegation revision, complete prefix and policy checks in that serialized
 writer. A closed command's exact result proves the ordered start after acknowledged
 commit and confirmed cleanup, without a separate preflight or normal receipt read.
+The 2026-11-04 preparation clarification includes the local steering observation
+in that writer. Empty steering and host transcript materialization acquire no
+additional snapshot. New steering arriving afterward can enter a later round;
+nonempty steering application and actual provider disclosures keep their owners.
 Other owners retain independent readback until converted. A known precommit failure
 rolls back all start records; unknown commit, invalid result or failed cleanup permits
 neither provider dispatch nor automatic retry. Known commit remains committed despite

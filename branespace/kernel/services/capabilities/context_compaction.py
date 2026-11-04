@@ -3,7 +3,7 @@
 Both inference and agent rounds use this service. The selected plugin owns its
 strategy; caller-supplied ports own authorized native measurement, model effects,
 and durable publication. There is no model/provider discovery or fallback here.
-Measurement callbacks enforce their own disclosure and result authority. This
+Measurement callbacks admit disclosure and validate returned facts locally. This
 service owns local compaction custody, not a second model-admission wrapper.
 """
 
@@ -100,29 +100,26 @@ class CompactionOperation:
                 self._prepare_request() if self.budget is not None else {"units": list(self._live)}
             )
             # Preparation can invoke measurement/progress callbacks. This owner
-            # checks the actual provider boundary after those callbacks, and
-            # checks its return before interpreting or publishing the result.
+            # checks the actual provider boundary after those callbacks.
+            # Returned handles are data; later effects admit themselves.
             self._guard()
             result = invoke_provider(request, self)
-            self._guard()
-            inert_result = type(result) is dict and all(type(key) is str for key in result)
+            self._require_live()
             if not isinstance(result, Mapping) or set(result) != {"units"}:
                 raise ContextBudgetError("invalid_compaction_result")
             if self.budget is None or self._initial_measurement is None:
                 raise ContextBudgetError("context_budget_unavailable")
             initial = self._initial_measurement
             handles = result["units"]
-            # A provider-supplied Mapping may execute code during extraction.
-            # Plain dictionary extraction and handle/coverage validation are
-            # local; a custom Mapping retains its post-extraction check.
-            if not inert_result:
-                self._guard()
+            # A custom Mapping can execute code. No extracted value grants
+            # authority: measurement and publication each admit their own use.
+            self._require_live()
             final = self._resolved_units(handles)
             self._validate_final(final)
             measured = self._measure_units(final)
             if not measured.fits(self.budget):
                 raise ContextBudgetError("protected_context_exceeds_budget")
-            # Native measurement owns its disclosure/result checks. Publication
+            # Native measurement owns disclosure and result validation. Publication
             # independently checks authority in its owner transaction: a partial
             # summary never becomes current merely because its model completed.
             self._publish(final, tuple(self._summaries), measured)
@@ -250,7 +247,7 @@ class CompactionOperation:
         return self._measure_units(units)
 
     def _measure_units(self, units):
-        """The measurement port owns disclosure/result checks, including misses.
+        """The measurement port owns disclosure and result validation, including misses.
 
         A retained measurement is already known data. Requiring model authority
         here would reacquire it even when the port performs no provider call.

@@ -11,6 +11,10 @@ see the dated amendment below and coordinated ADR-071/095 ownership.
 
 Clarified 2026-11-02 with ADR-095: native measurement owns fresh disclosure and
 result checks; an internal prepared request is data, not dispatch authority.
+Amended 2026-11-04 with ADR-095 under the approved operation-owned storage plan:
+native measurement result validation is local. Fresh authority belongs before
+each provider disclosure and credential callback, not after returning inert
+measurement facts. Revocation still blocks the next disclosure or publication.
 
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,
@@ -417,8 +421,10 @@ accounting remain distinct. Core owns generic validation, not model tables,
 tokenizers, provider wire formats or summarization policy.
 
 The native measurement owner checks authority immediately before its provider
-callback and before accepting its result. Compaction orchestration consumes that
-protected callback without repeating model admission around it. Retained exact
+callback. It validates the returned type, exact request, connection and model
+identity locally; accepting these internal facts grants no effect or release.
+Compaction orchestration consumes that protected callback without repeating
+model admission around it. Retained exact
 measurement facts may be reused locally; source access and final model dispatch
 retain their own fresh checks. Internal preparation return validates identity,
 payload and budget without claiming that a later disclosure is authorized.

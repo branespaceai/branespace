@@ -78,10 +78,13 @@ class ModelMeasurementSession:
         self._streaming = streaming
 
     def _guard(self):
-        if self._invalidated:
-            raise ContextBudgetError("model preparation invalidated")
+        self._require_live()
         self._current()
         return True
+
+    def _require_live(self):
+        if self._invalidated:
+            raise ContextBudgetError("model preparation invalidated")
 
     def _connection_record(self, record):
         digest = connection_binding_digest(record)
@@ -109,7 +112,7 @@ class ModelMeasurementSession:
         )
 
     def prepare(self, payload, *, requested_context_tokens=None):
-        """Own the native disclosure and result checks for this one preparation.
+        """Own disclosure admission and local validation of this preparation.
 
         Compaction callers need no surrounding model-admission wrapper. They
         may reuse an exact returned plan as data; generation still uses dispatch.
@@ -134,7 +137,9 @@ class ModelMeasurementSession:
         )
         try:
             result = self.handler.model_request_preparer(envelope, context)
-            self._guard()
+            # These are internal measurement facts, not a new disclosure or
+            # permission. The next provider call/publication admits itself.
+            self._require_live()
             if type(result) is not PreparedNativeModelRequest:
                 raise ContextBudgetError("native model preparation returned invalid evidence")
             result.require_core_request(payload)

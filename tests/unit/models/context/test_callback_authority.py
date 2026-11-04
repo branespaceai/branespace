@@ -49,17 +49,15 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
                 sha256(data).hexdigest(), 10 + len(data), "measured", "fixture",
             )
             self.after_measure()
-            if self.authority() is not True:
-                raise ContextBudgetError("authority changed")
             return result
 
         self.operation._measure = measured
         self.scope = _OperationScope(authority_guard=authority)
         self.context = CompactionProviderContext(self.operation, self.scope)
 
-    def test_measurement_has_one_entry_check_and_one_callback_completion_check(self):
+    def test_measurement_has_one_disclosure_check_and_local_completion(self):
         self.assertGreater(self.context.measure(("goal",)), 0)
-        self.assertEqual(self.calls, ["authority", "measure", "authority"])
+        self.assertEqual(self.calls, ["authority", "measure"])
         self.assertEqual(len(self.effects), 1)
 
     def test_provider_entry_rechecks_after_preparation_progress_callback(self):
@@ -74,12 +72,12 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
             self.operation.run(lambda *args: dispatched.append(args))
         self.assertEqual(dispatched, [])
 
-    def test_compaction_adapter_uses_the_operations_entry_and_return_checks(self):
+    def test_compaction_adapter_admits_each_effect_without_rechecking_returned_data(self):
         self._run_bound_provider()
         self.assertEqual(self.calls, [
-            "authority", "measure", "authority",  # initial measurement callback
-            "authority", "dispatch", "return", "authority",  # compaction provider
-            "authority", "measure", "authority",  # final measurement callback
+            "authority", "measure",  # initial measurement callback
+            "authority", "dispatch", "return",  # compaction provider
+            "authority", "measure",  # final measurement callback
             "authority",  # independently authorized publication
         ])
 
@@ -223,13 +221,12 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
                     self.operation.measure(("goal",))
                 self.assertFalse(self.effects)
 
-    def test_revocation_during_measurement_prevents_result_release(self):
+    def test_revocation_during_measurement_blocks_the_next_disclosure(self):
         def revoke():
             self.allowed = False
 
         self.after_measure = revoke
-        with self.assertRaises(ContextBudgetError):
-            self.context.measure(("goal",))
+        self.assertGreater(self.context.measure(("goal",)), 0)
         self.assertEqual(len(self.effects), 1)
         with self.assertRaises(ContextBudgetError):
             self.context.measure(("goal",))
@@ -254,10 +251,10 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         )
         self.assertGreater(context.measure(("goal",)), 0)
         self.assertEqual(outer, [True])
-        self.assertEqual(self.calls, ["authority", "measure", "authority"])
+        self.assertEqual(self.calls, ["authority", "measure"])
         self.assertFalse(context.is_compactable("goal"))
         self.assertEqual(outer, [True, True])
-        self.assertEqual(self.calls, ["authority", "measure", "authority"])
+        self.assertEqual(self.calls, ["authority", "measure"])
 
     def test_metadata_rejects_invalid_handles_and_effect_reentry(self):
         for handles in (("missing",), ("goal", "goal")):

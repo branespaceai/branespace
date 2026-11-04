@@ -6,6 +6,19 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_preparation_return_is_data_and_steering_belongs_to_model_claim(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("native measurement result validation is local", records["071"])
+        self.assertIn("internal value acceptance does not authorize a later effect", records["095"])
+        self.assertIn("model claim also owns the local steering-queue observation", records["123"])
+        self.assertIn("selected transaction's existing private-input port", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("2026-11-04 preparation clarification", companion)
+        self.assertIn("preparation-result amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_model_settlement_owns_context_use_and_provisional_receipt(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

@@ -5,6 +5,11 @@ Date: 2026-10-05
 ## Status
 
 Accepted
+
+Clarified 2026-11-04 with ADR-123: model claim observes local steering through
+the selected transaction's existing private-input port. Detached queue facts
+grant no permission; local materialization adds no storage acquisition and later
+disclosure retains its own authority. No adapter-specific path is introduced.
 Clarified 2026-10-09: selected persistence preserves ADR-010/121/122 authority and uncertainty.
 Selected sessions expose caller-captured history only; ADR-162 retains fresh native pairing.
 ADR-134/171/172 retain historical work without replay; ordinary Shell/vault/onboarding authority is unchanged.

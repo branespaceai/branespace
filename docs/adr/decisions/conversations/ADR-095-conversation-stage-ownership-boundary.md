@@ -32,6 +32,11 @@ model terminal. This records the attempted effect, including a known failure;
 revocation or cancellation cannot erase its provenance. Context ownership,
 publication identity and exact terminal validation remain mandatory. Standalone
 consumers retain their explicit journal writer until their settlement owns it.
+Amended 2026-11-04 with ADR-071: native measurement facts and returned compactor
+handles require local lifetime, identity and shape validation, without a separate
+authority read. Each subsequent source access, provider disclosure and publication
+retains its own authority owner. This replaces the earlier fresh result-authority
+rule; internal value acceptance does not authorize a later effect.
 
 ## Context
 
@@ -240,7 +245,7 @@ own authority boundaries. Revocation cannot recall previously supplied metadata
 and never permits a subsequent effect. Plugin strategy and canonical sources
 retain their existing owners; no additional capability or contract identity arises.
 
-Host measurement callbacks own native disclosure and result authority under
+Host measurement callbacks own native disclosure and local result validation under
 ADR-071. Compaction validates operation lifetime, handles and measurement shape
 locally; it does not wrap those callbacks in another model-authority acquisition.
 Reusing an exact prepared measurement discloses nothing new and grants no dispatch.
@@ -248,7 +253,10 @@ Source readers retain current private-source custody, publication retains its
 independent authority, and actual model dispatch rechecks the prepared request.
 Returning an internal prepared request performs identity/budget validation, not a
 premature dispatch check. This assigns each check to its actual effect owner;
-plugin entry/return, summary effects, cancellation and uncertainty remain guarded.
+plugin entry, summary effects, cancellation and uncertainty remain guarded.
+Returned compactor handles are internal data. Local lifetime and handle validation
+open no storage; subsequent measurement or publication owns fresh authority even
+when extracting a custom result executes provider code.
 
 Initial Context admission selects the current Profile, compactor configuration
 and exact grant in one coherent owner phase. Subsequent read boundaries consume
@@ -266,7 +274,7 @@ and Context facts in one coherent acquisition. It does not re-resolve a Computer
 resource on each preparation check. Actual model-role admission still resolves
 the bound participants and observes authority after those callbacks before
 dispatch. Remote-parent authority and retained-source callbacks remain mandatory
-where selected. Native measurement still checks fresh disclosure/result authority;
+where selected. Native measurement still checks fresh disclosure authority;
 this distinction neither reuses an allow decision nor admits a new effect from
 an earlier preparation observation.
 

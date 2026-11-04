@@ -387,7 +387,7 @@ class BoundCompactionProvider:
         return True
 
     def invoke(self, payload, operation):
-        """Dispatch for CompactionOperation.run, which owns entry/return authority.
+        """Dispatch for CompactionOperation.run, which owns entry authority.
 
         The membrane's provider callbacks retain their own fresh guards. This
         adapter only constructs the envelope and decodes the returned value;

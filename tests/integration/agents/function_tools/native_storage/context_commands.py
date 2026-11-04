@@ -32,6 +32,104 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class ContextWriteOwnershipContract:
+    def test_steering_after_model_claim_waits_for_a_later_round(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+
+        custody, start, inserted = self.consume(), FunctionToolModelMoves._start, []
+        text = "steering committed after this round's input observation"
+
+        def claimed(owner, *args):
+            result = start(owner, *args)
+            turn = owner._bound.session._turn
+            inserted.append(PendingInputs(
+                self.home, execution=PersonalExecutionStorage(self.provider),
+            ).enqueue(session_id=turn.conversation_id, input_id=str(uuid4()), mode="steer",
+                target_turn_id=turn.turn_id,
+                command={"family": "steer", "submission": {"text": text}}))
+            return result
+
+        with patch.object(FunctionToolModelMoves, "_start", claimed):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(len(inserted), 1)
+        self.assertNotIn(text, repr(self.source.requests()))
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=("kernel.conversation_inputs.model_context.selected",)), ())
+
+    def test_native_preparation_revocation_blocks_the_next_effect(self):
+        from branespace.app.services.models.context.measurement import ModelMeasurementSession
+
+        custody = self.consume()
+        initialize, prepare = ModelMeasurementSession.__init__, ModelMeasurementSession.prepare
+        revoked, returned = [], []
+
+        def initialize_measurement(owner, *args, **kwargs):
+            initialize(owner, *args, **kwargs)
+            native = owner.handler.model_request_preparer
+
+            def measured(envelope, context):
+                result = native(envelope, context)
+                self._revoke_context_test_grant(envelope.caller_plugin_id, "model.infer", owner.scope)
+                revoked.append(True)
+                return result
+
+            owner.handler = replace(owner.handler, model_request_preparer=measured)
+
+        def prepared(owner, *args, **kwargs):
+            result = prepare(owner, *args, **kwargs)
+            returned.append(result)
+            return result
+
+        with (patch.object(ModelMeasurementSession, "__init__", initialize_measurement),
+              patch.object(ModelMeasurementSession, "prepare", prepared)):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(len(returned), 1)  # Internal facts returned; no subsequent disclosure.
+        # The existing worker protocol conservatively loses the known failure
+        # classification on model-grant revocation. This also occurs before this
+        # change; it must still withhold inference and all Context publication.
+        self.assertEqual(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(self.source.requests(), [])
+        self._assert_context_not_published()
+
+    def test_compactor_return_revocation_blocks_publication(self):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+
+        custody, invoke, revoked = self.consume(), BoundCompactionProvider.invoke, []
+
+        def compact(owner, *args):
+            result = invoke(owner, *args)
+            self._revoke_context_test_grant(owner.caller, "context.compact", owner.authority)
+            revoked.append(True)
+            return result
+
+        with patch.object(BoundCompactionProvider, "invoke", compact):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(turn.state, AgentSessionTurnState.FAILED)
+        self.assertEqual(self.source.requests(), [])
+        self._assert_context_not_published()
+
+    def _revoke_context_test_grant(self, caller, capability, authority):
+        with self.provider.session() as writer:
+            result = ScopedPermissionGrantService(
+                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+            ).revoke(caller_plugin_id=caller, capability_name=capability,
+                risk_class=RiskClass.HIGH, authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest, actor_id="fixture.admin")
+        self.assertTrue(result.grant_found)
+        self.assertFalse(result.already_revoked)
+
+    def _assert_context_not_published(self):
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(len(reader.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STARTED,))), 1)
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_PUBLISHED,)), ())
+
     def test_turn_publication_owns_one_acquisition_and_one_run_proof(self):
         from branespace.app.services.agents.runs.function_tools.inspection import runs
 

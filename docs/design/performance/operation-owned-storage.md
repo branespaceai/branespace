@@ -1648,3 +1648,77 @@ eight pair-currentness reads. Their exact caller stacks are preserved. Provider
 preparation can disclose data; consolidation must assign those disclosures to
 their actual owners, not retain a permission decision across provider execution.
 The full operation and statement-reduction goal remains incomplete.
+## Model preparation ownership checkpoint — 2026-11-04
+
+R&D continuation from `dc72ebc44`. Model claim now observes local steering in
+its existing writer. Empty steering and host-only transcript materialization
+open no preparation snapshot. Nonempty input application retains its own atomic
+writer and selection receipt. Input committed after the claim's observation is
+eligible for a later round; it is not silently included in the current request.
+
+Native measurement and compactor result handling now validate internal data
+locally. Each subsequent provider disclosure, credential callback and Context
+publication retains fresh authority. Revocation during native preparation can
+leave a valid internal measurement but cannot authorize another disclosure.
+Returned custom mappings also grant no authority. ADR-071/095 record the bounded
+result-validation amendment; ADR-123/175 and the exact companion record steering
+ownership. No provider contract, database port, SQL dialect or plugin facet changes.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Database boundaries | 95 | 90 |
+| Acquisitions | 86 | 81 |
+| Read/transaction starts | 95 | 90 |
+| Unbudgeted acquisitions | 47 | 47 |
+| Python `execute()` | 949 | 931 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory turn passes. The ratchet passes at these ceilings;
+the original acceptance assertion still fails (`90 > 19`). Attribution and observer
+errors remain zero. The model/Context currentness group falls from 11 acquisitions
+and 66 executes to six and 36. The model claim remains one acquisition, but its
+existing private-input reader adds 12 executes (39 → 51) inside that writer.
+This explicitly leaves statement-density work; moving an observation into its
+owner does not by itself make its SQL minimal. The net reduction is 18 executes.
+
+Focused checks:
+
+- 74 Context unit checks pass, including independent disclosure admission,
+  exact plan ownership, custom mapping mutation, lifetime and uncertain outcomes.
+- 65 preparation/integration/architecture checks pass.
+- Five changed-boundary checks pass: real grant revocation during native
+  preparation, revocation after compactor return, revocation between participant
+  callbacks and model dispatch, empty steering, and nonempty steering provenance.
+- Eight steering/preparation checks pass, including an input committed through
+  the normal owner after model claim, which does not enter that round.
+- The additional authority/plugin group initially had 14 passes and one stale
+  callback-wrapper failure. Both affected launch wrappers omitted the existing
+  `resolve_computer` keyword. The observation wrapper failed unchanged on the
+  baseline archive. Updated wrappers forward that keyword; observation counting
+  distinguishes existing one-read delivery from two-read resolver admission.
+  Both corrected behavioral cases pass. The ten remote-channel host checks,
+  start acknowledgement/cleanup failures and private steering check passed.
+
+The model-grant revocation test exposes an existing conservative classification:
+the outer worker reports `outcome_unknown` despite zero main-model requests.
+The identical normal-owner revocation on the baseline archive produces that same
+state. This checkpoint proves no following disclosure or Context publication;
+it does not claim to fix the outer failure classification.
+
+Three alternating uninstrumented baseline/current samples, excluding fixtures and
+assertions, measured medians: whole turn 1.410 → 1.338 s, model 0.456 → 0.367 s,
+Recall 0.209 → 0.208 s and Observe 0.080 → 0.078 s. These small local samples are
+not a Shell or native-engine latency guarantee. No native-engine, exhaustive or
+release-qualification suite was run for this checkpoint. Shared application code
+uses the same existing transaction/private-input ports on every adapter; new
+portable revocation cases are inherited by all five engine fixtures.
+
+Evidence, exact commands, initial failures, baseline reproductions, complete
+census and latency samples are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-model-boundaries-h3t8_yiz/`.
+Ruff, diff whitespace and affected Python structure checks pass. Remaining Memory
+owners include 11 participant-fact acquisitions and eight pair-currentness
+acquisitions. Their saved stacks show outer lane checks immediately before corpus
+callbacks that already own in-transaction authority; the required parent and
+participant facts must be composed under those callback owners before removing
+the outer reads. The full operation and SQL-density goals remain incomplete.

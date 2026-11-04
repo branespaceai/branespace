@@ -140,11 +140,11 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             requests.append(request)
             return result
 
-        def participant(owner, *args):
+        def participant(owner, *args, **kwargs):
             self.assertIsNone(owner.storage._phase)
             self.assertFalse(owner.storage._observing)
-            callbacks.append(True)
-            return callback(owner, *args)
+            callbacks.append(kwargs.get("resolve_computer", True))
+            return callback(owner, *args, **kwargs)
 
         with (
             patch.object(RunStorage, "currentness_facts", observed),
@@ -162,9 +162,9 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         self.assertEqual(borrowed.call_count, len(callbacks) + context_reads)
         self.assertTrue(all(call.kwargs["include_source_inputs"] is False
                             for call in borrowed.call_args_list))
-        self.assertEqual(len(requests), 2 * len(callbacks) + context_reads)
+        self.assertEqual(len(requests), 2 * sum(callbacks) + callbacks.count(False) + context_reads)
         self.assertGreater(context_reads, 0)
-        self.assertTrue(any(request.read_steering_inputs for request in requests))
+        self.assertFalse(any(request.read_steering_inputs for request in requests))
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
 
@@ -207,8 +207,8 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         callback = SelectedFunctionToolCurrentness._require_participant_callbacks
         revoked = []
 
-        def revoke(owner, live, *args):
-            result = callback(owner, live, *args)
+        def revoke(owner, live, *args, **kwargs):
+            result = callback(owner, live, *args, **kwargs)
             self.assertIsNone(owner.storage._phase)
             self.assertFalse(owner.storage._observing)
             facts = live._execution_facts
@@ -835,19 +835,20 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
         self.assertEqual(report["windows"]["callback_delegation"]["product"]["execute"], 1)
         self.assertTrue(custody._closed)
 
-    def test_closed_empty_steering_observation_avoids_writer_after_fresh_authority(self):
+    def test_model_claim_owns_empty_steering_without_another_acquisition(self):
         from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
 
         custody = self.consume()
-        acquire = type(self.provider).function_tool_currentness_facts
+        pending = _BoundFunctionToolModel.model_steering_pending
         write = RunStorage.write
         steering = []
 
-        def observed(provider, request):
-            facts = acquire(provider, request)
-            if request.read_steering_inputs:
-                steering.append(facts)
-            return facts
+        def inside_claim(bound, phase):
+            self.assertEqual(phase.operation, "model_move_start_command")
+            self.assertIs(phase.owner, bound._storage)
+            result = pending(bound, phase)
+            steering.append(result)
+            return result
 
         @contextmanager
         def no_empty_writer(owner, operation):
@@ -856,42 +857,42 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
                 yield phase
 
         with (
-            patch.object(_BoundFunctionToolModel, "_require_current_boundary",
-                         _BoundFunctionToolModel._require_closed_current_boundary),
-            patch.object(type(self.provider), "function_tool_currentness_facts", observed),
+            patch.object(_BoundFunctionToolModel, "model_steering_pending", inside_claim),
             patch.object(RunStorage, "write", no_empty_writer),
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(len(steering), 1)
-        self.assertEqual(steering[0].steering_inputs, ())
+        self.assertEqual(steering, [False])
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(custody._closed)
 
-    def test_closed_steering_observes_new_input_and_preserves_atomic_model_receipt(self):
+    def test_model_claim_observes_new_steering_and_preserves_atomic_model_receipt(self):
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.sessions.personal.storage import (
             PersonalExecutionStorage,
         )
-        from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
+        from branespace.app.services.agents.tools.execution.model_moves import (
+            FunctionToolModelMoves,
+        )
 
         custody = self.consume()
-        acquire = type(self.provider).function_tool_currentness_facts
+        start = FunctionToolModelMoves._start
         write = RunStorage.write
         inserted, writers = [], []
-        text = "private steering arriving before final currentness facts"
+        text = "private steering arriving before model claim"
 
-        def observed(provider, request):
-            if request.read_steering_inputs and not inserted:
+        def observed(owner, *args):
+            if not inserted:
+                turn = owner._bound.session._turn
                 inserted.append(PendingInputs(
-                    self.home, execution=PersonalExecutionStorage(provider),
+                    self.home, execution=PersonalExecutionStorage(self.provider),
                 ).enqueue(
-                    session_id=request.expected_turn.conversation_id,
+                    session_id=turn.conversation_id,
                     input_id=str(uuid4()), mode="steer",
-                    target_turn_id=request.expected_turn.turn_id,
+                    target_turn_id=turn.turn_id,
                     command={"family": "steer", "submission": {"text": text}},
                 ))
-            return acquire(provider, request)
+            return start(owner, *args)
 
         @contextmanager
         def observed_writer(owner, operation):
@@ -901,9 +902,7 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
                 yield phase
 
         with (
-            patch.object(_BoundFunctionToolModel, "_require_current_boundary",
-                         _BoundFunctionToolModel._require_closed_current_boundary),
-            patch.object(type(self.provider), "function_tool_currentness_facts", observed),
+            patch.object(FunctionToolModelMoves, "_start", observed),
             patch.object(RunStorage, "write", observed_writer),
         ):
             result = execute_function_tool_cli_launch(custody)
