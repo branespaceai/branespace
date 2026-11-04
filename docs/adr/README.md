@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-071/121/175's 2026-11-04 child-construction clarification makes bound
+inference preparation an inert local binding. Actual child invocation owns fresh
+runtime/grant admission; construction neither reads storage nor advances a
+publication frontier, including an optional retention child that is never used.
+
 ADR-121/175's 2026-11-04 coordination clarification replaces local Memory lock
 databases with native shared/exclusive file locks. Existing exclusion, private
 file custody and authority admission after waiting remain; selected database

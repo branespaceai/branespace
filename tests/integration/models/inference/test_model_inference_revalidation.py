@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -46,6 +46,38 @@ DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model
 
 
 class PublishedBoundModelCurrentnessTests(unittest.TestCase):
+    def test_child_construction_uses_captured_metadata_without_storage(self):
+        with _mounted_bound_fixture() as fixture:
+            child = _reseal_without_storage(fixture)
+            self.assertEqual(child, fixture.child)
+            self.assertIs(child._runtime_snapshot, fixture.child._runtime_snapshot)
+            self.assertEqual(child._publication._state.cursor,
+                             fixture.child._publication._state.publication.cursor)
+            self.assertEqual(fixture.provider_call_count, 0)
+
+    def test_inert_child_does_not_authorize_a_revoked_or_disabled_provider(self):
+        from tests.integration.models.inference.test_bound_model_inference_invocations import (
+            _invoke,
+            _model_events,
+            _revoke,
+        )
+
+        for change in ("grant", "runtime"):
+            with self.subTest(change=change), _mounted_bound_fixture() as fixture:
+                if change == "grant":
+                    _revoke(fixture)
+                else:
+                    disable_plugin(
+                        home=fixture.app_home, plugin_source_roots=(fixture.source_root,),
+                        plugin_id=fixture.child.provider.provider_plugin_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+                child = _reseal_without_storage(fixture)
+                result = _invoke(replace(fixture, child=child))
+                self.assertIn(result.invocation_state, ("authority_denied", "unavailable"))
+                self.assertEqual(fixture.provider_call_count, 0)
+                self.assertEqual(_model_events(fixture), ())
+
     def test_combined_authority_read_keeps_original_frontier_and_rejects_changeback(self):
         from branespace.app.services.extensions.management.lifecycle.commands import enable_plugin
         from tests.integration.models.inference.test_bound_model_inference_invocations import (
@@ -107,6 +139,34 @@ class PublishedBoundModelCurrentnessTests(unittest.TestCase):
                     self.assertEqual(_invoke(fixture).invocation_state, "unavailable")
                 self.assertEqual(fixture.provider_call_count, 0)
                 self.assertEqual(_model_events(fixture), ())
+
+
+def _reseal_without_storage(fixture):
+    from branespace.app.services.models.inference.bound_invocations import (
+        _preseal_model_inference_child,
+    )
+
+    original = fixture.child
+    provider = original._storage_provider
+    with ExitStack() as patches:
+        patches.enter_context(patch.object(type(provider.connection_owner), "_connection",
+            side_effect=AssertionError("Inert model child borrowed a database connection")))
+        for name in ("session", "phase_session", "_resource_read_phase"):
+            if hasattr(type(provider), name):
+                patches.enter_context(patch.object(type(provider), name,
+                    side_effect=AssertionError("Inert model child acquired storage")))
+        return _preseal_model_inference_child(
+            caller_activation=original.caller_activation,
+            provider=original.provider,
+            provider_activation=original.provider_activation,
+            provider_contract=original.provider_contract,
+            authority_scope=original.authority_scope,
+            loading_result=original._runtime_snapshot,
+            app_home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=original._publication._mounted,
+            storage_provider=provider,
+        )
 
 
 @contextmanager

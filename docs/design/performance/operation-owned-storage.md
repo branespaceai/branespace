@@ -2995,3 +2995,67 @@ open; this is not completion of the overall objective.
 Exact commands, complete census/driver traces, baseline failure reproduction,
 macOS/Linux results and timings are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-generation-file-locks-2dtxza9r/`.
+
+## Inert retention-model child construction — 2026-11-04
+
+R&D continuation from `68ec2f7ce`. The remaining Observe runtime observation was
+inside `_preseal_model_inference_child`, before any model callback. The measured
+Observe declines retention and never invokes that child. Constructing its optional
+capability nevertheless opened a database acquisition to validate runtime
+currentness. This was constructor-owned work, not an effect admission.
+
+Bound inference-child construction now retains the exact loaded publication and
+binding locally. Existing checked-publication consumers still explicitly observe
+currentness. The shared binding implementation validates local mount, runtime,
+source-root and participant identity; it neither reads storage nor advances the
+publication frontier. Actual child invocation still acquires current runtime and
+exact grant facts before disclosure. The implementation is common to all selected
+adapters, and no plugin interface or database routine changes. ADR-071/121/175 and
+the spine clarify this existing ownership rule.
+
+| Counter, unchanged complete Memory turn | Before | After |
+| --- | ---: | ---: |
+| Database boundaries / acquisitions / cuts | 31 / 31 / 31 | 30 / 30 / 30 |
+| Unbudgeted acquisitions | 9 | 8 |
+| Python `execute()` | 669 | 668 |
+| Python `executemany()` | 12 | 12 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The fixed ratchet is lowered to 30/668/12 and forbids acquisitions from the inert
+model-child constructor. The full unchanged scenario passes. Six budget checks
+pass; the original 19-boundary acceptance test remains red (`30 > 19`).
+
+Eighteen inference tests pass, including storage-free construction, a normal
+grant revocation or plugin disable before construction blocking actual invocation,
+change-back detection, and participant/mount closure during grant acquisition.
+The construction test fences the underlying connection borrower as well as the
+session ports; the original constructor behavior fails that test. Its initial
+session-port-only fence was insufficient and was corrected before acceptance.
+Both Memory revocation-after-preparation/claim tests pass. Seventy-eight focused
+architecture checks pass. Ruff, whitespace and affected structure checks pass.
+Three additional shared-publication cases produce one pass and two errors: the
+older tests access a removed reader-owned `_connection` field. Both errors
+reproduce on the isolated unchanged `68ec2f7ce` archive. They remain open and
+are not counted as passes or used to claim connection-lifetime conformance.
+
+Exact verification commands:
+
+```text
+.venv/bin/python -m unittest tests.integration.models.inference.test_model_inference_revalidation.PublishedBoundModelCurrentnessTests tests.integration.models.inference.test_bound_structured_inference
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_recall_revocation_during_inert_handle_preparation_blocks_provider tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_observe_grant_revoked_after_claim_still_blocks_provider
+.venv/bin/python -m unittest tests.architecture.models.embedding.test_bound_model_embedding_architecture tests.architecture.memory.test_memory_runtime_boundaries tests.architecture.repository.test_import_and_core_boundaries tests.architecture.governance.test_storage_baseline_adr
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_memory_budget
+.venv/bin/python -m unittest tests.integration.models.embedding.test_model_embedding_published_route.PublishedEmbeddingRouteTests.test_publication_proof_custody_and_foreign_roots_fail_closed tests.integration.models.embedding.test_model_embedding_published_route.PublishedEmbeddingRouteTests.test_mounted_reader_is_shared_without_standalone_downgrade tests.integration.models.embedding.test_model_embedding_published_route.PublishedEmbeddingRouteTests.test_mounted_reader_owner_generation_and_database_identity_fail_closed
+```
+
+Three alternating unprofiled baseline/current action samples, excluding fixture
+setup and assertions, give medians of 1.225 → 1.226 s total, 0.150 → 0.149 s Recall,
+0.343 → 0.328 s model, and 0.050 → 0.053 s Observe. They establish no general
+latency improvement. Full native-engine Memory runs and release qualification
+were not rerun for this local construction change. Remaining model-preparation,
+provider-entry, delivery and notification owners, SQL density and the previously
+recorded failures are still open; the overall goal is incomplete.
+
+The census, complete Python driver trace, regression failure, exact verification
+logs, isolated baseline and timing samples are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-memory-entry-irnr488c/`.

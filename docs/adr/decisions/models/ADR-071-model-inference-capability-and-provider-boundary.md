@@ -6,6 +6,13 @@ Date: 2026-07-01
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121/175: constructing a bound inference child
+retains exact loaded publication and binding metadata without opening storage.
+Construction checks local identity and lifetime, grants no authority and advances
+no publication frontier. Actual child admission still reads current runtime and
+exact grant facts before disclosure; intervening revocation or runtime changes
+block that invocation.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 

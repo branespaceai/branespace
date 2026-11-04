@@ -263,7 +263,22 @@ def _capture_published_runtime_participant(
     *, home, plugin_source_roots, runtime_snapshot, selected_plugin_ids, mounted_runtime=None,
     storage_session=None,
 ):
-    """Capture once after preparation; legacy results retain their full checks."""
+    proof = _retain_published_runtime_participant(
+        home=home, plugin_source_roots=plugin_source_roots, runtime_snapshot=runtime_snapshot,
+        selected_plugin_ids=selected_plugin_ids, mounted_runtime=mounted_runtime,
+    )
+    if proof is not None:
+        proof._require_current(
+            runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session,
+        )
+    return proof
+
+
+def _retain_published_runtime_participant(
+    *, home, plugin_source_roots, runtime_snapshot, selected_plugin_ids, mounted_runtime=None,
+):
+    """Bind loaded metadata locally; actual use still requires current facts."""
     if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
         raise ValueError("mounted_runtime_currentness_unavailable")
     publication = runtime_snapshot._publication_metadata
@@ -308,9 +323,8 @@ def _capture_published_runtime_participant(
         mounted_runtime,
         reader_owner,
     )
-    proof._require_current(
+    proof._require_local_identity(
         runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots,
-        storage_session=storage_session,
     )
     return proof
 

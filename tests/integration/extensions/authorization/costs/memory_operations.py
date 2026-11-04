@@ -34,10 +34,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 31
-BEST_ACQUISITIONS = 31
-BEST_CUTS = 31
-BEST_EXECUTES = 669
+BEST_DATABASE_UNITS = 30
+BEST_ACQUISITIONS = 30
+BEST_CUTS = 30
+BEST_EXECUTES = 668
 BEST_BATCHES = 12
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -247,6 +247,9 @@ def assert_complete_census(case, report):
 
 def assert_ratchet(case, report):
     assert_complete_census(case, report)
+    case.assertFalse([row for row in report["acquisitions"] if any(
+        site.endswith(":_preseal_model_inference_child") for site in row["sites"]
+    )], "Inert optional model-child construction must not acquire storage")
     for row in report["operations"]:
         case.assertNotIn(row["name"], {"move.initial", "move.prefix",
                          "move.delivery", "run.callback.delivery", "run.callback.currentness",

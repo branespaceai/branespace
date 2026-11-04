@@ -6,6 +6,12 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-071/175: an optional retention-model child's
+construction uses captured binding/publication metadata without a database
+observation. It grants no child authority; actual child invocation retains fresh
+runtime and exact grant admission. Declining retention requires no model-child
+admission merely because the Profile offers that capability.
+
 Clarified 2026-11-04 with ADR-175: local provider/scope coordination uses native
 file locks instead of SQLite lock databases. Shared preflight, exclusive scope
 writers and provider-wide exclusion retain their ordering and lifetime. Corpus

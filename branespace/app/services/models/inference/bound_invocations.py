@@ -26,6 +26,7 @@ from branespace.app.services.extensions.runtime.loading.lifetime import runtime_
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+    _retain_published_runtime_participant,
 )
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
@@ -177,7 +178,7 @@ def _preseal_model_inference_child(
     mounted_runtime: MountedPluginRuntime,
     storage_provider: PluginRuntimeStorageProvider,
 ) -> _PresealedModelInferenceChild:
-    """Keep provider binding context construction inside the model service boundary."""
+    """Bind inert child metadata; invocation owns fresh runtime/grant admission."""
 
     plan = plan_model_inference_provider_bindings(
         active_capabilities=handler_ready_active_capabilities(
@@ -191,7 +192,7 @@ def _preseal_model_inference_child(
     binding_context = model_inference_provider_binding_context_from_plan(plan)
     if binding_context is None:
         raise ValueError
-    publication = _capture_published_runtime_participant(
+    publication = _retain_published_runtime_participant(
         home=app_home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=loading_result,
