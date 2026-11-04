@@ -168,7 +168,7 @@ def complete_managed_engine_in_transaction(
             relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
             actor_id=operation.facts.agent_provider_plugin_id,
         )
-    current = _mark_turn(session, operation, output, terminal, state, reason, now)
+    current = _mark_turn(session, scope, operation, output, terminal, state, reason, now)
     if state is not AgentSessionTurnState.OUTCOME_UNKNOWN:
         registry.dispose_custody(
             retained_authority_id,
@@ -323,7 +323,7 @@ def _output_relations(session, scope, operation, message_id):
         )
 
 
-def _mark_turn(session, operation, output, terminal, state, reason, now):
+def _mark_turn(session, scope, operation, output, terminal, state, reason, now):
     turn, life = operation.turn, operation.lifecycle
     values = dict(
         agent_run_invocation_id=operation.origin.operation_id,
@@ -333,7 +333,8 @@ def _mark_turn(session, operation, output, terminal, state, reason, now):
         output_message_id=None if output is None else output.message_id,
         output_content_object_id=None if output is None else output.content_object_id,
     )
-    event = session.events.append(
+    event = session.events.append_in_current_transaction(
+        scope=scope,
         event_type={
             AgentSessionTurnState.COMPLETED: AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
             AgentSessionTurnState.FAILED: AGENT_SESSION_TURN_FAILED_EVENT_TYPE,

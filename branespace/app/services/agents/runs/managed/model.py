@@ -253,7 +253,8 @@ def begin_model_in_transaction(
     started = append_model_started_in_current_transaction(
         session=session, scope=scope, context=context
     )
-    session.events.append(
+    session.events.append_in_current_transaction(
+        scope=scope,
         event_type=_DISPATCH,
         source=_SOURCE,
         actor_id=operation.facts.agent_provider_plugin_id,
@@ -353,7 +354,8 @@ def finish_model_in_transaction(
             if event.payload.get("child_id") == request.invocation_id
         )
         if not observations:
-            session.events.append(
+            session.events.append_in_current_transaction(
+                scope=scope,
                 event_type=_OBSERVED,
                 source=_SOURCE,
                 actor_id=operation.facts.agent_provider_plugin_id,

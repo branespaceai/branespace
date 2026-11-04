@@ -163,7 +163,8 @@ def delete_connection_with_secret_events(
 ) -> ConnectionDeleteResult:
     storage_session.require_participants(scope)
     for owned_ref in owned_secret_refs:
-        storage_session.events.append(
+        storage_session.events.append_in_current_transaction(
+            scope=scope,
             event_type=SECRET_DELETED_EVENT_TYPE,
             actor_id=actor_id,
             source=SECRET_EVENT_SOURCE,

@@ -52,7 +52,6 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 ARTIFACT_ACQUIRED_EVENT = "kernel.conversation.turn.artifact_acquired"
 ARTIFACT_DISCLOSURE_ADMITTED_EVENT = "kernel.conversation.turn.artifact_disclosure_admitted"
@@ -318,7 +317,8 @@ class RunArtifactCustody:
                     "source_binding_digest": source_binding_digest,
                     "relation_id": relation.id,
                 }
-                event = phase.session.events.append(
+                event = phase.session.events.append_in_current_transaction(
+                    scope=scope,
                     event_type=ARTIFACT_ACQUIRED_EVENT,
                     actor_id=self.identity.actor_id,
                     source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -343,7 +343,8 @@ class RunArtifactCustody:
                 self._current(phase, scope)
                 self._materialize_acquired(acquired, phase)
                 self._require_disclosure(scope, acquired, approval_id, phase=phase)
-                event = phase.session.events.append(
+                event = phase.session.events.append_in_current_transaction(
+                    scope=scope,
                     event_type=ARTIFACT_DISCLOSURE_ADMITTED_EVENT,
                     actor_id=self.identity.actor_id,
                     source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -429,13 +430,7 @@ class RunArtifactCustody:
 
     def _registry(self, phase):
         self._storage.require_phase(phase)
-        storage = phase.session
-        return BraneRegistryService(
-            branes=storage.branes,
-            relations=storage.relations,
-            events=storage.events,
-            transactions=storage.transactions,
-        )
+        return phase.session.brane_commands
 
     def _materialize_acquired(self, acquired, phase) -> Mapping[str, Any]:
         from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict

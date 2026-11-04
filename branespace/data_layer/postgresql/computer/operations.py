@@ -17,6 +17,7 @@ from branespace.data_layer.postgresql.computer.records import (
 from branespace.data_layer.postgresql.computer.terminal_reads import (
     PostgreSQLSequentialComputerOperationReader,
 )
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
@@ -133,16 +134,17 @@ class PostgreSQLSequentialComputerOperationStore(PostgreSQLSequentialComputerOpe
                 "Computer resource is already reserved."
             )
         try:
-            row = self._connection.execute(
-                f"INSERT INTO {_TABLE} ({_RUN_OPERATION_COLUMNS_SQL}) "
-                f"VALUES ({', '.join('%s' for _ in _RUN_OPERATION_COLUMNS)}) "
-                f"RETURNING {_RUN_OPERATION_COLUMNS_SQL}",
-                _values(exact),
-            ).fetchone()
-            lock = self._connection.execute(
-                f"INSERT INTO {_LOCKS} ({_LOCK_COLUMNS}) VALUES (%s, %s, %s, %s) RETURNING {_LOCK_COLUMNS}",
-                _lock_values(reservation),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"INSERT INTO {_TABLE} ({_RUN_OPERATION_COLUMNS_SQL}) "
+                    f"VALUES ({', '.join('%s' for _ in _RUN_OPERATION_COLUMNS)}) "
+                    f"RETURNING {_RUN_OPERATION_COLUMNS_SQL}",
+                    _values(exact),
+                ).fetchone()
+                lock = self._connection.execute(
+                    f"INSERT INTO {_LOCKS} ({_LOCK_COLUMNS}) VALUES (%s, %s, %s, %s) RETURNING {_LOCK_COLUMNS}",
+                    _lock_values(reservation),
+                ).fetchone()
         except Error:
             unavailable()
         if lock is None or tuple(lock.values()) != _lock_values(reservation):
@@ -188,26 +190,27 @@ class PostgreSQLSequentialComputerOperationStore(PostgreSQLSequentialComputerOpe
         ):
             unavailable()
         try:
-            row = self._connection.execute(
-                f"UPDATE {_TABLE} SET state=%s, terminal_event_id=%s, provider_outcome=%s, updated_at=%s "
-                f"WHERE {_EXPECTED_WHERE} RETURNING {_RUN_OPERATION_COLUMNS_SQL}",
-                (
-                    after.state.value,
-                    event.id,
-                    after.provider_outcome,
-                    after.payload["updated_at"],
-                    *_values(before),
-                ),
-            ).fetchone()
-            if row is None:
-                raise SequentialRunComputerExecutionCompareAndSetError(
-                    "Computer operation compare-and-set lost."
-                )
-            lock = self._connection.execute(
-                f"DELETE FROM {_LOCKS} WHERE physical_resource_lock_id=%s AND operation_schema_id=%s "
-                f"AND operation_id=%s AND reserved_at=%s RETURNING {_LOCK_COLUMNS}",
-                _lock_values(reservation),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"UPDATE {_TABLE} SET state=%s, terminal_event_id=%s, provider_outcome=%s, updated_at=%s "
+                    f"WHERE {_EXPECTED_WHERE} RETURNING {_RUN_OPERATION_COLUMNS_SQL}",
+                    (
+                        after.state.value,
+                        event.id,
+                        after.provider_outcome,
+                        after.payload["updated_at"],
+                        *_values(before),
+                    ),
+                ).fetchone()
+                if row is None:
+                    raise SequentialRunComputerExecutionCompareAndSetError(
+                        "Computer operation compare-and-set lost."
+                    )
+                lock = self._connection.execute(
+                    f"DELETE FROM {_LOCKS} WHERE physical_resource_lock_id=%s AND operation_schema_id=%s "
+                    f"AND operation_id=%s AND reserved_at=%s RETURNING {_LOCK_COLUMNS}",
+                    _lock_values(reservation),
+                ).fetchone()
         except Error:
             unavailable()
         if lock is None or tuple(lock.values()) != _lock_values(reservation):

@@ -233,9 +233,16 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         ):
             self.storage.currentness_facts(native)
         for values in ({"callback_ordinal": True}, {"move_type": ""},
+                       {"callback_ordinal": 0}, {"move_id": None},
                        {"move_states": ()}, {"move_states": (MoveState.COMPLETED, MoveState.COMPLETED)}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 replace(native, **values)
+        empty = replace(native, move_id=None, move_type=None, callback_ordinal=0)
+        self.assertEqual(empty.prefix_read_limit, 1)
+        unexpected = self.storage.currentness_facts(empty)
+        self.assertEqual(len(unexpected.moves), 1)
+        with self.assertRaisesRegex(ValueError, "prefix_invalid"):
+            self.outer._selected.require_closed_facts(unexpected, request=empty)
 
     def test_currentness_owner_rejects_reentry_and_releases_guard_after_failure(self):
         request = self.request_facts()

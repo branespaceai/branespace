@@ -52,6 +52,7 @@ class SequentialAgentModelFactLedgerAdapter:
             (self._transactions is not session and self._transactions is not session.transactions)
             or self._events is not session.events
             or self._relation_store is not session.relations
+            or self._relation_writer is not session.brane_commands
         ):
             raise ValueError("model fact ledger participants differ from its storage phase.")
 

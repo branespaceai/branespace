@@ -186,8 +186,8 @@ class FunctionToolMoveCurrentnessRequest:
     """Exact role callback tail for admission or delivery, without model policy.
 
     The callback's already captured ordinal bounds the full ordered prefix plus
-    one contradictory row. The host must prove that exact tail; the reader may
-    never adopt a different current tail or silently truncate an extra Move.
+    one contradictory row. Zero represents delivery before the first Move,
+    with no tail identity. The reader must never adopt an unexpected Move.
     """
 
     acquisition_id: str
@@ -202,9 +202,9 @@ class FunctionToolMoveCurrentnessRequest:
     profile_cursor: ProfilePreparationChangeCursor
     profile_dependencies: frozenset[ProfilePreparationDependencyKey]
     runtime_cursor: ProfilePreparationChangeCursor
-    move_id: str
+    move_id: str | None
     callback_ordinal: int
-    move_type: str
+    move_type: str | None
     move_states: tuple[MoveState, ...]
 
     def __post_init__(self):
@@ -213,12 +213,16 @@ class FunctionToolMoveCurrentnessRequest:
             or str(UUID(self.acquisition_id)) != self.acquisition_id
             or type(self.history) is not CoreHistoryAdmission
             or any(type(value) is not str or not value or value != value.strip()
-                   for value in (self.job_id, self.run_id, self.delegation_id, self.move_id))
+                   for value in (self.job_id, self.run_id, self.delegation_id))
             or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
-            or type(self.callback_ordinal) is not int or not 0 < self.callback_ordinal < 2**63 - 1
-            or type(self.move_type) is not str or not self.move_type or len(self.move_type) > 128
+            or type(self.callback_ordinal) is not int or not 0 <= self.callback_ordinal < 2**63 - 1
+            or (self.callback_ordinal == 0 and (self.move_id is not None or self.move_type is not None))
+            or (self.callback_ordinal > 0 and (
+                type(self.move_id) is not str or not self.move_id or self.move_id != self.move_id.strip()
+                or type(self.move_type) is not str or not self.move_type or len(self.move_type) > 128
+            ))
             or type(self.move_states) is not tuple or not self.move_states
             or len(set(self.move_states)) != len(self.move_states)
             or any(type(state) is not MoveState or state not in {

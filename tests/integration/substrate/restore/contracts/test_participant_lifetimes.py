@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -217,8 +218,11 @@ class ParticipantLifetimeContract:
         self.addCleanup(storage.close)
         return storage
 
-    def append(self, phase):
-        return phase.session.events.append(
+    def append(self, phase, *, owned=False):
+        append = (phase.session.events.append_in_current_transaction if owned
+                  else phase.session.events.append)
+        return append(
+            **({"scope": phase.scope} if owned else {}),
             event_type="test.participant.lifetime", actor_id=None,
             source="test.participant", payload={},
         )
@@ -229,8 +233,8 @@ class ParticipantLifetimeContract:
             patch.object(type(storage.provider), "session", side_effect=AssertionError("preflight")),
             storage.write("writer.one_transaction") as phase,
         ):
-            self.assertIsNone(phase.session.transactions._storage_phase)
-            event = self.append(phase)
+            self.assertIs(phase.session.transactions._storage_phase.scope, phase.scope)
+            event = self.append(phase, owned=True)
         with storage.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.events.get_event(event.id), event)
 
@@ -242,27 +246,30 @@ class ParticipantLifetimeContract:
         @contextmanager
         def observed(provider, **options):
             with open_phase(provider, **options) as owner:
-                session = owner._session
-                require = type(session).require_participants
+                transaction = owner.admitted_transaction
 
-                def admission(active, scope):
-                    boundaries.append(scope)
-                    require(active, scope)
+                @contextmanager
+                def admission(active):
+                    self.assertIs(active, owner)
+                    with transaction() as result:
+                        boundaries.append(("enter", result[1]))
+                        yield result
+                    boundaries.append(("exit", result[1]))
 
                 with (
-                    patch.object(type(session), "require_participants", admission),
-                    patch.object(type(session.history), "current",
-                                 side_effect=AssertionError("duplicate history acquisition")),
+                    patch.object(type(owner), "admitted_transaction", admission),
+                    patch.object(type(owner), "transaction",
+                                 side_effect=AssertionError("duplicate generic acquisition")),
                 ):
                     yield owner
 
         with (patch.object(type(storage.provider), "phase_session", observed),
               storage.write("writer.one_admission") as phase):
-            self.assertEqual(boundaries, [phase.scope])
-            event = self.append(phase)
+            self.assertEqual(boundaries, [("enter", phase.scope)])
+            event = self.append(phase, owned=True)
             phase.require()
             scope = phase.scope
-        self.assertEqual(boundaries, [scope, scope])
+        self.assertEqual(boundaries, [("enter", scope), ("exit", scope)])
         with storage.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.events.get_event(event.id), event)
 
@@ -283,7 +290,8 @@ class ParticipantLifetimeContract:
     def test_native_boundary_rejects_a_changed_canonical_history(self):
         storage = self.run_storage()
         with self.assertRaises(CoreStorageUnavailable), storage.write("writer.history") as phase:
-            event = phase.session.events.append(
+            event = phase.session.events.append_in_current_transaction(
+                scope=phase.scope,
                 event_type=CORE_HISTORY_TRANSITION_EVENT, actor_id="local.node.operator",
                 source=CORE_STORE_EVENT_SOURCE, payload={},
             )
@@ -320,9 +328,9 @@ class ParticipantLifetimeContract:
             owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
 
         with (patch.object(type(storage.provider), "phase_session", unconfirmed),
-              self.assertRaises(TransactionOutcomeUnknownError),
+              self.assertRaises(TransactionCommittedCleanupError),
               storage.write("writer.cleanup") as phase):
-            event = self.append(phase)
+            event = self.append(phase, owned=True)
         with self.assertRaises(TransactionOutcomeUnknownError):
             phase.require_rolled_back()
         with storage.provider.session(readonly=True) as session, session.read_snapshot():
@@ -332,7 +340,7 @@ class ParticipantLifetimeContract:
         storage = self.run_storage()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with storage.write("participant.lifetime") as phase:
-            event = self.append(phase)
+            event = self.append(phase, owned=True)
             with meter.enabled(), meter.measure("helper_custody"):
                 for _ in range(20):
                     phase.require()
@@ -424,7 +432,7 @@ class ParticipantLifetimeContract:
         foreign_history = replace(storage.history, identity=identity, history_id=identity.history_id)
         reached = []
         with self.assertRaises(CoreStorageUnavailable), storage.write("participant.history") as phase:
-            event = self.append(phase)
+            event = self.append(phase, owned=True)
             phase.session._expected_history = foreign_history
             # A local custody check is explicitly not an admission decision.
             phase.require()

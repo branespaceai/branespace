@@ -10,7 +10,7 @@ from branespace.data_layer.postgresql.runtime.exclusions import excluded_convers
 from branespace.data_layer.postgresql.substrate.events import _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.data_layer.transactions.fact_readers import local_identity_proves_private_scope
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.data_layer.transactions.query_parts import owned_resource_statement
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
@@ -102,18 +102,20 @@ class PostgreSQLResourceOwnershipStore:
             PrincipalScope(ownership.principal_id, ownership.private_space_id)
         )
         self._require_ownership_fact(ownership)
-        self._connection.execute(
-            "INSERT INTO resource_ownerships "
-            "(resource_id, principal_id, private_space_id, ownership_relation_id, source_event_id) "
-            "VALUES (%s, %s, %s, %s, %s)",
-            (
-                ownership.resource_id,
-                ownership.principal_id,
-                ownership.private_space_id,
-                ownership.ownership_relation_id,
-                ownership.source_event_id,
-            ),
+        values = (
+            ownership.resource_id,
+            ownership.principal_id,
+            ownership.private_space_id,
+            ownership.ownership_relation_id,
+            ownership.source_event_id,
         )
+        with repository_write(self, scope):
+            self._connection.execute(
+                "INSERT INTO resource_ownerships "
+                "(resource_id, principal_id, private_space_id, ownership_relation_id, source_event_id) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                values,
+            )
 
     def get_owned_many(self, resource_ids, principal_scope):
         from branespace.data_layer.transactions.fact_readers import read_owned_records

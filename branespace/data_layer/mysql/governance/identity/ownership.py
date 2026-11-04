@@ -10,7 +10,7 @@ from branespace.data_layer.mysql.runtime.exclusions import excluded_conversation
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.data_layer.transactions.fact_readers import local_identity_proves_private_scope
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.data_layer.transactions.query_parts import owned_resource_statement
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
@@ -107,22 +107,24 @@ class MySQLResourceOwnershipStore:
             PrincipalScope(ownership.principal_id, ownership.private_space_id)
         )
         self._require_ownership_fact(ownership)
-        execute(
-            self._connection,
-            (
-                "INSERT INTO resource_ownerships (resource_id, principal_id, private_space_id, "
-                "ownership_relation_id, source_event_id) VALUES (%(resource_id)s, "
-                "%(principal_id)s, %(private_space_id)s, %(ownership_relation_id)s, "
-                "%(source_event_id)s)"
-            ),
-            {
-                "resource_id": ownership.resource_id,
-                "principal_id": ownership.principal_id,
-                "private_space_id": ownership.private_space_id,
-                "ownership_relation_id": ownership.ownership_relation_id,
-                "source_event_id": ownership.source_event_id,
-            },
-        )
+        values = {
+            "resource_id": ownership.resource_id,
+            "principal_id": ownership.principal_id,
+            "private_space_id": ownership.private_space_id,
+            "ownership_relation_id": ownership.ownership_relation_id,
+            "source_event_id": ownership.source_event_id,
+        }
+        with repository_write(self, scope):
+            execute(
+                self._connection,
+                (
+                    "INSERT INTO resource_ownerships (resource_id, principal_id, private_space_id, "
+                    "ownership_relation_id, source_event_id) VALUES (%(resource_id)s, "
+                    "%(principal_id)s, %(private_space_id)s, %(ownership_relation_id)s, "
+                    "%(source_event_id)s)"
+                ),
+                values,
+            )
 
     def get_owned_many(self, resource_ids, principal_scope):
         from branespace.data_layer.transactions.fact_readers import read_owned_records

@@ -1,5 +1,10 @@
 # Bounded current-state reads
 
+**2026-11-04 correction:** further performance checkpoints are gated on repairing
+the confirmed behavioral regressions. The [review and repair inventory](#regression-review-and-repair-inventory--2026-11-04)
+below supersedes any implication that a lower statement count establishes a
+working composed system. The earlier dated read-model record remains historical.
+
 Date: 2026-10-27. Mode: R&D. Status: implementation in progress.
 This is a design record, not architecture authority or release qualification.
 
@@ -186,3 +191,116 @@ contention improvement, not a query-count reduction. Remaining nested history
 and resource checks, and historical candidate growth, are separate unresolved
 work. These are focused R&D measurements, not release qualification or a claim
 that native engines have the same counts.
+
+
+## Regression review and repair inventory — 2026-11-04
+
+R&D, not release qualification. The independent review examined committed
+`2d473e163a816b087d817f99a79022276ab59a33` and pristine Git archives around the
+reported introducing commits. Each archive was verified against every tracked
+Git blob after testing; standard runners reported no foreign loaded project
+modules. Exact selectors, before/after results, source-integrity checks and
+qualifications are preserved in `/private/tmp/brane-fable-review-b6k_fi00/review.md`.
+The review's 181 executions include repeated helpers and subtests; its failure
+records must not be subtracted from that number to manufacture a pass count.
+No product or test source was changed during the review itself.
+
+**Decision:** the core findings are confirmed. Repair the complete writer paths,
+cancellation ownership/classification and native handoff authority before
+accepting further performance checkpoints. Keep the mutation guards, real grant
+revocation, plugin lifecycle and the fixed Memory operation budget. A passing
+Memory fixture does not establish that skills, Computer or artifacts work.
+
+The disagreements and qualifications matter:
+
+- Editing an unactivated source manifest does not replace its loaded release.
+  ADR-016/118's pre-existing loaded-release decision already permits that edit;
+  lifecycle changes and actual handler substitution remain authoritative.
+- A proven rollback establishes that the attempted transaction did not commit.
+  It does not establish successful cancellation, or erase a possible prior
+  provider effect. Acknowledged revocation and known terminal outcomes must be
+  distinguished from genuinely uncertain effects or commit acknowledgements.
+- The late-cancellation branch is problematic in source, but the independent
+  race reproduction remains outstanding. Existing cancellation failures also
+  encounter the separately confirmed storage-owner error.
+- The two hardcoded diagnostic scripts cannot establish pristine baseline
+  behavior. Their recorded candidate-only use is not itself proof of a false
+  baseline claim. Every future comparison must identify and verify its sources.
+- Missing literal approval labels do not establish missing owner approval.
+  Changed semantics still need traceable authorization and Accepted authority;
+  neither a passing test nor a new assertion supplies it.
+
+### Single repair inventory
+
+The origin column distinguishes passing-before/failing-after proof from source
+history. An untraced origin remains a defect to resolve, not an excuse to leave
+it red. This inventory covers reviewed failures and previously recorded open
+items; it does not claim an exhaustive repository test result.
+
+| Module or behavior | Origin evidence | Repair status |
+| --- | --- | --- |
+| Computer dispatch / operation approvals | Basic success passes `d2992a4d9`, fails `4d5731a84`; verified | Scoped event, graph, operation and approval writers repaired; complete SQLite Computer class 7/7 passing, including restored reached fault injections. Basic dispatch and approval consumption also pass on all four native engines. |
+| Artifact custody | `4d5731a84` changes 15 passes/2 errors to 4 passes/13 errors; verified | All 15 custody cases restored. The two dynamic-model cases still fail on missing Run turn projection in their model fixture; do not count them as passes. |
+| Cancellation storage ownership | Actual-worker cancellation passes `592c83eb4`, fails `8379c03f9`; verified | Canceller-owned selector now performs both profile observations. Complete SQLite class 9/9 passing; actual-worker cancellation also passes on all four native engines. This does not close the separate late-return race below. |
+| Skills / launch | New provenance-writer failure in `4d5731a84`; the skills launch was already red at its parent | Scoped provenance writes repaired. Skill delivery now supports a verified empty Move prefix. Actual skills launch, content-free provenance and real revocation before first delivery pass. The stale borrow-count assertion now checks acquisition release and callback lifetime instead; the operation-budget tests are unchanged. |
+| Participant lifetimes | Current failures reproduced; individual origins untraced | Complete SQLite class 20/20 passing. Positive fixtures use the scoped write command; rejection of arbitrary participant writes remains tested. Known committed cleanup failure retains its distinct exception. |
+| Shared Move prefix | Current failures reproduced; individual origins untraced | Complete module 10/10 passing. Fixtures consume the production scoped ledger and relation command; receipt and cleanup failure coverage remains. |
+| Sequential model storage unit module | Current failures reproduced; individual origins untraced | Fixture now consumes the same scoped brane command as production. Four cases pass, including rejection of a retired relation writer. |
+| Memory runtime observations / Recall cancellation | Source-only behavior `d2992a4d9`; cancellation owner `8379c03f9`; late handoff `f8bc333f0` by source history | Stale source-edit expectation and independent late-cancel race remain open; cancellation owner repair must be exercised through Recall. |
+| Web search / image generation delivery | `_delivery_facts` uses role=None at frame delivery since `72dc9ff95`, by source history | Replace unreachable hook with real revocation at each delivery window; assert injection reached. |
+| Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Rewrite both stale reader probes at the supported owner boundary. |
+| Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
+| Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
+| Native consume after admission revocation | Guard bypass `8a2c0f336`; current behavior reproduced with a real model-grant revocation | Restore consume authority guard and retain a test for revocation after admission before accepting the optimization. |
+| Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Preserve separate knowledge of provider effect, transaction commit and delivery; resolve known outcomes without granting replay. |
+| Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Keep batched SQL but return canonical relation policy to the kernel service. Shared validators alone do not remove duplicated ownership. |
+| ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
+| Repository structural-policy expiry | Existing exceptions have `review_on: 2026-11-01`; introducing commit untraced | The registered policy refuses to run after expiry. No exception was renewed. All 36 affected directory scopes pass the stricter default policy with no exceptions; this does not qualify the whole repository. |
+| Managed completion / turn admission / private deletion | First-failing commit untraced; two representative failures reproduced in the pristine reviewed HEAD archive, with all 8,345 tracked blobs reverified afterwards | Ordinary SQLite namespace admission replaced the existing phase authorizer, losing its transaction observation. Admission now preserves that owner's guard. All 30 SQLite cases across the three classes pass. Native managed/deletion coverage was not run in this repair. |
+| Memory pair identity mutation / Standard Agent Context | Recorded in prior ledgers; individual origins untraced here | Remain open. |
+| SQLite connection-cleanup warnings / native Windows locking | Prior evidence, not reverified by this review | Remain open; no cleanup or platform guarantee claimed. |
+
+The scoped-write audit found 16 direct application event appends: three in Run
+writers, eight receiving caller-owned transactions and five owning ordinary
+transactions. The first eleven now use the existing scoped event command; the
+five ordinary owners were not blindly changed. Resource ownership, Computer
+operation/approval projections and artifact approval commands also required
+explicit registration of their fixed writes. These adapter corrections are
+implemented consistently in SQLite, PostgreSQL, MySQL, Oracle and SQL Server.
+They do not acknowledge arbitrary callback writes or relax phase identity checks.
+
+Repair evidence is in `/private/tmp/brane-writer-repair-qurz4vyx/`. Each JSON
+summary lists exact test selectors and loaded-source provenance. The attempted
+`affected-modules` run had an invalid selector and was interrupted; it is not
+acceptance evidence. `affected-modules-final` is the corrected initial invocation,
+before the subsequent fixture and managed-namespace corrections.
+
+`candidate-manifest.json` records the frozen Python source hashes used for the
+native checks. Each engine's `test-result.json` records four passing cases:
+actual Computer dispatch, one-time approval consumption, actual worker
+cancellation, and rejection of mismatched currentness facts or an unexpected
+Move before first delivery. PostgreSQL took 55.52 seconds, MySQL 107.91 seconds,
+Oracle 138.78 seconds and SQL Server 149.41 seconds inside their test runners.
+These are correctness-run durations, not application latency measurements.
+All four uniquely owned disposable fixtures were removed. Native artifact
+custody/approval and managed-session workflows were not covered by those four
+cases and are not claimed verified.
+
+The final affected-module invocation is recorded exactly in
+`checkpoint-command.json`; its summary, per-test records and full output are
+`checkpoint-modules.json`, `.jsonl` and `.log`. Focused intermediate results
+remain available, including the two real-owner delivery revocation tests and
+the 19-case SQLite artifact-approval module. The earlier uncommitted Recall
+acquisition reduction remains separate and is not accepted as a performance
+checkpoint by this repair. No new operation count or latency gain is claimed.
+
+The final module run completed in 207.77 seconds: **133 passes, two errors and
+30 explicitly skipped native cases**, with no foreign project modules loaded.
+Both errors are the dynamic-model artifact cases listed above. The complete
+SQLite launch (37), participant-lifetime (20), shared-prefix (10), cancellation
+(9), Computer (7), and managed/private-session (30 plus one local deletion outcome) groups pass; so do the four
+sequential-model-storage unit cases and 15 artifact-custody cases. The native
+four-case runs are separate from those skips, not evidence that every skipped
+case passed. Ruff and `git diff --check` pass. The strict affected-directory
+structure report is `checkpoint-structure-strict.json`; the rejected registered
+policy attempt is retained as `checkpoint-structure.json`.

@@ -328,14 +328,19 @@ class FunctionToolRunCurrentness:
         resolve_computer=True,
     ):
         self._require_composition_binding()
-        self._require_profile_configuration(cancellation=cancellation, phase=phase)
-        result = self._selected.composition(
+        owner = self._selected if persistence is None else persistence
+        self._require_profile_configuration(
+            cancellation=cancellation, phase=phase, persistence=owner,
+        )
+        result = owner.composition(
             self, delegation, selected, phase=phase, connection=connection,
             cancellation=cancellation, result_release=result_release, persistence=persistence,
             _remote_observations=_remote_observations, resolve_computer=resolve_computer,
         )
         # A resource resolver may change configuration through a normal owner.
-        self._require_profile_configuration(cancellation=cancellation, phase=phase)
+        self._require_profile_configuration(
+            cancellation=cancellation, phase=phase, persistence=owner,
+        )
         return result
 
     def _require_composition_binding(self):
@@ -345,8 +350,9 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_binding_changed")
 
-    def _require_profile_configuration(self, *, cancellation=False, phase=None):
-        self._selected.require_profile_configuration(self, cancellation=cancellation, phase=phase)
+    def _require_profile_configuration(self, *, cancellation=False, phase=None, persistence=None):
+        owner = self._selected if persistence is None else persistence
+        owner.require_profile_configuration(self, cancellation=cancellation, phase=phase)
 
     def inspect_lifecycle_currentness(
         self, *, phase, job, run, delegation, transaction_scope=None, storage_phase
@@ -646,9 +652,9 @@ class FunctionToolRunCurrentness:
 
     def require_frame_delivery_currentness(self, moves):
         """One fresh release observation of the original acknowledged prefix."""
-        if type(moves) is not tuple or not moves:
+        if type(moves) is not tuple:
             raise FunctionToolSessionUnavailable("function_tool_delivery_prefix_unavailable")
-        return self._delivery_facts(role=None, move_id=moves[-1].id,
+        return self._delivery_facts(role=None, move_id=moves[-1].id if moves else None,
                                     callback_ordinal=len(moves), expected_moves=moves)
 
     def _delivery_facts(self, **selectors):

@@ -11,6 +11,7 @@ from branespace.app.services.agents.runs.function_tools.execution import native_
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
@@ -27,7 +28,11 @@ from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import test_context, test_profile
+from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
 
@@ -175,27 +180,24 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
             )
 
     def launch_with_lost_acknowledgement(self, event_type):
-        compose = native_roles._compose_sequential_computer_callback
+        write = RunStorage.write
         lost = []
+        target = "move.intent" if event_type == INTENT else "move.terminal"
 
-        def altered(**values):
-            composition = compose(**values)
-            manager, events = values["transactions"], values["events"]
-            original = manager.transaction
+        @contextmanager
+        def uncertain(owner, operation):
+            observed = ()
+            with write(owner, operation) as phase:
+                yield phase
+                if operation == target:
+                    observed = phase.session.events.list_events_by_type(
+                        event_types=(event_type,), limit=1,
+                    )
+            if observed and not lost:
+                lost.append(True)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-            @contextmanager
-            def uncertain(**options):
-                with original(**options) as scope:
-                    yield scope
-                    observed = events.list_events_by_type(event_types=(event_type,), limit=1)
-                if observed and not lost:
-                    lost.append(True)
-                    raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
-
-            self.enterContext(patch.object(manager, "transaction", uncertain))
-            return composition
-
-        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+        with patch.object(RunStorage, "write", uncertain):
             result = self.launch()
         self.assertEqual(lost, [True])
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
@@ -212,21 +214,29 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
         self.assert_unsettled(result, terminal=True)
 
     def test_t1_rollback_leaves_no_move_intent_or_provider_effect(self):
-        compose = native_roles._compose_sequential_computer_callback
+        write = RunStorage.write
+        injected = []
 
-        def altered(**values):
-            composition = compose(**values)
-            create = composition.operations.create_intent_operation
+        @contextmanager
+        def altered(owner, operation):
+            with write(owner, operation) as phase:
+                if operation != "move.intent":
+                    yield phase
+                    return
+                operations = phase.session.sequential_computer_operations
+                create = operations.create_intent_operation
 
-            def fail(**arguments):
-                create(**arguments)
-                raise RuntimeError("synthetic T1 rollback")
+                def fail(**arguments):
+                    create(**arguments)
+                    injected.append(True)
+                    raise RuntimeError("synthetic T1 rollback")
 
-            self.enterContext(patch.object(composition.operations, "create_intent_operation", fail))
-            return composition
+                with patch.object(operations, "create_intent_operation", fail):
+                    yield phase
 
-        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+        with patch.object(RunStorage, "write", altered):
             result = self.launch()
+        self.assertEqual(injected, [True])
         self.assertEqual(result.state, "failed", result.reason_code)
         self.assertFalse(self.source.computer_calls.exists())
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -277,3 +287,21 @@ class PostgreSQLComputerWorkerTests(SelectedComputerWorkerContract, unittest.Tes
             result = self.launch()
         self.assertEqual(result.state, "outcome_unknown")
         self.assertFalse(self.source.computer_calls.exists())
+
+
+class _NativeComputerWorkerFixture(SelectedComputerWorkerContract, _NativeFactsFixture):
+    def setUp(self):
+        self.setup_computer(_NativeFactsFixture.setup_selected_fixture)
+
+
+class MySQLComputerWorkerTests(_NativeComputerWorkerFixture, test_launch.MySQLRestoreFixture):
+    fixture_type = test_launch.MySQLRestoreFixture
+    reopen = test_launch.MySQLLaunchTests.reopen
+
+
+class OracleComputerWorkerTests(_NativeComputerWorkerFixture, test_launch.OracleRestoreFixture):
+    fixture_type = test_launch.OracleRestoreFixture
+
+
+class SQLServerComputerWorkerTests(_NativeComputerWorkerFixture, test_launch.SQLServerRestoreFixture):
+    fixture_type = test_launch.SQLServerRestoreFixture

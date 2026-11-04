@@ -18,6 +18,7 @@ from branespace.data_layer.mysql.computer.terminal_reads import (
 )
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import row as native_row
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode as Code,
 )
@@ -116,41 +117,42 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
                 "Run already has a pending computer approval."
             )
         try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                (
-                    "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, "
-                    "schema_version, approval_id, invocation_id, job_id, run_id, "
-                    "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                    "expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, "
-                    "approval_plan_commitment, fingerprint, presenter_session_id, "
-                    "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                    "expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, presenter_decision_proof_digest) "
-                    "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, "
-                    "%(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, "
-                    "%(19)s, %(20)s, %(21)s, %(22)s, %(23)s, %(24)s, %(25)s, %(26)s, %(27)s, "
-                    "%(28)s, %(29)s)"
-                ),
-                _values(exact),
-                select=(
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                    "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                    "predicate_ordinal, expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, "
-                    "approval_plan_commitment, fingerprint, presenter_session_id, "
-                    "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                    "expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, "
-                    "presenter_decision_proof_digest FROM "
-                    "agent_run_sequential_computer_operation_approvals WHERE "
-                    "approval_id=%(3)s"
-                ),
-                select_bindings=("3",),
-                deleting=False,
-            )
+            with repository_write(self, scope):
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    (
+                        "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, "
+                        "schema_version, approval_id, invocation_id, job_id, run_id, "
+                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
+                        "expected_delegation_revision, operation_id, "
+                        "prospective_allowance_ordinal, operation_request_commitment, "
+                        "approval_plan_commitment, fingerprint, presenter_session_id, "
+                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
+                        "expires_at, state_changed_at, approved_at, consumed_at, "
+                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest) "
+                        "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, "
+                        "%(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, "
+                        "%(19)s, %(20)s, %(21)s, %(22)s, %(23)s, %(24)s, %(25)s, %(26)s, %(27)s, "
+                        "%(28)s, %(29)s)"
+                    ),
+                    _values(exact),
+                    select=(
+                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
+                        "run_id, delegation_id, worker_generation_id, callback_ordinal, "
+                        "predicate_ordinal, expected_delegation_revision, operation_id, "
+                        "prospective_allowance_ordinal, operation_request_commitment, "
+                        "approval_plan_commitment, fingerprint, presenter_session_id, "
+                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
+                        "expires_at, state_changed_at, approved_at, consumed_at, "
+                        "invalidation_code, remote_channel_json, "
+                        "presenter_decision_proof_digest FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE "
+                        "approval_id=%(3)s"
+                    ),
+                    select_bindings=("3",),
+                    deleting=False,
+                )
         except Error:
             unavailable()
         return self._readback(exact, row)
@@ -172,7 +174,7 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
                 )
             except SequentialComputerOperationApprovalValidationError:
                 unavailable()
-            return self._cas(current, expired)
+            return self._cas(current, expired, scope=scope)
         return self._fresh(current)
 
     def compare_and_set(self, *, scope, expected, replacement):
@@ -183,7 +185,7 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
         require_transition(before, after)
         if after.state is State.APPROVED:
             self._live(after, observed_at=after.payload["state_changed_at"])
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def consume_in_current_transaction(self, *, scope, expected, transitioned_at):
         self._writer(scope)
@@ -195,7 +197,7 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
         self._live(after, observed_at=transitioned_at)
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def invalidate_for_cancellation_in_current_transaction(self, *, scope, run_id, transitioned_at):
         self._writer(scope)
@@ -216,72 +218,73 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
             )
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
-        return self._cas(current, after)
+        return self._cas(current, after, scope=scope)
 
-    def _cas(self, expected, replacement):
+    def _cas(self, expected, replacement, *, scope):
         if self.get_by_id(expected.approval_id) != expected:
             raise SequentialComputerOperationApprovalCompareAndSetError(
                 "Computer approval has changed."
             )
         try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                (
-                    "UPDATE agent_run_sequential_computer_operation_approvals SET state=%(1)s, "
-                    "state_changed_at=%(2)s, approved_at=%(3)s, consumed_at=%(4)s, "
-                    "invalidation_code=%(5)s, presenter_decision_proof_digest=%(6)s WHERE "
-                    "(schema_id=%(7)s OR (schema_id IS NULL AND %(7)s IS NULL)) AND "
-                    "(schema_version=%(8)s OR (schema_version IS NULL AND %(8)s IS NULL)) AND "
-                    "approval_id=%(9)s AND (invocation_id=%(10)s OR (invocation_id IS NULL AND "
-                    "%(10)s IS NULL)) AND (job_id=%(11)s OR (job_id IS NULL AND %(11)s IS "
-                    "NULL)) AND (run_id=%(12)s OR (run_id IS NULL AND %(12)s IS NULL)) AND "
-                    "(delegation_id=%(13)s OR (delegation_id IS NULL AND %(13)s IS NULL)) AND "
-                    "(worker_generation_id=%(14)s OR (worker_generation_id IS NULL AND %(14)s "
-                    "IS NULL)) AND (callback_ordinal=%(15)s OR (callback_ordinal IS NULL AND "
-                    "%(15)s IS NULL)) AND (predicate_ordinal=%(16)s OR (predicate_ordinal IS "
-                    "NULL AND %(16)s IS NULL)) AND (expected_delegation_revision=%(17)s OR "
-                    "(expected_delegation_revision IS NULL AND %(17)s IS NULL)) AND "
-                    "(operation_id=%(18)s OR (operation_id IS NULL AND %(18)s IS NULL)) AND "
-                    "(prospective_allowance_ordinal=%(19)s OR (prospective_allowance_ordinal "
-                    "IS NULL AND %(19)s IS NULL)) AND (operation_request_commitment=%(20)s OR "
-                    "(operation_request_commitment IS NULL AND %(20)s IS NULL)) AND "
-                    "(approval_plan_commitment=%(21)s OR (approval_plan_commitment IS NULL AND "
-                    "%(21)s IS NULL)) AND (fingerprint=%(22)s OR (fingerprint IS NULL AND "
-                    "%(22)s IS NULL)) AND (presenter_session_id=%(23)s OR "
-                    "(presenter_session_id IS NULL AND %(23)s IS NULL)) AND "
-                    "(presenter_nonce=%(24)s OR (presenter_nonce IS NULL AND %(24)s IS NULL)) "
-                    "AND (presenter_id=%(25)s OR (presenter_id IS NULL AND %(25)s IS NULL)) "
-                    "AND (approval_method=%(26)s OR (approval_method IS NULL AND %(26)s IS "
-                    "NULL)) AND (state=%(27)s OR (state IS NULL AND %(27)s IS NULL)) AND "
-                    "(issued_at=%(28)s OR (issued_at IS NULL AND %(28)s IS NULL)) AND "
-                    "(expires_at=%(29)s OR (expires_at IS NULL AND %(29)s IS NULL)) AND "
-                    "(state_changed_at=%(30)s OR (state_changed_at IS NULL AND %(30)s IS "
-                    "NULL)) AND (approved_at=%(31)s OR (approved_at IS NULL AND %(31)s IS "
-                    "NULL)) AND (consumed_at=%(32)s OR (consumed_at IS NULL AND %(32)s IS "
-                    "NULL)) AND (invalidation_code=%(33)s OR (invalidation_code IS NULL AND "
-                    "%(33)s IS NULL)) AND (STRCMP(remote_channel_json,%(34)s)=0 OR "
-                    "(remote_channel_json IS NULL AND %(34)s IS NULL)) AND "
-                    "(presenter_decision_proof_digest=%(35)s OR "
-                    "(presenter_decision_proof_digest IS NULL AND %(35)s IS NULL))"
-                ),
-                (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
-                select=(
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                    "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                    "predicate_ordinal, expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, "
-                    "approval_plan_commitment, fingerprint, presenter_session_id, "
-                    "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                    "expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, "
-                    "presenter_decision_proof_digest FROM "
-                    "agent_run_sequential_computer_operation_approvals WHERE "
-                    "approval_id=%(9)s"
-                ),
-                select_bindings=("9",),
-                deleting=False,
-            )
+            with repository_write(self, scope):
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    (
+                        "UPDATE agent_run_sequential_computer_operation_approvals SET state=%(1)s, "
+                        "state_changed_at=%(2)s, approved_at=%(3)s, consumed_at=%(4)s, "
+                        "invalidation_code=%(5)s, presenter_decision_proof_digest=%(6)s WHERE "
+                        "(schema_id=%(7)s OR (schema_id IS NULL AND %(7)s IS NULL)) AND "
+                        "(schema_version=%(8)s OR (schema_version IS NULL AND %(8)s IS NULL)) AND "
+                        "approval_id=%(9)s AND (invocation_id=%(10)s OR (invocation_id IS NULL AND "
+                        "%(10)s IS NULL)) AND (job_id=%(11)s OR (job_id IS NULL AND %(11)s IS "
+                        "NULL)) AND (run_id=%(12)s OR (run_id IS NULL AND %(12)s IS NULL)) AND "
+                        "(delegation_id=%(13)s OR (delegation_id IS NULL AND %(13)s IS NULL)) AND "
+                        "(worker_generation_id=%(14)s OR (worker_generation_id IS NULL AND %(14)s "
+                        "IS NULL)) AND (callback_ordinal=%(15)s OR (callback_ordinal IS NULL AND "
+                        "%(15)s IS NULL)) AND (predicate_ordinal=%(16)s OR (predicate_ordinal IS "
+                        "NULL AND %(16)s IS NULL)) AND (expected_delegation_revision=%(17)s OR "
+                        "(expected_delegation_revision IS NULL AND %(17)s IS NULL)) AND "
+                        "(operation_id=%(18)s OR (operation_id IS NULL AND %(18)s IS NULL)) AND "
+                        "(prospective_allowance_ordinal=%(19)s OR (prospective_allowance_ordinal "
+                        "IS NULL AND %(19)s IS NULL)) AND (operation_request_commitment=%(20)s OR "
+                        "(operation_request_commitment IS NULL AND %(20)s IS NULL)) AND "
+                        "(approval_plan_commitment=%(21)s OR (approval_plan_commitment IS NULL AND "
+                        "%(21)s IS NULL)) AND (fingerprint=%(22)s OR (fingerprint IS NULL AND "
+                        "%(22)s IS NULL)) AND (presenter_session_id=%(23)s OR "
+                        "(presenter_session_id IS NULL AND %(23)s IS NULL)) AND "
+                        "(presenter_nonce=%(24)s OR (presenter_nonce IS NULL AND %(24)s IS NULL)) "
+                        "AND (presenter_id=%(25)s OR (presenter_id IS NULL AND %(25)s IS NULL)) "
+                        "AND (approval_method=%(26)s OR (approval_method IS NULL AND %(26)s IS "
+                        "NULL)) AND (state=%(27)s OR (state IS NULL AND %(27)s IS NULL)) AND "
+                        "(issued_at=%(28)s OR (issued_at IS NULL AND %(28)s IS NULL)) AND "
+                        "(expires_at=%(29)s OR (expires_at IS NULL AND %(29)s IS NULL)) AND "
+                        "(state_changed_at=%(30)s OR (state_changed_at IS NULL AND %(30)s IS "
+                        "NULL)) AND (approved_at=%(31)s OR (approved_at IS NULL AND %(31)s IS "
+                        "NULL)) AND (consumed_at=%(32)s OR (consumed_at IS NULL AND %(32)s IS "
+                        "NULL)) AND (invalidation_code=%(33)s OR (invalidation_code IS NULL AND "
+                        "%(33)s IS NULL)) AND (STRCMP(remote_channel_json,%(34)s)=0 OR "
+                        "(remote_channel_json IS NULL AND %(34)s IS NULL)) AND "
+                        "(presenter_decision_proof_digest=%(35)s OR "
+                        "(presenter_decision_proof_digest IS NULL AND %(35)s IS NULL))"
+                    ),
+                    (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
+                    select=(
+                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
+                        "run_id, delegation_id, worker_generation_id, callback_ordinal, "
+                        "predicate_ordinal, expected_delegation_revision, operation_id, "
+                        "prospective_allowance_ordinal, operation_request_commitment, "
+                        "approval_plan_commitment, fingerprint, presenter_session_id, "
+                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
+                        "expires_at, state_changed_at, approved_at, consumed_at, "
+                        "invalidation_code, remote_channel_json, "
+                        "presenter_decision_proof_digest FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE "
+                        "approval_id=%(9)s"
+                    ),
+                    select_bindings=("9",),
+                    deleting=False,
+                )
         except Error:
             unavailable()
         if row is None:

@@ -411,7 +411,8 @@ def accept_managed_turn_in_transaction(
             actor_id=actor,
         )
         attachment_relation_ids.append(relation.id)
-    accepted = session.events.append(
+    accepted = session.events.append_in_current_transaction(
+        scope=scope,
         event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
         actor_id=actor,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,

@@ -135,7 +135,8 @@ def delete_owned_conversation_in_transaction(
         previous_revision=current.session_revision,
         command_origin=origin,
     )
-    event = session.events.append(
+    event = session.events.append_in_current_transaction(
+        scope=transaction_scope,
         event_type=AGENT_SESSION_DELETED_EVENT_TYPE,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         actor_id=actor_id,

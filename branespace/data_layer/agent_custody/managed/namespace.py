@@ -44,21 +44,12 @@ class ManagedNamespaceAcquisition:
 
     def require_runtime_guard(self, handle, session):
         """Keep the stronger SQLite phase authorizer installed by its owner."""
-        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-
         self.require(handle, session)
-        transactions = session.transactions
-        if (self.components.dialect != "sqlite" or type(transactions) is not SQLiteUnitOfWork
-                or transactions._connection is not session._connection or transactions._retired):
+        if self.components.dialect != "sqlite":
             raise NamespaceAdmissionError("Managed fixed entry has no native runtime guard.")
-        if not transactions._phase_guard_active:
-            # The callback-bearing entry retains the ordinary runtime profile
-            # and its legitimate generic savepoints. Attest that exact lease;
-            # never replace its authorizer or claim a closed-command profile.
-            self.components.namespace._require_runtime_guard(session._connection)
-        elif (transactions._phase_guard is None
-                or transactions._phase_guard_thread != get_ident()):
-            raise NamespaceAdmissionError("Managed fixed entry has no native phase guard.")
+        self.components.namespace._require_runtime_guard(
+            session._connection, transactions=session.transactions,
+        )
 
     def observe(self, handle, session):
         self.require(handle, session)

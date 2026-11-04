@@ -144,7 +144,8 @@ def mutate_owned_conversation_in_transaction(
             payload["title"] = title
         if archived is not None:
             payload["archived"] = archived
-        event = session.events.append(
+        event = session.events.append_in_current_transaction(
+            scope=transaction_scope,
             event_type=event_type,
             actor_id=actor_id,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,

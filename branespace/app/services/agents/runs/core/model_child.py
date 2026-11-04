@@ -463,7 +463,8 @@ def _append_event_in_current_transaction(
     payload: Mapping[str, Any],
 ) -> Event:
     session.require_participants(scope)
-    written = session.events.append(
+    written = session.events.append_in_current_transaction(
+        scope=scope,
         event_type=event_type,
         actor_id=actor_id,
         source=source,

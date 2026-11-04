@@ -3,6 +3,7 @@
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_BRANE_TYPE,
     ARTIFACT_APPROVAL_EVENT_SOURCE,
@@ -98,17 +99,19 @@ class MySQLComputerArtifactApprovalStore:
         if self.get_by_id(approval.payload["approval_id"]) is not None:
             self._invalid()
         self._require_live_parents(approval)
-        event = self._events.append(
-            event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
-            source=ARTIFACT_APPROVAL_EVENT_SOURCE,
-            actor_id=actor_id,
-            payload=artifact_approval_fact(None, approval, now=approval.payload["issued_at"]),
-        )
-        self._branes.create_brane(
-            brane_id=approval.payload["approval_id"],
-            brane_type=ARTIFACT_APPROVAL_BRANE_TYPE,
-            source_event_id=event.id,
-        )
+        payload = artifact_approval_fact(None, approval, now=approval.payload["issued_at"])
+        with repository_write(self, scope):
+            event = self._events.append(
+                event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
+                source=ARTIFACT_APPROVAL_EVENT_SOURCE,
+                actor_id=actor_id,
+                payload=payload,
+            )
+            self._branes.create_brane(
+                brane_id=approval.payload["approval_id"],
+                brane_type=ARTIFACT_APPROVAL_BRANE_TYPE,
+                source_event_id=event.id,
+            )
         return self._readback(approval)
 
     def compare_and_set(self, *, scope, expected, replacement, now, actor_id):
@@ -119,12 +122,14 @@ class MySQLComputerArtifactApprovalStore:
             self._invalid()
         if replacement.payload["state"] in {"approved", "consumed"}:
             self._require_live_parents(replacement)
-        self._events.append(
-            event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
-            source=ARTIFACT_APPROVAL_EVENT_SOURCE,
-            actor_id=actor_id,
-            payload=artifact_approval_fact(expected, replacement, now=now),
-        )
+        payload = artifact_approval_fact(expected, replacement, now=now)
+        with repository_write(self, scope):
+            self._events.append(
+                event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
+                source=ARTIFACT_APPROVAL_EVENT_SOURCE,
+                actor_id=actor_id,
+                payload=payload,
+            )
         return self._readback(replacement)
 
     def _require_live_parents(self, record):

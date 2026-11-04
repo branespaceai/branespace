@@ -412,17 +412,19 @@ class SelectedFunctionToolCurrentness:
             len(facts.moves) != request.callback_ordinal
             or any(move.run_id != request.run_id or move.sequence != ordinal
                    for ordinal, move in enumerate(facts.moves, 1))
-            or (facts.moves[-1].id, facts.moves[-1].move_type)
-            != (request.move_id, request.move_type)
-            or facts.moves[-1].state not in request.move_states
+            or (facts.moves and (
+                (facts.moves[-1].id, facts.moves[-1].move_type) != (request.move_id, request.move_type)
+                or facts.moves[-1].state not in request.move_states
+            ))
         ):
             raise ValueError("function_tool_native_currentness_prefix_invalid")
         prefix = facts.move_prefix
-        tail = facts.moves[-1]
+        tail = facts.moves[-1] if facts.moves else None
         if prefix is None or (
             prefix.delegation_id, prefix.run_id, prefix.move_count,
             prefix.last_move_id, prefix.last_move_state,
-        ) != (request.delegation_id, request.run_id, len(facts.moves), tail.id, tail.state):
+        ) != (request.delegation_id, request.run_id, len(facts.moves),
+              None if tail is None else tail.id, None if tail is None else tail.state):
             raise ValueError("function_tool_currentness_prefix_invalid")
         objects = LocalObjectStore(root=self._home / "objects")
         for attachment in facts.attachments:
@@ -565,8 +567,9 @@ class SelectedFunctionToolCurrentness:
 
         profile, caller = live._profile, live._execution_facts.caller_plugin_id
         if expected_moves is not None and (not delivery or type(expected_moves) is not tuple
-                or not expected_moves or any(type(move) is not Move for move in expected_moves)
-                or (expected_moves[-1].id, len(expected_moves)) != (move_id, callback_ordinal)):
+                or any(type(move) is not Move for move in expected_moves)
+                or (expected_moves[-1].id if expected_moves else None, len(expected_moves))
+                != (move_id, callback_ordinal)):
             raise FunctionToolSessionUnavailable("function_tool_session_delivery_prefix_changed")
         active_plugins = {caller, live._binding.payload["model_provider_plugin_id"]}
         if {item.plugin_id for item in profile._manifests if item.plugin_id in active_plugins} != active_plugins:
@@ -609,7 +612,7 @@ class SelectedFunctionToolCurrentness:
                         profile_dependencies=observation.dependency_keys,
                         runtime_cursor=self._runtime_cursor(runtime, memory_request), move_id=move_id,
                         callback_ordinal=callback_ordinal, move_type=(role.move_type if expected_moves is None
-                                                                    else expected_moves[-1].move_type),
+                            else expected_moves[-1].move_type if expected_moves else None),
                         move_states=(MoveState.COMPLETED, MoveState.FAILED) if delivery
                         else (MoveState.RUNNING,),
                     )
@@ -623,7 +626,7 @@ class SelectedFunctionToolCurrentness:
                     live._require_parent_facts(facts.job, facts.run, facts.delegation)
                     if live._require_turn_claim_rows(rows) != live._turn:
                         raise ValueError("function_tool_session_turn_changed")
-                    state = facts.moves[-1].state
+                    state = facts.moves[-1].state if facts.moves else None
                     if delivery and (any(move.state is not MoveState.COMPLETED for move in facts.moves[:-1])
                             or state is MoveState.FAILED and role is not SequentialMoveRole.MEMORY_RECALL):
                         raise ValueError("function_tool_session_delivery_prefix_changed")

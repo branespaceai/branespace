@@ -8,6 +8,9 @@ from sqlite3 import ProgrammingError
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
+    _model_fact_ledger,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
@@ -18,7 +21,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _completed_effect,
     _lifecycle_harness,
@@ -166,16 +168,12 @@ class _PhaseFacts:
         self.storage.require_phase(storage_phase)
         self.phases.append(storage_phase)
         session = storage_phase.session
+        ledger = _model_fact_ledger(storage_phase)
         facts = _RoleFacts(
             transactions=session.transactions,
-            events=session.events,
+            events=ledger,
             relations=session.relations,
-            branes=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ),
+            branes=session.brane_commands,
         )
         if self.failure == operation:
             setattr(facts, "fail_" + operation, True)

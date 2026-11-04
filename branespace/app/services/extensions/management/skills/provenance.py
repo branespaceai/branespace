@@ -6,7 +6,6 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 def skill_provenance_recorder(
@@ -62,12 +61,7 @@ def skill_provenance_recorder(
 
     def publish(kind, payload):
         with write() as (session, scope):
-            branes = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
+            branes = session.brane_commands
             key = payload.get("skill_id", "catalog")
             brane_id = bindings.get(key)
             if brane_id is None:
@@ -88,7 +82,8 @@ def skill_provenance_recorder(
                         RelationParticipant("skill_context", RelationTargetType.BRANE, brane_id, 2),
                     ),
                 )
-            session.events.append(
+            session.events.append_in_current_transaction(
+                scope=scope,
                 event_type=f"agent_run.skill_{kind}.v1",
                 actor_id=actor_id,
                 source="kernel.agent_skills",

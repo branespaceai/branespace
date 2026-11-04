@@ -50,7 +50,11 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
         from tests.integration.agents.function_tool_approval.worker import test_remote_worker
         from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests
 
-        self.f = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
+        self.f = SQLiteLaunchTests(
+            "test_skill_catalog_and_read_have_selected_content_free_provenance"
+            if "skill" in self._testMethodName
+            else "test_public_launch_returns_only_a_committed_selected_run"
+        )
         self.addCleanup(self.f.doCleanups)
         source = test_remote_worker.WORKER_SOURCE
         if "sealing" in self._testMethodName:
@@ -131,6 +135,12 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
         self.assertEqual(len(self.f.source.requests()), 1)
 
     def test_revocation_after_staging_still_withholds_delivery(self):
+        self._assert_revoked_delivery("tool_model_inference")
+
+    def test_skill_delivery_before_first_move_observes_revocation(self):
+        self._assert_revoked_delivery("skill_catalog")
+
+    def _assert_revoked_delivery(self, target):
         from contextlib import contextmanager
 
         from branespace.kernel.domain.governance.permissions import RiskClass
@@ -143,21 +153,25 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
 
         @contextmanager
         def revoke(host, *, operation, operation_ordinal):
-            if operation == "tool_model_inference":
+            if operation == target:
                 self.assertIsNotNone(host._pending_frame)
-                self.assertIsNotNone(host._callbacks._model_result)
+                if target == "skill_catalog":
+                    self.assertEqual(host._pending_frame[2], ())
+                else:
+                    self.assertIsNotNone(host._callbacks._model_result)
                 model = host._callbacks._model
                 authority = model._bound.admission.context_egress_scope
-                with host._currentness._storage.write("fixture.delivery.revocation") as phase:
-                    ScopedPermissionGrantService(
-                        grants=phase.session.scoped_permissions, events=phase.session.events,
-                        transactions=phase.session.transactions,
-                    ).revoke_in_current_transaction(
-                        scope=phase.scope, caller_plugin_id=model._bound.identity.agent_provider_plugin_id,
+                with host._currentness._storage.provider.session() as writer:
+                    revoked = ScopedPermissionGrantService(
+                        grants=writer.scoped_permissions, events=writer.events,
+                        transactions=writer,
+                    ).revoke(
+                        caller_plugin_id=model._bound.identity.agent_provider_plugin_id,
                         capability_name="model.infer", risk_class=RiskClass.HIGH,
                         authority_scope_schema_id=authority.schema_id,
                         authority_scope_digest=authority.digest, actor_id="local.node.operator",
                     )
+                self.assertTrue(revoked.grant_found)
             with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
                 if not current:
                     refused.append(operation)
@@ -169,12 +183,16 @@ class SQLiteCallbackDeliveryTests(unittest.TestCase):
         ):
             result = self.f.launch()
         self.assertNotEqual(result.state, "succeeded")
-        self.assertEqual(refused, ["tool_model_inference"])
+        self.assertEqual(refused, [target])
         materialize.assert_not_called()
-        self.assertEqual(len(self.f.source.requests()), 1)
+        self.assertEqual(len(self.f.source.requests()), int(target != "skill_catalog"))
         with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            (move,) = reader.runtime.list_moves_for_run(result.run_id)
-        self.assertIs(move.state, MoveState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+        if target == "skill_catalog":
+            self.assertEqual(moves, ())
+        else:
+            (move,) = moves
+            self.assertIs(move.state, MoveState.COMPLETED)
 
     def test_unacknowledged_move_cannot_be_adopted_by_delivery_readback(self):
         from branespace.app.services.agents.tools.execution.model_moves import (

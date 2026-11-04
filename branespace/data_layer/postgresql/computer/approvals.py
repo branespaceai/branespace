@@ -17,6 +17,7 @@ from branespace.data_layer.postgresql.computer.terminal_reads import (
     PostgreSQLSequentialComputerApprovalReader,
     _approval,
 )
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode as Code,
 )
@@ -115,11 +116,12 @@ class PostgreSQLSequentialComputerApprovalStore(PostgreSQLSequentialComputerAppr
                 "Run already has a pending computer approval."
             )
         try:
-            row = self._connection.execute(
-                f"INSERT INTO {_TABLE} ({_APPROVAL_COLUMNS}) "
-                f"VALUES ({', '.join('%s' for _ in _COLUMNS)}) RETURNING {_APPROVAL_COLUMNS}",
-                _values(exact),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"INSERT INTO {_TABLE} ({_APPROVAL_COLUMNS}) "
+                    f"VALUES ({', '.join('%s' for _ in _COLUMNS)}) RETURNING {_APPROVAL_COLUMNS}",
+                    _values(exact),
+                ).fetchone()
         except Error:
             unavailable()
         return self._readback(exact, row)
@@ -141,7 +143,7 @@ class PostgreSQLSequentialComputerApprovalStore(PostgreSQLSequentialComputerAppr
                 )
             except SequentialComputerOperationApprovalValidationError:
                 unavailable()
-            return self._cas(current, expired)
+            return self._cas(current, expired, scope=scope)
         return self._fresh(current)
 
     def compare_and_set(self, *, scope, expected, replacement):
@@ -152,7 +154,7 @@ class PostgreSQLSequentialComputerApprovalStore(PostgreSQLSequentialComputerAppr
         require_transition(before, after)
         if after.state is State.APPROVED:
             self._live(after, observed_at=after.payload["state_changed_at"])
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def consume_in_current_transaction(self, *, scope, expected, transitioned_at):
         self._writer(scope)
@@ -164,7 +166,7 @@ class PostgreSQLSequentialComputerApprovalStore(PostgreSQLSequentialComputerAppr
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
         self._live(after, observed_at=transitioned_at)
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def invalidate_for_cancellation_in_current_transaction(self, *, scope, run_id, transitioned_at):
         self._writer(scope)
@@ -185,20 +187,21 @@ class PostgreSQLSequentialComputerApprovalStore(PostgreSQLSequentialComputerAppr
             )
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
-        return self._cas(current, after)
+        return self._cas(current, after, scope=scope)
 
-    def _cas(self, expected, replacement):
+    def _cas(self, expected, replacement, *, scope):
         if self.get_by_id(expected.approval_id) != expected:
             raise SequentialComputerOperationApprovalCompareAndSetError(
                 "Computer approval has changed."
             )
         try:
-            row = self._connection.execute(
-                f"UPDATE {_TABLE} SET {', '.join(column + '=%s' for column in _MUTABLE)} "
-                f"WHERE {_EXPECTED_WHERE} "
-                f"RETURNING {_APPROVAL_COLUMNS}",
-                (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"UPDATE {_TABLE} SET {', '.join(column + '=%s' for column in _MUTABLE)} "
+                    f"WHERE {_EXPECTED_WHERE} "
+                    f"RETURNING {_APPROVAL_COLUMNS}",
+                    (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
+                ).fetchone()
         except Error:
             unavailable()
         if row is None:

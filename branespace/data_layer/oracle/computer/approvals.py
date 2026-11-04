@@ -18,6 +18,7 @@ from branespace.data_layer.oracle.computer.terminal_reads import (
 )
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import row as native_row
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode as Code,
 )
@@ -113,32 +114,33 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
                 "Run already has a pending computer approval."
             )
         try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, schema_version, "
-                "approval_id, invocation_id, job_id, run_id, delegation_id, worker_generation_id, "
-                "callback_ordinal, predicate_ordinal, expected_delegation_revision, operation_id, "
-                "prospective_allowance_ordinal, operation_request_commitment, approval_plan_commitment, "
-                "fingerprint, presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                "issued_at, expires_at, state_changed_at, approved_at, consumed_at, invalidation_code, "
-                "remote_channel_json, presenter_decision_proof_digest) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, "
-                ":9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, :27, "
-                ":28, :29)",
-                _values(exact),
-                select=(
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
-                    "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                    "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
-                    "operation_request_commitment, approval_plan_commitment, fingerprint, "
-                    "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                    "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
-                    "agent_run_sequential_computer_operation_approvals WHERE approval_id=:3"
-                ),
-                select_bindings=("3",),
-                deleting=False,
-            )
+            with repository_write(self, scope):
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, schema_version, "
+                    "approval_id, invocation_id, job_id, run_id, delegation_id, worker_generation_id, "
+                    "callback_ordinal, predicate_ordinal, expected_delegation_revision, operation_id, "
+                    "prospective_allowance_ordinal, operation_request_commitment, approval_plan_commitment, "
+                    "fingerprint, presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
+                    "issued_at, expires_at, state_changed_at, approved_at, consumed_at, invalidation_code, "
+                    "remote_channel_json, presenter_decision_proof_digest) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, "
+                    ":9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, :27, "
+                    ":28, :29)",
+                    _values(exact),
+                    select=(
+                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
+                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
+                        "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
+                        "operation_request_commitment, approval_plan_commitment, fingerprint, "
+                        "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
+                        "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
+                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE approval_id=:3"
+                    ),
+                    select_bindings=("3",),
+                    deleting=False,
+                )
         except Error:
             unavailable()
         return self._readback(exact, row)
@@ -160,7 +162,7 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
                 )
             except SequentialComputerOperationApprovalValidationError:
                 unavailable()
-            return self._cas(current, expired)
+            return self._cas(current, expired, scope=scope)
         return self._fresh(current)
 
     def compare_and_set(self, *, scope, expected, replacement):
@@ -171,7 +173,7 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
         require_transition(before, after)
         if after.state is State.APPROVED:
             self._live(after, observed_at=after.payload["state_changed_at"])
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def consume_in_current_transaction(self, *, scope, expected, transitioned_at):
         self._writer(scope)
@@ -183,7 +185,7 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
         self._live(after, observed_at=transitioned_at)
-        return self._cas(before, after)
+        return self._cas(before, after, scope=scope)
 
     def invalidate_for_cancellation_in_current_transaction(self, *, scope, run_id, transitioned_at):
         self._writer(scope)
@@ -204,58 +206,59 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
             )
         except SequentialComputerOperationApprovalValidationError:
             unavailable()
-        return self._cas(current, after)
+        return self._cas(current, after, scope=scope)
 
-    def _cas(self, expected, replacement):
+    def _cas(self, expected, replacement, *, scope):
         if self.get_by_id(expected.approval_id) != expected:
             raise SequentialComputerOperationApprovalCompareAndSetError(
                 "Computer approval has changed."
             )
         try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                "UPDATE agent_run_sequential_computer_operation_approvals SET state=:1, state_changed_at=:2, "
-                "approved_at=:3, consumed_at=:4, invalidation_code=:5, presenter_decision_proof_digest=:6 WHERE"
-                " (schema_id=:7 OR (schema_id IS NULL AND :7 IS NULL)) AND (schema_version=:8 OR "
-                "(schema_version IS NULL AND :8 IS NULL)) AND approval_id=:9 AND (invocation_id=:10 OR "
-                "(invocation_id IS NULL AND :10 IS NULL)) AND (job_id=:11 OR (job_id IS NULL AND :11 IS NULL)) "
-                "AND (run_id=:12 OR (run_id IS NULL AND :12 IS NULL)) AND (delegation_id=:13 OR (delegation_id "
-                "IS NULL AND :13 IS NULL)) AND (worker_generation_id=:14 OR (worker_generation_id IS NULL AND "
-                ":14 IS NULL)) AND (callback_ordinal=:15 OR (callback_ordinal IS NULL AND :15 IS NULL)) AND "
-                "(predicate_ordinal=:16 OR (predicate_ordinal IS NULL AND :16 IS NULL)) AND "
-                "(expected_delegation_revision=:17 OR (expected_delegation_revision IS NULL AND :17 IS NULL)) "
-                "AND (operation_id=:18 OR (operation_id IS NULL AND :18 IS NULL)) AND "
-                "(prospective_allowance_ordinal=:19 OR (prospective_allowance_ordinal IS NULL AND :19 IS NULL))"
-                " AND (operation_request_commitment=:20 OR (operation_request_commitment IS NULL AND :20 IS "
-                "NULL)) AND (approval_plan_commitment=:21 OR (approval_plan_commitment IS NULL AND :21 IS "
-                "NULL)) AND (fingerprint=:22 OR (fingerprint IS NULL AND :22 IS NULL)) AND "
-                "(presenter_session_id=:23 OR (presenter_session_id IS NULL AND :23 IS NULL)) AND "
-                "(presenter_nonce=:24 OR (presenter_nonce IS NULL AND :24 IS NULL)) AND (presenter_id=:25 OR "
-                "(presenter_id IS NULL AND :25 IS NULL)) AND (approval_method=:26 OR (approval_method IS NULL "
-                "AND :26 IS NULL)) AND (state=:27 OR (state IS NULL AND :27 IS NULL)) AND (issued_at=:28 OR "
-                "(issued_at IS NULL AND :28 IS NULL)) AND (expires_at=:29 OR (expires_at IS NULL AND :29 IS "
-                "NULL)) AND (state_changed_at=:30 OR (state_changed_at IS NULL AND :30 IS NULL)) AND "
-                "(approved_at=:31 OR (approved_at IS NULL AND :31 IS NULL)) AND (consumed_at=:32 OR "
-                "(consumed_at IS NULL AND :32 IS NULL)) AND (invalidation_code=:33 OR (invalidation_code IS "
-                "NULL AND :33 IS NULL)) AND (DBMS_LOB.COMPARE(remote_channel_json, :34)=0 OR "
-                "(remote_channel_json IS NULL AND :34 IS NULL)) AND (presenter_decision_proof_digest=:35 OR "
-                "(presenter_decision_proof_digest IS NULL AND :35 IS NULL))",
-                (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
-                select=(
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
-                    "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                    "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
-                    "operation_request_commitment, approval_plan_commitment, fingerprint, "
-                    "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                    "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
-                    "agent_run_sequential_computer_operation_approvals WHERE approval_id=:9"
-                ),
-                select_bindings=("9",),
-                deleting=False,
-                clob_parameters=("34",),
-            )
+            with repository_write(self, scope):
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    "UPDATE agent_run_sequential_computer_operation_approvals SET state=:1, state_changed_at=:2, "
+                    "approved_at=:3, consumed_at=:4, invalidation_code=:5, presenter_decision_proof_digest=:6 WHERE"
+                    " (schema_id=:7 OR (schema_id IS NULL AND :7 IS NULL)) AND (schema_version=:8 OR "
+                    "(schema_version IS NULL AND :8 IS NULL)) AND approval_id=:9 AND (invocation_id=:10 OR "
+                    "(invocation_id IS NULL AND :10 IS NULL)) AND (job_id=:11 OR (job_id IS NULL AND :11 IS NULL)) "
+                    "AND (run_id=:12 OR (run_id IS NULL AND :12 IS NULL)) AND (delegation_id=:13 OR (delegation_id "
+                    "IS NULL AND :13 IS NULL)) AND (worker_generation_id=:14 OR (worker_generation_id IS NULL AND "
+                    ":14 IS NULL)) AND (callback_ordinal=:15 OR (callback_ordinal IS NULL AND :15 IS NULL)) AND "
+                    "(predicate_ordinal=:16 OR (predicate_ordinal IS NULL AND :16 IS NULL)) AND "
+                    "(expected_delegation_revision=:17 OR (expected_delegation_revision IS NULL AND :17 IS NULL)) "
+                    "AND (operation_id=:18 OR (operation_id IS NULL AND :18 IS NULL)) AND "
+                    "(prospective_allowance_ordinal=:19 OR (prospective_allowance_ordinal IS NULL AND :19 IS NULL))"
+                    " AND (operation_request_commitment=:20 OR (operation_request_commitment IS NULL AND :20 IS "
+                    "NULL)) AND (approval_plan_commitment=:21 OR (approval_plan_commitment IS NULL AND :21 IS "
+                    "NULL)) AND (fingerprint=:22 OR (fingerprint IS NULL AND :22 IS NULL)) AND "
+                    "(presenter_session_id=:23 OR (presenter_session_id IS NULL AND :23 IS NULL)) AND "
+                    "(presenter_nonce=:24 OR (presenter_nonce IS NULL AND :24 IS NULL)) AND (presenter_id=:25 OR "
+                    "(presenter_id IS NULL AND :25 IS NULL)) AND (approval_method=:26 OR (approval_method IS NULL "
+                    "AND :26 IS NULL)) AND (state=:27 OR (state IS NULL AND :27 IS NULL)) AND (issued_at=:28 OR "
+                    "(issued_at IS NULL AND :28 IS NULL)) AND (expires_at=:29 OR (expires_at IS NULL AND :29 IS "
+                    "NULL)) AND (state_changed_at=:30 OR (state_changed_at IS NULL AND :30 IS NULL)) AND "
+                    "(approved_at=:31 OR (approved_at IS NULL AND :31 IS NULL)) AND (consumed_at=:32 OR "
+                    "(consumed_at IS NULL AND :32 IS NULL)) AND (invalidation_code=:33 OR (invalidation_code IS "
+                    "NULL AND :33 IS NULL)) AND (DBMS_LOB.COMPARE(remote_channel_json, :34)=0 OR "
+                    "(remote_channel_json IS NULL AND :34 IS NULL)) AND (presenter_decision_proof_digest=:35 OR "
+                    "(presenter_decision_proof_digest IS NULL AND :35 IS NULL))",
+                    (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
+                    select=(
+                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
+                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
+                        "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
+                        "operation_request_commitment, approval_plan_commitment, fingerprint, "
+                        "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
+                        "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
+                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE approval_id=:9"
+                    ),
+                    select_bindings=("9",),
+                    deleting=False,
+                    clob_parameters=("34",),
+                )
         except Error:
             unavailable()
         if row is None:

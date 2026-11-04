@@ -25,7 +25,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.agents.runs.sequential.execution.test_model_callback import (
     _layout,
     _model_harness,
@@ -92,12 +91,7 @@ class SequentialModelStorageTests(unittest.TestCase):
             transactions=session,
             events=session.events,
             relation_store=session.relations,
-            relation_writer=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session,
-            ),
+            relation_writer=session.brane_commands,
         )
         self.ledgers.append((phase, ledger))
         return ledger
@@ -141,6 +135,18 @@ class SequentialModelStorageTests(unittest.TestCase):
             self.callback.invoke(layout=_layout(), generation={})
         self.assertEqual(self.h.provider_call_count, 0)
         self.assertEqual(self.h.runtime_store.list_moves_for_run(self.h.run_id), ())
+        self.assert_released()
+
+    def test_phase_ledger_rejects_a_relation_writer_from_a_retired_session(self):
+        with self.storage.read("first.ledger") as phase:
+            retired_writer = phase.session.brane_commands
+        with (self.storage.read("second.ledger") as phase,
+              self.assertRaisesRegex(ValueError, "participants differ")):
+            SequentialAgentModelFactLedgerAdapter(
+                storage_phase=phase, transactions=phase.session.transactions,
+                events=phase.session.events, relation_store=phase.session.relations,
+                relation_writer=retired_writer,
+            )
         self.assert_released()
 
     def test_terminal_validation_failure_rolls_back_and_suppresses_effect_replay(self):

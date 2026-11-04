@@ -53,7 +53,11 @@ from tests.integration.agents.function_tools.native_storage.test_computer import
     WORKER,
     SelectedComputerWorkerContract,
 )
+from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -516,3 +520,21 @@ class PostgreSQLCancellationTests(SelectedCancellationContract, unittest.TestCas
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _NativeCancellationFixture(SelectedCancellationContract, _NativeFactsFixture):
+    def setUp(self):
+        self.setup_cancellation(_NativeFactsFixture.setup_selected_fixture)
+
+
+class MySQLCancellationTests(_NativeCancellationFixture, test_launch.MySQLRestoreFixture):
+    fixture_type = test_launch.MySQLRestoreFixture
+    reopen = test_launch.MySQLLaunchTests.reopen
+
+
+class OracleCancellationTests(_NativeCancellationFixture, test_launch.OracleRestoreFixture):
+    fixture_type = test_launch.OracleRestoreFixture
+
+
+class SQLServerCancellationTests(_NativeCancellationFixture, test_launch.SQLServerRestoreFixture):
+    fixture_type = test_launch.SQLServerRestoreFixture

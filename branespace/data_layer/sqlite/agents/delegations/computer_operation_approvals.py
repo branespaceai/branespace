@@ -13,6 +13,7 @@ from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -112,14 +113,15 @@ class SQLiteSequentialComputerOperationApprovalStore:
                 "Run already has a nonterminal computer operation approval."
             )
         try:
-            row = self._connection.execute(
-                f"""
-                INSERT INTO {_TABLE} ({_COLUMNS_SQL})
-                VALUES ({", ".join("?" for _ in _COLUMNS)})
-                RETURNING {_COLUMNS_SQL}
-                """,
-                _record_values(exact),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"""
+                    INSERT INTO {_TABLE} ({_COLUMNS_SQL})
+                    VALUES ({", ".join("?" for _ in _COLUMNS)})
+                    RETURNING {_COLUMNS_SQL}
+                    """,
+                    _record_values(exact),
+                ).fetchone()
         except sqlite3.IntegrityError as exc:
             if self.get_nonterminal_for_run(exact.payload["run_id"]) is not None:
                 raise SequentialComputerOperationApprovalActiveError(
@@ -214,7 +216,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
                 raise SequentialComputerOperationApprovalPersistenceError(
                     "computer operation approval could not expire exactly at access."
                 ) from exc
-            return self._compare_and_set(expected=current, replacement=expired)
+            return self._compare_and_set(scope=scope, expected=current, replacement=expired)
         return self._require_fresh_readback(current)
 
     def compare_and_set(
@@ -243,6 +245,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
             replacement=exact_replacement,
         )
         return self._compare_and_set(
+            scope=scope,
             expected=exact_expected,
             replacement=exact_replacement,
         )
@@ -266,6 +269,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
                 "computer operation approval cannot be consumed for T1."
             ) from exc
         return self._compare_and_set(
+            scope=scope,
             expected=exact_expected,
             replacement=replacement,
         )
@@ -294,6 +298,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
                 "computer operation approval cannot be invalidated for cancellation."
             ) from exc
         return self._compare_and_set(
+            scope=scope,
             expected=current,
             replacement=replacement,
         )
@@ -301,6 +306,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
     def _compare_and_set(
         self,
         *,
+        scope: TransactionScope,
         expected: SequentialComputerOperationApproval,
         replacement: SequentialComputerOperationApproval,
     ) -> SequentialComputerOperationApproval:
@@ -310,28 +316,29 @@ class SQLiteSequentialComputerOperationApprovalStore:
                 "computer operation approval is no longer current."
             )
         try:
-            row = self._connection.execute(
-                f"""
-                UPDATE {_TABLE}
-                SET state = ?,
-                    state_changed_at = ?,
-                    approved_at = ?,
-                    consumed_at = ?,
-                    invalidation_code = ?,
-                    presenter_decision_proof_digest = ?
-                WHERE {_EXPECTED_WHERE_SQL}
-                RETURNING {_COLUMNS_SQL}
-                """,
-                (
-                    replacement.state.value,
-                    replacement.payload["state_changed_at"],
-                    replacement.payload["approved_at"],
-                    replacement.payload["consumed_at"],
-                    replacement.payload["invalidation_code"],
-                    replacement.payload.get("presenter_decision_proof_digest"),
-                    *_record_values(expected),
-                ),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"""
+                    UPDATE {_TABLE}
+                    SET state = ?,
+                        state_changed_at = ?,
+                        approved_at = ?,
+                        consumed_at = ?,
+                        invalidation_code = ?,
+                        presenter_decision_proof_digest = ?
+                    WHERE {_EXPECTED_WHERE_SQL}
+                    RETURNING {_COLUMNS_SQL}
+                    """,
+                    (
+                        replacement.state.value,
+                        replacement.payload["state_changed_at"],
+                        replacement.payload["approved_at"],
+                        replacement.payload["consumed_at"],
+                        replacement.payload["invalidation_code"],
+                        replacement.payload.get("presenter_decision_proof_digest"),
+                        *_record_values(expected),
+                    ),
+                ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise SequentialComputerOperationApprovalPersistenceError(
                 "computer operation approval transition was rejected."

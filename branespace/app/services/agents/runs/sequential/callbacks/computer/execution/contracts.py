@@ -323,16 +323,10 @@ class SequentialComputerCallbackPersistence:
             if storage_phase is not None:
                 raise ValueError("Legacy computer persistence has no logical phase.")
             return self
-        from branespace.kernel.services.branes.service import BraneRegistryService
-
         from .ledger import SequentialComputerFactLedgerAdapter
 
         self.storage.require_phase(storage_phase, scope=scope)
         session = storage_phase.session
-        registry = BraneRegistryService(
-            branes=session.branes, relations=session.relations,
-            events=session.events, transactions=session.transactions,
-        )
 
         def read_policy(current_scope):
             self.storage.require_phase(storage_phase, scope=current_scope)
@@ -344,7 +338,8 @@ class SequentialComputerCallbackPersistence:
             operations=session.sequential_computer_operations,
             ledger=SequentialComputerFactLedgerAdapter(
                 transactions=session.transactions, events=session.events,
-                relation_writer=registry, relation_store=session.relations,
+                relation_writer=session.brane_commands, relation_store=session.relations,
+                storage_phase=storage_phase,
             ), read_policy=read_policy,
         )
 

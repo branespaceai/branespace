@@ -11,6 +11,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
@@ -108,14 +109,15 @@ class SQLiteSequentialRunComputerExecutionStore:
             raise self._reservation_conflict(exact, reservation)
 
         try:
-            row = self._connection.execute(
-                f"""
-                INSERT INTO {_TABLE} ({_COLUMNS_SQL})
-                VALUES ({", ".join("?" for _ in _COLUMNS)})
-                RETURNING {_COLUMNS_SQL}
-                """,
-                _record_values(exact),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"""
+                    INSERT INTO {_TABLE} ({_COLUMNS_SQL})
+                    VALUES ({", ".join("?" for _ in _COLUMNS)})
+                    RETURNING {_COLUMNS_SQL}
+                    """,
+                    _record_values(exact),
+                ).fetchone()
         except sqlite3.IntegrityError as exc:
             reservation = self._reservation_for(exact.payload["physical_resource_lock_id"])
             if reservation is not None:
@@ -262,30 +264,31 @@ class SQLiteSequentialRunComputerExecutionStore:
             )
 
         try:
-            row = self._connection.execute(
-                f"""
-                UPDATE {_TABLE}
-                SET state = ?,
-                    terminal_event_id = ?,
-                    provider_outcome = ?,
-                    updated_at = ?
-                WHERE operation_id = ?
-                  AND state = ?
-                  AND intent_event_id = ?
-                  AND updated_at = ?
-                RETURNING {_COLUMNS_SQL}
-                """,
-                (
-                    exact_replacement.state.value,
-                    terminal_event_id,
-                    exact_replacement.provider_outcome,
-                    exact_replacement.payload["updated_at"],
-                    exact_expected.operation_id,
-                    exact_expected.state.value,
-                    exact_expected.payload["intent_event_id"],
-                    exact_expected.payload["updated_at"],
-                ),
-            ).fetchone()
+            with repository_write(self, scope):
+                row = self._connection.execute(
+                    f"""
+                    UPDATE {_TABLE}
+                    SET state = ?,
+                        terminal_event_id = ?,
+                        provider_outcome = ?,
+                        updated_at = ?
+                    WHERE operation_id = ?
+                      AND state = ?
+                      AND intent_event_id = ?
+                      AND updated_at = ?
+                    RETURNING {_COLUMNS_SQL}
+                    """,
+                    (
+                        exact_replacement.state.value,
+                        terminal_event_id,
+                        exact_replacement.provider_outcome,
+                        exact_replacement.payload["updated_at"],
+                        exact_expected.operation_id,
+                        exact_expected.state.value,
+                        exact_expected.payload["intent_event_id"],
+                        exact_expected.payload["updated_at"],
+                    ),
+                ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise SequentialRunComputerExecutionPersistenceError(
                 "run-delegated terminal operation was rejected."

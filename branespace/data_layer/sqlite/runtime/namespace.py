@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import get_ident
 
 from branespace.data_layer.sqlite.database.manager import (
     Migration,
@@ -219,7 +220,20 @@ def _require_sqlite_session(namespace, session):
     return connection
 
 
-def _require_runtime_guard(connection):
+def _require_runtime_guard(connection, *, transactions=None):
+    from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+    if transactions is not None:
+        if (type(transactions) is not SQLiteUnitOfWork
+                or transactions._connection is not connection or transactions._retired):
+            raise NamespaceAdmissionError("Managed admission requires its native transaction owner.")
+        if transactions._phase_guard is not None:
+            if (not transactions._phase_guard_active
+                    or transactions._phase_guard_thread != get_ident()):
+                raise NamespaceAdmissionError("Managed admission lost its native phase guard.")
+            if type(connection) is _SQLiteRuntimeLease:
+                connection.require_runtime_profile()
+            return
     if type(connection) is _SQLiteRuntimeLease:
         # Keep the selected owner's stronger lease/thread/settings guard intact.
         # Replacing it is a native escape and deliberately retires the transport.
@@ -249,7 +263,7 @@ class SQLiteManagedOperator:
         connection = _require_sqlite_session(self._namespace, session)
         with file_lock(self._namespace._barrier_path, shared=True):
             self._require_open()
-            _require_runtime_guard(connection)
+            _require_runtime_guard(connection, transactions=session.transactions)
             current, phase = self._namespace._state(connection)
             require_admission(current=current, expected=self.stamp, phase=phase)
             identity = id(connection)
@@ -300,7 +314,7 @@ class SQLiteManagedService:
         with file_lock(self._namespace._barrier_path, shared=True):
             self._owner.require_active()
             if acquisition is None:
-                _require_runtime_guard(connection)
+                _require_runtime_guard(connection, transactions=session.transactions)
             else:
                 acquisition.require_runtime_guard(self, session)
             current, phase = self._admission_state(session, acquisition)

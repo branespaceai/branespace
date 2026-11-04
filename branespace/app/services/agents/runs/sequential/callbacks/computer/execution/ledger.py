@@ -13,7 +13,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope
 class SequentialComputerFactLedgerAdapter:
     """Bind the transaction, event, relation-writer, and relation-read ports."""
 
-    __slots__ = ("_events", "_relation_store", "_relation_writer", "_transactions")
+    __slots__ = ("_events", "_relation_store", "_relation_writer", "_transactions", "_phase")
 
     def __init__(
         self,
@@ -22,6 +22,7 @@ class SequentialComputerFactLedgerAdapter:
         events: object,
         relation_writer: object,
         relation_store: object,
+        storage_phase=None,
     ) -> None:
         required = (
             (transactions, "require_active"),
@@ -38,8 +39,24 @@ class SequentialComputerFactLedgerAdapter:
         self._events = events
         self._relation_writer = relation_writer
         self._relation_store = relation_store
+        self._phase = storage_phase
+        self._require_live()
+
+    def _require_live(self):
+        if self._phase is None:
+            return
+        self._phase.require()
+        session = self._phase.session
+        if (
+            self._transactions is not session.transactions
+            or self._events is not session.events
+            or self._relation_writer is not session.brane_commands
+            or self._relation_store is not session.relations
+        ):
+            raise ValueError("computer fact ledger participants differ from its storage phase.")
 
     def require_active(self, scope: TransactionScope) -> None:
+        self._require_live()
         self._transactions.require_active(scope)
 
     def append(
@@ -50,6 +67,12 @@ class SequentialComputerFactLedgerAdapter:
         source: str,
         payload: Mapping[str, Any],
     ) -> Event:
+        self._require_live()
+        if self._phase is not None:
+            return self._events.append_in_current_transaction(
+                scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
+                source=source, payload=payload,
+            )
         return self._events.append(
             event_type=event_type,
             actor_id=actor_id,
@@ -58,9 +81,11 @@ class SequentialComputerFactLedgerAdapter:
         )
 
     def get_event(self, event_id: str) -> Event | None:
+        self._require_live()
         return self._events.get_event(event_id)
 
     def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
+        self._require_live()
         return self._events.list_events_by_type(event_types=event_types)
 
     def create_relation_in_current_transaction(
@@ -84,6 +109,7 @@ class SequentialComputerFactLedgerAdapter:
         )
 
     def get_relation(self, relation_id: str) -> Relation | None:
+        self._require_live()
         return self._relation_store.get_relation(relation_id)
 
     def list_relations_for_target_by_types(
@@ -94,6 +120,7 @@ class SequentialComputerFactLedgerAdapter:
         relation_types: Sequence[str],
         limit: int,
     ) -> tuple[Relation, ...]:
+        self._require_live()
         return self._relation_store.list_relations_for_target_by_types(
             target_type=target_type,
             target_id=target_id,
