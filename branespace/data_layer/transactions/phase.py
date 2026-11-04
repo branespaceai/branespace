@@ -449,7 +449,7 @@ class DeferredStorageSession:
         "_acquire_current",
         "_confirmation_factory",
         "_current_confirmation",
-        "_writer_admission",
+        "_admission",
     )
 
     def __init__(self, session, *, acquire_current=None, confirmation_factory=None):
@@ -463,9 +463,9 @@ class DeferredStorageSession:
         self._acquire_current = acquire_current
         self._confirmation_factory = confirmation_factory
         self._current_confirmation = None
-        self._writer_admission = self._writer_pin()
+        self._admission = self._admission_pin()
 
-    def _writer_pin(self):
+    def _admission_pin(self):
         session = self._session
         return (session, *(getattr(session, name, None) for name in (
             "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
@@ -484,7 +484,7 @@ class DeferredStorageSession:
             or self._source_only or self._resource_only or self._thread != get_ident()
         ):
             raise TransactionScopeError("Storage writer owner is unavailable or active.")
-        if self._writer_pin() != self._writer_admission:
+        if self._admission_pin() != self._admission:
             raise CoreStorageUnavailable("Storage writer changed its captured admission.")
         session = self._session
         self._entered = self._used = True
@@ -493,18 +493,18 @@ class DeferredStorageSession:
                 yield session, scope
                 if self._closed:
                     raise TransactionScopeError("Storage writer owner closed before commit.")
-                if self._writer_pin() != self._writer_admission:
+                if self._admission_pin() != self._admission:
                     raise CoreStorageUnavailable("Storage writer changed its captured admission.")
         finally:
             self._entered = False
 
     @contextmanager
     def admitted_read(self):
-        """Share one current admission inside an owned, independently confirmed read.
+        """Share one current admission inside one fresh coherent read snapshot.
 
-        Only the adapter supplies acquisition and confirmation. Every call opens
-        a fresh phase; no observed fact is retained between calls. The returned
-        history is evidence from that phase, never a newly adopted provider pin.
+        Only the adapter supplies acquisition. Every call opens a fresh phase;
+        no observed fact is retained between calls or claimed current at release.
+        Observed history never replaces a pin; native guards and cleanup remain.
         """
         with self._admitted_phase(writer=False) as (session, _, history):
             yield session, history
@@ -562,10 +562,10 @@ class DeferredStorageSession:
             or self._resource_only
             or self._thread != get_ident()
             or not callable(self._acquire_current)
-            or not writer and not callable(self._confirmation_factory)
+            or completion is not None and not callable(self._confirmation_factory)
         ):
             raise TransactionScopeError("Admitted storage phase is unavailable.")
-        if not writer and self._current_confirmation is None:
+        if completion is not None and self._current_confirmation is None:
             reader = self._confirmation_factory()
             try:
                 restrict = getattr(reader, "restrict_to_current_admission", None)
@@ -592,7 +592,7 @@ class DeferredStorageSession:
 
         with self.observation_phase(
             acquire,
-            confirm,
+            confirm if writer or completion is not None else None,
             writer=writer,
             defer_unstarted=defer_unstarted,
         ) as result:
@@ -679,6 +679,8 @@ class DeferredStorageSession:
             or self._thread != get_ident()
         ):
             raise TransactionScopeError("Storage observation owner is unavailable or active.")
+        if self._admission_pin() != self._admission:
+            raise CoreStorageUnavailable("Storage observation changed its captured admission.")
         self._entered = self._used = True
         try:
             options = {"writer": writer}
@@ -692,6 +694,8 @@ class DeferredStorageSession:
                     raise TransactionScopeError(
                         "Storage observation owner closed during its phase."
                     )
+                if self._admission_pin() != self._admission:
+                    raise CoreStorageUnavailable("Storage observation changed its captured admission.")
         finally:
             self._entered = False
 
@@ -878,7 +882,7 @@ def native_observation_phase(
         or transactions._storage_phase is not None
         or type(writer) is not bool
         or not callable(acquire)
-        or not callable(confirm)
+        or (writer or confirm is not None) and not callable(confirm)
         or not callable(write_active)
     ):
         raise TransactionScopeError("Storage observation requires a fresh owned admission.")
@@ -958,7 +962,7 @@ def native_observation_phase(
                 session._preparation_snapshot_active = False
                 transactions._storage_phase = None
                 phase.close()
-        if not writer:
+        if not writer and confirm is not None:
             confirmed(observation)
     except BaseException:
         if session._idle_proof is not None:

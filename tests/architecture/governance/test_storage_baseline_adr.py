@@ -6,6 +6,16 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_admitted_read_snapshot_and_explicit_completion_are_distinct(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Its observation point is that snapshot, not release time", records["175"])
+        self.assertIn("without a second admission-header acquisition", records["175"])
+        self.assertIn("Explicit committed-prefix completion or a supplied independent confirmation",
+                      records["175"])
+        self.assertIn("admitted-read clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_memory_corpus_writer_owns_participant_authority_after_waiting(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

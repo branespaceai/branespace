@@ -621,10 +621,11 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
     def observation_phase(
         self, acquire, confirm, *, writer: bool = False, defer_unstarted: bool = False
     ):
-        """Own a fresh phase with trusted acquisition and independent confirmation.
+        """Own a fresh phase with trusted acquisition and explicit confirmation.
 
         The native owner validates caller-pinned admission before yielding facts.
         These host participants are never public request or plugin callbacks.
+        A read may omit confirmation; supplied read confirmation runs after cleanup.
         A writer may request proven pre-admission contention as safe deferral.
         """
         ...
@@ -948,8 +949,9 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         A new owner may instead be permanently restricted to fixed sign-in reads;
         that interface returns only validated facts after snapshot cleanup and
         never accepts application work or exposes its persistence session.
-        Host-only admitted_read and admitted_transaction use the adapter's fixed
-        current-admission query and independent confirmation, exposing participants
+        Host-only admitted_read uses the adapter's fixed current-admission query
+        in one fresh snapshot, without a second acquisition. Admitted transactions
+        confirm admission inside their serialized writer. Both expose participants
         only within that phase. Writers acknowledge only owned repository changes;
         unacknowledged callback changes abort. Observed history never replaces a pin.
         The host-only transaction entry instead yields (session, scope) under
@@ -957,7 +959,7 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         exclusion and rechecking before commit. It opens no preliminary read
         transaction and installs no observation or fixed-command exemption.
         Native callback guards, original pins and cleanup remain mandatory.
-        Optional admitted_read_with_completion additionally reports whether the
+        Optional admitted_read_with_completion independently confirms whether the
         committed prefix was unchanged at successful read release. That evidence
         never supplies admission or authority for a later phase or effect.
         Optional admitted_readback_transaction retains writer exclusion for

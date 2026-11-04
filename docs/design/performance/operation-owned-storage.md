@@ -1801,3 +1801,95 @@ prevent closure of the objective.
 Evidence, repeat commands, baseline archive, complete before/after counts,
 failure reproductions and timing samples are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-memory-boundaries-i_3byl3_/`.
+
+## One admitted read, one snapshot — 2026-11-04
+
+R&D continuation from `cf876fdb8`. Ordinary `admitted_read()` unnecessarily
+opened a second acquisition after ending its snapshot, solely to reread the
+storage-admission header. That observation checked identity, revision, history
+and cursor nonregression; it did not reauthorize the caller or refresh the
+original snapshot's facts. The shared deferred owner now admits an ordinary
+read at one fresh coherent snapshot. Its captured pins remain fixed, its native
+mutation/scope and maintenance guards remain active, and cleanup must succeed.
+Explicit `admitted_read_with_completion()` and caller-supplied confirmation
+retain their independent observation. Writers still confirm within their
+serialized transaction. ADR-175, its spine entry and the storage port now make
+that distinction explicit. No plugin access or authority verdict is retained
+across effects, and no business operation or measured fixture was removed.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 84 | 75 |
+| Acquisitions | 75 | 66 |
+| Read/transaction starts | 84 | 75 |
+| Unbudgeted acquisitions | 41 | 35 |
+| Python `execute()` | 921 | 912 |
+| Python `executemany()` | 22 | 22 |
+
+Both complete SQLite captures agree, with zero unattributed acquisitions or
+observer errors. The lowered ratchet passes; the unchanged target fails
+(`75 > 19`). The nine removed acquisitions belonged to Run reads (three),
+Memory pair observations (three), corpus reads (two) and Context construction
+(one). Four separately counted generation-coordination connections remain.
+Current defects still include seven acquisitions inside worker initialization,
+six Context currentness acquisitions, two-layer callback delivery, separate
+Memory participant/publication observations, and unconverted notification
+ownership. SQL density remains a separate unresolved obligation.
+
+The complete unchanged Memory turn also passes on PostgreSQL, MySQL, Oracle
+and SQL Server. Fixture and assertion work are outside the native Python-driver
+measurement window; all four driver reports are valid. These are external
+Python `execute()` entries, including local generation coordination, not engine
+internal table reads, transaction counts, or new physical connections:
+
+| Selected database | Whole-turn Python `execute()` entries |
+| --- | ---: |
+| SQLite | 912 |
+| PostgreSQL | 1,289 |
+| MySQL | 2,078 |
+| Oracle | 1,905 |
+| SQL Server | 1,657 |
+
+Native counts are current observations, not before/after improvement claims.
+They remain too high; passing behavioral contracts does not close the cost goal.
+The native fixtures used existing time limits, disposable owned instances and
+locally available images; no timeout or infrastructure qualification changed.
+
+Focused verification: 108 SQLite/shared unit, phase-lifetime and ADR checks pass;
+a separate 66-check architecture/negative-writer group passes (with overlap in
+ADR coverage). The real resolver grant-revocation and pre-writer Observe grant
+revocation tests both pass. Across the four native fixtures, all new ordinary
+read, explicit completion, captured-pin and retained-miss snapshot cases pass,
+as do explicit committed-revocation observation and the complete Memory turn.
+MySQL's maintenance-hidden-by-old-snapshot and failed-cleanup-profile tests pass.
+
+One older SQL Server history-transition case fails after its fixture drains the
+namespace and then tries to acquire an ordinary session to construct its
+transition. The exact unchanged baseline reproduces the same snapshot-admission
+failure at the same source line. It is not counted as a pass; this run does not
+verify that case's post-transition stale-history assertion. The initial SQLite
+retained-miss test also failed on the unchanged baseline because it still
+expected the retired warm-probe/cold-snapshot design. Its assertion now requires
+one coherent snapshot on every engine, with a competing real committed write
+remaining invisible until the next read; all five adapters pass it. Initial
+new concurrent-write fixtures were corrected to reserve writer transports
+before starting the read, following the existing history contract.
+
+The challenge review checked explicit confirmation, writer admission, captured
+pins, snapshot expiry, maintenance, result release and plugin boundaries. No new
+product defect was found in this bounded change; that does not cover the known
+remaining ownership and SQL-density defects. Ruff, diff whitespace and affected
+Python structure checks pass: seven sources and seven immediate directories,
+without new product abstractions or dependencies. No exhaustive or release
+qualification suite was run.
+
+Evidence, exact commands, baseline source, initial failures, native driver
+reports and failure reproductions are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-read-boundaries-gc9hp2im/`.
+
+Three alternating uninstrumented baseline/current pairs, excluding fixtures and
+assertions, measured total medians 1.362 → 1.419 s, Recall 0.213 → 0.212 s,
+model 0.385 → 0.380 s and Observe 0.074 → 0.071 s. Total samples were
+`[1.547, 1.362, 1.360]` and `[1.409, 1.419, 1.477]` seconds respectively.
+The total median is higher; these small samples do not demonstrate end-to-end
+latency improvement or establish its cause. CPU and Shell latency remain open.

@@ -59,7 +59,7 @@ class FixedAdmissionPreparationTests(unittest.TestCase):
         owner = DeferredStorageSession(
             session, acquire_current=lambda: None, confirmation_factory=factory
         )
-        with self.assertRaises(RuntimeError), owner.admitted_read():
+        with self.assertRaises(RuntimeError), owner.admitted_read_with_completion():
             self.fail("An unrestricted reader admitted a storage phase")
         reader.close.assert_called_once()
         factory.assert_called_once()
@@ -843,6 +843,16 @@ class NativePhaseWitnessTests(unittest.TestCase):
             self.assertEqual(self.witness.call_count, 4)
             self.assertIsNone(self.transactions._storage_phase)
             self.version += 1
+
+    def test_writer_cannot_omit_confirmation(self):
+        boundary = Mock()
+        with self.assertRaises(TransactionScopeError), native_observation_phase(
+            self.session, lambda scope: (self.observation, "facts"), None,
+            writer=True, boundary=boundary, read_active=lambda: True,
+            write_active=self.transactions.require_active,
+        ):
+            self.fail("unconfirmed writer admitted")
+        boundary.assert_not_called()
 
     def test_read_phase_shares_acquisition_but_direct_constructor_checks_its_own(self):
         with self.phase(writer=False):

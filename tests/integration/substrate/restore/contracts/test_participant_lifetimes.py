@@ -30,6 +30,69 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 
 
 class ParticipantLifetimeContract:
+    def test_admitted_read_owns_one_snapshot_and_next_read_sees_committed_changes(self):
+        storage = self.run_storage()
+        with (storage.provider.session() as writer,
+              storage.provider.phase_session(
+                  readonly=True, expected_history=storage.history) as owner):
+            if self.dialect == "sqlite":
+                self.connection.execute("PRAGMA journal_mode=WAL")
+            owner._confirmation_factory = lambda: self.fail("second admission acquisition")
+            with owner.admitted_read() as (session, history):
+                self.assertEqual(history, storage.history)
+                phase = session.transactions._storage_phase
+                head = session.events.head_sequence()
+                with writer.transaction():
+                    event = self.append(SimpleNamespace(session=writer))
+                self.assertGreater(event.sequence, head)
+                self.assertEqual(session.events.head_sequence(), head)
+                self.assertIsNone(session.events.get_event(event.id))
+            self.assertTrue(phase._closed)
+            with self.assertRaises(TransactionScopeError):
+                phase.require_scope(None)
+            with owner.admitted_read() as (session, _):
+                self.assertEqual(session.events.get_event(event.id), event)
+            self.assertIsNone(owner._current_confirmation)
+
+    def test_explicit_read_completion_observes_changes_after_snapshot_cleanup(self):
+        storage = self.run_storage()
+        with (storage.provider.session() as writer,
+              storage.provider.phase_session(
+                  readonly=True, expected_history=storage.history) as owner):
+            if self.dialect == "sqlite":
+                self.connection.execute("PRAGMA journal_mode=WAL")
+            for changed in (False, True):
+                with self.subTest(changed=changed):
+                    with owner.admitted_read_with_completion() as (session, _, completion):
+                        self.assertFalse(completion.unchanged())
+                        phase = session.transactions._storage_phase
+                        if changed:
+                            with writer.transaction():
+                                event = self.append(SimpleNamespace(session=writer))
+                            self.assertIsNone(session.events.get_event(event.id))
+                    self.assertTrue(phase._closed)
+                    self.assertEqual(completion.unchanged(), not changed)
+            self.assertIsNotNone(owner._current_confirmation)
+        self.assertIsNone(owner._current_confirmation)
+
+    def test_admitted_read_rejects_changed_pins_before_entry_and_release(self):
+        storage = self.run_storage()
+        for before_entry in (True, False):
+            with self.subTest(before_entry=before_entry), storage.provider.phase_session(
+                readonly=True, expected_history=storage.history
+            ) as owner:
+                released = []
+                with self.assertRaises(CoreStorageUnavailable):
+                    if before_entry:
+                        owner._session._expected_history = None
+                    with owner.admitted_read() as (session, _):
+                        phase = session.transactions._storage_phase
+                        session._expected_history = None
+                    released.append(True)
+                self.assertEqual(released, [])
+                if not before_entry:
+                    self.assertTrue(phase._closed)
+
     def test_fixed_fact_nested_validators_share_local_custody_without_sql(self):
         from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
 
@@ -78,8 +141,6 @@ class ParticipantLifetimeContract:
         self.assertFalse(owners[0]._entered)
 
     def test_retained_miss_uses_one_borrower_and_one_coherent_payload_snapshot(self):
-        from contextvars import Context
-
         from branespace.data_layer.transactions import fact_readers
         from branespace.data_layer.transactions.observations import retained_currentness_acquisition
         from branespace.kernel.domain.substrate.storage import CoreStorageRevision
@@ -96,12 +157,14 @@ class ParticipantLifetimeContract:
             resources = MySQLRuntimeConnections(self.runtime, expected_revision=provider.expected_revision)
             self.addCleanup(resources.close)
             provider = replace(provider, resources=resources)
-        original, owners, cuts, committed = fact_readers.closed_read_phase, [], [], []
+        original, owners, cuts = fact_readers.closed_read_phase, [], []
 
         @contextmanager
         def observed(selected, **options):
             with original(selected, **options) as owner:
                 owners.append(owner)
+                if self.dialect == "sqlite":
+                    self.connection.execute("PRAGMA journal_mode=WAL")
                 yield owner
 
         def miss(observation, namespace, clock):
@@ -109,35 +172,23 @@ class ParticipantLifetimeContract:
             self.assertEqual(namespace.history, storage.history)
             self.assertIsNotNone(clock)
             cuts.append(observation.cursor)
-            if self.dialect == "sqlite":
-                # Its warm statement has ended. A commit before the cold BEGIN
-                # must be included by the newly acquired payload snapshot.
-                committed.append(Context().run(commit))
             return None
 
-        def commit():
-            with provider.session() as writer, writer.transaction():
-                return writer.events.append(event_type="fixture.currentness.cut",
-                    source="fixture.test", actor_id=None, payload={})
-
-        with (patch.object(fact_readers, "closed_read_phase", observed),
+        with (provider.session() as writer,
+              patch.object(fact_readers, "closed_read_phase", observed),
               retained_currentness_acquisition(provider, history=storage.history,
                   dialect=self.dialect, reuse=miss) as (session, history, clock, retained)):
             self.assertIsNone(retained)
             self.assertEqual(history, storage.history)
             self.assertIsNotNone(clock)
             phase = session.transactions._storage_phase
-            if self.dialect == "sqlite":
-                later = committed[0]
-                self.assertEqual(session.events.head_sequence(), later.sequence)
-                self.assertEqual(session.events.get_event(later.id), later)
-            else:
-                self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
-                # A new commit cannot change this acquisition's MVCC cut.
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    later = executor.submit(Context().run, commit).result(timeout=15)
-                self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
-                self.assertIsNone(session.events.get_event(later.id))
+            self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
+            # A cache miss and its payload keep the same snapshot on every engine.
+            with writer.transaction():
+                later = writer.events.append(event_type="fixture.currentness.cut",
+                    source="fixture.test", actor_id=None, payload={})
+            self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
+            self.assertIsNone(session.events.get_event(later.id))
         self.assertEqual(len(owners), 1)
         self.assertEqual(len(cuts), 1)
         self.assertTrue(phase._closed)

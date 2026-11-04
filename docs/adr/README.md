@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-175's 2026-11-04 admitted-read clarification makes the fresh coherent
+snapshot the ordinary read's observation point. Native scope/mutation guards,
+captured admission pins, maintenance barriers and cleanup remain mandatory.
+Independent committed-prefix confirmation is explicit; it does not refresh the
+original facts or grant authority for later work.
+
 ADR-121/175's 2026-11-04 Memory-callback clarification places participant
 admission in the selected corpus writer, after waiting. The frontend retains
 outer custody and exact corpus-context identity. A committed caller-owned

@@ -96,8 +96,8 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
     """Acquire once in a fresh owned phase and run its owner's confirmation.
 
     Acquisition is a trusted adapter participant returning (admission, facts).
-    A serialized writer may confirm admission in its own transaction; a read
-    phase requires an independent committed observation after its snapshot.
+    A serialized writer confirms admission in its own transaction. Ordinary
+    reads own one snapshot; explicit confirmation observes after its cleanup.
     Neither callback may be supplied by a feature plugin or public request.
     """
     from branespace.data_layer.transactions.phase import (
@@ -116,7 +116,7 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
         or connection.in_transaction
         or type(writer) is not bool
         or not callable(acquire)
-        or not callable(confirm)
+        or (writer or confirm is not None) and not callable(confirm)
     ):
         raise TransactionScopeError("Storage observation requires a fresh owned phase.")
     session._require_read_participants()
@@ -183,7 +183,7 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
                 session._preparation_snapshot_active = False
                 transactions._storage_phase = None
                 phase.close()
-        if not writer:
+        if not writer and confirm is not None:
             # The owned snapshot has ended before fresh committed confirmation.
             confirmed(observation)
     except BaseException:

@@ -6,6 +6,12 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 under the approved operation-owned storage plan: an ordinary
+admitted read observes one fresh coherent snapshot, without a second admission
+header acquisition. Native scope/mutation guards, captured pins, maintenance
+barriers and cleanup remain mandatory. Explicit committed-prefix completion and
+caller-supplied independent confirmation retain their existing semantics.
+
 Clarified 2026-11-04 with ADR-121: exact committed Memory intents support inert
 handle construction without another authority acquisition. Profile Observe
 corpus writers own participant admission after waiting; the bound frontend
@@ -202,6 +208,7 @@ masquerade as scoped work. Otherwise full auditing remains required; DBA/rollbac
 
 A fixed callback-free acquisition composes bounded typed facts under one selected history, private scope and snapshot; a cache miss does not open a second visibility cut.
 Consumers validate raw facts after native cleanup at that acquisition's coherent observation point. Nested pure validators share it; mutations require fresh acquisition for later operations, and no SELECT restarts a snapshot's freshness.
+An ordinary admitted read validates its original storage identity, revision and history in one fresh coherent snapshot, without a second admission-header acquisition. Its observation point is that snapshot, not release time. Native scope/mutation guards, captured admission pins, maintenance barriers and successful cleanup remain required. Explicit committed-prefix completion or a supplied independent confirmation retains its separate observation after cleanup; neither refreshes the original facts nor grants later authority.
 Callback delivery uses the same exact-tail Run fact contract for current authority and the acknowledged completed prefix. It does not borrow model-admission policy or resolve a new Computer resource. Actual effect and remote-destination callbacks retain their own authority boundaries.
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
 Context begin and publication acquire their exact owner/runtime/grant facts within that writer; policy runs before the fixed write, and native guards reject intervening callback mutations. No separate pre-write or post-write authority read is required. Commit and cleanup precede result release; model/provider disclosure remains independently admitted outside the lease.
@@ -217,7 +224,7 @@ Inert operation owners and plugin database handles use captured metadata and loc
 Bound embedding claims join parent/child authority, metadata currentness, optional prior failure facts and the started event in one writer. Settlement joins the outcome and invocation trace with current release authority; no provider call spans either transaction. Metadata already sealed by the parent is reused without another provider-options callback. Subsequent credential/effect callbacks still acquire their own current authority. Unknown commit or cleanup never grants dispatch, release or replay.
 Model settlement likewise records its Context-generation use and validates its exact receipt within the original writer. The selected session exposes the same bounded receipt facts on every adapter; no helper acquires another session. Native guards protect pure receipt validation, and acknowledged commit plus confirmed cleanup precede local acknowledgement or delivery.
 Conversation publication reuses its writer's proven completed Run facts while validating the newly written canonical turn. The fixed publication writes leave those Run facts unchanged; native guards protect validators, and commit plus confirmed cleanup replace a normal post-publication inspection. Cancellation and exceptional uncertainty retain their existing rules.
-Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Independently confirmed read phases retain their own visibility rules. Observations grant no later effect after reentry, waiting or expiry.
+Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Ordinary admitted reads own one fresh snapshot; explicitly confirmed read phases retain their separate visibility rules. Observations grant no later effect after reentry, waiting or expiry.
 An independent exact committed receipt may share acquisition with current authority. A proven commit
 followed by denial remains committed; withhold the next effect/release, never relabel abort or retry.
 
