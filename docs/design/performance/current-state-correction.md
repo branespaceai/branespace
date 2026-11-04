@@ -16,9 +16,11 @@ The [consolidated standing and manual retest scope](storage-performance-results-
 now collect the fresh Memory/OAuth measurements and remaining work; this document
 retains the detailed repair evidence.
 
-Two additional legacy turn-inspection cases fail on pristine `4916c3346` and
-the candidate. Their synthetic worker fixture is still under investigation;
-they are listed as open in the single inventory, not counted as verified repairs.
+The additional legacy turn-inspection failures are now repaired. Their synthetic
+fixture omitted the canonical turn required by the real model authority path.
+Inspection and its debugging-history consumer now execute the public conversation
+lifecycle; all ten cases pass without changing a production authority check.
+The pristine `4916c3346` failures and final results remain separately recorded.
 
 Date: 2026-10-27. Mode: R&D. Status: implementation in progress.
 This is a design record, not architecture authority or release qualification.
@@ -308,7 +310,8 @@ items; it does not claim an exhaustive repository test result.
 | Memory writer fence assertion | `7bef7377b`, verified source diff | The 0→1 change counts selected writer entry after the fence wait, not plugin execution. Current owner authorization occurs there. Fresh normal grant revocation still causes no plugin callback, no retained item and releases the fence. The complete three-case writer-fence module passes. |
 | Skills storage architecture pin | `RunSkillResources` constructor now consumes an injected provenance callback; origin untraced | Updated the structural check to require that callback and forbid a separate provider. Existing recorder storage/history requirements and no-adapter-import checks remain. |
 | Turn graph/binding fixture drift | Reproduced from a pristine `4916c3346` archive; introducing commits untraced | Graph metering expected two event-ID queries despite deduplication, and its progress instrumentation escaped the runtime lease. Binding used the retired Context v1 key and unnormalized selection event, an absent connection hook and obsolete object-read hooks. Fixtures now use the current Context writer and content reader, assert fault hooks are reached, and close selected owners. The complete SQLite graph and binding classes pass 19/19. No product guard was relaxed. |
-| Legacy function-tool turn inspection | **Open.** Two cases reproduce on pristine `4916c3346`; introducing commits untraced | `test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor` stops at model authority in its synthetic worker fixture; `test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch` then reports `structural_invalid` instead of the expected unknown outcome. Cause/repair remains unverified. The third empty/mismatch case passes. These failures do not become passes because current public-publication checks pass separately. |
+| Legacy function-tool turn inspection | Two failures reproduce on pristine `4916c3346`; introducing commits untraced | The synthetic worker fixture lacked the canonical bound turn required by production model authority. The three cases now use public conversation intake, worker execution and publication. Actual unclosed dispatch remains unknown; denied network entry records no effect and permits known completion. Restart, HTTP, CLI, receipt cursors and all four corrupt-copy rejections pass. No production guard or outcome expectation changed. |
+| Debugging-history fixture | Dependent synthetic-turn helper was replaced with the public lifecycle above. Its separate missing HTTP `resources` argument also reproduces on pristine `4916c3346`; introducing commit untraced. | Real public model and MCP turns now supply history; the active ordinary-Run fixture retains and closes its explicit resource owner. All seven cases pass, including profile isolation, snapshot consistency and bounded history. |
 
 The scoped-write audit found 16 direct application event appends: three in Run
 writers, eight receiving caller-owned transactions and five owning ordinary
@@ -797,10 +800,33 @@ public publication/launch. The additional missing-projection corruption runs on
 SQLite, Oracle and SQL Server; PostgreSQL/MySQL retain their earlier three
 corruption subcases for this checkpoint. No full native suite is claimed.
 
-The pristine archive and candidate both expose the two open legacy inspection
-cases in the inventory above. The archive reproduces the old graph and binding
+At this checkpoint, the pristine archive and candidate both exposed two legacy
+inspection failures, repaired in the follow-up below. The archive reproduces the old graph and binding
 fixture failures before their corrections. Initial sandbox listener refusals
 and a temporary MySQL runner path error are preserved separately from product
 results. All task-owned disposable containers were removed; no timeout was tuned.
 Exact commands, source hashes, limits and results:
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/verification.json`.
+
+### Inspection fixture closure — 2026-11-04
+
+The final inspection repair uses the existing public conversation → worker →
+MCP → publication workflow. It removes the manual terminal-turn synthesis around
+an unrelated Run. An unsettled actual dispatch still produces `outcome_unknown`;
+a reached network-policy denial makes zero remote calls, records a known
+unsuccessful attempt and allows the following model response to complete.
+Corruption tests open the copied database through its own provider, retaining
+duplicate, foreign-actor and mismatched-Run rejection.
+
+The dependent debugging-history fixture now uses the same public lifecycle.
+Its missing HTTP resource-owner argument was separately reproduced from the
+pristine archive and repaired with explicit cleanup. Both complete modules pass:
+`.venv/bin/python -m unittest -v tests.integration.agents.function_tool_approval.inspection.test_turn_inspection tests.integration.agents.debugging.test_history`
+— **10 tests, 38.254 seconds, no failures or errors**.
+
+No production source, budget or authority policy changed in this follow-up.
+The 31-operation/622-execute/12-batch Memory census therefore retains its original
+measurement provenance; neither native scenarios nor performance were rerun for
+these test-only changes. Whole-repository and release qualification remain unrun.
+Exact baseline/final commands, source hashes and limits are recorded in
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/inspection-verification.json`.

@@ -8,14 +8,12 @@ import subprocess
 import sys
 import unittest
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.message_graph import (
     prepare_text_blocks_content,
@@ -34,29 +32,26 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import (
     read_function_tool_turn_receipts,
 )
-from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
-    _record_turn_execution_relation,
-)
 from branespace.app.services.agents.sessions.lifecycle.session_mutations import create_session
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
+from branespace.app.services.governance.connections.execution.tools import (
+    RemoteFunctionToolExecutor,
+)
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    function_tool_turn_by_id,
-)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
-    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
-    AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE,
     CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_BRANE_TYPE,
-    CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -68,10 +63,8 @@ from tests.integration.agents.function_tool_approval.inspection.test_inspection_
     inspection_client,
     run_cli,
 )
-from tests.integration.agents.function_tool_approval.worker import (
-    test_live_currentness as live_fixture,
-)
-from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
+from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
+from tests.integration.agents.function_tools.remote_storage import test_launch as remote_launch
 from tests.support.extensions.mcp_gateway import reply
 from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
@@ -80,31 +73,30 @@ ACTOR = "local.node.operator"
 
 class FunctionToolTurnInspectionTests(unittest.TestCase):
     def setUp(self):
-        original = live_fixture.initialize_session
-
-        def initialize(**values):
-            self.turn = queued_and_running_turn(values["home"], values["binding"].payload)
-            return original(**values)
-
-        self.f = fixture.FunctionToolTerminalizationTests()
+        self.f = remote_launch.SQLiteRemoteLaunchTests()
         self.addCleanup(self.f.doCleanups)
-        with patch.object(live_fixture, "initialize_session", side_effect=initialize):
-            self.f.setUp()
+        self.f.setUp()
+
+    def launch_turn(self, **options):
+        # The public conversation owner publishes the worker's actual outcome.
+        # Do not synthesize a terminal turn around an unrelated fixture Run.
+        with patch.object(remote_launch, "execute_function_tool_cli_launch",
+                          execute_function_tool_cli_turn):
+            self.turn, seen = self.f.launch_remote(**options)
+        return seen
 
     def test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch(self):
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.f.h.execute(behavior=lambda body, _: reply(body, {"isError": True, "content": []}))
-        terminal = self.f.terminalizer().terminalize_failure(
-            **self.f.terminal_values(clean=False), reason_code="worker_failed"
-        )
-        self.assertEqual(terminal.state, "outcome_unknown")
-        self.record_unknown_turn()
-        h = self.f.f.h
-        require_function_tool_turn(
-            function_tool_turn_by_id(h.connection, turn_id=self.turn.turn_id)
-        )
+        seen = self.launch_turn(response=lambda body, _: reply(body, {"isError": True, "content": []}))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.f.source.requests()), 1)
+        self.assertIs(self.turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            require_function_tool_turn(reader.function_tool_turns.by_id(self.turn.turn_id))
+            (attempt,) = reader.tool_invocations.list_for_run(self.turn.run_id)
+            self.assertIsNotNone(attempt.dispatch)
+            self.assertIsNone(attempt.settlement)
         result = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=h.job.id
+            storage_provider=self.f.reopen(), home=self.f.home, job_id=self.turn.job_id
         )
         self.assertEqual(result["classification"], "outcome_unknown")
         value = result["record"]
@@ -112,7 +104,7 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.assertEqual(value["turn_state"], "outcome_unknown")
         self.assertEqual((value["job_state"], value["run_state"]), ("running", "running"))
         self.assertEqual(value["quarantined_resource"]["scope"], "run")
-        self.assertEqual(value["quarantined_resource"]["run_id"], h.run.id)
+        self.assertEqual(value["quarantined_resource"]["run_id"], self.turn.run_id)
         self.assertIsNone(value["terminal_closure_event_id"])
         self.assertEqual((value["known_attempt_count"], value["known_unsuccessful_count"]), (0, 0))
         self.assertFalse(value["completed_with_tool_limitations"])
@@ -128,22 +120,26 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.require_corrupt_turn_copies_rejected()
 
     def test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor(self):
-        with patch.object(
-            self.f.f.executor._network,
-            "require_current",
-            side_effect=RemoteNetworkPolicyUnavailable,
-        ):
-            provider_result, _, seen = self.f.h.execute()
+        invoke = RemoteFunctionToolExecutor.invoke
+        denied = []
+
+        def deny_network(executor, **options):
+            with patch.object(executor._network, "require_current",
+                              side_effect=RemoteNetworkPolicyUnavailable) as check:
+                result = invoke(executor, **options)
+            check.assert_called()
+            denied.append(True)
+            self.f.source.set_response(FINAL)
+            return result
+
+        with patch.object(RemoteFunctionToolExecutor, "invoke", deny_network):
+            seen = self.launch_turn()
+        self.assertEqual(denied, [True])
         self.assertEqual(seen, [])
-        terminal = self.f.terminalizer().terminalize_success(
-            **self.f.terminal_values(), provider_result=provider_result
-        )
-        self.assertEqual(terminal.state, "succeeded")
-        self.record_unknown_turn(state=AgentSessionTurnState.COMPLETED)
+        self.assertEqual(len(self.f.source.requests()), 2)
+        self.assertIs(self.turn.state, AgentSessionTurnState.COMPLETED)
         result = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.f.h.home),
-            home=self.f.f.h.home,
-            job_id=self.f.f.h.job.id,
+            storage_provider=self.f.reopen(), home=self.f.home, job_id=self.turn.job_id,
         )
         self.assertEqual(result["classification"], "completed")
         page = self.read_receipts(page_limit=1)
@@ -163,6 +159,10 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.require_restart_projection(result, page)
 
     def test_empty_turn_and_mismatch_are_distinct_from_invalid_queries(self):
+        self.f.arrange_profile()
+        self.f.prepare_owner()
+        self.turn = self.f.turn
+        self.assertIsNone(self.turn.run_id)
         page = self.read_receipts()
         self.assertEqual((page["state"], page["known_attempt_count"]), ("running", 0))
         self.assertIsNone(page["run_classification"])
@@ -182,8 +182,8 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
     def read_receipts(self, **values):
         return read_function_tool_turn_receipts(
             **{
-                "home": self.f.f.h.home,
-                "storage_provider": sqlite_storage_provider(self.f.f.h.home),
+                "home": self.f.home,
+                "storage_provider": sqlite_storage_provider(self.f.home),
                 "session_id": self.turn.conversation_id,
                 "turn_id": self.turn.turn_id,
                 **values,
@@ -210,8 +210,8 @@ page = read_function_tool_turn_receipts(
     session_id=sys.argv[3], turn_id=sys.argv[4])
 print(canonical_json_bytes({'run': run, 'page': page}).decode())
 """,
-                str(self.f.f.h.home),
-                self.f.f.h.job.id,
+                str(self.f.home),
+                self.turn.job_id,
                 self.turn.conversation_id,
                 self.turn.turn_id,
             ],
@@ -224,9 +224,9 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
         rebuilt = json.loads(completed.stdout)
         self.assertEqual(rebuilt, {"run": run, "page": page})
         self.assertNotIn("private worker result", completed.stdout)
-        with inspection_client(self.f.f.h.home) as client:
+        with inspection_client(self.f.home) as client:
             for path, expected in (
-                (f"/api/v1/agent-runs/{self.f.f.h.job.id}/function-tool-inspection", run),
+                (f"/api/v1/agent-runs/{self.turn.job_id}/function-tool-inspection", run),
                 (
                     f"/api/v1/agent-sessions/{self.turn.conversation_id}/turns/{self.turn.turn_id}/tool-receipts",
                     page,
@@ -237,13 +237,13 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                 self.assertEqual(response.json(), expected)
                 self.assertEqual(response.headers["cache-control"], "no-store")
         for command, expected in (
-            (["agent-runs", "function-tool-inspect", self.f.f.h.job.id], run),
+            (["agent-runs", "function-tool-inspect", self.turn.job_id], run),
             (
                 ["agent-sessions", "tool-receipts", self.turn.conversation_id, self.turn.turn_id],
                 page,
             ),
         ):
-            code, stdout, stderr = run_cli([*command, "--home", str(self.f.f.h.home)])
+            code, stdout, stderr = run_cli([*command, "--home", str(self.f.home)])
             self.assertEqual(
                 (code, stderr),
                 (1 if self.turn.state is AgentSessionTurnState.OUTCOME_UNKNOWN else 0, ""),
@@ -251,8 +251,8 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
             self.assertEqual(json.loads(stdout), expected)
 
     def require_corrupt_turn_copies_rejected(self):
-        h = self.f.f.h
-        source = function_tool_turn_by_id(h.connection, turn_id=self.turn.turn_id)
+        with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            source = reader.function_tool_turns.by_id(self.turn.turn_id)
         for kind in (
             "duplicate_terminal",
             "duplicate_relation_event",
@@ -263,9 +263,10 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                 home = Path(directory)
                 path = database_path(home)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(path)) as target:
+                with (closing(connect_existing_database(database_path(self.f.home))) as original,
+                      closing(sqlite3.connect(path)) as target):
                     target.row_factory = sqlite3.Row
-                    h.connection.backup(target)
+                    original.backup(target)
                     if kind == "run_mismatch":
                         target.execute(
                             "UPDATE conversation_agent_turns SET run_id = ? WHERE turn_id = ?",
@@ -290,9 +291,9 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                             payload=event.payload,
                         )
                     target.commit()
-                provider = replace(select_core_storage(h.home).conversation_storage(), path=path)
+                provider = sqlite_storage_provider(home)
                 result = inspect_function_tool_run(
-                    home=home, job_id=h.job.id, storage_provider=provider
+                    home=home, job_id=self.turn.job_id, storage_provider=provider
                 )
                 self.assertEqual(result["classification"], "structural_invalid")
                 self.assertIsNone(result["record"])
@@ -301,93 +302,6 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                 ):
                     self.read_receipts(home=home, storage_provider=provider)
 
-    def record_unknown_turn(self, *, state=AgentSessionTurnState.OUTCOME_UNKNOWN):
-        h = self.f.f.h
-        registry = registry_for(h.storage)
-        store = SQLiteAgentSessionTurnStore(h.connection)
-        move = h.store.list_moves_for_run(h.run.id)[-1]
-        output = None
-        reason_code = "execution_outcome_unknown"
-        with h.transactions.transaction() as scope:
-            _record_turn_execution_relation(
-                registry=registry,
-                scope=scope,
-                turn_id=self.turn.turn_id,
-                job_id=h.job.id,
-                run_id=h.run.id,
-                move_id=move.id,
-                actor_id=ACTOR,
-            )
-            if state is AgentSessionTurnState.COMPLETED:
-                reason_code = "completed"
-                output = registry.create_brane_in_current_transaction(
-                    scope=scope, brane_type="core.message", actor_id=ACTOR
-                )
-                registry.create_relation_in_current_transaction(
-                    scope=scope,
-                    relation_type=CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
-                    actor_id=ACTOR,
-                    participants=(
-                        RelationParticipant(
-                            role="turn",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=self.turn.turn_id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=output.id,
-                            position=2,
-                        ),
-                    ),
-                )
-            event = h.events.append(
-                event_type=AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE
-                if output is None
-                else AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
-                actor_id=ACTOR,
-                source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                payload=turn_event_payload(
-                    {
-                        "turn_id": self.turn.turn_id,
-                        "conversation_id": self.turn.conversation_id,
-                        "reason_code": reason_code,
-                        "previous_revision": self.turn.revision,
-                        "agent_run_invocation_id": h.job.payload["invocation_id"],
-                        "job_id": h.job.id,
-                        "run_id": h.run.id,
-                        "move_id": move.id,
-                        "model_invocation_terminal_event_id": None,
-                        "model_input_message_ids": [],
-                        **(
-                            {}
-                            if output is None
-                            else {
-                                "output_message_id": output.id,
-                                "output_content_object_id": "3" * 64,
-                            }
-                        ),
-                    }
-                ),
-            )
-            self.turn = store.mark_terminal(
-                turn_id=self.turn.turn_id,
-                expected_revision=self.turn.revision,
-                expected_state=self.turn.state,
-                state=state,
-                event_id=event.id,
-                event_sequence=event.sequence,
-                reason_code=reason_code,
-                reason="Execution outcome is unknown." if output is None else "Completed.",
-                timestamp=stamp(),
-                agent_run_invocation_id=h.job.payload["invocation_id"],
-                job_id=h.job.id,
-                run_id=h.run.id,
-                move_id=move.id,
-                output_message_id=None if output is None else output.id,
-                output_content_object_id=None if output is None else "3" * 64,
-            )
 
 
 def queued_and_running_turn(

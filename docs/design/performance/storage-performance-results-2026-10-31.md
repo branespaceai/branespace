@@ -68,8 +68,14 @@ without a new retained authority cache or secondary getter path. The same full
 Memory turn falls from 637 to 622 executes: initialization 32 → 29, Recall intent
 50 → 47, Run terminal 51 → 48, and turn publication 85 → 79. Operations remain 31.
 Evidence is in `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/`.
-Two older synthetic turn-inspection cases also fail in its pristine `4916c3346`
-archive and remain explicitly open in the repair inventory.
+Two older synthetic turn-inspection failures reproduced in its pristine
+`4916c3346` archive are now repaired. Inspection and its debugging-history
+consumer use the real public conversation lifecycle instead of manually adding
+a terminal turn around an unrelated Run. Both complete modules pass, ten tests
+in total, including unknown-effect classification, known no-effect completion,
+restart inspection and corruption rejection. This follow-up changes only tests
+and reporting; production authority checks and the measured product source are
+unchanged. Its evidence is `inspection-verification.json` in the same directory.
 
 Run-policy evidence, native-engine checks, source manifests and pristine-source
 test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier

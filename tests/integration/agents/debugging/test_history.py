@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -13,6 +13,9 @@ from uuid import uuid4
 
 from branespace.app.services.agents.debugging import history
 from branespace.app.services.agents.debugging.attribution import capture_profile_coordinates
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -53,16 +56,13 @@ class AgentDebugHistoryTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         if tools:
-            result, _, _ = fixture.f.h.execute()
+            fixture.launch_turn()
         else:
-            fixture.f.f.responses = [FINAL]
-            result = fixture.f.run_worker()
-        fixture.f.terminalizer().terminalize_success(
-            **fixture.f.terminal_values(),
-            provider_result=result,
-        )
-        fixture.record_unknown_turn(state=AgentSessionTurnState.COMPLETED)
-        return fixture, fixture.f.f.h.home, fixture.turn.selection.preset_id
+            fixture.f.arrange_profile()
+            fixture.f.source.set_response(FINAL)
+            fixture.turn = execute_function_tool_cli_turn(fixture.f.consume())
+        self.assertIs(fixture.turn.state, AgentSessionTurnState.COMPLETED)
+        return fixture, fixture.f.home, fixture.turn.selection.preset_id
 
     def test_actual_model_round_survives_without_capture_and_is_profile_scoped(self):
         fixture, home, profile = self.function_run()
@@ -282,8 +282,8 @@ class AgentDebugHistoryTests(unittest.TestCase):
             )
 
     def test_active_ordinary_run_uses_exact_early_link_before_turn_settlement(self):
-        with TemporaryDirectory() as temporary:
-            arranged = _http_running_lifecycle(Path(temporary).resolve())
+        with TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _http_running_lifecycle(Path(temporary).resolve(), resources=resources)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 job = SQLiteRuntimeStore(connection).get_job(arranged.job_id)
             # The existing primitive turn fixture defaults to CLI. Supply HTTP
