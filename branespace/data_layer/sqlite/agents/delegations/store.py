@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,
@@ -190,56 +191,57 @@ class SQLiteSequentialRunDelegationStore:
                 "sequential Run delegation compare-and-set lost."
             )
         _require_exact_replacement(current=current, replacement=exact)
-        try:
-            row = self._connection.execute(
-                """
-                UPDATE agent_run_sequential_delegations
-                SET state = ?,
-                    revision = ?,
-                    allowance_reserved = ?,
-                    next_allowance_ordinal = ?,
-                    active_operation_id = ?,
-                    state_changed_at = ?,
-                    terminal_at = ?,
-                    terminal_reason = ?
-                WHERE delegation_id = ?
-                  AND revision = ?
-                  AND state = ?
-                RETURNING
-                    schema_id, schema_version, delegation_id, challenge_id,
-                    invocation_id, job_id, run_id, delegation_scope_json,
-                    delegation_scope_digest, state, revision, allowance_reserved,
-                    next_allowance_ordinal, active_operation_id, state_changed_at,
-                    terminal_at, terminal_reason
-                """,
-                (
-                    exact.state.value,
-                    exact.revision,
-                    exact.allowance_reserved,
-                    exact.next_allowance_ordinal,
-                    exact.active_operation_id,
-                    exact.state_changed_at,
-                    exact.terminal_at,
-                    None if exact.terminal_reason is None else exact.terminal_reason.value,
-                    exact.delegation_id,
-                    expected_revision,
-                    expected_state.value,
-                ),
-            ).fetchone()
-        except sqlite3.IntegrityError as exc:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation replacement was rejected."
-            ) from exc
-        if row is None:
-            raise SequentialRunDelegationCompareAndSetError(
-                "sequential Run delegation compare-and-set lost."
-            )
-        persisted = _record_from_required_row(row)
-        if persisted != exact:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation replacement readback did not match."
-            )
-        return persisted
+        with repository_write(self, scope):
+            try:
+                row = self._connection.execute(
+                    """
+                    UPDATE agent_run_sequential_delegations
+                    SET state = ?,
+                        revision = ?,
+                        allowance_reserved = ?,
+                        next_allowance_ordinal = ?,
+                        active_operation_id = ?,
+                        state_changed_at = ?,
+                        terminal_at = ?,
+                        terminal_reason = ?
+                    WHERE delegation_id = ?
+                      AND revision = ?
+                      AND state = ?
+                    RETURNING
+                        schema_id, schema_version, delegation_id, challenge_id,
+                        invocation_id, job_id, run_id, delegation_scope_json,
+                        delegation_scope_digest, state, revision, allowance_reserved,
+                        next_allowance_ordinal, active_operation_id, state_changed_at,
+                        terminal_at, terminal_reason
+                    """,
+                    (
+                        exact.state.value,
+                        exact.revision,
+                        exact.allowance_reserved,
+                        exact.next_allowance_ordinal,
+                        exact.active_operation_id,
+                        exact.state_changed_at,
+                        exact.terminal_at,
+                        None if exact.terminal_reason is None else exact.terminal_reason.value,
+                        exact.delegation_id,
+                        expected_revision,
+                        expected_state.value,
+                    ),
+                ).fetchone()
+            except sqlite3.IntegrityError as exc:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation replacement was rejected."
+                ) from exc
+            if row is None:
+                raise SequentialRunDelegationCompareAndSetError(
+                    "sequential Run delegation compare-and-set lost."
+                )
+            persisted = _record_from_required_row(row)
+            if persisted != exact:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation replacement readback did not match."
+                )
+            return persisted
 
     def _require_write_scope(self, scope: TransactionScope) -> None:
         if self._transactions is None:

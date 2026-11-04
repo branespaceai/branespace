@@ -512,14 +512,15 @@ class SequentialAgentRunTerminalizer:
                     job_actor=metadata["initiator"]["actor_id"],
                 )
                 checkpoint = manager.phase_checkpoint(scope)
-                moves = bound._runtime_store.list_moves_for_run(run_id)
-                if (
-                    bound._runtime_store.get_job(job_id) != terminal_job
-                    or bound._runtime_store.get_run(run_id) != terminal_run
-                    or bound._delegations.get(delegation_id) != closed
-                    or bound._events.get_event(terminal_event.id) != terminal_event
-                ):
-                    raise _SequentialTerminalStructuralInvalid
+                if bound._storage_phase is None:
+                    moves = bound._runtime_store.list_moves_for_run(run_id)
+                    if (
+                        bound._runtime_store.get_job(job_id) != terminal_job
+                        or bound._runtime_store.get_run(run_id) != terminal_run
+                        or bound._delegations.get(delegation_id) != closed
+                        or bound._events.get_event(terminal_event.id) != terminal_event
+                    ):
+                        raise _SequentialTerminalStructuralInvalid
                 _require_moves_equal_snapshot(moves, snapshot)
                 bound._fence.require_terminal_readback(
                     scope=scope, job=terminal_job, run=terminal_run, delegation=closed,

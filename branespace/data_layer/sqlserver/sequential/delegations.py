@@ -10,6 +10,7 @@ from pyodbc import Connection, Error
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,
@@ -193,55 +194,56 @@ class SQLServerSequentialRunDelegationStore:
                 "sequential Run delegation compare-and-set lost."
             )
         _require_exact_replacement(current=current, replacement=exact)
-        try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                (
-                    "UPDATE agent_run_sequential_delegations SET state = %(1)s, revision = "
-                    "%(2)s, allowance_reserved = %(3)s, next_allowance_ordinal = %(4)s, "
-                    "active_operation_id = %(5)s, state_changed_at = %(6)s, terminal_at = "
-                    "%(7)s, terminal_reason = %(8)s WHERE delegation_id = %(9)s AND revision = "
-                    "%(10)s AND state = %(11)s"
-                ),
-                (
-                    exact.state.value,
-                    exact.revision,
-                    exact.allowance_reserved,
-                    exact.next_allowance_ordinal,
-                    exact.active_operation_id,
-                    exact.state_changed_at,
-                    exact.terminal_at,
-                    None if exact.terminal_reason is None else exact.terminal_reason.value,
-                    exact.delegation_id,
-                    expected_revision,
-                    expected_state.value,
-                ),
-                select=(
-                    "SELECT schema_id, schema_version, delegation_id, challenge_id, "
-                    "invocation_id, job_id, run_id, delegation_scope_json, "
-                    "delegation_scope_digest, state, revision, allowance_reserved, "
-                    "next_allowance_ordinal, active_operation_id, state_changed_at, "
-                    "terminal_at, terminal_reason FROM agent_run_sequential_delegations "
-                    "WHERE delegation_id=%(9)s"
-                ),
-                select_bindings=("9",),
-                deleting=False,
-            )
-        except Error as exc:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation replacement was rejected."
-            ) from exc
-        if row is None:
-            raise SequentialRunDelegationCompareAndSetError(
-                "sequential Run delegation compare-and-set lost."
-            )
-        persisted = _record_from_required_row(row)
-        if persisted != exact:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation replacement readback did not match."
-            )
-        return persisted
+        with repository_write(self, scope):
+            try:
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    (
+                        "UPDATE agent_run_sequential_delegations SET state = %(1)s, revision = "
+                        "%(2)s, allowance_reserved = %(3)s, next_allowance_ordinal = %(4)s, "
+                        "active_operation_id = %(5)s, state_changed_at = %(6)s, terminal_at = "
+                        "%(7)s, terminal_reason = %(8)s WHERE delegation_id = %(9)s AND revision = "
+                        "%(10)s AND state = %(11)s"
+                    ),
+                    (
+                        exact.state.value,
+                        exact.revision,
+                        exact.allowance_reserved,
+                        exact.next_allowance_ordinal,
+                        exact.active_operation_id,
+                        exact.state_changed_at,
+                        exact.terminal_at,
+                        None if exact.terminal_reason is None else exact.terminal_reason.value,
+                        exact.delegation_id,
+                        expected_revision,
+                        expected_state.value,
+                    ),
+                    select=(
+                        "SELECT schema_id, schema_version, delegation_id, challenge_id, "
+                        "invocation_id, job_id, run_id, delegation_scope_json, "
+                        "delegation_scope_digest, state, revision, allowance_reserved, "
+                        "next_allowance_ordinal, active_operation_id, state_changed_at, "
+                        "terminal_at, terminal_reason FROM agent_run_sequential_delegations "
+                        "WHERE delegation_id=%(9)s"
+                    ),
+                    select_bindings=("9",),
+                    deleting=False,
+                )
+            except Error as exc:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation replacement was rejected."
+                ) from exc
+            if row is None:
+                raise SequentialRunDelegationCompareAndSetError(
+                    "sequential Run delegation compare-and-set lost."
+                )
+            persisted = _record_from_required_row(row)
+            if persisted != exact:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation replacement readback did not match."
+                )
+            return persisted
 
     def _require_write_scope(self, scope: TransactionScope) -> None:
         if self._transactions is None:

@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-04 aggregate-prefix clarification retains the same writer's
+validated Move facts through its fixed terminal command. Exact native command
+results and detached prefix evidence replace repeated receipt reads, with
+original scope, mutation guards, cancellation, CAS and cleanup preserved.
+
 ADR-169/175's 2026-11-04 completion-notification clarification assigns exact
 terminal proof and notice publication to one independent selected-storage
 writer. Core notification writes acquire admission inside that writer; plugin

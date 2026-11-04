@@ -80,10 +80,10 @@ def _require_relation(
         relation_types=(relation_type,),
         limit=2,
     )
-    relation = None if facts.relation_id is None else relations.get_relation(facts.relation_id)
+    relation = matches[0] if type(matches) is tuple and len(matches) == 1 else None
     if (
         type(relation) is not Relation
-        or matches != (relation,)
+        or relation.id != facts.relation_id
         or relation.relation_type != relation_type
         or relation.schema_version != 1
         or relation.participants != participants

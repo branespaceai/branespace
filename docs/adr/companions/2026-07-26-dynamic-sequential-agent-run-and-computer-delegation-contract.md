@@ -3049,6 +3049,15 @@ rolled-back savepoints. Acknowledged commit and confirmed cleanup precede result
 release; no separate normal readback transaction is required. Unknown commit or
 unconfirmed cleanup withholds the result and cannot authorize a retry.
 
+The 2026-11-04 aggregate-prefix clarification retains the writer's detached
+validated Move/provenance facts for its own receipt validation. The fixed command
+validates the exact terminal event and delegation/Run/Job results; it changes no
+Move history, relation or approval. Receipt validation binds the same scope,
+metadata, prefix and terminal reason. It cannot borrow another writer's proof,
+repeat a consumed validation, authorize a later effect, or bypass the native
+mutation guards around validators. No second scan of the unchanged prefix or
+lookup of the fixed command's returned rows is required.
+
 Under the 2026-11-04 turn-publication amendment, the conversation writer reads
 and validates the complete terminal Run once, then publishes its output or honors
 a pending private-turn cancellation. It validates the exact new canonical turn

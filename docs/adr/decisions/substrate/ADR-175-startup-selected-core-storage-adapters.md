@@ -6,6 +6,12 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-123: fixed aggregate terminal commands return exact
+validated native write results. Their owner retains its already proven Move
+prefix within the same writer; the command cannot change those prefix facts.
+Receipt validation shares that detached evidence without another history scan,
+while original scope, callback mutation guards, CAS and cleanup remain mandatory.
+
 Clarified 2026-11-04 with ADR-169: Core notification publication uses the existing
 generic writer entry. Completion proof and notice writes share that independent
 transaction, including selected history and local-operator ownership. No

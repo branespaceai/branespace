@@ -6,6 +6,13 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 with ADR-175: the aggregate terminal writer validates its
+acknowledged Move prefix once. Its fixed terminal command changes only the
+terminal event, delegation and Run/Job state, so receipt validation consumes
+the exact command results and that same writer's detached prefix facts rather
+than reconstructing the unchanged history again. Mutation guards, cancellation,
+delegation CAS, commit acknowledgement and confirmed cleanup remain required.
+
 Clarified 2026-11-04 with ADR-159/175: an internal host handoff after acknowledged
 Move settlement is not a destination disclosure. Its local session bookkeeping
 accepts the exact validated terminal Move without opening storage. The actual
@@ -583,6 +590,9 @@ before normal completion rolls back that writer and enters cancellation; neither
 path replays effects. Frozen local records cannot repair lost acknowledgements.
 Before/after receipt validators cannot mutate the transaction. Unknown commit or
 unconfirmed cleanup withholds the result without retry; known commit stays known.
+The fixed terminal command validates its exact native write results. It does not
+change Move facts, relations or approvals; the writer's detached, validated prefix
+therefore supplies those facts to receipt validation without a second scan.
 Only pure captured Computer binding/runtime metadata is checked at completion;
 resource resolution remains an actual-effect responsibility.
 

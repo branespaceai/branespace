@@ -142,10 +142,14 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("Aggregate Run completion applies the same writer-owned receipt rule", records["123"])
         self.assertIn("Explicit cancellation callers still supply their exact reserved revision", records["123"])
         self.assertIn("Frozen local records cannot repair lost acknowledgements", records["123"])
+        self.assertIn("without a second scan", records["123"])
+        self.assertIn("Receipt validation shares that detached evidence", records["175"])
         self.assertIn("Requested cancellation causes rollback and transfer", records["175"])
         companion = (ADR_DIRECTORY / "companions" /
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
         self.assertIn("aggregate-terminal amendment", companion)
+        self.assertIn("repeat a consumed validation", companion)
+        self.assertIn("aggregate-prefix clarification", (ADR_DIRECTORY / "README.md").read_text())
         self.assertIn("aggregate-terminal amendment", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_delivery_owns_facts_without_repeating_effect_preparation(self):

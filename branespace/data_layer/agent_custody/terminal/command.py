@@ -9,6 +9,8 @@ from branespace.data_layer.transactions.phase import (
     poison_failed_fragment,
     repository_write,
 )
+from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunTerminalCommand,
     SequentialRunTerminalResult,
@@ -35,10 +37,9 @@ class _TerminalWrites:
             event = session.events.append(event_type=command.event_type,
                 actor_id=command.event_actor_id, source=command.event_source,
                 payload=command.event_payload)
-        with self.fragment():
-            delegation = session.sequential_delegations.compare_and_set(scope=scope,
-                expected_revision=command.delegation.revision,
-                expected_state=command.delegation.state, replacement=command.replacement)
+        delegation = session.sequential_delegations.compare_and_set(scope=scope,
+            expected_revision=command.delegation.revision,
+            expected_state=command.delegation.state, replacement=command.replacement)
         with self.fragment():
             run = runtime.transition_run_in_current_transaction(scope=scope,
                 run_id=command.run.id, state=command.run_state, actor_id=command.run_actor_id)
@@ -71,6 +72,25 @@ def apply_sequential_terminal(session, command, *, scope):
             raise TransactionScopeError("Terminal command parents or delegation changed.")
         phase.require_unchanged(scope, phase._initial)
         result = _TerminalWrites(session, phase).apply(command)
+        _require_result(command, result)
         session._require_read_participants()
         phase.finish()
         return replace(result, command=original)
+
+
+def _require_result(command, result):
+    """Validate exact native results without reading the written rows again."""
+    if (type(result) is not SequentialRunTerminalResult or result.command is not command
+            or type(result.event) is not Event or type(result.job) is not Job
+            or type(result.run) is not Run or result.job.state is not command.job_state
+            or result.run.state is not command.run_state):
+        raise TransactionScopeError("Terminal command returned invalid native results.")
+    if not same_canonical_facts(
+        (result.delegation,
+         replace(result.job, state=command.job.state, updated_at=command.job.updated_at),
+         replace(result.run, state=command.run.state, updated_at=command.run.updated_at),
+         result.event.event_type, result.event.actor_id, result.event.source, result.event.payload),
+        (command.replacement, command.job, command.run, command.event_type,
+         command.event_actor_id, command.event_source, command.event_payload),
+    ):
+        raise TransactionScopeError("Terminal command results differ from its fixed writes.")

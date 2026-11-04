@@ -140,7 +140,7 @@ class SequentialRunTerminalCommand:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunTerminalResult:
-    """Provisional until enclosing commit/cleanup and independent readback."""
+    """Exact native write results, provisional until enclosing commit and cleanup."""
 
     command: SequentialRunTerminalCommand
     event: Event

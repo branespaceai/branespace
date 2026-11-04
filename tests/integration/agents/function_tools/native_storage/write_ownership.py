@@ -1,4 +1,4 @@
-"""Portable authority and acknowledgement checks for Context and turn publication."""
+"""Portable authority and receipt checks for Context, Run and turn writers."""
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.execution.terminal import integrity
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionError,
     AgentSessionOutcomeUnknown,
@@ -14,12 +15,14 @@ from branespace.app.services.agents.sessions.lifecycle import completion
 from branespace.app.services.agents.sessions.runtime import function_tool_execution
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
 from branespace.app.services.models.context import journal
+from branespace.data_layer.agent_custody.terminal import command as terminal_command
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
     turn_event_payload,
 )
+from branespace.kernel.domain.extensions.runtime import RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
@@ -596,3 +599,105 @@ class ContextWriteOwnershipContract:
             self.assertEqual(len(publications), int(stage == "publish" and failure == "lost_ack"))
             self.assertEqual(reader.events.list_events_by_type(
                 event_types=("fixture.context_authority_changed",)), ())
+
+
+class TerminalReceiptOwnershipContract:
+    def test_terminal_writer_reads_prefix_once_and_uses_native_write_results(self):
+        fence = integrity.SequentialAgentRunTerminalIntegrityFence
+        before, receipt = fence.require_terminalizable_in_current_transaction, fence.require_terminal_readback
+        apply = terminal_command.apply_sequential_terminal
+        inventories, commands = [], []
+
+        def inspect(owner, **values):
+            with patch.object(integrity, "_require_lifecycle_facts",
+                              wraps=integrity._require_lifecycle_facts) as reads:
+                result = before(owner, **values)
+            inventories.append(reads.call_count)
+            return result
+
+        def applied(session, command, **values):
+            result = apply(session, command, **values)
+            commands.append(command)
+            # These exact native results already belong to this writer. Its
+            # remaining receipt validation must not fetch them or the Move list.
+            for repository, name in (
+                (session.runtime, "get_job"), (session.runtime, "get_run"),
+                (session.runtime, "list_moves_for_run"),
+                (session.sequential_delegations, "get"), (session.events, "get_event"),
+            ):
+                patches.enter_context(patch.object(repository, name,
+                    side_effect=AssertionError("terminal receipt reread an owned result")))
+            return result
+
+        def validate(owner, **values):
+            with patch.object(integrity, "_require_lifecycle_facts",
+                              side_effect=AssertionError("terminal receipt repeated prefix scan")):
+                return receipt(owner, **values)
+
+        with ExitStack() as patches:
+            patches.enter_context(patch.object(fence, "require_terminalizable_in_current_transaction", inspect))
+            patches.enter_context(patch.object(fence, "require_terminal_readback", validate))
+            patches.enter_context(patch.object(terminal_command, "apply_sequential_terminal", applied))
+            turn = self.execute()
+        self.assert_published(turn)
+        self.assertEqual(inventories, [1])
+        self.assertEqual(len(commands), 1)
+
+    def test_terminal_native_event_mismatch_rolls_back_without_replay(self):
+        self._require_terminal_result_mismatch("event")
+
+    def test_terminal_native_parent_mismatch_rolls_back_without_replay(self):
+        self._require_terminal_result_mismatch("parent")
+
+    def _require_terminal_result_mismatch(self, kind):
+        apply, commands = terminal_command._TerminalWrites.apply, []
+
+        def changed(writer, command):
+            result = apply(writer, command)
+            commands.append(command)
+            if kind == "event":
+                return replace(result, event=replace(result.event, source="fixture.wrong_source"))
+            return replace(result, run=replace(result.run, job_id="fixture.wrong_job"))
+
+        with patch.object(terminal_command._TerminalWrites, "apply", changed):
+            turn = self.execute()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(len(commands), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.get_run(commands[0].run.id), commands[0].run)
+            self.assertEqual(reader.runtime.get_job(commands[0].job.id), commands[0].job)
+            self.assertEqual(reader.sequential_delegations.get(commands[0].delegation.delegation_id),
+                             commands[0].delegation)
+
+    def test_terminal_prefix_cannot_be_borrowed_by_another_scope(self):
+        self._require_terminal_prefix_mismatch("scope")
+
+    def test_terminal_prefix_rejects_changed_local_acknowledgements(self):
+        self._require_terminal_prefix_mismatch("lifecycle")
+
+    def test_terminal_prefix_cannot_be_consumed_twice(self):
+        self._require_terminal_prefix_mismatch("repeat")
+
+    def _require_terminal_prefix_mismatch(self, kind):
+        fence = integrity.SequentialAgentRunTerminalIntegrityFence
+        receipt, reached = fence.require_terminal_readback, []
+
+        def changed(owner, **values):
+            reached.append(values["run"].id)
+            if kind == "scope":
+                owner._validated_prefix = object(), owner._validated_prefix[1]
+            elif kind == "repeat":
+                receipt(owner, **values)
+            else:
+                values["lifecycle"] = replace(values["lifecycle"],
+                    callback_return_count=values["lifecycle"].callback_return_count + 1)
+            return receipt(owner, **values)
+
+        with patch.object(fence, "require_terminal_readback", changed):
+            turn = self.execute()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(len(reached), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(reached[0]).state, RunState.RUNNING)

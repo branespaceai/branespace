@@ -82,6 +82,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.memory.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_invocations import MODEL_INVOCATION_STARTED_EVENT_TYPE
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.json_values import detached_value
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalReader,
@@ -440,6 +441,7 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._computer_approvals = computer_approvals
         self._currentness = currentness
         self._storage_phase = storage_phase
+        self._validated_prefix = None
         self._function_tools = (
             FunctionToolTerminalFacts(
                 currentness=currentness,
@@ -465,6 +467,7 @@ class SequentialAgentRunTerminalIntegrityFence:
         reason_code: str,
     ) -> None:
         self._transactions.require_active(scope)
+        self._validated_prefix = None
         if self._storage_phase is not None:
             self._storage_phase.require(scope=scope)
         if (terminal_kind != "cancelled" and self._function_tools is not None
@@ -495,6 +498,10 @@ class SequentialAgentRunTerminalIntegrityFence:
                 metadata, delegation, moves, lifecycle
             ),
         )
+        if self._storage_phase is not None:
+            self._validated_prefix = scope, detached_value(
+                (metadata, moves, lifecycle, terminal_kind, reason_code)
+            )
 
     def require_terminal_readback(
         self,
@@ -518,6 +525,14 @@ class SequentialAgentRunTerminalIntegrityFence:
         if self._storage_phase is not None:
             self._storage_phase.require(scope=scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=False)
+        if self._storage_phase is not None:
+            proof, self._validated_prefix = self._validated_prefix, None
+            if (proof is None or proof[0] is not scope or type(terminal_event) is not Event
+                    or proof[1] != (metadata, moves, lifecycle, terminal_kind, reason_code)):
+                raise SequentialTerminalIntegrityError("terminal receipt lost its validated prefix.")
+            # The fixed command changes only terminal roots. Its native results
+            # are exact; this writer's already proven Move history is unchanged.
+            return
         if (
             type(terminal_event) is not Event
             or self._events.get_event(terminal_event.id) != terminal_event

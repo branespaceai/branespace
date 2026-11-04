@@ -2585,3 +2585,91 @@ test selections are in `native/`, with original failures in `native/initial/`.
 with the Memory fixture, and `run-latency.py` repeats the six timing commands.
 Changed-file Ruff, whitespace and the four affected Python directory structure
 checks pass. The full operation, SQL density and performance objective is open.
+
+## Aggregate terminal prefix reuse — 2026-11-04
+
+R&D continuation from `7933fda4d`. The terminal writer now validates the canonical
+Move/provenance prefix once, retains a detached copy for that writer, and consumes
+it once with the exact native terminal command results. It no longer reconstructs
+the unchanged prefix or fetches the just-returned event, delegation, Job and Run
+again. Relation validation uses the complete bounded inventory it already read.
+The fixed command validates its returned records; scope, cancellation, CAS,
+mutation guards, commit acknowledgement and cleanup still gate release. No
+permission verdict or cross-transaction prefix is retained. ADR-123/175 and the
+exact companion record this ownership.
+
+The existing cancellation-before-terminal test exposed a separate baseline
+defect: delegation revocation wrote successfully, but the admitted phase treated
+that fixed repository write as unowned and rolled it back. The same test failed
+on the isolated unchanged `7933fda4d`. All five delegation adapters now acknowledge
+their own successful CAS through the existing repository-write boundary. The
+terminal command removes its redundant outer CAS wrapper. Currentness and
+replacement checks precede that boundary; arbitrary callback writes are not
+acknowledged. The normal Memory cancellation handoff now passes on all engines.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 40 | 40 |
+| Acquisitions | 39 | 39 |
+| Read/transaction starts | 40 | 40 |
+| Unbudgeted acquisitions | 16 | 16 |
+| Python `execute()` | 761 | 733 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete SQLite Memory turn passes with zero unattributed
+acquisitions and zero observer errors. Its lowered ratchet passes. Applying the
+six existing budget assertions to that saved complete capture gives five passes
+and the unchanged acceptance failure (`40 > 19`). No fixture, coordination-file
+work or notification was removed from the count. This checkpoint reduces reads
+inside an existing writer; it removes no logical boundary.
+
+The complete Memory workflow and three focused terminal cases pass on each
+native engine: one prefix scan without returned-row lookups, rollback of a
+malformed native event result without effect replay, and real turn cancellation
+before the terminal writer. Fixture and post-action assertions are excluded from
+the following application driver counts; local coordination work remains included
+and driver-internal forwarding is separate:
+
+| Selected adapter | Previous Python `execute()` | Current Python `execute()` |
+| --- | ---: | ---: |
+| SQLite | 761 | 733 |
+| PostgreSQL | 1,112 | 1,082 |
+| MySQL | 1,686 | 1,658 |
+| Oracle | 1,389 | 1,361 |
+| SQL Server | 1,297 | 1,269 |
+
+SQLite's ten focused cases pass, including altered parent results, foreign
+scope, changed local acknowledgements, consumed-prefix reuse, validator mutation,
+lost commit acknowledgement and the late cancellation loser. The final review
+also preserves the relation inventory's exact tuple requirement; the complete
+SQLite ownership case passes after that refinement. The native runs preceded
+that final rejection-only tuple guard. Twenty-nine focused ADR/register/link
+checks pass. Writer tests are kept together in `write_ownership.py`, renamed
+from `context_commands.py`, so the directory remains at fifteen entries; all
+25 existing Context cases and six new terminal cases remain inherited. Changed
+Python Ruff, whitespace and structure checks pass for 14 files and 11 directories.
+
+Two broader Computer cancellation tests still fail before their intended
+cancellation scenario, identically on the isolated baseline. They expose other
+unowned Computer writes and remain open; their failures were not turned into
+passes. A broader approval-write experiment was preserved outside the tree and
+not accepted into this checkpoint. The first Oracle launcher attempt stopped
+before running tests because of an obsolete selector requirement; its evidence
+was retained, the fixed-scope launcher was corrected, and the four intended
+cases then passed. All owned native containers were removed. No timeout changed.
+
+Three alternating, unprofiled baseline/current action samples exclude fixtures
+and assertions. Median total is 1.075 → 1.095 s, Recall 0.134 → 0.134 s,
+model 0.299 → 0.295 s and Observe 0.045 → 0.045 s. These samples establish no
+total latency improvement. SQL density, the remaining sixteen unbudgeted
+acquisitions, Computer paths and the previously recorded connection-cleanup
+warnings still prevent closure. No exhaustive or release-qualification gate ran.
+
+Evidence, baseline, failures, captures, assertions and exact repeat scripts are
+under `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-terminal-facts-2i7accbh/`.
+`capture.py` runs the unchanged Memory capture and ratchet; `sqlite-checks.py`
+names the ten cases; `native/agent-and-contracts.py` names the complete workflow
+and three native checks. The four `native/*launch.py` scripts provide bounded,
+disposable engine runs. `budget-assertions.log`, `architecture.log`,
+`adr-format-links.log`, `structure.json`, `ruff.log` and the six `latency-*.json`
+files preserve the reported checks. The full performance objective remains open.
