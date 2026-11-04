@@ -734,14 +734,14 @@ class SQLServerRememberedToolApprovalStore:
 
 class SQLServerToolDelegationStore:
     def __init__(self, connection, *, transactions):
-        self._db, self._tx = (connection, transactions)
+        self._db, self._transactions = (connection, transactions)
         self._events, self._branes = (
             SQLServerEventStore(connection, transactions),
             SQLServerBraneStore(connection, transactions),
         )
 
     def _snapshot(self):
-        return authority_snapshot(self._db, self._tx)
+        return authority_snapshot(self._db, self._transactions)
 
     def get(self, allowance_id):
         require_correlation_id(allowance_id)
@@ -874,7 +874,7 @@ class SQLServerToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = (publication.payload, publication.allowance.payload)
-        challenge = SQLServerSequentialRunChallengeStore(self._db, transactions=self._tx).get(
+        challenge = SQLServerSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
             value["initial_challenge_id"]
         )
         if challenge is None:
@@ -899,8 +899,10 @@ class SQLServerToolDelegationStore:
 
     @contextmanager
     def _mutation(self, scope):
-        self._tx.require_active_for_connection(scope, connection=self._db)
-        with self._tx.savepoint():
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        from branespace.data_layer.transactions.phase import repository_write
+
+        with repository_write(self, scope), self._transactions.savepoint():
             yield
 
 

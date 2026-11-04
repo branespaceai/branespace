@@ -5,7 +5,7 @@ import os
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -382,8 +382,13 @@ class SelectedReceiptPageContract(SelectedHostFixture):
         self.assertEqual(len(self.source.requests()), 2)
 
     def test_corrupt_known_settlement_withholds_even_an_empty_requested_page(self):
+        from importlib import import_module
+
         result = self.completed_tool_run()
-        with self.reopen().session() as storage, storage.transaction():
+        # Inject corrupt history beyond the resource projection's append-time rejection.
+        with self.reopen().session() as storage, storage.transaction(), patch.object(
+            import_module(type(storage.events).__module__), "project_resource_event", return_value=None
+        ):
             (invocation,) = storage.tool_invocations.list_for_run(result.run_id)
             event = storage.events.get_event(invocation.settlement_event_id)
             storage.events.append(
@@ -402,19 +407,30 @@ class SelectedReceiptPageContract(SelectedHostFixture):
 
     def test_unsettled_dispatch_has_no_receipt_and_inspection_never_resumes_it(self):
         self.arrange_host()
-        get = self.journal._store.get
+        get, lost = self.journal._read_record, []
+        prepared = self.callbacks._local_executor._prepared
+        ((binding, (resolved, reader)),) = prepared.items()
+        handler = Mock(wraps=resolved.handler.handler)
+        observed = replace(resolved, handler=replace(resolved.handler, handler=handler))
+        self.enterContext(patch.dict(prepared, {binding: (observed, reader)}))
 
-        def lose(invocation_id):
-            record = get(invocation_id)
+        def lose(invocation_id, *, phase=None):
+            record = get(invocation_id, phase=phase)
             if record is not None and record.dispatch_event_id is not None:
+                lost.append(invocation_id)
                 raise RuntimeError("synthetic dispatch acknowledgement loss")
             return record
 
         with (
-            patch.object(self.journal._store, "get", lose),
+            patch.object(self.journal, "_read_record", lose),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.execute_responses([self.tool_proposal(), FINAL])
+        # Both acknowledgement and failure classification can inspect the same
+        # dispatch; neither observation may resume the protected effect.
+        self.assertTrue(lost)
+        self.assertEqual(len(set(lost)), 1)
+        handler.assert_not_called()
         terminal = fail_unpublished_function_tool_turn(self.sessions, self.turn, unknown=True)
         self.assertEqual(terminal.state.value, "outcome_unknown")
         self.assertEqual(self.job_page(self.claim.job.id).known_attempt_count, 0)
@@ -423,6 +439,7 @@ class SelectedReceiptPageContract(SelectedHostFixture):
         self.assertEqual(page["items"], ())
         self.assertEqual(page["known_unsuccessful_count"], 0)
         self.assertEqual(len(self.source.requests()), 1)
+        handler.assert_not_called()
 
 
 class SQLiteReceiptPageTests(SelectedReceiptPageContract, unittest.TestCase):

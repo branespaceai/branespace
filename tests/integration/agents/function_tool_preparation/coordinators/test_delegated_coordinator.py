@@ -47,10 +47,17 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 from tests.integration.agents.function_tool_preparation.storage import test_context, test_profile
 from tests.integration.agents.function_tools.profiles import test_tool_options as options
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as declarations,
 )
+from tests.integration.models.context.agent_fixture import setup_context_worker
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class ReadRequestInputShapeTests(unittest.TestCase):
@@ -159,7 +166,7 @@ class SelectedDelegationContract(SelectedWorkerFixture):
             patch.object(declarations, "declaration", delegated),
             patch.object(options, "declaration", delegated),
         ):
-            self.setup_worker(setup)
+            setup_context_worker(self, setup, expand_tool_result=False)
         (self.binding,) = self.preset.document.function_tool_bindings.bindings
 
     def prepare_context(self):
@@ -330,16 +337,17 @@ class SelectedDelegationContract(SelectedWorkerFixture):
 
         def lose(custody, **values):
             storage = values["storage"]
-            transaction = storage.transaction
+            write = type(storage).write
 
             @contextmanager
-            def lost_transaction():
-                with transaction() as scope:
-                    yield scope
-                committed.append("allowance committed")
-                raise TransactionCommitOutcomeUnknownError("Synthetic acknowledgement loss")
+            def lost_write(actual, role):
+                with write(actual, role) as phase:
+                    yield phase
+                if actual is storage and role == "run.delegations.publish":
+                    committed.append("allowance committed")
+                    raise TransactionCommitOutcomeUnknownError("Synthetic acknowledgement loss")
 
-            with patch.object(storage, "transaction", lost_transaction):
+            with patch.object(type(storage), "write", lost_write):
                 return publish(custody, **values)
 
         with patch.object(coordinator, "publish_function_tool_delegations", lose):
@@ -371,7 +379,7 @@ class SelectedDelegationContract(SelectedWorkerFixture):
         self.assertEqual(attempted, ["foreign history"])
         self.assertEqual(self.native_events(TOOL_DELEGATION_PUBLISHED_EVENT), ())
         self.assertEqual(self.source.requests(), [])
-        with self.reopen().session() as first, self.reopen().session() as second:
+        with self.reopen().session() as first, self.reopen().session(readonly=True) as second:
             with first.transaction() as scope, self.assertRaises(TransactionScopeError):
                 second.tool_approvals.delegations.publish(scope=scope, publication=None)
             with patch.object(
@@ -398,3 +406,20 @@ class PostgreSQLSelectedDelegationTests(SelectedDelegationContract, unittest.Tes
 
     def setUp(self):
         self.setup_delegation(test_profile.PostgreSQLProfileTests.setUp)
+
+
+class _NativeDelegationFixture(SelectedDelegationContract, _NativeFactsFixture):
+    def setUp(self):
+        self.setup_delegation(_NativeFactsFixture.setup_selected_fixture)
+
+
+class MySQLSelectedDelegationTests(_NativeDelegationFixture, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleSelectedDelegationTests(_NativeDelegationFixture, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerSelectedDelegationTests(_NativeDelegationFixture, SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture

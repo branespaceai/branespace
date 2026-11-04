@@ -1,10 +1,8 @@
-"""Delegated history reuse retains complete Run usage and parent dependencies."""
+"""Delegated history reads retain complete Run usage and parent dependencies."""
 
 import unittest
-from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.agents.delegations import tool_invocations
 from branespace.data_layer.sqlite.agents.delegations.tool_delegations import (
     ToolDelegationPersistenceError,
 )
@@ -43,27 +41,15 @@ class DelegatedToolInvocationHistoryReuseTests(unittest.TestCase):
         self.identity = self.reservation.payload["invocation_id"]
         self.challenge_id = publications[0].payload["initial_challenge_id"]
         self.store = SQLiteToolInvocationStore(self.h.connection, transactions=self.h.transactions)
-        tool_invocations._tool_get_memo.clear()
-        self.addCleanup(tool_invocations._tool_get_memo.clear)
 
-    def assert_dependency_reconstruction(self, change, reason):
-        original = SQLiteToolInvocationStore._read
-        reconstructions = []
+    def assert_fresh_dependency(self, change, reason):
+        first = self.store.get(self.identity)
+        self.assertEqual(self.store.get(self.identity), first)
+        change()
+        with self.assertRaisesRegex(ToolDelegationPersistenceError, "^" + reason + "$"):
+            self.store.get(self.identity)
 
-        def reconstruct(store, identity, **kwargs):
-            reconstructions.append(identity)
-            return original(store, identity, **kwargs)
-
-        with patch.object(SQLiteToolInvocationStore, "_read", reconstruct):
-            first = self.store.get(self.identity)
-            self.assertEqual(self.store.get(self.identity), first)
-            self.assertEqual(reconstructions, [self.identity])
-            change()
-            with self.assertRaisesRegex(ToolDelegationPersistenceError, "^" + reason + "$"):
-                self.store.get(self.identity)
-            self.assertEqual(reconstructions, [self.identity, self.identity])
-
-    def test_new_other_reservation_in_same_run_invalidates_cached_allowance_usage(self):
+    def test_new_other_reservation_in_same_run_invalidates_prior_allowance_usage(self):
         def append_over_budget_reservation():
             # A distinct, closed reservation leaves the selected invocation's own
             # lineage unchanged. Its Run-wide allowance usage must still be read.
@@ -84,11 +70,11 @@ class DelegatedToolInvocationHistoryReuseTests(unittest.TestCase):
                     payload=extra.reserved_fact(),
                 )
 
-        self.assert_dependency_reconstruction(
+        self.assert_fresh_dependency(
             append_over_budget_reservation, "tool_allowance_count_exceeded"
         )
 
-    def test_missing_parent_challenge_invalidates_cached_delegated_history(self):
+    def test_missing_parent_challenge_invalidates_prior_delegated_history(self):
         def remove_parent():
             with self.h.transactions.transaction():
                 self.h.connection.execute(
@@ -96,4 +82,4 @@ class DelegatedToolInvocationHistoryReuseTests(unittest.TestCase):
                     (self.challenge_id,),
                 )
 
-        self.assert_dependency_reconstruction(remove_parent, "tool_allowance_challenge_missing")
+        self.assert_fresh_dependency(remove_parent, "tool_allowance_challenge_missing")

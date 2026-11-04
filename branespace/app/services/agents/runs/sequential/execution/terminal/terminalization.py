@@ -77,6 +77,7 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationStore,
     SequentialRunTerminalCommand,
     SequentialRunTerminalFacts,
+    SequentialRunTerminalFactsInvalid,
     SequentialRunTerminalResult,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
@@ -545,7 +546,7 @@ class SequentialAgentRunTerminalizer:
                 run_id=run_id,
                 delegation_id=delegation_id,
             )
-        except _SequentialTerminalStructuralInvalid:
+        except (_SequentialTerminalStructuralInvalid, SequentialRunTerminalFactsInvalid):
             return _unavailable("structural_invalid")
         except Exception:
             if scope is None or bound is None:

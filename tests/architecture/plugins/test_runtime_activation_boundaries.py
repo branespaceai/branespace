@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ast
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 from tests.support.architecture.boundary_references import (
@@ -280,12 +282,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_runtime_loading_imports_are_confined_to_admitted_composition_paths(self) -> None:
-        allowed_prefix = (
-            "app",
-            "services",
-            "extensions",
-            "runtime",
-        )
         allowed_runtime_paths = {
             # ADR-122 admits its verified snapshot loader and only the exact
             # dedicated supervisor runtime-process symbol owners under app/runtime.
@@ -338,8 +334,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
-            if (relative_path.parts[:len(allowed_prefix)] == allowed_prefix
-                    or relative_path in allowed_runtime_paths):
+            if relative_path in allowed_runtime_paths:
                 continue
             offenders.extend(
                 runtime_loading_symbol_references(
@@ -351,6 +346,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
         self.assertEqual(offenders, [])
+
+    def test_runtime_directory_cannot_hide_unadmitted_dynamic_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "app/services/extensions/runtime/new_owner.py"
+            source.parent.mkdir(parents=True)
+            source.write_text('import importlib\nimportlib.import_module(module_name)\n')
+            with (
+                patch(__name__ + ".PACKAGE_ROOT", root),
+                patch(__name__ + ".python_source_files", return_value=(source,)),
+                self.assertRaises(AssertionError),
+            ):
+                self.test_runtime_loading_imports_are_confined_to_admitted_composition_paths()
 
     def test_windows_artifact_staging_preserves_closed_native_custody(self) -> None:
         adr = (

@@ -1,4 +1,4 @@
-"""Historical reconstruction reuse renews every durable dependency before returning."""
+"""Invocation history reads preserve coherent receipts and fresh durable dependencies."""
 
 import sqlite3
 import unittest
@@ -6,7 +6,9 @@ from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.agents.delegations import tool_invocations
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    OAuthResourceUseUnavailable,
+)
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     RememberedToolApprovalUnavailable,
 )
@@ -17,6 +19,7 @@ from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     ToolApprovalPersistenceError,
 )
+from branespace.data_layer.sqlite.substrate.events import store as event_store
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -39,30 +42,25 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
         self.record = self.f.journal.inspect(self.seal)
         self.identity = self.record.reservation.payload["invocation_id"]
         self.store = SQLiteToolInvocationStore(self.f.connection, transactions=self.f.transactions)
-        tool_invocations._tool_get_memo.clear()
-        self.addCleanup(tool_invocations._tool_get_memo.clear)
 
-    def test_unchanged_history_reuses_decoding_but_renews_sql_in_snapshot(self):
-        original = SQLiteToolInvocationStore._read
-        reconstructions, reads = [], []
-
-        def reconstruct(store, identity, **kwargs):
-            reconstructions.append(identity)
-            return original(store, identity, **kwargs)
-
-        with patch.object(SQLiteToolInvocationStore, "_read", reconstruct):
-            first = self.store.get(self.identity)
-            self.f.connection.set_trace_callback(reads.append)
+    def test_each_history_read_owns_a_fresh_snapshot_and_one_combined_receipt(self):
+        observations = []
+        records = []
+        for _ in range(2):
+            statements = []
+            self.f.connection.set_trace_callback(statements.append)
             try:
-                second = self.store.get(self.identity)
+                records.append(self.store.get(self.identity))
             finally:
                 self.f.connection.set_trace_callback(None)
-        self.assertEqual(reconstructions, [self.identity])
-        self.assertEqual(first, second)
-        self.assertIsNot(first, second)
-        self.assertEqual(reads[0], "BEGIN")
-        self.assertEqual(reads[-1], "ROLLBACK")
-        self.assertGreater(len([sql for sql in reads if sql.lstrip().startswith("SELECT")]), 5)
+            self.assertEqual(statements[0], "BEGIN")
+            self.assertEqual(statements[-1], "ROLLBACK")
+            receipts = [sql for sql in statements if "inv_read_invocation AS (" in sql]
+            self.assertEqual(len(receipts), 1)
+            observations.append(receipts[0])
+        self.assertEqual(records[0], records[1])
+        self.assertIsNot(records[0], records[1])
+        self.assertEqual(observations[0], observations[1])
         self.assertFalse(self.f.connection.in_transaction)
 
     def test_dispatch_and_settlement_are_fresh_and_mutations_do_not_use_reuse(self):
@@ -82,24 +80,18 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             self.store.get("not-a-correlation-id")
 
     def test_actual_lineage_read_uses_its_existing_identity_index(self):
-        self.assertEqual(self.store.get(self.identity), self.record)
-        entry = tool_invocations._tool_get_memo.get(
-            (self.identity, SQLiteToolInvocationStore._read)
-        )
-        self.assertIsNotNone(entry)
-        reads = [
-            (sql, tuple(value for _, value in parameters))
-            for (sql, parameters), _ in entry.reads
-            if sql.lstrip().startswith("SELECT id, event_type, payload_json FROM events")
-        ]
-        self.assertEqual(len(reads), 1)
-        sql, parameters = reads[0]
-        plan = self.f.connection.execute("EXPLAIN QUERY PLAN " + sql, parameters).fetchall()
+        reads = []
+        self.f.connection.set_trace_callback(reads.append)
+        try:
+            self.assertEqual(self.store.get(self.identity), self.record)
+        finally:
+            self.f.connection.set_trace_callback(None)
+        (sql,) = [sql for sql in reads if "inv_read_invocation AS (" in sql]
+        plan = self.f.connection.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
         self.assertTrue(
             any("agent_tool_invocation_event_lineage" in row["detail"] for row in plan),
             [row["detail"] for row in plan],
         )
-        self.assertEqual(parameters, (self.identity,))
 
     def test_malformed_canonical_lineage_is_not_hidden(self):
         self.store.get(self.identity)
@@ -107,7 +99,9 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             tool_invocation_dispatch_fact(self.record.reservation, dispatched_at=fixture.NOW)
         )
         malformed["dispatched_at"] = "invalid-timestamp"
-        with self.f.transactions.transaction():
+        # Simulate damaged canonical history beyond the normal append-time guard.
+        with (patch.object(event_store, "project_resource_event", return_value=None),
+              self.f.transactions.transaction()):
             self.f.events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -116,6 +110,29 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             )
         with self.assertRaises(ToolInvocationPersistenceError):
             self.store.get(self.identity)
+
+    def test_normal_append_rejects_malformed_and_duplicate_dispatch(self):
+        malformed = dict(
+            tool_invocation_dispatch_fact(self.record.reservation, dispatched_at=fixture.NOW)
+        )
+        malformed["dispatched_at"] = "invalid-timestamp"
+        with self.assertRaises(OAuthResourceUseUnavailable), self.f.transactions.transaction():
+            self.f.events.append(
+                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
+                source=TOOL_INVOCATION_EVENT_SOURCE,
+                actor_id=self.record.reservation.approval.actor_id,
+                payload=malformed,
+            )
+        self.assertEqual(self.store.get(self.identity), self.record)
+        dispatched = self.f.journal.mark_dispatch_started(self.seal)
+        with self.assertRaises(OAuthResourceUseUnavailable), self.f.transactions.transaction():
+            self.f.events.append(
+                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
+                source=TOOL_INVOCATION_EVENT_SOURCE,
+                actor_id=self.record.reservation.approval.actor_id,
+                payload=dispatched.dispatch,
+            )
+        self.assertEqual(self.store.get(self.identity), dispatched)
 
     def test_rolled_back_warm_dispatch_is_not_reused(self):
         self.assertEqual(self.store.get(self.identity).revision, 1)
@@ -172,7 +189,9 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
     def test_duplicate_canonical_lineage_is_not_hidden(self):
         dispatched = self.f.journal.mark_dispatch_started(self.seal)
         self.store.get(self.identity)
-        with self.f.transactions.transaction():
+        # Simulate damaged canonical history beyond the normal append-time guard.
+        with (patch.object(event_store, "project_resource_event", return_value=None),
+              self.f.transactions.transaction()):
             self.f.events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -244,25 +263,13 @@ class DerivedToolInvocationHistoryReuseTests(unittest.TestCase):
         record = f.journal.inspect(seal)
         store = SQLiteToolInvocationStore(f.connection, transactions=f.transactions)
         identity = record.reservation.payload["invocation_id"]
-        tool_invocations._tool_get_memo.clear()
-        self.addCleanup(tool_invocations._tool_get_memo.clear)
-        original = SQLiteToolInvocationStore._read
-        reconstructions = []
-
-        def reconstruct(store, identity, **kwargs):
-            reconstructions.append(identity)
-            return original(store, identity, **kwargs)
-
-        with patch.object(SQLiteToolInvocationStore, "_read", reconstruct):
-            self.assertEqual(store.get(identity), record)
-            self.assertEqual(store.get(identity), record)
-            self.assertEqual(reconstructions, [identity])
-            f.connection.execute(
-                "DELETE FROM branes WHERE id = ?", (consent.payload["consent_id"],)
-            )
-            with self.assertRaises(RememberedToolApprovalUnavailable):
-                store.get(identity)
-            self.assertEqual(reconstructions, [identity, identity])
+        self.assertEqual(store.get(identity), record)
+        self.assertEqual(store.get(identity), record)
+        f.connection.execute(
+            "DELETE FROM branes WHERE id = ?", (consent.payload["consent_id"],)
+        )
+        with self.assertRaises(RememberedToolApprovalUnavailable):
+            store.get(identity)
 
 
 class SelectedInvocationReceiptTests(unittest.TestCase):

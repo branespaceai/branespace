@@ -6,7 +6,10 @@ from uuid import UUID
 from branespace.data_layer.agent_custody.currentness.parents import acquire_parents
 from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import StorageObservationPhase, poison_failed_fragment
-from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunTerminalFacts
+from branespace.kernel.ports.agents.sequential_run_delegations import (
+    SequentialRunTerminalFacts,
+    SequentialRunTerminalFactsInvalid,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -32,7 +35,7 @@ def prepare_sequential_terminal(session, *, job_id, run_id, delegation_id,
                 or prefix.move_count != len(moves) or len(moves) != expected_move_count
                 or prefix.last_move_id != (moves[-1].id if moves else None)
                 or prefix.last_move_state != (moves[-1].state if moves else None)):
-            raise TransactionScopeError("Terminal Move prefix differs from its captured lifecycle.")
+            raise SequentialRunTerminalFactsInvalid("Terminal Move prefix differs from its captured lifecycle.")
         facts = SequentialRunTerminalFacts(phase.observation.history, job, run, delegation, moves)
         session._require_read_participants()
         phase.require_unchanged(scope, phase._initial)

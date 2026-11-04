@@ -1,6 +1,5 @@
 """The same personal custody fence on two real native selected sessions."""
 
-import sqlite3
 import tempfile
 import unittest
 from dataclasses import asdict
@@ -508,7 +507,7 @@ class PersonalTurnContract:
                 if self.placeholder == "%s":
                     self.assertTrue(cursor.closed)
                 else:
-                    with self.assertRaises(sqlite3.ProgrammingError):
+                    with self.assertRaises(TransactionScopeError):
                         cursor.fetchone()
         self.assertEqual(len(cursors), 2)
         with self.assertRaises(StopIteration):
@@ -806,10 +805,14 @@ class PersonalTurnContract:
                 )
 
     def test_other_session_participant_is_not_accepted(self):
-        with self.storage.session() as first, self.storage.session() as other:
+        # Reject the foreign participant and require the poisoned lease to fail cleanup.
+        with (self.assertRaises(TransactionScopeError),
+              self.storage.session() as first, self.storage.session() as other):
             first.personal_turns._identities = other.local_identity
             with self.assertRaises(TransactionScopeError):
                 first.personal_turns.next_queued(**self.args())
+        with self.storage.session() as fresh:
+            self.assertIsNone(fresh.personal_turns.next_queued(**self.args()))
 
     def test_remote_restart_evidence_preserves_retained_actor_without_new_claim(self):
         from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE

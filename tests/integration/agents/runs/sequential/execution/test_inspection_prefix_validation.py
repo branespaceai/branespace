@@ -1,6 +1,8 @@
 """The selected inspection owner proves the complete prefix in bounded pages."""
 
+import sqlite3
 import unittest
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,6 +11,9 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
 from branespace.app.services.agents.runs.sequential.inspection.selected_facts import MoveEvidence
+from branespace.data_layer.sqlite.agents.delegations.inspection_prefix_validation import (
+    validate_full_prefix_in_bounded_chunks,
+)
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.tools.inspection import FunctionToolReceiptRows
 
@@ -73,3 +78,54 @@ class SequentialAgentInspectionPrefixValidationTests(unittest.TestCase):
             self.inspect(validate)
         self.assertEqual(self.pages, [100])
         self.assertEqual(observed, [1])
+
+
+class SQLiteInspectionPrefixValidationTests(unittest.TestCase):
+    def validate(self, validator, *, remove_last=False):
+        with closing(sqlite3.connect(":memory:")) as database:
+            database.row_factory = sqlite3.Row
+            database.execute("CREATE TABLE moves (id, run_id, sequence, move_type, state, "
+                             "payload_json, created_at, updated_at)")
+            database.executemany(
+                "INSERT INTO moves VALUES (?, 'run', ?, 'model', 'completed', '{}', ?, ?)",
+                ((f"move-{i}", i, "2026-11-04T00:00:00Z", "2026-11-04T00:00:00Z")
+                 for i in range(1, 258)),
+            )
+            if remove_last:
+                database.execute("DELETE FROM moves WHERE sequence = 257")
+            self.pages = []
+
+            def load(*, move, invocation_id, cache):
+                self.assertEqual(invocation_id, "invocation")
+                cache[move.id] = move
+                return move
+
+            def validate(*, job, delegation, rows):
+                self.assertEqual((job, delegation), ("job", "delegation"))
+                self.pages.append(tuple(row.sequence for row in rows))
+                validator(rows)
+
+            validate_full_prefix_in_bounded_chunks(
+                database, run_id="run", invocation_id="invocation", total=257,
+                chunk_size=256, job="job", delegation="delegation",
+                fact_loader=load, validator=validate,
+            )
+
+    def test_real_sqlite_rows_reach_the_validator_in_bounded_chunks(self):
+        self.validate(lambda rows: None)
+        self.assertEqual(tuple(map(len, self.pages)), (256, 1))
+        self.assertEqual(tuple(i for page in self.pages for i in page), tuple(range(1, 258)))
+
+    def test_first_chunk_corruption_blocks_later_rows(self):
+        def reject(rows):
+            self.assertEqual(rows[0].sequence, 1)
+            raise ValueError("corrupt first Move")
+
+        with self.assertRaisesRegex(ValueError, "corrupt first Move"):
+            self.validate(reject)
+        self.assertEqual(tuple(map(len, self.pages)), (256,))
+
+    def test_missing_last_chunk_cannot_validate_a_claimed_complete_prefix(self):
+        with self.assertRaisesRegex(ValueError, "not contiguous"):
+            self.validate(lambda rows: None, remove_last=True)
+        self.assertEqual(tuple(map(len, self.pages)), (256,))

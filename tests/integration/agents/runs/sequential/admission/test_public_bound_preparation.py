@@ -158,7 +158,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         wraps=exact_retention,
                     ) as invoke_retention,
                     patch(
-                        "branespace.app.services.governance.capabilities.invocations.queries."
+                        "branespace.app.services.governance.capabilities.invocations.membrane."
                         "default_secret_vault_registry",
                     ) as default_vault,
                     patch.object(gates, "begin_shutdown", wraps=gates.begin_shutdown) as begin,

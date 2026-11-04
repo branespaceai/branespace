@@ -89,11 +89,22 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                     {"text_blocks": list(completed.output_text_blocks)},
                 )
             )
+        context = [item for item in activity if item.kind == "context_compaction"]
+        self.assertEqual([item.payload["phase"] for item in context],
+                         ["measuring", "completed", "measuring", "completed"])
+        for measuring, completed in (context[:2], context[2:]):
+            self.assertEqual((measuring.source_class, completed.source_class), ("core", "core"))
+            self.assertEqual(measuring.payload["operation_id"], completed.payload["operation_id"])
+            self.assertEqual(completed.payload["count_kind"], "measured")
+            self.assertGreater(completed.payload["input_tokens"], 0)
+            self.assertEqual(completed.payload["prepared_tokens"], completed.payload["input_tokens"])
+            self.assertGreater(completed.payload["revision"], measuring.payload["revision"])
+        self.assertNotEqual(context[0].payload["operation_id"], context[2].payload["operation_id"])
         self.assertEqual(
-            [(item.kind, item.source_class, to_json_compatible(item.payload)) for item in activity],
-            expected,
+            [(item.kind, item.source_class, to_json_compatible(item.payload))
+             for item in activity if item.kind != "context_compaction"], expected,
         )
-        self.assertEqual([item.sequence for item in activity], list(range(1, len(expected) + 1)))
+        self.assertEqual([item.sequence for item in activity], list(range(1, len(activity) + 1)))
         self.assertTrue(
             all(
                 (item.session_id, item.turn_id) == (self.f.f.session_id, completed.turn_id)
@@ -131,18 +142,18 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
             side_effect=RuntimeError("fixture_activity_observer_failed"),
         ) as publish:
             self.exercise_hosted_tool_worker(retire=False)
-        self.assertEqual(publish.call_count, 3)
+        self.assertEqual(publish.call_count, 7)
         completed = self.f.f.sessions.get_session(session_id=self.f.f.session_id).turns[-1]
         self.assertEqual(
             [
                 (call.kwargs["session_id"], call.kwargs["turn_id"])
                 for call in publish.call_args_list
             ],
-            [(self.f.f.session_id, completed.turn_id)] * 3,
+            [(self.f.f.session_id, completed.turn_id)] * 7,
         )
         self.assertEqual(
             [call.kwargs["kind"] for call in publish.call_args_list],
-            ["status", "reasoning_summary", "output_text_snapshot"],
+            ["status", "reasoning_summary", *(["context_compaction"] * 4), "output_text_snapshot"],
         )
         self.assertEqual(
             self.activity_hub.snapshot(session_id=self.f.f.session_id, after_by_turn={}), ()

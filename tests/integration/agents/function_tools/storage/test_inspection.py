@@ -5,7 +5,7 @@ import os
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
@@ -23,11 +23,12 @@ from tests.integration.agents.function_tools.storage.test_terminal import Select
 
 
 def selected_cli(owner, *values):
-    with patch(
-        "branespace.app.cli.main.select_core_storage",
-        return_value=SimpleNamespace(conversation_storage=owner.reopen),
-    ):
-        return run_cli([*values, "--home", str(owner.home)])
+    # The fixture owns the provider; this selected wrapper owns only its borrow.
+    selected = SimpleNamespace(conversation_storage=owner.reopen, close=Mock())
+    with patch("branespace.app.cli.main.select_core_storage", return_value=selected):
+        result = run_cli([*values, "--home", str(owner.home)])
+    selected.close.assert_called_once_with()
+    return result
 
 
 class SelectedInspectionContract(SelectedHostFixture):

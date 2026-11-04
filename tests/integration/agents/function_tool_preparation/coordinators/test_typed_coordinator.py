@@ -38,6 +38,10 @@ from tests.integration.agents.function_tools.profiles import test_tool_options a
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as declarations,
 )
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 
@@ -57,9 +61,13 @@ def local_authority_setup(owner):
 
 
 class TypedFunctionToolCoordinatorTests(unittest.TestCase):
-    def setUp(self, *, public_submission=False):
-        with patch.object(
-            authority_fixture.RemoteFunctionToolAuthorityTests, "setUp", local_authority_setup
+    def setUp(self, *, public_submission=True):
+        with (
+            patch.object(authority_fixture.RemoteFunctionToolAuthorityTests, "setUp", local_authority_setup),
+            patch.object(options_fixture, "_install",
+                         with_context_install(options_fixture._install, expand_tool_result=False)),
+            patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness",
+                         with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness)),
         ):
             coordinator.FunctionToolCoordinatorTests.setUp(
                 self, public_submission=public_submission

@@ -33,11 +33,13 @@ from branespace.kernel.ports.tools.approvals import (
 
 class SQLiteToolDelegationStore:
     def __init__(self, connection, *, transactions):
-        self._db, self._tx = connection, transactions
-        self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
+        self._db, self._transactions = connection, transactions
+        self._events = SQLiteEventStore(connection, transactions=transactions)
+        self._branes = SQLiteBraneStore(connection)
 
     def _snapshot(self):
-        return nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db, transactions=self._tx)
+        return (nullcontext() if self._db.in_transaction
+                else sqlite_read_snapshot(self._db, transactions=self._transactions))
 
     def get(self, allowance_id):
         require_correlation_id(allowance_id)
@@ -153,7 +155,7 @@ class SQLiteToolDelegationStore:
 
     def _require_parent(self, publication):
         value, allowance = publication.payload, publication.allowance.payload
-        challenge = SQLiteSequentialRunChallengeStore(self._db, transactions=self._tx).get(
+        challenge = SQLiteSequentialRunChallengeStore(self._db, transactions=self._transactions).get(
             value["initial_challenge_id"]
         )
         if challenge is None:
@@ -176,15 +178,18 @@ class SQLiteToolDelegationStore:
 
     @contextmanager
     def _mutation(self, scope):
-        self._tx.require_active_for_connection(scope, connection=self._db)
-        self._db.execute("SAVEPOINT agent_tool_delegation")
-        try:
-            yield
-            self._db.execute("RELEASE SAVEPOINT agent_tool_delegation")
-        except BaseException:
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        from branespace.data_layer.transactions.phase import repository_write
+
+        with repository_write(self, scope):
+            self._db.execute("SAVEPOINT agent_tool_delegation")
             try:
-                self._db.execute("ROLLBACK TO SAVEPOINT agent_tool_delegation")
+                yield
                 self._db.execute("RELEASE SAVEPOINT agent_tool_delegation")
-            except sqlite3.Error:
-                raise ToolDelegationPersistenceError("tool_allowance_rollback_uncertain") from None
-            raise
+            except BaseException:
+                try:
+                    self._db.execute("ROLLBACK TO SAVEPOINT agent_tool_delegation")
+                    self._db.execute("RELEASE SAVEPOINT agent_tool_delegation")
+                except sqlite3.Error:
+                    raise ToolDelegationPersistenceError("tool_allowance_rollback_uncertain") from None
+                raise

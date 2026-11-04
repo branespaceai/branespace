@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.integration.agents.function_tools.execution.test_model_moves import (
     AGENT_PLUGIN,
@@ -86,3 +87,21 @@ def with_context_profile(harness):
         return source
 
     return staged
+
+
+def setup_context_worker(owner, setup, *, expand_tool_result=True):
+    """Compose the public worker's canonical history and actual Context providers."""
+    from tests.integration.agents.function_tool_approval.worker import test_remote_worker
+    from tests.integration.agents.function_tool_preparation.profiles.test_preparation import (
+        FunctionToolProfilePreparationTests,
+    )
+    from tests.integration.agents.function_tools.execution import test_model_moves
+
+    case = FunctionToolProfilePreparationTests
+    with (
+        patch.object(test_model_moves, "WORKER_SOURCE", test_remote_worker.WORKER_SOURCE),
+        patch.object(options, "_install", with_context_install(
+            options._install, expand_tool_result=expand_tool_result)),
+        patch.object(case, "harness", with_context_profile(case.harness)),
+    ):
+        return setup(owner)

@@ -203,6 +203,55 @@ class TerminalReceiptOwnershipContract:
     def test_terminal_prefix_cannot_be_borrowed_by_another_scope(self):
         self._require_terminal_prefix_mismatch("scope")
 
+    def test_corrupt_terminal_prefix_count_is_structural_invalid_without_replay(self):
+        from branespace.app.services.agents.sessions.contracts.errors import (
+            AgentSessionOutcomeUnknown,
+        )
+        from tests.integration.substrate.restore.sqlserver.fixture import (
+            SQLServerRestoreFixture,
+            native_fixture_execute,
+        )
+
+        custody = self.consume()
+        terminalize = terminalization.SequentialAgentRunTerminalizer.terminalize_success
+        corrupted, injection_errors = [], []
+
+        def corrupt(owner, **values):
+            # Controlled corruption of this disposable Run's derived prefix.
+            try:
+                with self.reopen().session() as writer, writer.transaction():
+                    before = writer.sequential_delegations.get_move_prefix(values["run_id"])
+                    if isinstance(self, SQLServerRestoreFixture):
+                        native_fixture_execute(writer, "UPDATE [__core__].[agent_run_sequential_move_prefixes] "
+                                               "SET move_count = move_count + 1")
+                    else:
+                        cursor = writer._connection.cursor()
+                        try:
+                            cursor.execute("UPDATE agent_run_sequential_move_prefixes "
+                                           "SET move_count = move_count + 1")
+                        finally:
+                            cursor.close()
+                    after = writer.sequential_delegations.get_move_prefix(values["run_id"])
+                    self.assertEqual(after.move_count, before.move_count + 1)
+            except Exception as error:
+                injection_errors.append(error)
+                raise
+            corrupted.append(values["run_id"])
+            return terminalize(owner, **values)
+
+        with (patch.object(terminalization.SequentialAgentRunTerminalizer, "terminalize_success", corrupt),
+              self._terminal_decisions() as decisions, self.assertRaises(AgentSessionOutcomeUnknown)):
+            self.execute(custody)
+        if injection_errors:
+            raise injection_errors[0]
+        self.assertEqual([(result.state, result.reason_code) for result in decisions],
+                         [("unavailable", "structural_invalid")])
+        self.assertEqual(len(corrupted), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(self.observations, [])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(corrupted[0]).state, RunState.RUNNING)
+
     def test_terminal_prefix_rejects_changed_local_acknowledgements(self):
         self._require_terminal_prefix_mismatch("lifecycle")
 

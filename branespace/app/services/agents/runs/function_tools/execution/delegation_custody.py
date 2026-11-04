@@ -25,6 +25,7 @@ def publish_function_tool_delegations(custody, *, prepared, claim, storage):
         or custody._closed
         or custody._prepared is not prepared
         or claim.binding != prepared.binding
+        or claim._history != storage.history
     ):
         raise RuntimeError("tool_delegation_initial_custody_unavailable")
     plan = prepared.prepare_result.plan.payload

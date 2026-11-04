@@ -44,6 +44,7 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 
 
 class SelectedCompletionContract(SelectedWorkerFixture):
+    setup_worker = SelectedLaunchContract.setup_worker
     consume = SelectedLaunchContract.consume
     terminal = cli_review.FunctionToolCliReviewTests.terminal
 

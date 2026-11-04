@@ -21,7 +21,6 @@ from branespace.data_layer.sqlite.agents.delegations.tool_delegations import (
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -72,14 +71,6 @@ _EVENTS = (
 )
 
 
-_tool_get_memo = _DependencyMemo(
-    maximum_queries=256,
-    maximum_entry_bytes=8 * 1024 * 1024,
-    maximum_total_bytes=32 * 1024 * 1024,
-    maximum_entries=128,
-)
-
-
 class SQLiteToolInvocationStore:
     """No dispatch or resumption. Runtime changes share the caller's exact UoW."""
 
@@ -106,75 +97,9 @@ class SQLiteToolInvocationStore:
             else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             require_correlation_id(invocation_id)
-            if not self._memo_eligible():
-                return self._read(invocation_id)
-
-            def reconstruct(connection):
-                if connection is self._connection:
-                    return self._read(invocation_id)
-                return SQLiteToolInvocationStore(connection, transactions=self._transactions)._read(
-                    invocation_id
-                )
-
-            # Reuse only historical decoding, after renewing every original SQL
-            # dependency (including approval/allowance/Move rows) in this snapshot.
-            # Mutation readback and current authority continue through their owners.
-            return _tool_get_memo.read(
-                self._connection,
-                key=(invocation_id, SQLiteToolInvocationStore._read),
-                reconstruct=reconstruct,
-                retain=lambda result: type(result) is ToolInvocationRecord,
-            )
-
-    def _memo_eligible(self):
-        # Custom storage readers retain their original behavior and dependencies.
-        def standard(store, expected, fields, *, database="_connection", transaction=None):
-            return (
-                type(store) is expected
-                and set(vars(store)) == set(fields)
-                and getattr(store, database) is self._connection
-                and (transaction is None or getattr(store, transaction) is self._transactions)
-            )
-
-        if not standard(
-            self,
-            SQLiteToolInvocationStore,
-            (
-                "_connection",
-                "_transactions",
-                "_events",
-                "_branes",
-                "_relations",
-                "_runtime",
-                "_approvals",
-            ),
-            transaction="_transactions",
-        ) or not standard(
-            self._approvals,
-            SQLiteToolOperationApprovalStore,
-            ("_connection", "_transactions", "_events", "_branes", "_delegations", "_remembered"),
-            transaction="_transactions",
-        ):
-            return False
-        derived = (self._approvals._delegations, self._approvals._remembered)
-        for store, expected in zip(
-            derived, (SQLiteToolDelegationStore, SQLiteRememberedToolApprovalStore), strict=True
-        ):
-            if not standard(
-                store,
-                expected,
-                ("_db", "_tx", "_events", "_branes"),
-                database="_db",
-                transaction="_tx",
-            ):
-                return False
-        for store in (self, self._approvals, *derived):
-            for name, expected in (("_events", SQLiteEventStore), ("_branes", SQLiteBraneStore)):
-                if not standard(getattr(store, name), expected, ("_connection",)):
-                    return False
-        return standard(self._relations, SQLiteRelationStore, ("_connection",)) and standard(
-            self._runtime, SQLiteRuntimeStore, ("_connection",)
-        )
+            # The shared receipt reader acquires the complete current rows in
+            # this snapshot. Do not route it through SELECT-by-SELECT replay.
+            return self._read(invocation_id)
 
     def list_remote_dispatches(
         self, *, after_invocation_id: str = "", limit: int = 100

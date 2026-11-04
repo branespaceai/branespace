@@ -31,7 +31,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
     COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
@@ -42,7 +42,7 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.runs.sequential.execution import test_move_lifecycle
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _lifecycle_harness,
@@ -239,13 +239,9 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
         return SequentialAgentModelFactLedgerAdapter(
             transactions=session.transactions,
             events=session.events,
-            relation_writer=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ),
+            relation_writer=session.brane_commands,
             relation_store=session.relations,
+            storage_phase=phase,
         )
 
     def invoke(self):
@@ -270,22 +266,47 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
         self.assertTrue(self.facts.settlement_acknowledged)
         self.assertEqual(self.callback._facts, {})
 
-    def test_missing_terminal_readback_keeps_quarantine_and_stops_without_retry(self):
-        get_relation = SQLiteRelationStore.get_relation
-        with (
-            patch.object(
-                SQLiteRelationStore,
-                "get_relation",
-                new=lambda store, key: (
-                    get_relation(store, key) if self.storage._phase.scope is not None else None
-                ),
-            ),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+    def test_missing_terminal_receipt_rolls_back_and_quarantines_without_retry(self):
+        get = SequentialAgentModelFactLedgerAdapter.get_relation
+        reached = []
+
+        def missing(ledger, relation_id):
+            if self.facts.terminal is not None and relation_id == self.facts.relation.id:
+                reached.append(relation_id)
+                return None
+            return get(ledger, relation_id)
+
+        with (patch.object(SequentialAgentModelFactLedgerAdapter, "get_relation", missing),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
             self.invoke()
+        self.assertEqual(reached, [self.facts.relation.id])
         self.assertEqual(self.operation.actions, ["read", "quarantine"])
         self.assertFalse(self.facts.settlement_acknowledged)
         self.assertIsNotNone(self.facts.terminal)
+        self.assertIsNone(SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id))
+        (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
+        self.assertEqual(move.state, MoveState.RUNNING)
+        self.assertTrue(self.h.owner.freeze().outcome_unknown)
+
+    def test_terminal_commit_ack_loss_quarantines_committed_acquisition_without_retry(self):
+        write = RunStorage.write
+        lost = []
+
+        @contextmanager
+        def lose_ack(owner, role):
+            with write(owner, role) as phase:
+                yield phase
+            if role == "move.terminal":
+                lost.append(role)
+                raise TransactionCommitOutcomeUnknownError("terminal acknowledgement lost")
+
+        with (patch.object(RunStorage, "write", lose_ack),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
+            self.invoke()
+        self.assertEqual(lost, ["move.terminal"])
+        self.assertEqual(self.operation.actions, ["read", "quarantine"])
+        self.assertFalse(self.facts.settlement_acknowledged)
+        self.assertEqual(SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id), self.facts.terminal)
         (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
         self.assertEqual(move.state, MoveState.COMPLETED)
         self.assertTrue(self.h.owner.freeze().outcome_unknown)

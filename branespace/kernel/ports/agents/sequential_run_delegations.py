@@ -34,6 +34,10 @@ class SequentialRunDelegationCompareAndSetError(SequentialRunDelegationPersisten
     """Raised when an exact delegation revision/state CAS loses."""
 
 
+class SequentialRunTerminalFactsInvalid(SequentialRunDelegationPersistenceError):
+    """Canonical terminal roots or prefix contradict the requested lifecycle."""
+
+
 _TERMINAL_RECORDS = (Job, Run, SequentialRunDelegation, SequentialRunDelegationScope,
                      CoreHistoryAdmission, CoreStoreIdentity)
 _TERMINAL_ENUMS = (JobState, RunState, SequentialRunDelegationState,

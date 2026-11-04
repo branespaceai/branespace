@@ -99,6 +99,10 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as fixture,
 )
 from tests.integration.agents.runs.sequential.admission import test_http_preparation as web_fixture
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -342,15 +346,19 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 "    base = tuple(item['handle'] for item in memory['items']) + base\n"
                 "    transcript = None",
             )
-        with patch.object(
-            run_fixture.model_fixture,
-            "WORKER_SOURCE",
+        with (
+            patch.object(profile_fixture.options_fixture, "_install",
+                         with_context_install(profile_fixture.options_fixture._install,
+                                              expand_tool_result=False)),
+            patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness",
+                         with_context_profile(profile_fixture.FunctionToolProfilePreparationTests.harness)),
+            patch.object(run_fixture.model_fixture, "WORKER_SOURCE",
             worker_source.replace(
                 "    transcript = None",
                 "    context.emit_activity('status', {'message': 'Inspecting the selected tool.'})\n"
                 "    context.emit_activity('reasoning_summary', {'summary': 'Checking the result.'})\n"
                 "    transcript = None",
-            ),
+            )),
         ):
             self.f.setUp(with_memory=with_memory, tool_names=tool_names, explicit_initial=False)
         if with_memory:

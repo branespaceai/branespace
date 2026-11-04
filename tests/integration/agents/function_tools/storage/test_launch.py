@@ -32,18 +32,12 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.integration.agents.function_tool_preparation.storage import (
     test_live_owner as initial,
 )
-from tests.integration.agents.function_tools.profiles import test_tool_options as options
-from tests.integration.agents.function_tools.storage import test_model
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
 from tests.integration.agents.function_tools.storage.test_terminal import (
     SelectedTerminalOwnerContract,
-)
-from tests.integration.models.context.agent_fixture import (
-    with_context_install,
-    with_context_profile,
 )
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -52,16 +46,9 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 
 class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixture):
     def setup_worker(self, setup):
-        # Public launch carries conversation context. Its worker must retain the
-        # history handle, and the selected Profile must admit an actual context
-        # provider and exact model request preparation before dispatch.
-        case = fixture.test_preparation.FunctionToolProfilePreparationTests
-        with (
-            patch.object(test_model.existing, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE),
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(case, "harness", with_context_profile(case.harness)),
-        ):
-            return setup(self)
+        from tests.integration.models.context.agent_fixture import setup_context_worker
+
+        return setup_context_worker(self, setup)
 
     def setup_launch(self, setup):
         if "skill" not in self._testMethodName:
