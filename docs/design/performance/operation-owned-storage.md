@@ -5,13 +5,14 @@ ADR-175 owns selected storage; ADR-123 and its exact companion own Run admission
 settlement and cancellation. The owner approved this direction after the manual
 Recall → model → Observe walkthrough.
 
-**2026-11-04 standing after bug repair:** the latest unchanged SQLite action is
-31 operations, 622 executes and 12 batches. The fixed operation ratchet and target both
-remain red. The [consolidated results](storage-performance-results-2026-10-31.md)
-give fresh timings, statement density, verification limits and manual retest
-scope. The dated checkpoints below retain their original evidence; lower counts
-before the restored native-consumption guard do not establish a correct final
-implementation.
+**2026-11-05 standing:** the latest complete SQLite action is 30 operations,
+614 executes and six batches. The ratchet follows that measured baseline; the
+19-operation target remains open. Native request release retains one fresh
+model/Context authority read without repeating the role resolution already owned
+by provider entry. The [consolidated results](storage-performance-results-2026-10-31.md)
+record verification scope and manual retest limits. The dated checkpoints below
+retain their original evidence; earlier lower counts without native-consumption
+authority do not establish a correct final implementation.
 
 ## Reference and accounting
 

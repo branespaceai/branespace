@@ -86,6 +86,10 @@ class NativeRequestBudget:
         self.measurement.require_dispatch(plan)
         self._require_target()
 
+    def require_release(self, plan):
+        self.measurement.require_release(plan)
+        self._require_target()
+
     def require_identity(self, plan):
         """Validate a retained plan without authorizing a later disclosure."""
         self.measurement.require_prepared_identity(plan)
@@ -107,6 +111,10 @@ class PreparedContextRequest:
 
     def require_dispatch(self):
         self._budget_session.require_current(self.native_request)
+        return self._require_payload_and_budget()
+
+    def require_release(self):
+        self._budget_session.require_release(self.native_request)
         return self._require_payload_and_budget()
 
     def require_identity(self):

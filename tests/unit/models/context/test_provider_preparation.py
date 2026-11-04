@@ -88,6 +88,32 @@ class ProviderPreparationTests(unittest.TestCase):
         self.assertEqual(reference.provider_plugin_id, "ai.example.provider")
         self.assertIs(reference.handler, handler)
 
+    def test_native_release_rechecks_authority_without_reentering_role_admission(self):
+        allowed, calls = [True], []
+
+        def current():
+            calls.append("release authority")
+            if not allowed[0]:
+                raise ContextBudgetError("authority changed")
+
+        def prepare_native(request, context):
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=ModelContextFacts("f1", context_window_tokens=1000),
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+
+        session, payload = self.measurement_session(prepare_native, current)
+        session._dispatch_current = lambda: calls.append("role admission")
+        prepared = session.prepare(payload)
+        session.require_dispatch(prepared)
+        session.require_release(prepared)
+        self.assertEqual(calls, ["release authority", "role admission", "release authority"])
+        allowed[0] = False
+        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+            session.require_release(prepared)
+        self.assertEqual(calls.count("role admission"), 1)
+
     def test_other_capabilities_and_async_callbacks_cannot_claim_model_preparation(self):
         async def asynchronous(request, context):
             return {}

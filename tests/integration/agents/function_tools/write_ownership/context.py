@@ -77,6 +77,47 @@ class ContextWriteOwnershipContract:
     def test_native_request_handoff_rechecks_context_grant(self):
         self._assert_native_handoff_revocation(model=False)
 
+    def test_native_handoff_reads_authority_once_without_repeating_role_callbacks(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            SelectedFunctionToolCurrentness,
+        )
+        from branespace.app.services.governance.connection_context import ProviderInvocationContext
+
+        custody = self.consume()
+        consume = ProviderInvocationContext.consume_prepared_model_request
+        acquire = RunStorage.currentness_facts
+        participants = SelectedFunctionToolCurrentness._require_participant_callbacks
+        active, reads, callbacks, releases = [], [], [], []
+
+        def release(context, *args, **kwargs):
+            active.append(True)
+            try:
+                value = consume(context, *args, **kwargs)
+                releases.append(True)
+                return value
+            finally:
+                active.pop()
+
+        def read(storage, request):
+            if active:
+                reads.append(request)
+            return acquire(storage, request)
+
+        def callback(owner, *args, **kwargs):
+            callbacks.append(bool(active))
+            return participants(owner, *args, **kwargs)
+
+        with (patch.object(ProviderInvocationContext, "consume_prepared_model_request", release),
+              patch.object(RunStorage, "currentness_facts", read),
+              patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", callback)):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(releases, [True])
+        self.assertEqual(len(reads), 1)
+        self.assertIsNotNone(reads[0].context)
+        self.assertIn(False, callbacks, "Provider admission still resolves its participants")
+        self.assertNotIn(True, callbacks, "Native release is not another role admission")
+        self.assertEqual(len(self.source.requests()), 1)
+
     def test_native_request_handoff_denial_survives_reapproval(self):
         self._assert_native_handoff_revocation(model=True, reapprove=True)
 

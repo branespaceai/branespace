@@ -15,14 +15,27 @@ withdrawn. The dated foundation results remain below as historical evidence.
 
 ## Current checkpoint
 
-The 2026-11-05 capture after the repairs measures **31 logical operations,
-617 Python `execute()` calls and six `executemany()` calls**, excluding fixture
-activity. The complete turn publishes successfully. The regression ceilings are
-now explicitly dated at 31/617/6; this raises the stale 29-operation ceiling,
-not the acceptance target. The full budget module has seven passes and one
-failure: the separate **19-operation** target remains unmet. Every acquisition
-is attributed; seven still lack an accepted budget-row assignment. These counts
-are not a wall-clock performance claim.
+The 2026-11-05 native-release capture measures **30 logical operations,
+614 Python `execute()` calls and six `executemany()` calls**, excluding fixture
+activity. The complete turn publishes successfully. The regression ceilings now
+follow this measured 30/614/6 baseline; the separate **19-operation** target remains
+unmet. Every acquisition is attributed; seven still lack an accepted budget-row
+assignment. These counts are not a wall-clock performance claim.
+
+Provider entry owns role-participant resolution. Later native request or credential
+release separately obtains fresh model/Context authority without resolving the
+Computer resource again. Required source and remote-destination callbacks remain.
+The real handoff regression reproduced two acquisitions before the correction and
+now proves one, while model/Context revocation still blocks release. This removes
+one acquisition and three executes from the preceding 31/617/6 checkpoint; it does
+not remove the restored consumption guard. The complete capture and focused
+verification are retained in `/private/tmp/brane-model-release-fgxy5u8c/`.
+The focused handoff/unit group passes 15/15; broader Context checks pass 60 with
+52 unconfigured native variants skipped, and architecture checks pass 58/58.
+The four exact handoff/revocation cases pass on each native engine. SQL Server
+first stopped before testing because its disposable client lacked cached wheels;
+the repaired offline fixture passes, with no product or timeout adjustment.
+The fresh budget module has seven passes and only the 19-operation target fails.
 
 The graph projection follow-up shares bounded set writes between the existing
 canonical relation command and notification projection owner. Kernel event and
@@ -154,14 +167,14 @@ phase twice. “Operation” retains the acquisition definition in the
 | Seal supplied text | 0 | 0 | 0 |
 | Recall claim, provider entry, corpus, embedding and settlement | 7 | 122 | 2 |
 | Recall result delivery | 1 | 5 | 0 |
-| Model claim, Context preparation/journal, provider admission and settlement | 12 | 210 | 4 |
+| Model claim, Context preparation/journal, provider admission and settlement | 11 | 207 | 4 |
 | Model result delivery | 1 | 5 | 0 |
 | Worker/Run terminal | 1 | 48 | 0 |
 | Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
 | Turn publication and independent completion notification | 2 | 113 | 0 |
-| **Total** | **31** | **617** | **6** |
+| **Total** | **30** | **614** | **6** |
 
-The 617 executes contain **398 reads, 88 mutations, 78 transaction/savepoint
+The 614 executes contain **397 reads, 88 mutations, 76 transaction/savepoint
 controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
 six batches does not mean six affected rows. Statement density is a distinct defect
 from acquisition count: turn publication alone uses 79 executes, Run terminal
@@ -179,11 +192,11 @@ rerun for this checkpoint. The new `density.json` attributes every acquisition.
 
 The difference from the original 19-operation map is also explicit: one Computer
 preparation read, one Recall provider-entry read, one Observe provider-entry read,
-two result-delivery reads, one independent notification writer, and six additional
-model/Context reads. The seven model/Context reads comprise three preparation
-observations and one read before and after each of two callback-bearing admission
-boundaries (four admission reads in total). The restored native request-release
-check must remain effective against revocation after the earlier admission.
+two result-delivery reads, one independent notification writer, and five additional
+model/Context reads. The six model/Context reads comprise three preparation
+observations, two reads around provider-entry participant callbacks, and one
+native request-release authority read. The release check remains effective
+against revocation after the earlier admission.
 
 There are zero unattributed acquisitions and seven unbudgeted ones. One of the
 seven is the existing Recall settlement without its budget label; changing that
@@ -192,8 +205,8 @@ preparation, the two provider entries, the two deliveries and notification.
 
 The eight budget assertions produce **seven passes and one failure**:
 only the 19-operation target remains red. After the repairs and complete capture,
-the dated regression ceiling was raised from the stale 29 to the measured 31,
-and statement ceilings lowered to 617 executes and six batches. No scenario was
+the dated regression ceiling was corrected to the measured 31, then lowered
+to 30 after release consolidation; statement ceilings are 614 executes and six batches. No scenario was
 narrowed. The 19-row design
 already records an unresolved independent-notification requirement under ADR-169;
 it is not a fully reconciled closeout budget. Any revision must explain necessary

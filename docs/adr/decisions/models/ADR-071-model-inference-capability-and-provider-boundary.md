@@ -26,8 +26,10 @@ Corrected 2026-11-04 after regression review, with ADR-095: prepared native
 request consumption again requires current model/Context authority before Core
 releases the request. This restores its guarded callback boundary and replaces
 the earlier local-only exemption. Provider entry and credential callbacks remain
-guarded; exact payload/model identity, single use, lifetime and thread custody
-remain mandatory. Revocation cannot recall bytes already released to a provider.
+guarded. Clarified 2026-11-05 with ADR-095: provider entry owns role-participant
+resolution; native request/credential release observes fresh model/Context authority
+without repeating Computer resolution. Exact payload/model identity, single use,
+lifetime and thread custody remain; revocation cannot recall already released bytes.
 
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,

@@ -157,6 +157,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("request consumption again requires current model/Context authority", records["071"])
         self.assertIn("Prepared-request consumption also requires current authority", records["095"])
         self.assertIn("native-handoff correction", (ADR_DIRECTORY / "README.md").read_text())
+        for number in ("071", "095"):
+            self.assertIn("without repeating Computer resolution", records[number])
+        self.assertIn("release-ownership clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_model_settlement_owns_context_use_and_provisional_receipt(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY

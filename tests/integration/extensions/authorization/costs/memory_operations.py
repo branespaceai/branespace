@@ -33,12 +33,12 @@ _RUN_ROWS = {
     "memory_observation_claim": "observe.claim",
     "memory_observation_terminal": "observe.settle",
 }
-# 2026-11-05: verified full capture after the correctness repairs, 31/617/6.
-# Replaces the stale 29 ceiling; the independent 19-operation target stays open.
-BEST_DATABASE_UNITS = 31
-BEST_ACQUISITIONS = 31
-BEST_CUTS = 31
-BEST_EXECUTES = 617
+# 2026-11-05: native release owns one fresh read, without repeating role callbacks.
+# Full capture 30/614/6; the independent 19-operation target stays open.
+BEST_DATABASE_UNITS = 30
+BEST_ACQUISITIONS = 30
+BEST_CUTS = 30
+BEST_EXECUTES = 614
 BEST_BATCHES = 6
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),

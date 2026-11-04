@@ -49,6 +49,10 @@ inference admission validates model and Context facts together after participant
 callbacks. Prepared-request consumption also requires current authority; this
 restores the guarded callback boundary in place of the local-only exemption.
 Native measurement retains its independent disclosure admission.
+Clarified 2026-11-05 with ADR-071: provider entry owns role-participant resolution.
+Later native request/credential release owns a fresh model/Context authority read,
+without repeating Computer resolution. Required source and remote-destination
+callbacks retain their own currentness checks; no prior read grants later release.
 
 ## Context
 

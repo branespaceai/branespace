@@ -759,7 +759,7 @@ class _BoundFunctionToolModel:
             try:
                 # The admission cut follows all host callbacks, including the
                 # separately opted-in passive input observer.
-                if authority_guard() is not True:
+                if authority_guard(provider_entry=True) is not True:
                     return "authority_denied"
             except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
                 # The shared membrane sanitizes pre-handler exceptions. Retain
@@ -768,12 +768,15 @@ class _BoundFunctionToolModel:
                 raise
             return None
 
-        def authority_guard():
+        def authority_guard(*, provider_entry=False):
             try:
                 if native is not None:
-                    # This preparation owns the combined model/Context boundary;
-                    # its fresh check already invokes this exact model's current().
-                    native.require_dispatch()
+                    # Entry resolves role participants. Each later request or
+                    # credential disclosure owns a fresh combined authority read.
+                    if provider_entry:
+                        native.require_dispatch()
+                    else:
+                        native.require_release()
                 else:
                     current()
             except ContextAuthorityDenied:

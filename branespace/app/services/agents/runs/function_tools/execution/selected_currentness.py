@@ -526,7 +526,10 @@ class SelectedFunctionToolCurrentness:
                     )
                 live._require_live_worker(allow_ready=False)
                 if boundary == 0:
-                    self._require_callbacks_with_runtime(live, facts, sources, runtime=runtime)
+                    self._require_callbacks_with_runtime(
+                        live, facts, sources, runtime=runtime,
+                        resolve_computer=context_request is None or provider_entry,
+                    )
             return facts
 
     def _acquire_configuration_facts(self, profile, runtime, observation, request):

@@ -173,6 +173,11 @@ class ModelMeasurementSession:
         self._dispatch_current()
         self.require_prepared_identity(prepared)
 
+    def require_release(self, prepared):
+        """Reauthorize this disclosure without repeating provider-entry callbacks."""
+        self._guard()
+        self.require_prepared_identity(prepared)
+
     def require_prepared_identity(self, prepared):
         """Pure ownership of an existing plan; never permission to disclose it."""
         if self._invalidated or self._plan is not prepared:

@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-071/095's 2026-11-05 release-ownership clarification retains role-participant
+resolution at model provider entry. Native request/credential release separately
+observes fresh model/Context authority without repeating Computer resolution;
+required source and remote-destination callbacks retain their currentness checks.
+
 ADR-123's 2026-11-04 known-denial clarification preserves the first fatal
 authority failure through callback settlement, delivery and aggregate failure closure.
 Later reapproval cannot revive that attempt; current denial or readiness permits
