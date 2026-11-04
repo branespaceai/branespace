@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from typing import Any
 
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
@@ -11,6 +12,7 @@ from branespace.kernel.domain.substrate.branes import (
     Brane,
     BraneValidationError,
     Relation,
+    RelationDraft,
     RelationParticipant,
     relation_brane_target_ids,
     relation_participants_payload,
@@ -114,36 +116,22 @@ class BraneRegistryService:
         schema_version: int = 1,
     ) -> Relation:
         self._transactions.require_active(scope)
-        normalized_relation_type = require_non_empty("relation_type", relation_type)
-        normalized_participants = tuple(participants)
-        validate_relation_participants(normalized_participants)
-        normalized_weight = validate_relation_weight(weight)
-        normalized_schema_version = validate_relation_schema_version(schema_version)
-        relation_id = new_id()
-
-        for target_id in relation_brane_target_ids(normalized_participants):
-            if self._branes.get_brane(target_id) is None:
-                raise BraneValidationError(f"brane not found: {target_id}.")
-
-        event = self._events.append(
-            event_type=RELATION_CREATED_EVENT_TYPE,
-            actor_id=actor_id,
-            source=RELATION_EVENT_SOURCE,
-            payload={
-                "relation_id": relation_id,
-                "relation_type": normalized_relation_type,
-                "weight": normalized_weight,
-                "schema_version": normalized_schema_version,
-                "participants": relation_participants_payload(normalized_participants),
-            },
+        draft = RelationDraft(relation_type, tuple(participants), weight, schema_version)
+        existing = {
+            target_id for target_id in relation_brane_target_ids(draft.participants)
+            if self._branes.get_brane(target_id) is not None
+        }
+        ((relation_id, fields),) = prepare_relation_creation_events(
+            drafts=(draft,), existing_brane_ids=existing, actor_id=actor_id,
         )
+        event = self._events.append(**fields)
         return self._relations.create_relation(
             relation_id=relation_id,
-            relation_type=normalized_relation_type,
-            participants=normalized_participants,
+            relation_type=draft.relation_type,
+            participants=draft.participants,
             source_event_id=event.id,
-            weight=normalized_weight,
-            schema_version=normalized_schema_version,
+            weight=draft.weight,
+            schema_version=draft.schema_version,
         )
 
     def get_relation(self, relation_id: str) -> Relation | None:
@@ -152,3 +140,34 @@ class BraneRegistryService:
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+
+def prepare_relation_creation_events(
+    *, drafts: Sequence[RelationDraft], existing_brane_ids: Collection[str], actor_id: str | None,
+) -> tuple[tuple[str, dict[str, Any]], ...]:
+    """Canonical relation policy for single and batched persistence.
+
+    Callers supply detached drafts and endpoint facts from their current writer.
+    Validate the complete set before any event is appended; native projection
+    batching changes neither endpoint rules nor the canonical event envelope.
+    """
+    for draft in drafts:
+        for target_id in relation_brane_target_ids(draft.participants):
+            if target_id not in existing_brane_ids:
+                raise BraneValidationError(f"brane not found: {target_id}.")
+    result = []
+    for draft in drafts:
+        identity = new_id()
+        result.append((identity, {
+            "event_type": RELATION_CREATED_EVENT_TYPE,
+            "actor_id": actor_id,
+            "source": RELATION_EVENT_SOURCE,
+            "payload": {
+                "relation_id": identity,
+                "relation_type": draft.relation_type,
+                "weight": draft.weight,
+                "schema_version": draft.schema_version,
+                "participants": relation_participants_payload(draft.participants),
+            },
+        }))
+    return tuple(result)

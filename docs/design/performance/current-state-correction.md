@@ -257,7 +257,7 @@ items; it does not claim an exhaustive repository test result.
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
 | Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Preserve separate knowledge of provider effect, transaction commit and delivery; resolve known outcomes without granting replay. |
-| Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Keep batched SQL but return canonical relation policy to the kernel service. Shared validators alone do not remove duplicated ownership. |
+| Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Repaired: ordinary and batch creation share the kernel service's pure endpoint/event preparation function. The adapter retains bulk reads, projection statements and rollback. All six relation contract cases pass on all five engines. |
 | ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
 | ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | The below-450-line check fails in both the pristine `cfc080617` archive and the late-cancellation candidate. Consolidation remains open; no limit was raised. |
 | Repository structural-policy expiry | Existing exceptions have `review_on: 2026-11-01`; introducing commit untraced | The registered policy refuses to run after expiry. No exception was renewed. All 36 affected directory scopes pass the stricter default policy with no exceptions; this does not qualify the whole repository. |
@@ -384,3 +384,32 @@ affected source-directory scopes pass. The broader runtime/tool ADR modules run
 The same failure occurs in a pristine `cfc080617` archive, with all 8,345 tracked
 blobs verified afterwards and no foreign project modules loaded. It remains in
 the single repair inventory above; this baseline comparison does not excuse it.
+
+### Canonical relation policy ownership
+
+Evidence: `/private/tmp/brane-relation-policy-lkke44fp/`, based on `60a10d52d`
+plus the separate pending Recall work. Ordinary relation creation and the fixed
+batch command now use `prepare_relation_creation_events` in the existing kernel
+brane service module. It decides which observed endpoints satisfy the relation
+and constructs the canonical identity/event envelope. The adapter no longer
+reimplements those rules; it reads distinct endpoints in bulk and persists the
+ordered event/projection set under its existing atomic command. This implements
+ADR-175's existing ownership decision without adding a storage port or changing
+plugin authority.
+
+The existing kernel/SQLite checks pass **22/22**, and the new mixed-target case
+passes separately. The final six-case relation contract passes on every engine:
+ordering, duplicates, adjacency, declared bounds, invalid scope/endpoint/value,
+partial-write rollback, input-callback write rejection and mixed target semantics
+are covered by those cases and their subtests. Native runner durations were
+PostgreSQL 11.88 seconds, MySQL 102.01 seconds, Oracle 126.40 seconds and SQL Server
+138.55 seconds. `commands.json`, `source-manifest.json`, each engine's results
+and `verified-summary.json` preserve the selectors and unchanged source hashes.
+All disposable fixtures were removed; no timeout was raised.
+
+The same Memory capture completes at **31 acquisitions / 31 snapshots /
+31 operations, 674 executes and 12 batches**, with zero unattributed and seven
+unbudgeted operations. The **29/668** ratchet and **19-operation** target remain
+red. Ruff, diff whitespace and strict structure checks for the three affected
+source-directory scopes pass. These are focused correctness checks, not release
+qualification or a latency improvement claim.

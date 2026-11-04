@@ -123,6 +123,26 @@ class CanonicalRelationCommandContract:
             )
         self.assert_graph(provider, drafts, written)
 
+    def test_single_and_set_commands_preserve_mixed_target_semantics(self):
+        provider, draft = self.graph_inputs()
+        draft = replace(draft, participants=(
+            draft.participants[0],
+            RelationParticipant("event", RelationTargetType.EVENT, str(uuid4()), 2),
+            RelationParticipant("content", RelationTargetType.OBJECT, str(uuid4()), 3),
+        ))
+        with (
+            provider.phase_session(expected_history=self.command_history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            single = session.brane_commands.create_relation_in_current_transaction(
+                scope=scope, relation_type=draft.relation_type, participants=draft.participants,
+                actor_id=None, weight=draft.weight, schema_version=draft.schema_version,
+            )
+            batch = session.brane_commands.create_relations_in_current_transaction(
+                scope=scope, relations=(draft, draft), actor_id=None,
+            )
+        self.assert_graph(provider, (draft,) * 3, (single, *batch))
+
     def test_relation_set_preserves_every_row_at_its_declared_bounds(self):
         provider, draft = self.graph_inputs()
         draft = replace(

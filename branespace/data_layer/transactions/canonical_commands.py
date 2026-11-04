@@ -3,7 +3,6 @@
 from contextlib import closing, contextmanager
 from importlib import import_module
 from itertools import islice
-from uuid import uuid4
 
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.extensions.runtime import (
@@ -14,14 +13,11 @@ from branespace.kernel.domain.extensions.runtime import (
     validate_run_state_value,
 )
 from branespace.kernel.domain.substrate.branes import (
-    RELATION_CREATED_EVENT_TYPE,
-    RELATION_EVENT_SOURCE,
     BraneValidationError,
     Relation,
     RelationDraft,
     RelationParticipant,
     relation_brane_target_ids,
-    relation_participants_payload,
     validate_relation_participants,
     validate_relation_schema_version,
     validate_relation_weight,
@@ -29,7 +25,10 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.events import validate_optional_actor_id
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.services.branes.service import (
+    BraneRegistryService,
+    prepare_relation_creation_events,
+)
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
@@ -298,6 +297,7 @@ def _create_relation_set(owner, drafts, actor_id):
             }
         )
     )
+    existing = set()
     for offset in range(0, len(targets), 100):
         selected = targets[offset : offset + 100]
         parameters = {f"id{i}": value for i, value in enumerate(selected)}
@@ -310,23 +310,13 @@ def _create_relation_set(owner, drafts, actor_id):
             + ")",
             parameters,
         )
-        if {row["id"] for row in rows} != set(selected):
-            raise BraneValidationError("Canonical relation endpoint is unavailable.")
+        existing.update(row["id"] for row in rows)
+    prepared = prepare_relation_creation_events(
+        drafts=drafts, existing_brane_ids=existing, actor_id=actor_id,
+    )
     created = []
-    for draft in drafts:
-        identity = str(uuid4())
-        event = owner._events.append(
-            event_type=RELATION_CREATED_EVENT_TYPE,
-            source=RELATION_EVENT_SOURCE,
-            actor_id=actor_id,
-            payload={
-                "relation_id": identity,
-                "relation_type": draft.relation_type,
-                "weight": draft.weight,
-                "schema_version": draft.schema_version,
-                "participants": relation_participants_payload(draft.participants),
-            },
-        )
+    for draft, (identity, fields) in zip(drafts, prepared, strict=True):
+        event = owner._events.append(**fields)
         created.append((identity, event.id, draft))
     _graph_insert(
         owner,
