@@ -11,6 +11,7 @@ from branespace.kernel.domain.governance.identity import (
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     Relation,
+    RelationDraft,
     RelationParticipant,
     RelationTargetType,
 )
@@ -28,7 +29,7 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
     ConversationStorageProvider,
 )
-from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.branes import BraneCommands, BraneReadError
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import RelationReadError
@@ -41,7 +42,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
 )
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from ..contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
@@ -261,7 +261,7 @@ def prepare_text_blocks_content(text_blocks: Sequence[str]) -> PreparedMessageCo
 
 def record_message_graph_in_current_transaction(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope: TransactionScope,
     conversation_id: str,
     content: PreparedMessageContent,
@@ -292,7 +292,7 @@ def record_message_graph_in_current_transaction(
 
 def _record_message_graph_in_current_transaction(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope: TransactionScope,
     conversation_id: str,
     content_object_id: str,
@@ -310,43 +310,47 @@ def _record_message_graph_in_current_transaction(
         brane_type=CORE_MESSAGE_BRANE_TYPE,
         actor_id=actor_id,
     )
-    conversation_message_relation = registry.create_relation_in_current_transaction(
-        scope=scope,
-        relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-        participants=(
-            RelationParticipant(
-                role="conversation",
-                target_type=RelationTargetType.BRANE,
-                target_id=conversation.id,
-                position=1,
+    conversation_message_relation, message_content_relation = (
+        registry.create_relations_in_current_transaction(
+            scope=scope,
+            actor_id=actor_id,
+            relations=(
+                RelationDraft(
+                    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                    (
+                        RelationParticipant(
+                            role="conversation",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=conversation.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message.id,
+                            position=2,
+                        ),
+                    ),
+                ),
+                RelationDraft(
+                    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    (
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="content",
+                            target_type=RelationTargetType.OBJECT,
+                            target_id=content_object_id,
+                            position=2,
+                        ),
+                    ),
+                ),
             ),
-            RelationParticipant(
-                role="message",
-                target_type=RelationTargetType.BRANE,
-                target_id=message.id,
-                position=2,
-            ),
-        ),
-        actor_id=actor_id,
-    )
-    message_content_relation = registry.create_relation_in_current_transaction(
-        scope=scope,
-        relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-        participants=(
-            RelationParticipant(
-                role="message",
-                target_type=RelationTargetType.BRANE,
-                target_id=message.id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="content",
-                target_type=RelationTargetType.OBJECT,
-                target_id=content_object_id,
-                position=2,
-            ),
-        ),
-        actor_id=actor_id,
+        )
     )
     return MessageGraphRecord(
         message_id=message.id,
@@ -434,7 +438,7 @@ def record_message_model_invocation_relations(
 
 def record_message_model_invocation_relations_in_current_transaction(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope: TransactionScope,
     message_ids: Iterable[str],
     terminal_event_id: str,
@@ -459,7 +463,7 @@ def record_message_model_invocation_relations_in_current_transaction(
 
 def _record_message_model_invocation_relation_in_current_transaction(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope: TransactionScope,
     message_id: str,
     terminal_event_id: str,
@@ -479,7 +483,7 @@ def _record_message_model_invocation_relation_in_current_transaction(
 
 def _record_message_event_relation_in_current_transaction(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope: TransactionScope,
     message_id: str,
     event_id: str,

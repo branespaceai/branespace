@@ -36,6 +36,14 @@ the existing kernel domain services as the rule owners. Run and conversation
 writers share admitted history without independent reconstruction by helpers;
 arbitrary callback work cannot be acknowledged as a canonical command.
 
+Clarified 2026-11-04 for canonical relation sets: one bounded graph command
+validates distinct brane endpoints once and writes ordered canonical relation
+events plus their projection sets in the original writer. Kernel domain
+validation and endpoint requirements remain unchanged; adapters batch native
+projection statements. A failed command cannot leave a partial event/graph set
+or authorize an admitted writer to continue. Selected providers expose the same
+contract to conversation publication and other independent consumers.
+
 Clarified 2026-11-04 with ADR-121: Memory fanout plan claiming and sealed lane
 collection are local custody operations and open no storage. When their caller
 already owns runtime facts, those facts may be validated in place. Provider

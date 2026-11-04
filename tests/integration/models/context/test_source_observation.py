@@ -214,7 +214,6 @@ class ContextSourceObservationContract:
             AgentSessionTurnSelection,
         )
         from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
-        from branespace.kernel.services.branes.service import BraneRegistryService
         from branespace.kernel.services.composition_presets.agent_run import (
             AgentRunCompositionPresetService,
         )
@@ -240,8 +239,7 @@ class ContextSourceObservationContract:
                            ("first source",))
         content = prepare_text_blocks_content(("second source",))
         with provider.session() as session, session.transaction() as scope:
-            registry = BraneRegistryService(branes=session.branes, relations=session.relations,
-                                            events=session.events, transactions=session.transactions)
+            registry = session.brane_commands
             message = record_message_graph_in_current_transaction(
                 registry=registry, scope=scope, conversation_id=turn.conversation_id,
                 content=content, content_store=session.structured_content, actor_id="local.node.operator",

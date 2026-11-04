@@ -33,6 +33,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
             "materialize caller inputs", "existing kernel domain services", "arbitrary callback",
         ):
             self.assertIn(clause, records["175"])
+        self.assertIn("relation-set clarification", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn("validates distinct brane endpoints once", records["175"])
+        self.assertIn("A failed command cannot leave a partial event/graph set", records["175"])
 
     def test_memory_fanout_metadata_owns_no_authority_acquisition(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY

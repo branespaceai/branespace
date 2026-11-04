@@ -23,14 +23,15 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnOutputArtifact,
 )
 from branespace.kernel.domain.substrate.branes import (
+    RelationDraft,
     RelationParticipant,
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.objects import (
     StoredObject,
 )
+from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 def _attachment_event_payload(
@@ -49,7 +50,7 @@ def _attachment_event_payload(
 
 def _record_output_artifact_graphs(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope,
     turn_id: str,
     drafts: tuple[AgentRunArtifactDraft, ...],
@@ -119,7 +120,7 @@ def _output_artifact_event_payload(
 
 def _record_turn_execution_relation(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope,
     turn_id: str,
     job_id: str,
@@ -143,7 +144,7 @@ def _record_turn_execution_relation(
 
 def _record_execution_relations(
     *,
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope,
     turn_id: str,
     output_message_id: str,
@@ -152,41 +153,41 @@ def _record_execution_relations(
     move_id: str,
     actor_id: str | None,
 ) -> None:
-    _create_relation(
-        registry,
-        scope,
-        relation_type=CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
-        actor_id=actor_id,
-        participants=(
-            _participant("turn", RelationTargetType.BRANE, turn_id, 1),
-            _participant("message", RelationTargetType.BRANE, output_message_id, 2),
-        ),
-    )
-    _record_turn_execution_relation(
-        registry=registry,
+    registry.create_relations_in_current_transaction(
         scope=scope,
-        turn_id=turn_id,
-        job_id=job_id,
-        run_id=run_id,
-        move_id=move_id,
         actor_id=actor_id,
-    )
-    _create_relation(
-        registry,
-        scope,
-        relation_type=CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
-        actor_id=actor_id,
-        participants=(
-            _participant("message", RelationTargetType.BRANE, output_message_id, 1),
-            _participant("job", RelationTargetType.JOB, job_id, 2),
-            _participant("run", RelationTargetType.RUN, run_id, 3),
-            _participant("move", RelationTargetType.MOVE, move_id, 4),
+        relations=(
+            RelationDraft(
+                CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+                (
+                    _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                    _participant("message", RelationTargetType.BRANE, output_message_id, 2),
+                ),
+            ),
+            RelationDraft(
+                CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+                (
+                    _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                    _participant("job", RelationTargetType.JOB, job_id, 2),
+                    _participant("run", RelationTargetType.RUN, run_id, 3),
+                    _participant("move", RelationTargetType.MOVE, move_id, 4),
+                ),
+            ),
+            RelationDraft(
+                CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
+                (
+                    _participant("message", RelationTargetType.BRANE, output_message_id, 1),
+                    _participant("job", RelationTargetType.JOB, job_id, 2),
+                    _participant("run", RelationTargetType.RUN, run_id, 3),
+                    _participant("move", RelationTargetType.MOVE, move_id, 4),
+                ),
+            ),
         ),
     )
 
 
 def _create_relation(
-    registry: BraneRegistryService,
+    registry: BraneCommands,
     scope,
     *,
     relation_type: str,

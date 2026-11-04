@@ -2806,3 +2806,73 @@ Evidence and the unchanged baseline are under
 `focused-checks.log`, `baseline-cancellation.log`, `empty-recall.log`,
 `final-budget.log`, `architecture.log`, `structure.json` and the timing files
 retain the outcomes above. No target, timeout or measured workflow changed.
+
+## Canonical relation sets in the publication writer — 2026-11-04
+
+R&D continuation from `f03b65d4d`. The detailed action-only driver trace exposed
+110 `execute()` and ten `executemany()` calls inside the already shared turn
+publication acquisition. Its five related graph records were persisted one by
+one, repeatedly fetching the same brane endpoints and opening per-relation
+savepoints. This is statement density within one operation, separate from the
+remaining excess acquisitions described above.
+
+The existing selected `BraneCommands` port now accepts a bounded relation set
+(100 relations / 1,000 participants). Message publication submits its two
+relations together; turn execution provenance submits its three together.
+One adapter command validates the distinct brane targets, appends the original
+ordered canonical events, and batches the projection and adjacency rows inside
+the caller's writer. The endpoint rule is shared with the existing single-relation
+kernel service. A failed set rolls back its events and projections; an admitted
+writer cannot acknowledge a caught partial-command failure. Application factories
+and three direct test fixtures use the selected command port. No plugin permission,
+callback lifetime, event meaning, or external-effect boundary changes. ADR-175
+and the decision spine record the bounded command contract.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 37 | 37 |
+| Acquisitions | 36 | 36 |
+| Read/transaction starts | 37 | 37 |
+| Unbudgeted acquisitions | 14 | 14 |
+| Python `execute()` | 723 | 715 |
+| Python `executemany()` | 22 | 12 |
+| Publication `execute()` | 110 | 102 |
+| Publication `executemany()` | 10 | 0 |
+
+The unchanged complete SQLite Memory turn passes, with zero unattributed
+acquisitions or observer errors. The lower SQL ceilings pass. The unchanged
+19-boundary acceptance assertion remains red (`37 > 19`); no operation was
+removed by this change. The full budget module has six passing checks and that
+one outstanding target failure.
+
+The same five relation-command cases pass on SQLite, PostgreSQL, MySQL, Oracle
+and SQL Server (25 native cases): canonical order/duplicates/adjacency, the
+declared set bounds, rejected scope/endpoints/values, partial-projection rollback,
+and rejection of input-callback mutations. All four newly created native fixtures
+were removed. The final extraction of the unchanged endpoint predicate into the
+shared kernel function was checked on SQLite and the original domain/service
+tests; native SQL did not change afterward. Nine domain tests, eight existing
+SQLite graph tests, nine CLI message tests, one Context source-loop case, one
+managed queue HTTP case and three publication ownership/rollback/cancellation
+cases also pass. Sixty-three architecture/metadata checks pass, including the
+updated ADR invariant. Changed Python lint, whitespace and structural checks pass.
+
+Seventeen broader consumer checks fail identically on the isolated unchanged
+baseline: five managed-completion cases fail at transaction entry before graph
+publication, and twelve turn-binding cases reject fixture request metadata.
+Their test identities and exception signatures match exactly. These remain open
+failures, not conformance evidence. The queue HTTP fixture initially could not
+bind localhost in the sandbox; its authorized local-only rerun passed. Early
+new-test failures were fixture pinning/composition mistakes and were corrected.
+No complete native Memory turn, exhaustive suite or release gate was rerun.
+
+Three alternating unprofiled samples exclude fixtures and assertions. Median
+total action time is 1.072 → 1.082 s; Recall 0.126 → 0.125 s, model 0.290 →
+0.289 s and Observe 0.044 → 0.045 s. There is no demonstrated latency gain.
+The 19-boundary target, remaining statement density, earlier cancellation and
+Computer failures, these broader consumer failures, and connection-cleanup
+warnings remain unresolved. This checkpoint does not close the overall goal.
+
+Evidence, an isolated baseline, full statement traces, publication deltas,
+focused native runners, failure comparisons and exact verification commands are
+under `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-statement-ownership-u2866151/`.

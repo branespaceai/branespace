@@ -8,7 +8,6 @@ from branespace.kernel.services.branes.identity_facts import (
     require_relation_fact,
 )
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from ..contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
@@ -27,12 +26,7 @@ def personal_scope(session):
 
 
 def registry_for(session):
-    return BraneRegistryService(
-        branes=session.branes,
-        relations=session.relations,
-        events=session.events,
-        transactions=session.transactions,
-    )
+    return session.brane_commands
 
 
 def create_owned_conversation(session, scope, *, actor_id):

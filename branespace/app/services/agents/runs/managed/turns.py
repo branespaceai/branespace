@@ -87,7 +87,6 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
 from branespace.kernel.ports.substrate.namespace import ManagedRuntimeHandle
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy
 
 from .contracts import managed_input_operation_id
@@ -115,12 +114,7 @@ class AcceptedManagedTurn:
 
 
 def brane_registry(session):
-    return BraneRegistryService(
-        branes=session.branes,
-        relations=session.relations,
-        events=session.events,
-        transactions=session.transactions,
-    )
+    return session.brane_commands
 
 
 def require_model_authority(session, facts, *, scope):

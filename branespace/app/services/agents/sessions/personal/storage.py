@@ -50,11 +50,11 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
     ConversationStorageProvider,
 )
+from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 SELECTED_SINGLE_MOVE_PROFILES = (
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
@@ -211,7 +211,7 @@ class PersonalTurnSession:
     scope: object
     principal_scope: object
     turns: PersonalTurnAccess
-    registry: BraneRegistryService
+    registry: BraneCommands
 
 
 @contextmanager
@@ -250,12 +250,7 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
                     scope,
                     principal_scope,
                     turns,
-                    BraneRegistryService(
-                        branes=session.branes,
-                        relations=session.relations,
-                        events=session.events,
-                        transactions=session.transactions,
-                    ),
+                    session.brane_commands,
                 )
             committed = not readonly
         if admitted_read:

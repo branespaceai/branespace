@@ -240,7 +240,6 @@ class QueueHttpContract:
             AgentSessionTurnState,
             turn_event_payload,
         )
-        from branespace.kernel.services.branes.service import BraneRegistryService
 
         with (
             self.provider.session() as session,
@@ -252,12 +251,7 @@ class QueueHttpContract:
             if state == "completed":
                 stored = prepare_text_blocks_content(("Synthetic queue fixture output",))
                 message = record_message_graph_in_current_transaction(
-                    registry=BraneRegistryService(
-                        branes=session.branes,
-                        relations=session.relations,
-                        events=session.events,
-                        transactions=session.transactions,
-                    ),
+                    registry=session.brane_commands,
                     scope=scope,
                     conversation_id=self.conversation,
                     content=stored,

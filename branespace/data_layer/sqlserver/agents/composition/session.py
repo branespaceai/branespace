@@ -403,7 +403,7 @@ class SQLServerConversationSession:
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes, relations=self.relations, events=self.events,
-            transactions=self.transactions,
+            transactions=self.transactions, dialect="sqlserver",
         )
         self.memory_authorizations = SQLServerMemoryRevectorizeJobAuthorizationStore(
             connection, self.transactions

@@ -12,7 +12,7 @@ from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     Relation,
     RelationParticipant,
-    RelationTargetType,
+    relation_brane_target_ids,
     relation_participants_payload,
     require_non_empty,
     validate_relation_participants,
@@ -121,12 +121,9 @@ class BraneRegistryService:
         normalized_schema_version = validate_relation_schema_version(schema_version)
         relation_id = new_id()
 
-        for participant in normalized_participants:
-            if (
-                participant.target_type is RelationTargetType.BRANE
-                and self._branes.get_brane(participant.target_id) is None
-            ):
-                raise BraneValidationError(f"brane not found: {participant.target_id}.")
+        for target_id in relation_brane_target_ids(normalized_participants):
+            if self._branes.get_brane(target_id) is None:
+                raise BraneValidationError(f"brane not found: {target_id}.")
 
         event = self._events.append(
             event_type=RELATION_CREATED_EVENT_TYPE,

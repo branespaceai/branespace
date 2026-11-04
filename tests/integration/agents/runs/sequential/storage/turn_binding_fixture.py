@@ -74,7 +74,6 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import ModelToolsAuthorityScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_values
@@ -221,12 +220,7 @@ def create_turn(test, selection, profile, blocks, *, conversation_id=None, claim
         ).session.session_id
     content = prepare_text_blocks_content(blocks)
     with test.provider.session() as session, session.transaction() as scope:
-        graph = BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=session.events,
-            transactions=session.transactions,
-        )
+        graph = session.brane_commands
         message = record_message_graph_in_current_transaction(
             registry=graph,
             scope=scope,

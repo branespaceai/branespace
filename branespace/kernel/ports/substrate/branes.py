@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
+from branespace.kernel.domain.substrate.branes import (
+    Brane,
+    Relation,
+    RelationDraft,
+    RelationParticipant,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -21,6 +26,17 @@ class BraneCommands(Protocol):
     ) -> Relation: ...
 
     def get_brane(self, brane_id: str) -> Brane | None: ...
+
+    def create_relations_in_current_transaction(
+        self, *, scope: TransactionScope, relations: Sequence[RelationDraft], actor_id: str | None,
+    ) -> tuple[Relation, ...]:
+        """Create at most 100 relations / 1,000 participants in one owned command.
+
+        Validate each distinct brane endpoint once, preserve input event order,
+        and persist the complete projection set atomically. Returned values are
+        provisional until the caller's transaction commits and closes cleanly.
+        """
+        ...
 
 
 class BraneReadError(RuntimeError):

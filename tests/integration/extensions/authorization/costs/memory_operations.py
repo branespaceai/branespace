@@ -36,8 +36,8 @@ _RUN_ROWS = {
 BEST_DATABASE_UNITS = 37
 BEST_ACQUISITIONS = 36
 BEST_CUTS = 37
-BEST_EXECUTES = 723
-BEST_BATCHES = 22
+BEST_EXECUTES = 715
+BEST_BATCHES = 12
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
     ("recall.page", ["snapshot", "read_page"]),

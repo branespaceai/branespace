@@ -104,6 +104,28 @@ class Relation:
         )
 
 
+@dataclass(frozen=True)
+class RelationDraft:
+    """A relation to create; identity and canonical event belong to its writer."""
+
+    relation_type: str
+    participants: tuple[RelationParticipant, ...]
+    weight: float = 1.0
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "relation_type", require_non_empty("relation_type", self.relation_type)
+        )
+        participants = tuple(self.participants)
+        validate_relation_participants(participants)
+        object.__setattr__(self, "participants", participants)
+        object.__setattr__(self, "weight", validate_relation_weight(self.weight))
+        object.__setattr__(
+            self, "schema_version", validate_relation_schema_version(self.schema_version)
+        )
+
+
 def require_non_empty(field_name: str, value: str) -> str:
     if not isinstance(value, str):
         raise BraneValidationError(f"{field_name} must be a string.")
@@ -171,3 +193,8 @@ def relation_participants_payload(
         }
         for participant in participants
     ]
+
+
+def relation_brane_target_ids(participants: Sequence[RelationParticipant]) -> tuple[str, ...]:
+    """Endpoints whose existence canonical relation creation must establish."""
+    return tuple(p.target_id for p in participants if p.target_type is RelationTargetType.BRANE)

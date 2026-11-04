@@ -345,7 +345,7 @@ class MySQLConversationSession:
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes, relations=self.relations, events=self.events,
-            transactions=self.transactions,
+            transactions=self.transactions, dialect="mysql",
         )
         self.memory_authorizations = MySQLMemoryRevectorizeJobAuthorizationStore(
             connection, self.transactions

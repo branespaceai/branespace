@@ -408,7 +408,7 @@ class PostgreSQLConversationSession:
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes, relations=self.relations, events=self.events,
-            transactions=self.transactions,
+            transactions=self.transactions, dialect="postgresql",
         )
         self.memory_authorizations = PostgreSQLMemoryRevectorizeJobAuthorizationStore(
             connection, self.transactions

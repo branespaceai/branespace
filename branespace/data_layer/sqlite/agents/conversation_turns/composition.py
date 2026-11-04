@@ -391,7 +391,7 @@ class SQLiteConversationSession:
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes, relations=self.relations, events=self.events,
-            transactions=self.transactions,
+            transactions=self.transactions, dialect="sqlite",
         )
         self.memory_authorizations = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
         self.background_work = SQLiteBackgroundWorkReader(
