@@ -2452,3 +2452,51 @@ and preserved failures are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-launch-custody-_kf2942r/`.
 No exhaustive suite or release qualification was run. The full performance goal,
 remaining acquisition ownership and SQL density remain incomplete.
+
+### 2026-11-04 — Generation fence acquisition owns its identity read
+
+R&D checkpoint against `59bb3a3a5`. An established Memory coordination file now
+starts its held transaction before reading schema or identity. That schema read
+is reused within the same transaction; the pre-lock probe is removed. Empty files
+release their initial reader before serialized initialization and reacquire the
+actual fence afterwards. A competing initializer that finds an already-created
+identity rolls back its read-only work instead of requesting an unnecessary
+exclusive lock through COMMIT. A forced concurrent-first-use test exposed and
+verifies that contention case. These are shared host coordination routines used
+above all selected storage adapters; no plugin contract or authority changes.
+
+| Counter | Previous checkpoint | Verified current ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries / visibility cuts | 47 | 43 |
+| Acquisitions | 40 | 40 |
+| Unbudgeted acquisitions | 17 | 17 |
+| Python `execute()` | 783 | 779 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory capture passes with zero unattributed acquisitions
+or observer errors. Its fixed regression ceilings are lowered; the actual
+19-boundary assertion still fails (`43 > 19`). The four coordination-file
+connections remain measured. This checkpoint removes four redundant observations,
+not four connections, and makes no latency improvement claim.
+
+The cross-process fence module runs 19 cases: 16 pass and three native Windows
+cases are skipped on this host. Four writer/revocation checks pass, including
+normal grant revocation while blocked on a generation fence and before writer
+admission. The profile test's old zero-provider-transaction expectation fails
+identically on the isolated unchanged baseline. It now requires exactly one
+writer entry, consistent with the accepted writer-owned authority rule; its
+assertions of no plugin callback, no retained memory and released fence remain.
+The existing unclosed-database ResourceWarnings remain unresolved. Changed-file
+Ruff, whitespace and affected source/directory structure checks pass. Native
+server engines, Windows execution, latency comparisons and exhaustive/release
+qualification were not run for this checkpoint.
+
+Exact captures, baseline, initial failures and verification logs are preserved
+under `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-generation-fence-5d9ngviy/`.
+Commands were `.venv/bin/python -m unittest -v` for
+`tests.integration.memory.active_generation.test_memory_active_generation_cross_process_fences`,
+`tests.integration.memory.active_generation.test_memory_active_generation_writer_path_fences`
+and `tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_observe_grant_revoked_before_writer_admission_blocks_corpus_callback`;
+the census uses the unchanged `capture_memory_turn()` plus `assert_ratchet()` and
+the existing `test_memory_turn_reaches_19_operations()` assertion. The operation
+ownership, SQL density and full performance objective remain open.

@@ -351,7 +351,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 )
                 self.assertNotIn("result", outcome)
                 self.assertFalse(callback_called)
-                self.assertEqual(provider_transactions, 0)
+                # The selected writer admits authority after the fence wait;
+                # it must reject the revoked grant before any plugin work.
+                self.assertEqual(provider_transactions, 1)
                 self.assertEqual(
                     _read_memory_items(joined, provider_plugin_id),
                     (),

@@ -249,24 +249,90 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             custody.release()
         self.assertEqual(validations, [("provider", True), ("scope", True)])
 
-    def test_identity_changed_after_empty_probe_is_rejected_under_the_fence(self):
+    def test_established_fences_read_only_in_their_held_transaction(self):
+        values = dict(app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID)
+        acquire_memory_active_generation_shared_scope_fence(**values).release()
+        original = sqlite3.connect
+        statements = []
+
+        class RecordingConnection(sqlite3.Connection):
+            def execute(self, sql, *args, **kwargs):
+                statements.append((" ".join(sql.split()), self.in_transaction))
+                return super().execute(sql, *args, **kwargs)
+
+        def connect(*args, **kwargs):
+            return original(*args, factory=RecordingConnection, **kwargs)
+
+        for mode, count in (("shared_scope", 2), ("exclusive_scope", 2), ("exclusive_provider", 1)):
+            with self.subTest(mode=mode), patch.object(fences.sqlite3, "connect", side_effect=connect):
+                statements.clear()
+                custody = _acquire_fence(mode=mode, **values)
+                self.addCleanup(custody.release)
+                custody.release()
+                reads = [(sql, active) for sql, active in statements
+                         if sql.startswith(("SELECT", "PRAGMA")) and "busy_timeout" not in sql]
+                self.assertTrue(reads)
+                self.assertTrue(all(active for _, active in reads), reads)
+                self.assertEqual(sum(sql.startswith("BEGIN") for sql, _ in statements), count)
+                self.assertEqual(sum("FROM sqlite_schema" in sql for sql, _ in reads), count)
+
+    def test_concurrent_first_users_release_empty_readers_before_initializing(self):
+        rendezvous = threading.Barrier(2, timeout=2)
+        original = fences._initialize_empty_identity
+        results = queue.Queue()
+
+        def initialize(connection, **selectors):
+            self.assertFalse(connection.in_transaction)
+            rendezvous.wait()
+            return original(connection, **selectors)
+
+        def acquire():
+            try:
+                custody = acquire_memory_active_generation_shared_scope_fence(
+                    app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID
+                )
+                try:
+                    custody._require_active()
+                finally:
+                    custody.release()
+            except BaseException as error:
+                results.put(error)
+            else:
+                results.put(None)
+
+        with (
+            patch.object(fences, "_initialize_empty_identity", side_effect=initialize),
+            patch.object(fences, "_BUSY_TIMEOUT_MS", 1000),
+        ):
+            threads = [threading.Thread(target=acquire) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=6)
+                self.assertFalse(thread.is_alive())
+        self.assertEqual([results.get(timeout=1) for _ in threads], [None, None])
+
+    def test_identity_changed_before_acquisition_is_rejected_under_the_fence(self):
         values = dict(app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID)
         custody = acquire_memory_active_generation_shared_scope_fence(**values)
         custody.release()
         scope = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
-        original = fences._initialize_empty_identity
+        original = sqlite3.connect
         changed = []
 
-        def initialize(connection, **selectors):
-            original(connection, **selectors)
-            if selectors["fence_kind"] == "scope":
-                with sqlite3.connect(scope, isolation_level=None) as writer:
+        def connect(database, *args, **kwargs):
+            connection = original(database, *args, **kwargs)
+            if str(database).startswith(scope.as_uri()):
+                writer = original(scope, isolation_level=None)
+                try:
                     writer.execute("UPDATE fence_identity SET key_digest=?", ("0" * 64,))
-                writer.close()
+                finally:
+                    writer.close()
                 changed.append(True)
+            return connection
 
         with (
-            patch.object(fences, "_initialize_empty_identity", side_effect=initialize),
+            patch.object(fences.sqlite3, "connect", side_effect=connect),
             self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised,
         ):
             acquire_memory_active_generation_shared_scope_fence(**values)

@@ -357,21 +357,30 @@ def _acquire_file_fence(
         )
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
-        _initialize_empty_identity(
-            connection,
-            fence_kind=fence_kind,
-            key_digest=key_digest,
-        )
+        begin = "BEGIN EXCLUSIVE" if exclusive else "BEGIN"
+        connection.execute(begin)
+        # The first schema read establishes shared custody. Established files
+        # are admitted in this one transaction, without a pre-lock warm probe.
+        schema = _schema_rows(connection)
+        if not schema:
+            # Do not upgrade an empty-file reader: concurrent first users must
+            # release their read locks before serialized initialization.
+            connection.execute("ROLLBACK")
+            _initialize_empty_identity(
+                connection,
+                fence_kind=fence_kind,
+                key_digest=key_digest,
+            )
+            connection.execute(begin)
+            schema = _schema_rows(connection)
         journal = connection.execute("PRAGMA journal_mode").fetchone()
         if journal is None or str(journal[0]).strip().upper() != "DELETE":
             raise sqlite3.DatabaseError("coordination database refused DELETE journal mode")
-        connection.execute("BEGIN EXCLUSIVE" if exclusive else "BEGIN")
-        # BEGIN is deferred.  Identity validation reads the managed schema and
-        # row, obtaining SQLite's shared OS lock for nonexclusive custody.
         _validate_identity(
             connection,
             fence_kind=fence_kind,
             key_digest=key_digest,
+            schema=schema,
         )
         if not connection.in_transaction:
             raise sqlite3.DatabaseError("coordination database identity changed")
@@ -405,21 +414,14 @@ def _initialize_empty_identity(
     fence_kind: str,
     key_digest: str,
 ) -> None:
-    """Initialize only an empty file; this probe establishes no held fence.
+    """Serialize first use after the caller releases its empty-file read.
 
-    Existing contents are validated after BEGIN in the acquiring owner. A
-    pre-lock identity read would repeat that check without preventing a change
-    before custody. Empty-file creation retains its own serialized recheck.
+    Another creator may have initialized the file while we waited. Validate
+    that exact identity instead of repairing or replacing existing content.
+    The caller then acquires its own shared or exclusive custody afresh.
     """
     if fence_kind not in {"provider", "scope"} or not _is_sha256(key_digest):
         raise sqlite3.DatabaseError("coordination database key is invalid")
-    schema = _schema_rows(connection)
-    if schema:
-        return
-    application_id = _pragma_integer(connection, "application_id")
-    user_version = _pragma_integer(connection, "user_version")
-    if application_id != 0 or user_version != 0:
-        raise sqlite3.DatabaseError("empty coordination database identity is invalid")
     connection.execute("BEGIN IMMEDIATE")
     try:
         schema = _schema_rows(connection)
@@ -443,7 +445,10 @@ def _initialize_empty_identity(
             fence_kind=fence_kind,
             key_digest=key_digest,
         )
-        connection.execute("COMMIT")
+        # A competing creator may already hold a shared fence. If it won,
+        # this transaction wrote nothing; COMMIT would needlessly request
+        # exclusive custody and wait for that valid reader to release.
+        connection.execute("ROLLBACK" if schema else "COMMIT")
     except BaseException:
         if connection.in_transaction:
             with suppress(BaseException):
@@ -456,12 +461,14 @@ def _validate_identity(
     *,
     fence_kind: str,
     key_digest: str,
+    schema: tuple[tuple[object, ...], ...] | None = None,
 ) -> None:
+    if schema is None:
+        schema = _schema_rows(connection)
     if (
         _pragma_integer(connection, "application_id") != _FENCE_APPLICATION_ID
         or _pragma_integer(connection, "user_version") != _FENCE_SCHEMA_VERSION
-        or _schema_rows(connection)
-        != (("table", "fence_identity", "fence_identity", _IDENTITY_TABLE_SQL),)
+        or schema != (("table", "fence_identity", "fence_identity", _IDENTITY_TABLE_SQL),)
     ):
         raise sqlite3.DatabaseError("coordination database schema is invalid")
     columns = tuple(
