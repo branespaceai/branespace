@@ -49,22 +49,35 @@ Restoring the old expiry test also exposed and repaired a real bug: readiness
 is now checked after the owned read finishes closing, against its original deadline.
 Evidence is in `/private/tmp/brane-saved-source-aSmrAg/`.
 
+The terminal-fact follow-up applies the existing model-start ownership pattern
+to aggregate completion on all five adapters. One bounded acquisition supplies
+Job, Run, delegation and Move-prefix facts. The writer retains a detached private
+copy, compares the fixed command against it, and gives RuntimeService the already
+observed roots. Currentness validation, the delegation CAS, canonical event order,
+native mutation checks and commit/cleanup remain. This removes eight executes
+from that writer (59 → 51); other terminal currentness and receipt reads remain.
+It introduces no general writer cache. Evidence and exact commands are in
+`/private/tmp/brane-terminal-facts-5KfzOv/verification.json`; the complete new
+Memory capture is in its `measurement/` directory.
+
 Run-policy evidence, native-engine checks, source manifests and pristine-source
 test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier
 canonical-event checkpoint remains in `/private/tmp/brane-event-windows-7jtaijhd/`.
-OAuth's latest performance count remains the preceding consolidation capture in
+Only Memory was remeasured for the terminal-fact follow-up. The MCP, OAuth,
+timing and complete connection-lifetime figures below retain their earlier
+checkpoint provenance. OAuth's latest performance count remains the preceding consolidation capture in
 `/private/tmp/brane-performance-consolidation-r5it9s9g/oauth/`; it was not rerun for
 this follow-up. Its complete focused execution module was rerun for correctness.
 
-| Scenario | Fresh SQLite measurement | Scope |
+| Scenario | Latest recorded SQLite measurement | Scope |
 | --- | ---: | --- |
-| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 645 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 637 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
 | Public model → MCP → model launch | **1,248 executes, 18 batches; 893 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
 | Memory action wall time, without SQL profiling | **1.237 / 1.282 / 1.185 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
-current count is substantially lower, but 645 is not a small justified final
+current count is substantially lower, but 637 is not a small justified final
 budget. An execute is a Python driver submission, not necessarily a transaction
 or wire round trip. The current 31 operations are implemented acquisition/snapshot
 boundaries, not 31 distinct user intentions.
@@ -95,25 +108,25 @@ phase twice. “Operation” retains the acquisition definition in the
 | Recall result delivery | 1 | 5 | 0 |
 | Model claim, Context preparation/journal, provider admission and settlement | 12 | 210 | 4 |
 | Model result delivery | 1 | 5 | 0 |
-| Worker/Run terminal | 1 | 59 | 0 |
+| Worker/Run terminal | 1 | 51 | 0 |
 | Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
 | Turn publication and independent completion notification | 2 | 124 | 6 |
-| **Total** | **31** | **645** | **12** |
+| **Total** | **31** | **637** | **12** |
 
-The 645 executes contain **422 reads, 88 mutations, 82 transaction/savepoint
+The 637 executes contain **414 reads, 88 mutations, 82 transaction/savepoint
 controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
 12 batches does not mean 12 affected rows. Statement density is a distinct defect
 from acquisition count: turn publication alone uses 85 executes, Run terminal
-59, and notification publication 39. Together those three writers contain
-125 reads and account for 183 executes.
+51, and notification publication 39. Together those three writers contain
+117 reads and account for 175 executes.
 
-Conservative repeat analysis finds **48 repeated identical expanded reads inside
+Conservative repeat analysis finds **43 repeated identical expanded reads inside
 an observed transaction without an intervening non-read/native boundary**. These
-include 15 identity fact reads, five Job reads, five Run reads and six history
+include 15 identity fact reads, three Job reads, three Run reads and six history
 exclusion reads. They are concrete review candidates, not permission to remove
 checks solely because SQL strings match. The complete redacted shapes, equality
 ordinals and callsites are in `calls.json` and `read-repetitions.json` in the
-evidence directory; `density.json` attributes every acquisition.
+new `measurement/` evidence directory; `density.json` attributes every acquisition.
 
 The difference from the original 19-operation map is also explicit: one Computer
 preparation read, one Recall provider-entry read, one Observe provider-entry read,
@@ -128,12 +141,14 @@ seven is the existing Recall settlement without its budget label; changing that
 label would save no operation or SQL. The other six correspond to Computer
 preparation, the two provider entries, the two deliveries and notification.
 
-The seven budget assertions still produce **five passes and two failures**:
-the 29-operation/645-execute ratchet and the 19-operation target. The latest statement ceiling fell from 647 to 645; the operation ceiling was not
+The eight budget assertions produce **six passes and two failures**:
+the 29-operation/637-execute ratchet and the 19-operation target. The latest statement ceiling fell from 645 to 637; the operation ceiling was not
 raised, skipped or made green by narrowing the scenario. The 19-row design
 already records an unresolved independent-notification requirement under ADR-169;
 it is not a fully reconciled closeout budget. Any revision must explain necessary
 semantics explicitly, rather than disguise remaining duplicates as new operations.
+An independent statement-count assertion now enforces the execute and batch
+ceilings even while the earlier operation-count assertion remains red.
 
 The remaining structural work should reuse each writer's supplied facts throughout its
 validators and commands, and batch necessary canonical changes through their
@@ -256,7 +271,7 @@ import and SQLite's denial of the read-only change counter used for recovery
 evidence. Both are repaired. The complete query-admission module and clock tests
 pass 32/32; eight failures/errors reproduce on verified pristine `03123a00f`.
 The focused Memory/query replay passes 18/18 without resource warnings, and the
-same complete Memory census remains 31 operations, 645 executes and 12 batches.
+that checkpoint's complete Memory census was 31 operations, 645 executes and 12 batches.
 Real local-vector query success and committed revocation also pass on PostgreSQL,
 MySQL, Oracle and SQL Server, two cases per engine. MySQL/Oracle required correcting
 the fixtures' missing selected revision/history; SQL Server's disposable client
@@ -271,6 +286,17 @@ Completion source hashes are recorded, without claiming a frozen release artifac
 or source invariance across the earlier plugin runs.
 Evidence, including intermediate failures, is in `/private/tmp/brane-import-guard-XMdXBm/`.
 These checks do not establish an entirely passing repository suite.
+
+The subsequent terminal-fact checkpoint passes 32 distinct focused SQLite behavior
+checks: ten terminal-storage tests, nine selected terminal tests, four public-launch
+terminal/mutation cases and all nine cancellation tests. The strengthened detached-fact
+mutation test was rerun after its final edit. All 44 architecture checks pass.
+PostgreSQL, MySQL, Oracle and SQL Server each pass actual public terminal completion
+and acknowledged-callback-mutation rejection, two cases per engine. The same complete
+Memory turn measures 31 operations, 637 executes and 12 batches, with zero unattributed
+calls. Native performance counts, the full MCP/OAuth actions, wall time and exhaustive
+suites were not rerun for this change. See
+`/private/tmp/brane-terminal-facts-5KfzOv/verification.json` for commands and evidence.
 
 Manual retesting can start now, with a clear separation between functional
 regressions and unfinished performance work. A useful order is:

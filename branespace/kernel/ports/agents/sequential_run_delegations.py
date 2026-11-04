@@ -13,7 +13,14 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SequentialRunDelegationTerminalReason,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.runtime import Job, JobState, MoveState, Run, RunState
+from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+    Move,
+    MoveState,
+    Run,
+    RunState,
+)
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -66,6 +73,17 @@ def _copy_inert_terminal_value(value):
     if value is None or type(value) in (str, int, float, bool):
         return value
     raise ValueError("Terminal command contains a caller-owned value.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunTerminalFacts:
+    """Raw terminal roots and prefix acquired in the original writer, never authority."""
+
+    history: CoreHistoryAdmission
+    job: Job | None
+    run: Run | None
+    delegation: SequentialRunDelegation | None
+    moves: tuple[Move, ...]
 
 
 @dataclass(frozen=True, slots=True, repr=False)

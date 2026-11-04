@@ -53,6 +53,7 @@ from branespace.kernel.ports.agents.sequential_run_challenges import SequentialR
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationStore,
     SequentialRunTerminalCommand,
+    SequentialRunTerminalFacts,
     SequentialRunTerminalResult,
 )
 from branespace.kernel.ports.computer.artifact_approvals import ComputerArtifactApprovalStore
@@ -635,6 +636,17 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
         These host participants are never public request or plugin callbacks.
         A read may omit confirmation; supplied read confirmation runs after cleanup.
         A writer may request proven pre-admission contention as safe deferral.
+        """
+        ...
+
+    def prepare_sequential_terminal(
+        self, *, job_id: str, run_id: str, delegation_id: str,
+        expected_move_count: int, scope: TransactionScope,
+    ) -> SequentialRunTerminalFacts:
+        """Acquire bounded terminal roots once in the original serialized writer.
+
+        The fixed terminal command consumes an exact private copy. Neither
+        caller mutation nor any intervening writer/callback change is admitted.
         """
         ...
 

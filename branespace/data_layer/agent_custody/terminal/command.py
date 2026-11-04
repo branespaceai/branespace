@@ -13,6 +13,7 @@ from branespace.kernel.domain.extensions.runtime import Job, Run
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunTerminalCommand,
+    SequentialRunTerminalFacts,
     SequentialRunTerminalResult,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -31,7 +32,8 @@ class _TerminalWrites:
 
     def apply(self, command):
         session, scope = self.session, self.phase.scope
-        runtime = RuntimeService(runtime=session.runtime, events=session.events,
+        self._job, self._run = command.job, command.run
+        runtime = RuntimeService(runtime=self, events=session.events,
                                  transactions=session.transactions)
         with self.fragment():
             event = session.events.append(event_type=command.event_type,
@@ -47,6 +49,28 @@ class _TerminalWrites:
             job = runtime.transition_job_in_current_transaction(scope=scope,
                 job_id=command.job.id, state=command.job_state, actor_id=command.job_actor_id)
         return SequentialRunTerminalResult(command, event, delegation, run, job)
+
+    def get_job(self, job_id):
+        self.phase.require_scope(self.phase.scope)
+        if job_id != self._job.id:
+            raise TransactionScopeError("Terminal command cannot read another Job.")
+        return self._job
+
+    def get_run(self, run_id):
+        self.phase.require_scope(self.phase.scope)
+        if run_id != self._run.id:
+            raise TransactionScopeError("Terminal command cannot read another Run.")
+        return self._run
+
+    def update_job_state(self, *, job_id, state):
+        self.get_job(job_id)
+        self._job = self.session.runtime.update_job_state(job_id=job_id, state=state)
+        return self._job
+
+    def update_run_state(self, *, run_id, state):
+        self.get_run(run_id)
+        self._run = self.session.runtime.update_run_state(run_id=run_id, state=state)
+        return self._run
 
 
 def apply_sequential_terminal(session, command, *, scope):
@@ -65,11 +89,13 @@ def apply_sequential_terminal(session, command, *, scope):
         if not same_canonical_facts(command.history, phase.observation.history):
             raise TransactionScopeError("Terminal command belongs to another history.")
         session._require_read_participants()
-        if not same_canonical_facts((session.runtime.get_job(command.job.id),
-                           session.runtime.get_run(command.run.id),
-                           session.sequential_delegations.get(command.delegation.delegation_id)),
-                          (command.job, command.run, command.delegation)):
-            raise TransactionScopeError("Terminal command parents or delegation changed.")
+        facts = getattr(phase, "_terminal_facts", None)
+        if type(facts) is not SequentialRunTerminalFacts or not same_canonical_facts(
+            (facts.history, facts.job, facts.run, facts.delegation),
+            (command.history, command.job, command.run, command.delegation),
+        ):
+            raise TransactionScopeError("Terminal command differs from its original writer facts.")
+        phase._terminal_facts = None
         phase.require_unchanged(scope, phase._initial)
         result = _TerminalWrites(session, phase).apply(command)
         _require_result(command, result)

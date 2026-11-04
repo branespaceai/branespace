@@ -76,6 +76,7 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationStore,
     SequentialRunTerminalCommand,
+    SequentialRunTerminalFacts,
     SequentialRunTerminalResult,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
@@ -600,10 +601,21 @@ class SequentialAgentRunTerminalizer:
                 and (type(expected_delegation_revision) is not int or expected_delegation_revision < 1)
                 or terminal_kind == "cancelled" and expected_delegation_revision is None):
             raise _SequentialTerminalStructuralInvalid
-        job = self._runtime_store.get_job(job_id)
-        run = self._runtime_store.get_run(run_id)
-        delegation = self._delegations.get(delegation_id)
-        moves = self._runtime_store.list_moves_for_run(run_id)
+        if self._storage_phase is None:
+            job = self._runtime_store.get_job(job_id)
+            run = self._runtime_store.get_run(run_id)
+            delegation = self._delegations.get(delegation_id)
+            moves = self._runtime_store.list_moves_for_run(run_id)
+        else:
+            phase = self._storage_phase
+            phase.require(scope=phase.scope)
+            facts = phase.session.prepare_sequential_terminal(
+                job_id=job_id, run_id=run_id, delegation_id=delegation_id,
+                expected_move_count=len(snapshot.records), scope=phase.scope,
+            )
+            if type(facts) is not SequentialRunTerminalFacts or facts.history != phase.owner.history:
+                raise _SequentialTerminalStructuralInvalid
+            job, run, delegation, moves = facts.job, facts.run, facts.delegation, facts.moves
         if (
             type(job) is not Job
             or type(run) is not Run

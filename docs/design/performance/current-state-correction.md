@@ -8,8 +8,9 @@ working composed system. The earlier dated read-model record remains historical.
 **Latest repair result:** confirmed product regressions are repaired under the
 focused checks below, including representative native-engine cases. The existing
 runtime-import architecture guard now passes after distinguishing internal adapter
-composition from plugin loading; its adversarial checks remain enforced. The complete Memory census is still 31 operations,
-645 executes and 12 batches; both the performance ratchet and the 19-operation target
+composition from plugin loading; its adversarial checks remain enforced. The subsequent
+terminal-fact reuse checkpoint measures 31 operations, 637 executes and 12 batches;
+both the operation ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
 now collect the fresh Memory/OAuth measurements and remaining work; this document

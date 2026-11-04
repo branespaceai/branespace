@@ -841,6 +841,14 @@ class SQLServerConversationSession:
 
         return apply_publication(self, command, scope=scope, dialect="sqlserver")
 
+    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
+                                    expected_move_count, scope):
+        from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
+
+        return prepare_sequential_terminal(self, job_id=job_id, run_id=run_id,
+            delegation_id=delegation_id, expected_move_count=expected_move_count,
+            scope=scope, dialect="sqlserver")
+
     def apply_sequential_terminal(self, command, *, scope):
         from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
 

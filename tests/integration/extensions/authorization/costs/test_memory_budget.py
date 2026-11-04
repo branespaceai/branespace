@@ -8,6 +8,8 @@ xfail-marked, automatically rebased, or made green by narrowing the fixture.
 import unittest
 
 from .memory_operations import (
+    BEST_BATCHES,
+    BEST_EXECUTES,
     TARGET_OPERATIONS,
     assert_complete_census,
     assert_ratchet,
@@ -26,6 +28,13 @@ class MemoryOperationBudgetTests(unittest.TestCase):
 
     def test_memory_turn_does_not_regress(self):
         assert_ratchet(self, self.report)
+
+    def test_memory_statement_count_does_not_regress(self):
+        # Keep this enforceable even while the independent operation ratchet is
+        # red; its first failed assertion must not hide a statement regression.
+        assert_complete_census(self, self.report)
+        self.assertLessEqual(self.report["counts"]["executes"], BEST_EXECUTES)
+        self.assertLessEqual(self.report["counts"]["batches"], BEST_BATCHES)
 
     def test_worker_initialization_owns_one_acquisition_and_snapshot(self):
         operations = [item for item in self.report["operations"] if item["name"] == "run.initialize"]

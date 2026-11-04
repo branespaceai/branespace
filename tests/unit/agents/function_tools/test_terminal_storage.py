@@ -25,6 +25,77 @@ from tests.support.agents.sequential.terminalization import _Lifecycle, _NoopTer
 
 
 class TerminalStorageTests(unittest.TestCase):
+    def test_fixed_terminal_reuses_prepared_roots_before_native_updates(self):
+        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.agent_custody.terminal import facts as preparation
+
+        original, acquired, reads = native.apply_sequential_terminal, [], []
+        prepare = preparation.prepare_sequential_terminal
+
+        def capture(*args, **kwargs):
+            facts = prepare(*args, **kwargs)
+            acquired.append(facts)
+            return facts
+
+        def apply(session, command, *, scope):
+            with (patch.object(session.runtime, "get_job", wraps=session.runtime.get_job) as job,
+                  patch.object(session.runtime, "get_run", wraps=session.runtime.get_run) as run):
+                result = original(session, command, scope=scope)
+            # SQLite currently rereads each UPDATE result once. Neither command
+            # equality nor RuntimeService may repeat the original parent reads.
+            reads.append((job.call_count, run.call_count))
+            return result
+
+        with (patch.object(preparation, "prepare_sequential_terminal", capture),
+              patch.object(native, "apply_sequential_terminal", apply)):
+            result = self.terminalizer.terminalize_success(**self.values)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(len(acquired), 1)
+        self.assertEqual(reads, [(1, 1)])
+        self.assertIs(acquired[0].job.state, JobState.RUNNING)
+        self.assertIs(self.job_state(), JobState.COMPLETED)
+        self.assert_released()
+
+    def test_fixed_terminal_rejects_modified_prepared_root(self):
+        from branespace.data_layer.agent_custody.terminal import command as native
+        from branespace.data_layer.agent_custody.terminal import facts as preparation
+
+        original, reached = preparation.prepare_sequential_terminal, []
+
+        def changed(*args, **kwargs):
+            facts = original(*args, **kwargs)
+            reached.append(True)
+            object.__setattr__(facts.job, "updated_at", "changed-after-acquisition")
+            return facts
+
+        with (patch.object(preparation, "prepare_sequential_terminal", changed),
+              patch.object(native._TerminalWrites, "apply") as write):
+            result = self.terminalizer.terminalize_success(**self.values)
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(reached, [True])
+        write.assert_not_called()
+        self.assertIs(self.job_state(), JobState.RUNNING)
+        self.assert_released()
+
+    def test_caught_terminal_command_replay_aborts_the_original_writer(self):
+        from branespace.data_layer.agent_custody.terminal import command as native
+
+        original, rejected = native.apply_sequential_terminal, []
+
+        def replayed(session, command, *, scope):
+            result = original(session, command, scope=scope)
+            with self.assertRaises(TransactionScopeError):
+                original(session, command, scope=scope)
+            rejected.append(True)
+            return result
+
+        with patch.object(native, "apply_sequential_terminal", replayed):
+            result = self.terminalizer.terminalize_success(**self.values)
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(rejected, [True])
+        self.assertIs(self.job_state(), JobState.RUNNING)
+        self.assert_released()
+
     def test_fixed_terminal_rejects_custom_backing_without_invoking_it(self):
         from types import MappingProxyType
 
