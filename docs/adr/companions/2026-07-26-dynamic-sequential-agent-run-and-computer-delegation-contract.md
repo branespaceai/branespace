@@ -2395,8 +2395,14 @@ initial definition-disclosure gate in one owned coherent read after Computer
 resource preparation. Profile, runtime, participant and Run facts share that
 snapshot; initialization does not invoke the Computer resolver again. Inert
 Run/model constructors validate captured identity without independent reads.
-Cleanup precedes disclosure. Later role callbacks and effects still require
-their own current authority; the initial observation grants none.
+The already-consumed launch handoff checks captured binding, local custody and
+expiry without reopening Profile or turn storage. The initialization read compares
+the current canonical turn with the captured consumed turn. Transferring its
+presealed Memory pair checks local custody; current pair authority joins that
+initialization read. Initial-consent readback remains required before bootstrap,
+and bootstrap carries no semantic request, settings, plan or callback authority.
+Cleanup precedes disclosure. Later role callbacks and effects still require their
+own current authority; the initial observation grants none.
 
 Before every role callback, the host proves:
 

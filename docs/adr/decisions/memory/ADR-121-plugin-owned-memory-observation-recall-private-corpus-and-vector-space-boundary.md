@@ -12,6 +12,9 @@ validate supplied claim-writer runtime facts but acquire no independent storage
 observation. They grant no effect, corpus or disclosure authority. Actual
 participant entry, each corpus callback and result disclosure retain fresh
 authority admission; local identity, one-use state and cleanup remain mandatory.
+The same local custody rule applies when transferring a consumed Run's presealed
+Memory pair. ADR-123's initial worker-disclosure read owns its current pair
+authority; constructing the transfer opens no independent observation.
 
 Clarified 2026-11-04 with ADR-123/175: caller-owned Recall claim validation
 supplies its exact intent after acknowledged commit and clean scope release;

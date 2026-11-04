@@ -43,7 +43,42 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_consumed_launch_handoff_acquires_no_storage(self):
+        custody = self.consume()
+        with ExitStack() as patches:
+            for name in ("session", "phase_session", "_resource_read_phase"):
+                if getattr(type(self.provider), name, None) is not None:
+                    patches.enter_context(patch.object(type(self.provider), name,
+                        side_effect=AssertionError("local launch handoff acquired storage")))
+            prepared, _, claim, _ = custody._claim_for_worker_launch()
+        self.assertIs(prepared, custody._prepared)
+        self.assertIs(claim.binding, prepared.binding)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+
+    def test_cancelled_turn_is_not_disclosed_after_local_launch_handoff(self):
+        from branespace.app.runtime.agent_worker.session import (
+            AgentRunSequentialWorkerBootstrapSession,
+        )
+
+        custody = self.consume()
+        result = self.sessions.cancel_turn(
+            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
+            command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+        self.assertEqual(result.turn.state, AgentSessionTurnState.CANCELLATION_REQUESTED)
+        with patch.object(AgentRunSequentialWorkerBootstrapSession, "execute") as dispatch:
+            turn = self.execute(custody)
+        dispatch.assert_not_called()
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+
     def test_memory_fanout_claim_and_metadata_collection_acquire_no_storage(self):
+        from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
+            SequentialBoundMemoryRunCustody,
+        )
         from branespace.app.services.memory.operation_coordination.profiles.coordination import (
             _PreparedMemoryProfileCoordination,
         )
@@ -73,12 +108,15 @@ class MemoryOwnershipContract:
                 acquire = getattr(type(self.provider), name, None)
                 if acquire is not None:
                     patches.enter_context(patch.object(type(self.provider), name, guarded(acquire)))
-            for name in ("_claim_for_fanout", "_fanout_inputs"):
-                method = getattr(_PreparedMemoryProfileCoordination, name)
-                patches.enter_context(patch.object(_PreparedMemoryProfileCoordination, name,
-                                                  local(method, name)))
+            for owner_type, name in (
+                (_PreparedMemoryProfileCoordination, "_claim_for_fanout"),
+                (_PreparedMemoryProfileCoordination, "_fanout_inputs"),
+                (SequentialBoundMemoryRunCustody, "_build_runtime_owners"),
+            ):
+                method = getattr(owner_type, name)
+                patches.enter_context(patch.object(owner_type, name, local(method, name)))
             self.assert_published(self.execute(custody))
-        self.assertEqual(visited, {"_claim_for_fanout", "_fanout_inputs"})
+        self.assertEqual(visited, {"_claim_for_fanout", "_fanout_inputs", "_build_runtime_owners"})
 
     def test_worker_initialization_shares_profile_facts_without_resolving_computer_again(self):
         from branespace.app.services.agents.tools.preparation.profile import (

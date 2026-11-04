@@ -186,8 +186,13 @@ destination-disclosure authority remain separate.
 ADR-123/175's 2026-11-04 worker-initialization clarification places current
 Profile, runtime, participant and Run facts in one owned initialization read
 after Computer resource preparation. Constructors validate captured identity;
-they do not acquire authority. Initialization does not resolve the Computer
-again, and later effect/disclosure gates retain fresh authority.
+they do not acquire authority. The already-consumed launch handoff also remains
+local; initialization compares the current canonical turn with its captured turn.
+Under ADR-121 the presealed Memory-pair transfer also validates only local custody;
+current pair authority joins that same initialization read.
+Initial-consent readback still precedes worker bootstrap, and no semantic request
+or authority is disclosed before initialization. Initialization does not resolve
+the Computer again, and later effect/disclosure gates retain fresh authority.
 
 ADR-175's 2026-11-04 admitted-read clarification makes the fresh coherent
 snapshot the ordinary read's observation point. Native scope/mutation guards,

@@ -68,14 +68,14 @@ class FunctionToolInitialLaunchCustody:
             }
         )
         self._prepared, self._token, self._session = prepared, token, session
-        self._turn_storage = {
+        turn_storage = {
             "storage_provider": runtime_storage_provider(
                 prepared.profile.home, prepared.profile.agent.generation
             ),
             "expected_history": prepared.computer._storage_history,
         }
         self._turn = read_bound_function_tool_turn(
-            consent=prepared, challenge=token.challenge, **self._turn_storage
+            consent=prepared, challenge=token.challenge, **turn_storage
         )
         self._runtime_scope = runtime_scope
         self._memory = memory
@@ -95,20 +95,14 @@ class FunctionToolInitialLaunchCustody:
 
     def _claim(self):
         prepared = self._prepared
+        prepared.profile._require_captured_binding(
+            prepared.binding, computer=prepared.computer, memory=prepared.memory,
+        )
         if (
-            prepared.profile.bind(computer=prepared.computer, memory=prepared.memory)
-            != prepared.binding
-            or datetime.now(UTC)
+            datetime.now(UTC)
             >= datetime.fromisoformat(self._computer_plan.payload["delegation_expires_at"])
             or prepared.computer._challenge_token_for_currentness()
             != self._token.challenge_token_transport_value
-        ):
-            raise RuntimeError(_UNAVAILABLE)
-        if (
-            read_bound_function_tool_turn(
-                consent=prepared, challenge=self._token.challenge, **self._turn_storage
-            )
-            != self._turn
         ):
             raise RuntimeError(_UNAVAILABLE)
         return (
@@ -133,7 +127,6 @@ class FunctionToolInitialLaunchCustody:
             self._prepared = self._token = self._session = self._computer_plan = None
             self._memory = None
             self._turn = None
-            self._turn_storage = None
 
     def __repr__(self):
         return "<private function-tool initial launch custody>"

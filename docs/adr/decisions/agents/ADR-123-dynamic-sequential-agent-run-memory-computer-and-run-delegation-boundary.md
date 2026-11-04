@@ -24,11 +24,17 @@ disclosure authority and cannot be acknowledged from a provisional writer.
 Clarified 2026-11-04 with ADR-175 under the approved operation-owned storage
 plan: function-tool worker initialization observes current Profile, runtime,
 participant and Run facts in one owned read after Computer resource preparation.
-It does not repeat that resolver inside the snapshot. Inert Run/model owner
-constructors validate captured identity without acquiring authority. The initial
-definition-disclosure gate owns current facts; later effects and disclosures
+It does not repeat that resolver inside the snapshot. The already-consumed launch
+handoff validates captured binding, expiry and one-use custody without independent
+Profile or turn reads. Inert Run/model owner constructors validate captured identity
+without acquiring authority. The initial definition-disclosure gate owns current
+facts; later effects and disclosures
 retain their own fresh authority. Initial challenge consumption and its strict
-readback, worker identity/lifetime and plugin boundaries are unchanged.
+readback, worker identity/lifetime and plugin boundaries are unchanged. The initial
+gate compares the current canonical turn with the captured turn before any semantic
+request, settings, plan or callback authority reaches the worker.
+Transferring a consumed Run's presealed Memory pair likewise checks local custody;
+its current pair authority belongs to that initial disclosure read.
 
 Clarified 2026-11-04 with ADR-175: model claim also owns the local steering-queue
 observation. An empty queue and local transcript materialization add no separate

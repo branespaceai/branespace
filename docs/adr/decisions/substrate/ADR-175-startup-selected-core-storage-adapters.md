@@ -47,6 +47,12 @@ Clarified 2026-11-04 with ADR-123: one owned worker-initialization read composes
 current Profile, runtime, participant and Run facts after Computer resource
 preparation. Inert constructors open no independent observation, and that read
 does not invoke the Computer resolver again. Later effect authority is unchanged.
+The already-consumed launch handoff validates captured binding and local custody
+without independent Profile or turn reads. The initial disclosure read compares
+the canonical current turn with the captured turn; initial-consent readback remains
+required before worker bootstrap, which conveys no semantic request or authority.
+Transferring the consumed Run's presealed Memory pair is also local custody;
+current pair authority belongs to the initial disclosure read under ADR-121/123.
 
 Clarified 2026-11-04 under the approved operation-owned storage plan: an ordinary
 admitted read observes one fresh coherent snapshot, without a second admission

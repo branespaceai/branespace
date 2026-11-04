@@ -377,6 +377,28 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
         self.assertFalse(self.memory_log.exists())
         self.assertEqual(self.source.requests(), [])
 
+    def test_profile_dependency_change_before_initial_disclosure_blocks_worker_request(self):
+        from branespace.app.runtime.agent_worker.session import (
+            AgentRunSequentialWorkerBootstrapSession,
+        )
+
+        custody = self.consume()
+        plugin_id = memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            settings = reader.settings.get(plugin_id=plugin_id)
+        self.assertIsNotNone(settings)
+        replace_plugin_settings(
+            home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
+            expected_revision=settings.revision, command_origin="local.cli",
+            runtime_snapshot=self.generation, storage_provider=self.provider, settings=settings.settings,
+        )
+        with patch.object(AgentRunSequentialWorkerBootstrapSession, "execute") as dispatch:
+            turn = self.execute(custody)
+        dispatch.assert_not_called()
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+
     def test_run_facts_recheck_memory_grants_after_real_participant_callbacks(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,

@@ -244,11 +244,37 @@ class PreparedFunctionToolProfile:
             operation._run_while_active(lambda: self._binding(computer, memory, expected=binding))
 
     def _binding(self, computer, memory, *, expected=None):
+        self.require_current()
+        memory_fields = self._binding_fields(computer, memory)
+        _require_computer_source(self, computer)
+        payload = function_tool_profile_binding_payload(self, computer, memory_fields)
+        if expected is None:
+            return SequentialAgentRunBinding(payload)
+        self._require_binding_payload(expected, payload)
+        return expected
+
+    def _require_captured_binding(self, binding, *, computer, memory=None):
+        """Check local handoff identity; the initial disclosure owns live facts."""
+        if self.owner_thread != get_ident():
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        self._require_configuration_identity()
+        memory_fields = self._binding_fields(computer, memory)
+        _require_computer_custody(self, computer)
+        self._require_binding_payload(binding,
+            function_tool_profile_binding_payload(self, computer, memory_fields))
+
+    @staticmethod
+    def _require_binding_payload(binding, payload):
+        if type(binding) is not SequentialAgentRunBinding or canonical_json_bytes(
+            binding.payload
+        ) != canonical_json_bytes(payload):
+            raise ValueError
+
+    def _binding_fields(self, computer, memory):
         from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
             _SequentialBoundMemoryPreparation,
         )
 
-        self.require_current()
         document = self.record.document
         if document.memory_mode is SequentialAgentRunMemoryMode.DISABLED:
             if memory is not None:
@@ -277,15 +303,7 @@ class PreparedFunctionToolProfile:
             != self.mounted_runtime.computer_resources.host_generation_id
         ):
             raise ValueError
-        _require_computer_source(self, computer)
-        payload = function_tool_profile_binding_payload(self, computer, memory_fields)
-        if expected is None:
-            return SequentialAgentRunBinding(payload)
-        if type(expected) is not SequentialAgentRunBinding or canonical_json_bytes(
-            expected.payload
-        ) != canonical_json_bytes(payload):
-            raise ValueError
-        return expected
+        return memory_fields
 
 
 def prepare_function_tool_profile(
@@ -732,8 +750,8 @@ def _require_steward_package(source, sidecar):
         raise ValueError
 
 
-def _require_computer_source(profile, computer):
-    """Use the retained computer preparation's exact catalog and current source."""
+def _require_computer_custody(profile, computer):
+    """Validate the retained resource, presenter and storage pins locally."""
     catalog = computer._catalog
     with catalog._lock:
         resource = catalog._require_live_preparation_locked(
@@ -767,6 +785,14 @@ def _require_computer_source(profile, computer):
         runtime._publication_metadata.cursor.history_id,
     ):
         raise ValueError("computer_storage_history_changed")
+    return resource
+
+
+def _require_computer_source(profile, computer):
+    """Use the retained computer preparation's exact catalog and current source."""
+    resource = _require_computer_custody(profile, computer)
+    runtime = profile.agent.generation
+    published = runtime._publication_metadata is not None
     discovery = None if published else discover_source_plugins(profile.source_roots)
     fresh = _require_mounted_runtime_current(
         home=profile.home,

@@ -2380,3 +2380,75 @@ preserved under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-remote-turn-writer-wjx484vn/`.
 Boundary consolidation, statement density, the standard-Agent fixture's
 pre-existing runtime setup failure and the overall performance goal remain open.
+
+### 2026-11-04 — Consumed launch handoff shares worker initialization
+
+R&D checkpoint against `fdb00983f`. The already-consumed launch handoff no longer
+rebinds its Profile through independent live readers or rereads its captured
+turn. It validates the same captured binding, Computer resource/presenter custody,
+storage pins, expiry, thread and one-use claim locally. The existing owned
+initialization read validates current Profile, runtime, grants and canonical turn
+before semantic request disclosure. Initial consent consumption and its strict
+readback remain unchanged; bootstrap still conveys no semantic request or callback
+authority. Ordinary Profile preparation retains its current-source checks.
+
+Transferring the consumed Run's presealed Memory pair also acquires no storage.
+Its exact host, pair, plan and lane-custody checks remain local; initialization
+validates current pair authority in its own snapshot. Standalone pair minting
+retains its fresh authority observation after structural validation. No feature
+behavior moves into Core, and these ownership changes use the common application
+path above every selected adapter. ADR-121/123/175, the decision spine and the
+existing ADR-123 companion record the clarified ownership.
+
+| Counter | Previous checkpoint | Verified current ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 53 | 47 |
+| Acquisitions | 45 | 40 |
+| Visibility cuts | 53 | 47 |
+| Unbudgeted acquisitions | 22 | 17 |
+| Python `execute()` | 830 | 783 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory turn passes with zero unattributed acquisitions
+and no observer errors. Fixed ratchets are lowered to the verified counts. The
+19-boundary acceptance assertion remains failing (`47 > 19`). The removed work
+was five acquisitions, one containing a second visibility cut; no measured
+fixture activity or business action was removed.
+
+Focused verification uses `.venv/bin/python -m unittest -v` with the exact
+case names recorded in the preserved logs:
+
+- Five SQLite launch/initialization checks pass, including normal owner
+  cancellation, a committed dependency settings change, and a real grant
+  revocation during Computer resolution. The worker receives no semantic request
+  after cancellation or the dependency change, and no Memory/model effect follows
+  the resolver-time revocation. A direct fence asserts zero acquisitions during
+  the local launch handoff.
+- Six local/remote consumer and binding checks pass, including real remote
+  two-turn compaction, remote cancellation and substituted-binding refusal.
+- The extended Memory-construction fence and resolver revocation check pass.
+  Five pair-custody checks pass for joining an existing read/writer, real grant
+  revocation, uncommitted revocation with rollback, identity replacement and
+  entry rejection before grant reads. Two other standalone currentness cases pass.
+  `test_pair_checks_structure_once_and_preserves_exact_identity_fences` fails on
+  both this tree and the isolated unchanged `fdb00983f` baseline: mutation of the
+  consumer participant DTO does not raise the exception that test expects. Its
+  failure is preserved, not counted as passing evidence or weakened here.
+- All 24 storage ADR checks and five register/companion structural checks pass.
+  Changed-file Ruff, diff whitespace and affected source/directory structure pass.
+  Native engines were not rerun for this application-only ownership checkpoint;
+  the preceding native captures are not evidence for this exact source.
+
+Three alternating action-only baseline/current samples, without concurrent
+tests, measured total medians **1.025 → 1.035 s**; Recall **0.124 → 0.124 s**,
+model **0.274 → 0.273 s**, Observe **0.042 → 0.042 s**. This small sample shows
+no latency improvement. One separate action-only profile reproduces 783 executes;
+SQLite execute self time is 0.229 s of 1.725 profiled seconds. Recursive JSON
+conversion, metadata comparison and retention-size traversal remain material
+Python work. Profiled time is not compared with unprofiled wall time.
+
+The exact source baseline, complete captures, timing samples, profile, commands
+and preserved failures are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-launch-custody-_kf2942r/`.
+No exhaustive suite or release qualification was run. The full performance goal,
+remaining acquisition ownership and SQL density remain incomplete.

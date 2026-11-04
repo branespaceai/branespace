@@ -74,6 +74,9 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Inert Run/model owner constructors validate captured identity", records["123"])
         self.assertIn("initialization does not invoke the Computer resolver again", records["175"])
+        for number in ("123", "175"):
+            self.assertIn("without independent Profile or turn reads", records[number])
+        self.assertIn("constructing the transfer opens no independent observation", records["121"])
         companion = (ADR_DIRECTORY / "companions" /
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
         self.assertIn("2026-11-04 worker-initialization clarification", companion)

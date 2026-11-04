@@ -506,7 +506,7 @@ def mint_sequential_adr121_memory_pair_currentness(
             recall=recall_prepared_owner,
             observe=observe_prepared_owner,
         )
-        return _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
+        currentness = _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
             app_home=app_home,
             plugin_source_roots=roots,
             mounted_runtime=mounted_runtime,
@@ -519,6 +519,13 @@ def mint_sequential_adr121_memory_pair_currentness(
             run_id=run_id,
             host_generation_id=host_generation_id,
         )
+        if pair_seal._inspect_agent_execution_pair_currentness(
+            app_home=resolve_home(app_home), source_roots=roots, mounted_runtime=mounted_runtime,
+            recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+            observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+        ) is not _MemoryOperationAuthorityInspectionState.READY:
+            raise ValueError
+        return currentness
     except Exception:
         raise SequentialADR121MemoryPairCurrentnessUnavailable(
             _MEMORY_PAIR_UNAVAILABLE_REASON
@@ -543,7 +550,8 @@ def _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
 
     ADR-123 challenge preparation seals this exact pair before the durable
     challenge commit.  The consumed Run must retain that object identity; a
-    fresh pair seal here would be a forbidden second preparation path.
+    fresh pair seal here would be a forbidden second preparation path. This is
+    local custody; the initial worker disclosure owns current pair authority.
     """
 
     try:
@@ -575,17 +583,11 @@ def _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
             sequential_authority_scope=sequential_authority_scope,
             host_generation_id=host_generation_id,
         )
-        if (
-            pair_seal._inspect_agent_execution_pair_currentness(
-                app_home=home,
-                source_roots=roots,
-                mounted_runtime=mounted_runtime,
-                recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-                observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
-            )
-            is not _MemoryOperationAuthorityInspectionState.READY
-        ):
-            raise ValueError
+        pair_seal._require_agent_execution_pair_custody(
+            app_home=home, source_roots=roots, mounted_runtime=mounted_runtime,
+            recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+            observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+        )
         return SequentialADR121MemoryPairCurrentness(
             _guard=_MINT_GUARD,
             app_home=home,

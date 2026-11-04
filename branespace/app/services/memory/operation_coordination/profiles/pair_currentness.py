@@ -154,19 +154,9 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
     ) -> _MemoryOperationAuthorityInspectionState:
         """Inspect current runtime evidence and both exact grant sets."""
 
-        if (
-            not isinstance(app_home, Path)
-            or app_home != self.__app_home
-            or type(source_roots) is not tuple
-            or source_roots != self.__source_roots
-            or mounted_runtime is not self.__mounted_runtime
-            or type(recall_phase) is not _MemoryProfileCoordinationCurrentnessPhase
-            or type(observe_phase) is not _MemoryProfileCoordinationCurrentnessPhase
-        ):
-            return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
         try:
-            self.__require_host_structure()
-            capsules = self.__phase_custodies(
+            capsules = self._require_agent_execution_pair_custody(
+                app_home=app_home, source_roots=source_roots, mounted_runtime=mounted_runtime,
                 recall_phase=recall_phase,
                 observe_phase=observe_phase,
             )
@@ -207,6 +197,23 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         ):
             return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
         return _MemoryOperationAuthorityInspectionState.READY
+
+    def _require_agent_execution_pair_custody(
+        self, *, app_home, source_roots, mounted_runtime, recall_phase, observe_phase,
+    ):
+        """Validate sealed local ownership without observing authority."""
+        if (
+            not isinstance(app_home, Path)
+            or app_home != self.__app_home
+            or type(source_roots) is not tuple
+            or source_roots != self.__source_roots
+            or mounted_runtime is not self.__mounted_runtime
+            or type(recall_phase) is not _MemoryProfileCoordinationCurrentnessPhase
+            or type(observe_phase) is not _MemoryProfileCoordinationCurrentnessPhase
+        ):
+            raise _unavailable()
+        self.__require_host_structure()
+        return self.__phase_custodies(recall_phase=recall_phase, observe_phase=observe_phase)
 
     def __phase_custodies(
         self,
