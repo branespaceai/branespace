@@ -5,20 +5,16 @@ Date: 2026-09-06
 ## Status
 Accepted
 
-Clarified 2026-11-04 with ADR-123/175: settled model/native results remain
-host-private while their exact acknowledged facts pass between internal owners.
-That handoff requires local lifetime and identity validation, not a second
-database delivery observation. The actual worker frame and subsequent model or
-remote disclosures retain their own fresh authority and destination checks.
+Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
+The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.
 
 Amended in place, owner-approved 2026-10-25: Profile-bound shared compaction under ADR-095/071 changes settled result retention below. The pre-public cutover replaces current model-package and context-selection identities and their fresh-binding vectors. Existing facts and grants are never rewritten or transferred; testing starts with fresh instances. Earlier frozen-package statements do not freeze these new selections to the old context policy.
-
-Amended with ADR-134 on 2026-10-04 for host-owned operator updates at model boundaries. Pending inputs retain canonical lineage and never become Engine instructions or tool results.
 
 Current amendment metadata (owner-approved unless identified as a clarification):
 
 | Date / coordinating ADR | Scope and preserved boundary |
 | --- | --- |
+| 2026-10-04, ADR-134 | Host-owned operator updates enter at model boundaries; pending inputs retain canonical lineage, never Engine-instruction or tool-result status. |
 | 2026-10-04, ADR-150/153/154 | Core-local source identity excludes ordinary settings revision; owner-proved equivalent legacy bindings retain their bytes. Historical result disclosure uses capture provenance, independently of live-tool preparation. |
 | 2026-10-03, ADR-148 | Separate configurable Web request budget from result validation. Completed responses with validated final answers retaining completed native Web evidence may discard unsuccessful action evidence. Overruns/discards remain content-free diagnostics; no retry or fabricated completion. Catalogue, Run budget, role authority and packages stay exact. |
 | 2026-10-02/03, ADR-071/081/117/123/136/148/165 | Contextual-function-tools v4 presents one host-sealed callable catalogue and correlated exchange through provider-owned representation; role owners retain effects and settlement. ADR-117 raises only its schema string-declaration ceiling to 3145728. Providers may opt into a pure public SDK for bounded lexical normalization of complete argument objects; native schema codecs remain provider-owned and Core admission strict. Old packages and other limits stay exact. |
@@ -60,10 +56,8 @@ Amended 2026-09-16 on the owner's explicit instruction: attachments are optional
 
 Clarified 2026-09-16 for MCP result interoperability: bounded finite decimal results may be rendered losslessly as untrusted text; canonical values, public packages and effect authority retain their existing meaning.
 
-Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
-canonical scheduled occurrence admission and its explicit, finite deferred
-local presentation authority. Only ADR-172's named scheduling boundary changes;
-ordinary execution, browser authority and per-effect permissions remain exact.
+Amended by ADR-172 on 2026-10-04 only for plugin-owned calendar calculation, canonical occurrence
+admission and finite deferred local presentation. Execution, browser and per-effect authority remain exact.
 
 ## Context
 

@@ -529,9 +529,11 @@ record-preparation snapshot under full canonical operator admission when ordinar
 readiness is blocked. It binds the selected revision/history and one plugin's
 lifecycle/activity; it grants no DDL authority, ordinary fallback or generic callback.
 Preparation still rechecks under maintenance custody.
-ADR-175's duplicated Status chronology is consolidated into current amendment
-metadata without changing its operative setup/recovery/lifecycle rules; it remains
-within 400 lines. No decision identity, normative companion or legacy-map change follows.
+The 2026-11-04 editorial consolidation removes duplicated ADR-175 Status chronology
+and incorporates its unique clauses into the decision, preserving setup, recovery,
+plugin, vector and operation ownership. ADR-159's amendment metadata is also shortened.
+Their existing below-400 and below-450 line limits remain; no decision identity,
+precedence, normative companion or legacy-map change follows.
 Its 2026-10-12 inspection clarification permits an explicit selected-adapter
 connection probe with transient credentials, without vault or database writes;
 passing the probe grants no initialization authority.

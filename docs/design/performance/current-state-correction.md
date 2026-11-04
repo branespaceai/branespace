@@ -5,6 +5,12 @@ the confirmed behavioral regressions. The [review and repair inventory](#regress
 below supersedes any implication that a lower statement count establishes a
 working composed system. The earlier dated read-model record remains historical.
 
+**Latest repair result:** the confirmed regressions below are repaired and focused
+checks pass, including representative native-engine cases. The final section records
+the remaining verification limits. The complete Memory census is still 31 operations,
+674 executes and 12 batches; both the performance ratchet and the 19-operation target
+remain red. Bug repair does not close the performance goal or qualify a release.
+
 Date: 2026-10-27. Mode: R&D. Status: implementation in progress.
 This is a design record, not architecture authority or release qualification.
 
@@ -258,21 +264,24 @@ items; it does not claim an exhaustive repository test result.
 | Invocation journal fixture | Stale ordinary-session construction reproduced in the repair candidate; first-failing commit untraced | Repaired to consume RunStorage and inject failures at its current command/readback boundaries. Complete module passes 22/22. |
 | Callback lock-order module | All three failing methods reproduced in pristine `e3214f528`; first-failing commits remain untraced | Repaired: four methods pass. A real competing writer proves progress before native read/write/readback acquisition while the callback gate is held. The obsolete helper-name enumeration is replaced by that behavioral check; current Context selection and delivery/cancellation lock-order checks remain. |
 | Published embedding route | Reader `_connection` removal present in `dd129000a`; earlier introduction inside checkpoint untraced | Complete module passes 13/13 after repairing three stale methods. Tests verify shared logical ownership, released leases, warm physical reuse, fresh historical/stage validation, database replacement/changeback and permanent owner fencing after failed rollback. |
-| Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Receipt-loss rollback leaves the Move RUNNING; classification and durable failure handling remain open. |
+| Model terminal receipt | In-transaction validation change `7c78993fb`, by source history | Repaired stale assertion and strengthened rollback proof: failed provisional receipt leaves the Move RUNNING with no terminal event, trace or relation; one attempted model call is never replayed. Lost acknowledgement remains a distinct committed-but-unacknowledged case. Complete selected SQLite model class passes 23/23. |
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Complete module passes 17/17. The optional-trace hook now accepts the current explicit session/scope parameters; both IMMEDIATE and EXCLUSIVE contention injections are reached, return within the unchanged 0.5-second bound, preserve successful vectors and cause no provider replay. |
 | Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
-| Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Unavailable reads, unknown effects/commits, terminal receipt rollback and broad host readback catches remain distinct; the latter two classifications remain open. |
+| Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Classification review complete: the terminal writer reports proven rollback as unavailable; the aggregate turn stays unknown while its Run lacks committed closure. Five receipt-corruption cases assert both levels, with two representative cases passing on every native engine. Host acknowledged-prefix loss and unavailable durable readback still withhold unsupported results; the complete host/delivery classes pass 22/22. No new closure, replay or failure reason was invented. |
 | Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Repaired: scoped relation reader exercises exact model lineage, and ordered flat input follows the current contract. Both formerly failing cases and the complete module pass. |
 | Terminal-storage unit module | Separate readback/candidate methods removed in `f8bc333f0`; source history | Repaired: fault injections reach the actual single-writer receipt boundary; rollback, forged-input and lost-acknowledgement checks remain. All four formerly failing methods and the complete module pass. |
 | Intermittent native fixture preparation | Observed in the known-denial candidate; introducing commit untraced | SQL Server's first case once found zero mounted Computer resources during setup, before exercising revocation; its isolated rerun passes. Oracle's first case once took 205 seconds, exhausting the batch deadline during the fourth case; the missing case passes separately. Causes remain unproved; failures and diagnostics are retained, with no timeout increase. |
 | Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Repaired: ordinary and batch creation share the kernel service's pure endpoint/event preparation function. The adapter retains bulk reads, projection statements and rollback. All six relation contract cases pass on all five engines. |
-| ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
-| ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | The below-450-line check fails in both the pristine `cfc080617` archive and the late-cancellation candidate. Consolidation remains open; no limit was raised. |
+| ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidated to 398 lines. Duplicated chronology was removed, unique clauses were moved into the decision, and repeated prose was shortened. Accepted meaning, precedence, companion count and the original below-400 limit are unchanged. |
+| ADR-159 length | `72dc9ff951`, 449→455 lines; source history verified | Consolidated amendment metadata to 449 lines, below the unchanged 450-line limit. Its governing decisions and companion are unchanged; all 117 selected ADR/composition checks pass. |
 | Repository structural-policy expiry | Existing exceptions have `review_on: 2026-11-01`; introducing commit untraced | The registered policy refuses to run after expiry. No exception was renewed. All 36 affected directory scopes pass the stricter default policy with no exceptions; this does not qualify the whole repository. |
 | Managed completion / turn admission / private deletion | First-failing commit untraced; two representative failures reproduced in the pristine reviewed HEAD archive, with all 8,345 tracked blobs reverified afterwards | Ordinary SQLite namespace admission replaced the existing phase authorizer, losing its transaction observation. Admission now preserves that owner's guard. All 30 SQLite cases across the three classes pass. Native managed/deletion coverage was not run in this repair. |
 | Memory pair identity mutation | Sealed metadata implementation present in `d2992a4d9`; earlier introduction untraced | Repaired stale test: the actual coordinator consumes its captured required-participant classification despite mutation of either the original DTO or a detached materialization. Equal foreign tokens, replaced participant tuples and revoked custody remain rejected. No provider is invoked. |
 | Standard Agent Context | Graph composition omission `320537016`; prelaunch lineage change present in `dd129000a`; invalid Memory affinity fields present in `9694eb04d`; late storage binding omitted after `8379c03f9`. Source history only, not an exhaustive first-failing-commit bisect. | Repaired four product composition defects exposed after correcting the selected-storage fixture. Ordinary submission uses the session's canonical graph commands; prelaunch captures its required lineage; Memory affinity follows the actual lifecycle/owner/pair; the ready Recall owner binds the executing RunStorage before intent. All five Standard Agent tests and three Basic Agent tests pass on SQLite. Full native Standard Agent workflows remain unrun. |
-| SQLite connection-cleanup warnings / native Windows locking | Prior evidence, not reverified by this review | Remain open; no cleanup or platform guarantee claimed. |
+| SQLite connection-cleanup warnings | Reproduced on the repair candidate; first-failing commit untraced | Traced to two abandoned fixture owners. Corpus seeding now borrows its runtime provider; sequential setup closes the preliminary runtime before replacement. The original reproduction closes all 32 owners, and nine seal/dispatch plus 25 callback/storage/cleanup checks pass without ResourceWarnings. This resolves the reproduced fixture leak, not every possible repository leak. |
+| Native Windows locking | Prior evidence; no Windows runtime used in this repair | Native Windows behavior remains unverified; no platform qualification is claimed. |
+| Memory writer fence assertion | `7bef7377b`, verified source diff | The 0→1 change counts selected writer entry after the fence wait, not plugin execution. Current owner authorization occurs there. Fresh normal grant revocation still causes no plugin callback, no retained item and releases the fence. The complete three-case writer-fence module passes. |
+| Skills storage architecture pin | `RunSkillResources` constructor now consumes an injected provenance callback; origin untraced | Updated the structural check to require that callback and forbid a separate provider. Existing recorder storage/history requirements and no-adapter-import checks remain. |
 
 The scoped-write audit found 16 direct application event appends: three in Run
 writers, eight receiving caller-owned transactions and five owning ordinary
@@ -681,3 +690,63 @@ pending Recall performance files, raise any ratchet, or claim the 19-operation g
 The last unchanged Memory measurement remains 31 operations, 674 executes and
 12 batches against ratchets of 29/668/12. Terminal receipt/classification and ADR
 consolidation work remain open; this is not manual-retest or release qualification.
+
+
+## Receipt classifications, ADR consolidation and fixture cleanup — 2026-11-04
+
+Evidence: `/private/tmp/brane-receipt-classification-mn5tg1sb/`.
+This completes the confirmed regression repair inventory above, with the explicitly
+unrun platform/integration checks still listed. It does not complete the SQL goal.
+
+The remaining receipt classifications follow ADR-123's existing companion:
+failed T2 validation cannot undo an attempted external effect or authorize replay;
+known aggregate-terminal rollback returns unavailable without inventing closure;
+commit/readback uncertainty remains unknown. A model response received in memory
+is not a committed model Move. Similarly, a proven aborted terminal transaction is
+not a completed Run. Tests now distinguish those facts instead of asserting only
+the final turn label. No permission, cancellation or public state-machine rule was
+changed to make the tests pass. The already-repaired known-denial path remains a
+known failure when its exact terminal closure commits.
+
+Verification in this checkpoint:
+
+- `model-module.json`: 23 selected SQLite model cases pass, including real invocation,
+  failed provisional receipt, absent rolled-back event/trace/relation and no replay.
+- `terminal-and-host.json`: 27 cases pass: five malformed terminal/prefix cases and
+  both complete host/delivery classes. Corruption cases observe the real terminal
+  decision as unavailable and the unclosed aggregate turn as unknown.
+- `native/*/test-result.json`: two terminal-corruption cases pass on each of
+  PostgreSQL, MySQL, Oracle and SQL Server. The 6,649-file Python manifest matched
+  immediately after those runs; later changes were confined to architecture-test
+  expression and the separately verified fixture cleanup. All owned containers
+  were removed. Full native product suites and Windows were not run.
+- `writer-fences.json`: all three cases pass, including actual grant revocation
+  while blocked on the generation fence. The historical 0→1 assertion is explicitly
+  retained because the writer now owns that check; the provider callback stays at zero.
+- `adr-final.json`: 117 selected architecture/ADR tests pass. ADR-175 is 398 lines;
+  ADR-159 is 449. The register records editorial consolidation, with no new decision,
+  companion, precedence change, relaxed limit or inferred approval label.
+- `dispatch-cleanup-before.full.log` preserves the warning reproduction. Owner
+  tracing identified the preliminary fixture runtime and independently selected seed
+  provider. Seeding now shares the existing provider; replacement closes the old
+  runtime. `trace-owner-cleanup-before.json` and `trace-owner-cleanup-after.json`
+  distinguish two unclosed owners from zero. `dispatch-cleanup-after.json` records
+  nine passes; `fixture-consumers.json` records 25 passes. Both complete logs contain
+  no ResourceWarnings. A regression asserts actual selected transports were opened
+  and every owner is closed with no retained transports afterwards.
+
+The unchanged complete Memory census succeeds with **31 logical database operations,
+31 acquisitions/cuts, 674 Python executes and 12 batches**, zero unattributed work
+and seven unbudgeted acquisitions. Five of seven assertions pass; the fixed 29/668/12
+ratchet and 19-operation target both still fail (`memory-budget.json`). Neither was
+raised, skipped or reclassified. Fixture work is excluded. These counts describe the
+composed test turn, not every Shell refresh, and are not latency measurements.
+
+The five pending Recall performance files remain separate from these correctness
+checkpoints. The next work is a consolidated performance assessment and manual
+retest plan, with explicit remaining owners and statement density. Focused R&D
+success supports manual retesting; it does not establish release qualification,
+full native Standard Agent/artifact/managed-flow coverage, native Windows locking,
+or whole-repository structural compliance. The expired structural exceptions were
+not renewed; all six directories touched by this final repair pass satisfy the
+strict default checker without exceptions.

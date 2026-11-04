@@ -294,6 +294,21 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
 
 
 class SequentialMemoryDispatchSnapshotTests(unittest.TestCase):
+    def test_runtime_fixture_closes_every_selected_storage_owner(self):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        original, owners = ConnectionOwner.__init__, []
+
+        def created(owner, **values):
+            original(owner, **values)
+            owners.append(owner)
+
+        with patch.object(ConnectionOwner, "__init__", created), self.arranged():
+            self.assertTrue(owners)
+            self.assertTrue(any(owner.state().owned for owner in owners))
+        self.assertTrue(all(owner.state().closed for owner in owners))
+        self.assertTrue(all(owner.state().owned == 0 for owner in owners))
+
     @contextmanager
     def arranged(self):
         original_source = plan_fixtures._runtime_source

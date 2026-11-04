@@ -1,11 +1,14 @@
 """Portable authority and receipt checks for Context, Run and turn writers."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.terminal import integrity
+from branespace.app.services.agents.runs.sequential.execution.terminal import (
+    integrity,
+    terminalization,
+)
 from branespace.data_layer.agent_custody.terminal import command as terminal_command
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
@@ -16,6 +19,19 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class TerminalReceiptOwnershipContract:
+    @contextmanager
+    def _terminal_decisions(self):
+        terminalizer = terminalization.SequentialAgentRunTerminalizer
+        original, decisions = terminalizer._commit_terminal, []
+
+        def observed(owner, **values):
+            result = original(owner, **values)
+            decisions.append(result)
+            return result
+
+        with patch.object(terminalizer, "_commit_terminal", observed):
+            yield decisions
+
     def test_recall_result_handoff_does_not_reauthorize_internal_value(self):
         from branespace.app.services.memory.operation_invocations import recall_execution
 
@@ -169,8 +185,12 @@ class TerminalReceiptOwnershipContract:
                 return replace(result, event=replace(result.event, source="fixture.wrong_source"))
             return replace(result, run=replace(result.run, job_id="fixture.wrong_job"))
 
-        with patch.object(terminal_command._TerminalWrites, "apply", changed):
+        with (patch.object(terminal_command._TerminalWrites, "apply", changed),
+              self._terminal_decisions() as decisions):
             turn = self.execute()
+        # The writer reports its proven rollback as unavailable. The unclosed
+        # aggregate turn has no durable terminal outcome that could be published.
+        self.assertEqual([result.state for result in decisions], ["unavailable"])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(self.source.requests()), 1)
         self.assertEqual(len(commands), 1)
@@ -204,8 +224,10 @@ class TerminalReceiptOwnershipContract:
                     callback_return_count=values["lifecycle"].callback_return_count + 1)
             return receipt(owner, **values)
 
-        with patch.object(fence, "require_terminal_readback", changed):
+        with (patch.object(fence, "require_terminal_readback", changed),
+              self._terminal_decisions() as decisions):
             turn = self.execute()
+        self.assertEqual([result.state for result in decisions], ["unavailable"])
         self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(self.source.requests()), 1)
         self.assertEqual(len(reached), 1)

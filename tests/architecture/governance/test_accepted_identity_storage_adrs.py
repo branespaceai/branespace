@@ -27,15 +27,15 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
         )
         from tests.support.architecture.import_references import imported_module_names
 
-        for operation in (
-            AppSkillManagementEndpoint,
-            catalog.installed_skills,
-            commands.install_skill_package,
-            run_resources.RunSkillResources,
+        for operation, field in (
+            (AppSkillManagementEndpoint, "storage_provider"),
+            (catalog.installed_skills, "storage_provider"),
+            (commands.install_skill_package, "storage_provider"),
+            (run_resources.RunSkillResources, "record"),
         ):
-            self.assertIs(
-                signature(operation).parameters["storage_provider"].default, Parameter.empty
-            )
+            self.assertIs(signature(operation).parameters[field].default, Parameter.empty)
+        # Run resources receive a provenance callback, not an independent provider.
+        self.assertNotIn("storage_provider", signature(run_resources.RunSkillResources).parameters)
         for field in ("storage", "expected_history"):
             self.assertIs(
                 signature(provenance.skill_provenance_recorder).parameters[field].default,

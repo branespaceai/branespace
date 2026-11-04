@@ -290,6 +290,9 @@ def sequential_runtime_fixture(
         with_retention_settings=memory_mode == "bound",
         memory_observe_calls_retention=memory_observe_calls_retention,
     )
+    # Setup below replaces this preliminary runtime after adding Agent facets.
+    # Its consumers have settled; it must not retain a second selected pool.
+    base.runtime.close()
     configure_computer_policy(
         base.app_home, computer_policy, computer_allowance, delegation_lifetime_seconds
     )

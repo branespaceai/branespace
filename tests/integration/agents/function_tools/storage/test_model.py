@@ -372,12 +372,16 @@ class SelectedModelContract(SelectedModelFixture):
         self.assertEqual([m.state for m in self.durable_moves()], [MoveState.COMPLETED])
         self.assert_closed(1)
 
-    def test_lost_terminal_relation_readback_withholds_response(self):
+    def test_invalid_terminal_receipt_rolls_back_settlement_without_replay(self):
         self.arrange()
         original = self.moves._read_receipt
+        provisional = []
 
         def missing(*args, **kwargs):
             facts = original(*args, **kwargs)
+            self.assertTrue(kwargs["settled"])
+            self.assertTrue(facts.terminal and facts.trace and kwargs["relation"])
+            provisional.append((facts, kwargs["relation"]))
             return replace(facts, relations=tuple((kind, target, ()) for kind, target, _ in facts.relations))
 
         with (
@@ -385,7 +389,15 @@ class SelectedModelContract(SelectedModelFixture):
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
-        self.assertEqual([m.state for m in self.durable_moves()], [MoveState.COMPLETED])
+        # Receipt validation belongs to the settlement writer. Its rollback
+        # cannot undo the model call, authorize replay or invent a terminal Move.
+        self.assertEqual(len(provisional), 1)
+        self.assertEqual([m.state for m in self.durable_moves()], [MoveState.RUNNING])
+        facts, relation = provisional[0]
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            for event in (*facts.terminal, *facts.trace):
+                self.assertIsNone(reader.events.get_event(event.id))
+            self.assertIsNone(reader.relations.get_relation(relation.id))
         self.assert_closed(1)
 
     def test_delivery_loss_withholds_settled_private_response(self):

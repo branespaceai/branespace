@@ -3,7 +3,7 @@
 import struct
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.models.embedding.authority_commands import (
     grant_model_embedding_authority,
 )
@@ -76,7 +76,7 @@ def resolve_pin(query, context):
 
 
 def seed_recall_corpus(fixture, scope_id, items):
-    provider = select_core_storage(fixture.app_home).conversation_storage()
+    provider = runtime_storage_provider(fixture.app_home, fixture.runtime)
     binding = resolve_model_embedding_operation_binding(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
