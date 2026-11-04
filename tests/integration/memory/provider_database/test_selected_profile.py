@@ -18,6 +18,7 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
     _prepare_memory_observe_profile_database_facet,
     _prepare_memory_recall_profile_database_facet,
 )
+from branespace.app.services.memory.provider_databases import commands
 from branespace.app.services.memory.provider_databases.corpus_binding import (
     observe_corpus_binding,
     recall_corpus_binding,
@@ -37,7 +38,7 @@ from tests.support.memory.profiles.profile_coordination import _build_join_fixtu
 
 
 class SelectedMemoryProfileTests(unittest.TestCase):
-    def fixture(self, kind):
+    def fixture(self, kind, *, revoke_before_prepare=False):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         joined = _build_join_fixture(
             root,
@@ -49,6 +50,8 @@ class SelectedMemoryProfileTests(unittest.TestCase):
         owner, other, custody, lane = claim(joined)
         self.addCleanup(_release_and_stop, joined, owner=owner, other=other, custody=custody)
         participant = lane.participant
+        if revoke_before_prepare:
+            _set_exact_authority(joined, participant, active=False)
         private = (
             joined.fixture.memory.app_home
             / "data"
@@ -100,31 +103,25 @@ class SelectedMemoryProfileTests(unittest.TestCase):
         joined, _participant, private, prepared, envelope, binding = self.fixture("observe")
         provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
         commits = []
+        session_owner = commands._MemoryProviderSessionAuthority.session_owner
 
         @contextmanager
-        def session(**kwargs):
-            with provider.session(**kwargs) as native:
+        def session(authority, selected_provider, *, readonly):
+            with session_owner(authority, selected_provider, readonly=readonly) as owner:
 
                 @contextmanager
                 def transaction():
-                    with native.transaction() as scope:
-                        yield scope
+                    with owner.transaction() as admitted:
+                        yield admitted
                     commits.append("commit")
                     raise TransactionCommitOutcomeUnknownError(
                         "Synthetic lost commit acknowledgement"
                     )
 
-                yield SimpleNamespace(
-                    memory_corpus=native.memory_corpus,
-                    transaction=transaction,
-                    require_rolled_back=native.require_rolled_back,
-                )
+                yield SimpleNamespace(transaction=transaction)
 
         with (
-            patch(
-                "branespace.app.services.memory.provider_databases.corpus_binding.runtime_storage_provider",
-                return_value=SimpleNamespace(session=session),
-            ),
+            patch.object(commands._MemoryProviderSessionAuthority, "session_owner", session),
             _open_memory_profile_operation_database_facet(
                 prepared, corpus_binding=binding
             ) as operation,
@@ -166,6 +163,22 @@ class SelectedMemoryProfileTests(unittest.TestCase):
                     lambda view: self.fail("Revoked callback must not run")
                 )
         self.assertFalse(private.exists())
+
+    def test_revoked_handle_can_be_prepared_but_cannot_admit_a_corpus_callback(self):
+        for kind in ("recall", "observe"):
+            with self.subTest(kind=kind):
+                _joined, _participant, private, prepared, _envelope, binding = self.fixture(
+                    kind, revoke_before_prepare=True
+                )
+                with _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=binding
+                ) as operation:
+                    context = operation.provider_context
+                    with self.assertRaises(RuntimeError):
+                        context.with_transaction(
+                            lambda view: self.fail("Revoked authority must block corpus entry")
+                        )
+                self.assertFalse(private.exists())
 
     def test_substituted_corpus_coordinates_do_not_consume_profile_custody(self):
         _joined, _participant, private, prepared, _envelope, binding = self.fixture("recall")

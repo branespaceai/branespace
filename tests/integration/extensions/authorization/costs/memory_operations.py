@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 69
-BEST_ACQUISITIONS = 60
-BEST_CUTS = 69
-BEST_EXECUTES = 906
+BEST_DATABASE_UNITS = 65
+BEST_ACQUISITIONS = 56
+BEST_CUTS = 65
+BEST_EXECUTES = 902
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),

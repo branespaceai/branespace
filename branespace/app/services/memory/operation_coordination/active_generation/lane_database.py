@@ -36,7 +36,7 @@ class _MemoryProfileLaneDatabaseMixin:
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
     ) -> _PreparedMemoryProfileProviderDatabaseAdmission:
-        """Mint one opaque database admission under this exact effect custody."""
+        """Bind an inert handle; provider entry and corpus callbacks admit authority."""
 
         try:
             (
@@ -80,13 +80,6 @@ class _MemoryProfileLaneDatabaseMixin:
                 ordinal=ordinal,
                 admitted_lane=admitted_lane,
                 admission=admission,
-            )
-            capsule._require_current_profile_database_authority_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
             )
             current_identity = self._local_claimed_effect_identity(
                 _guard=_guard,
@@ -142,7 +135,7 @@ class _MemoryProfileLaneDatabaseMixin:
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
     ) -> None:
-        """Revalidate one registered token without exposing database preparation."""
+        """Validate local token custody without admitting corpus access."""
 
         try:
             (
@@ -172,13 +165,6 @@ class _MemoryProfileLaneDatabaseMixin:
                 ordinal=ordinal,
                 admitted_lane=admitted_lane,
                 admission=admission,
-            )
-            capsule._require_current_profile_database_authority_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
             )
             current_identity = self._local_claimed_effect_identity(
                 _guard=_guard,
@@ -335,6 +321,7 @@ class _MemoryProfileLaneDatabaseMixin:
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
     ) -> None:
+        """Validate the handle lifetime; its transactions own fresh authority."""
         try:
             (
                 capsule,
@@ -356,13 +343,6 @@ class _MemoryProfileLaneDatabaseMixin:
             raise
 
         try:
-            capsule._require_current_profile_database_authority_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
             capsule._revalidate_active_profile_provider_database_for_claimed_effect(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=bound_owner,

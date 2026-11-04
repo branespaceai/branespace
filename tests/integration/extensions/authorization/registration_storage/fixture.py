@@ -57,7 +57,7 @@ class RegistrationFixture:
         # Match the running Core's captured storage admission. A deferred
         # phase must not discover its own expected database identity.
         self.reopen = lambda: replace(
-            storage.SQLiteConversationStorageTests.reopen(self),
+            runtime.SQLiteRuntimeStorageTests.reopen(self),
             expected_identity=history.identity, expected_history=history,
         )
         self.provider = self.reopen()

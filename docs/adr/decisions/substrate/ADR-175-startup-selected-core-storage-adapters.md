@@ -21,6 +21,8 @@ Clarified 2026-11-04 with ADR-121: exact committed Memory intents support inert
 handle construction without another authority acquisition. Profile Observe
 corpus writers own participant admission after waiting; the bound frontend
 checks outer custody and context identity without duplicating that read.
+Preparing, validating and activating the handle's local lifetime acquire no
+authority; actual corpus callbacks own fresh admission in their selected session.
 Provider disclosure, Recall release and independent intent owners retain their
 existing admission boundaries.
 

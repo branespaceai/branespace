@@ -1970,3 +1970,66 @@ No exhaustive or release-qualification suite was run.
 Evidence, exact commands, final census, baseline source, failure reproductions
 and timing samples are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-worker-admission-ybdus36h/`.
+
+## Memory handles do not acquire authority — 2026-11-04
+
+R&D continuation from `361f41f27`. The remaining Memory participant census
+showed independent authority reads while preparing and activating inert
+database handles. Those steps only establish local custody; they neither
+invoke the semantic provider nor access the corpus. The shared profile-lane
+implementation now keeps preparation, token validation and lifetime activation
+local. Provider entry, Recall release and each corpus transaction retain their
+fresh authority owners. ADR-121/175 and the decision spine clarify the existing
+handle rule. No adapter, plugin API, transaction lifetime or timeout changed.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 69 | 65 |
+| Acquisitions | 60 | 56 |
+| Read/transaction starts | 69 | 65 |
+| Unbudgeted acquisitions | 35 | 31 |
+| Python `execute()` | 906 | 902 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged SQLite Memory fixture passes with zero unattributed
+acquisitions or observer errors. Its new assertion prohibits storage acquisition
+anywhere beneath handle preparation or local lifetime validation. The ratchet
+passes against the lowered ceilings using the preserved complete census; the
+unchanged target remains red (`65 > 19`). All four generation-coordination
+connections remain counted. The eliminated reads were inexpensive retained-fact
+head checks; this does not resolve the remaining SQL density or operation count.
+
+Five selected-corpus tests pass, including both Recall and Observe with an exact
+grant revoked through the normal owner before handle preparation: inert handles
+can be created, but no corpus callback can run. Foreign coordinates still fail,
+and a lost commit acknowledgement preserves the durable receipt and uncertainty
+without retry. The latter test initially failed on both the candidate and the
+unchanged baseline because its old fake provider lacked selected-provider
+identity. Fault injection now wraps the real owned writer's acknowledgement,
+leaving native transaction admission intact. Two full-turn cases also pass:
+real Recall revocation during the Computer resolver and Observe revocation
+before native writer admission. The 66 focused architecture/ADR tests pass.
+
+The previous checkpoint's public MCP/OAuth verification gap is resolved on
+SQLite. Its OAuth fixture replaced normally selected storage with a raw provider
+that omitted the captured adapter revision; it now keeps the normal runtime
+selection. Public conversation launch also lacked a registered Context compactor;
+the fixture now activates and selects the same ordinary Context provider used by
+the working Agent fixture. All three public workflows (MCP, MCP/OAuth and typed
+OAuth) complete through worker, model, tool and durable publication. Their three
+real post-settlement revocation cases prevent the following model disclosure.
+No product phase or authority guard was weakened to obtain these results.
+
+Three alternating uninstrumented baseline/current pairs, excluding fixtures and
+assertions, measured total medians 1.197 → 1.189 s, Recall 0.180 → 0.174 s,
+model 0.331 → 0.329 s and Observe 0.061 → 0.053 s. These small local differences
+do not establish a general latency improvement. CPU, Shell latency and statement
+density remain open. Native engines, exhaustive suites and release qualification
+were not rerun; the product change is shared application code through the
+existing selected-storage contracts.
+
+Final review found no new provider-disclosure or corpus-access path without its
+existing fresh authority owner. Ruff, diff whitespace and structure checks pass
+for six changed Python files and five immediate directories. Exact commands,
+baseline failures, complete counts/stacks/statements and timing pairs are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-plugin-ownership-61v5py_5/`.

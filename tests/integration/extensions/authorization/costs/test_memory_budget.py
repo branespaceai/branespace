@@ -33,6 +33,20 @@ class MemoryOperationBudgetTests(unittest.TestCase):
         self.assertEqual(len(operations[0]["acquisitions"]), 1)
         self.assertEqual(len(operations[0]["cuts"]), 1)
 
+    def test_memory_database_handles_acquire_no_storage(self):
+        handle_methods = {
+            "_prepare_profile_provider_database_for_claimed_effect",
+            "_revalidate_profile_provider_database_admission_for_claimed_effect",
+            "_revalidate_active_profile_provider_database_for_claimed_effect",
+        }
+        for acquisition in self.report["acquisitions"]:
+            with self.subTest(acquisition=acquisition["id"]):
+                self.assertTrue(
+                    handle_methods.isdisjoint(site.rsplit(":", 1)[-1]
+                                              for site in acquisition["sites"]),
+                    "Local Memory database handle lifetime cannot acquire storage",
+                )
+
     def test_memory_turn_reaches_19_operations(self):
         assert_complete_census(self, self.report)
         self.assertLessEqual(

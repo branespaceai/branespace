@@ -16,7 +16,10 @@ Clarified with ADR-175 on 2026-11-03: constructing a database handle checks loca
 each actual callback acquires fresh authority after waiting. A handle grants no data access.
 Clarified with ADR-175 on 2026-11-04: an exact caller-owned committed intent
 needs no independent authority acquisition while constructing inert Memory
-handles. Actual provider entry and Recall release still admit current authority.
+handles. Preparing, validating and activating a database handle's local lifetime
+do not admit corpus access or invoke the semantic provider, and acquire no
+independent authority. Actual provider entry, each corpus transaction after
+waiting, and Recall release still admit current authority.
 A profile Observe corpus callback's selected writer owns participant authority
 after generation-fence and native admission; its outer caller's custody check
 remains separate. The frontend verifies the exact bound corpus context and does

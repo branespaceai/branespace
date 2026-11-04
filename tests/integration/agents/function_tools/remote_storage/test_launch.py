@@ -25,6 +25,10 @@ from tests.integration.agents.function_tool_preparation.storage import test_live
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.execution import test_model_moves as model
 from tests.integration.agents.function_tools.remote_storage import fixture
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 _CONFIRM = "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review"
@@ -38,7 +42,14 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
     prepare_owner = initial.LiveOwnerContract.prepare_owner
 
     def setup_launch(self, setup):
-        with patch.object(model, "WORKER_SOURCE", worker.WORKER_SOURCE):
+        case = fixture.test_preparation.FunctionToolProfilePreparationTests
+        options = fixture.test_preparation.options_fixture
+        with (
+            patch.object(model, "WORKER_SOURCE", worker.WORKER_SOURCE),
+            patch.object(options, "_install",
+                         with_context_install(options._install, expand_tool_result=False)),
+            patch.object(case, "harness", with_context_profile(case.harness)),
+        ):
             setup(self)
 
     def prepare(self):
