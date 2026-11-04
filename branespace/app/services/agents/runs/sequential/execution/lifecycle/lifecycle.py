@@ -218,6 +218,8 @@ class SequentialAgentMoveLifecycleOwner:
             ),
             read_terminal=getattr(facts, "require_memory_recall_terminal_readback", None),
             execute_effect=execute_effect,
+            bind_admission_revision=getattr(facts, "bind_admission_revision", False),
+            after_intent_commit=getattr(facts, "acknowledge_intent_commit", False),
         )
 
     def invoke_model_move[ValueT](
@@ -407,6 +409,7 @@ class SequentialAgentMoveLifecycleOwner:
         append_terminal: _AppendTerminal | None,
         read_terminal: _ReadTerminal | None,
         execute_effect: _ExecuteEffect | None,
+        bind_admission_revision=None,
         after_intent_commit=None,
         after_terminal_commit=None,
     ) -> SequentialMoveCallbackResult[ValueT]:
@@ -421,7 +424,7 @@ class SequentialAgentMoveLifecycleOwner:
             )
             if not all(callable(method) for method in methods) or any(
                 hook is not None and not callable(hook)
-                for hook in (after_intent_commit, after_terminal_commit)
+                for hook in (bind_admission_revision, after_intent_commit, after_terminal_commit)
             ):
                 self._raise_unavailable()
             try:
@@ -442,6 +445,7 @@ class SequentialAgentMoveLifecycleOwner:
                 move_metadata=normalized_metadata,
                 append_intent=append_intent,
                 read_intent=read_intent,
+                bind_admission_revision=bind_admission_revision,
                 after_commit=after_intent_commit,
             )
             with self._lock:
@@ -538,6 +542,7 @@ class SequentialAgentMoveLifecycleOwner:
         move_metadata: Mapping[str, Any],
         append_intent: _AppendIntent,
         read_intent: _ReadIntent,
+        bind_admission_revision=None,
         after_commit=None,
     ) -> tuple[Move, SequentialMoveIntentEvidence]:
         started: Move | None = None
@@ -556,6 +561,15 @@ class SequentialAgentMoveLifecycleOwner:
                     callback_ordinal=callback_ordinal,
                     **self._phase_arguments(storage_phase),
                 )
+                if bind_admission_revision is not None:
+                    admitted_metadata = validate_retained_move_metadata_payload(
+                        bind_admission_revision(proven_revision)
+                    )
+                    if admitted_metadata != dict(move_metadata) | {
+                        "delegation_revision_at_admission": proven_revision,
+                    }:
+                        raise _SequentialMoveStructuralInvalid
+                    move_metadata = admitted_metadata
                 if (
                     type(proven_revision) is not int
                     or proven_revision < 1

@@ -2530,6 +2530,14 @@ One transaction creates/starts the next `agent.run.memory_recall.v1` Move and
 records the Memory operation's metadata-only pre-effect intent linked to that
 Move. Strict readback precedes original-input disclosure.
 
+Under the 2026-11-04 Recall ownership clarification, this writer supplies the
+current admitted delegation revision for the Move metadata and validates the
+exact appended intent in the same transaction. Its post-commit acknowledgement
+hands that immutable event to the one-use Recall owner only after commit and
+cleanup succeed. Dispatch consumes that exact acknowledged intent without
+another event lookup. Provisional, foreign, duplicate or unacknowledged receipts
+cannot authorize invocation; actual provider and corpus admission remain fresh.
+
 The exact ADR-121 recall path runs outside the transaction. Known valid-empty
 or successful outcomes atomically record the Memory outcome,
 `core.move.attempted_memory_recall`, and Move completion before handles return.

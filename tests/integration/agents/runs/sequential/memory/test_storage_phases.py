@@ -90,8 +90,8 @@ class _Currentness:
         self.case.storage.require_phase(storage_phase, scope=scope)
         return 1
 
-    def callback_delivery_is_current(self, *, storage_phase, **values):
-        self.case.storage.require_phase(storage_phase, scope=None)
+    def callback_delivery_is_current(self, **values):
+        self.case.assertIsNone(self.case.storage._phase)
         return True
 
     def require_callback_delegation_revision(self, *, storage_phase, **values):
@@ -210,11 +210,24 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             lifecycle=self.lifecycle(),
             facts=facts,
             revalidate=lambda: None,
-            session=self.currentness,
-            worker_generation_id=recall_fixture._WORKER_GENERATION_ID,
         )
-        with patch.object(owner, "invoke_once", side_effect=invoke):
+        readback = facts.require_memory_recall_intent_readback
+        provisional = []
+
+        def validate(*args, **kwargs):
+            readback(*args, **kwargs)
+            with self.assertRaises(TransactionScopeError):
+                facts.acknowledge_intent_commit(move=kwargs["move"], intent=kwargs["evidence"])
+            self.assertIsNone(owner.acknowledged_intent)
+            provisional.append(True)
+
+        before = self.counter.opened
+        with (patch.object(owner, "invoke_once", side_effect=invoke),
+              patch.object(SequentialMemoryRecallFacts, "require_memory_recall_intent_readback",
+                           lambda _facts, *args, **kwargs: validate(*args, **kwargs))):
             result = callback.recall()
+        self.assertEqual(provisional, [True])
+        self.assertEqual(self.counter.opened - before, 2, "Only claim and settlement acquire storage")
         self.assertEqual(result.state, "empty")
         self.assertEqual(len(effects), 1)
         self.assertIsNone(facts._ledger)
@@ -226,6 +239,37 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             self.assertEqual(
                 phase.session.events.get_event(facts._terminal_event.id), facts._terminal_event
             )
+
+    def test_recall_cleanup_failure_withholds_intent_acknowledgement_and_effect(self):
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+            SequentialMoveOutcomeUnknown,
+        )
+
+        owner, identity, facts = self.recall_parts()
+        callback = SequentialMemoryRecallCallback(
+            memory_mode="bound", identity=identity, original_input=("private input",),
+            owner=owner, lifecycle=self.lifecycle(), facts=facts, revalidate=lambda: None,
+        )
+        acquire = type(self.provider).phase_session
+
+        @contextmanager
+        def missing_cleanup(selected, **options):
+            with acquire(selected, **options) as phase_owner:
+                session = phase_owner._session
+                yield phase_owner
+            session._fact_cleanup_receipt = None
+
+        with (patch.object(type(self.provider), "phase_session", missing_cleanup),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
+            callback.recall()
+        self.assertIsNone(owner.acknowledged_intent)
+        self.assertEqual(owner.invocation_count, 0)
+        self.assertTrue(owner.revoked)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNotNone(session.events.get_event(facts._intent_event.id))
+        with self.assertRaises(recall_fixture.SequentialMemoryRecallUnavailable):
+            callback.recall()
+        self.assertEqual(owner.invocation_count, 0)
 
     def test_native_callback_writes_and_reads_facts_without_retaining_phase_ledger(self):
         identity = replace(native_fixture._identity(), job_id=self.job.id, run_id=self.run.id)

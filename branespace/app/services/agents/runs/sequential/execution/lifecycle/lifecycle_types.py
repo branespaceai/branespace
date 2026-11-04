@@ -250,6 +250,10 @@ class SequentialMoveSessionPredicate(Protocol):
 class SequentialMemoryRecallMoveFacts(Protocol):
     """Exact Memory fact/relation adapter; it owns no effect dispatch."""
 
+    def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
+
+    def acknowledge_intent_commit(self, *, move: Move, intent: SequentialMoveIntentEvidence) -> None: ...
+
     def append_memory_recall_intent_in_current_transaction(
         self,
         *,

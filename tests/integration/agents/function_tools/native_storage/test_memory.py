@@ -413,14 +413,15 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
         self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
         self.assertEqual(self.source.requests(), [])
 
-    def test_recall_owns_revision_phase_and_retires_it_before_provider(self):
-        revision = FunctionToolRunCurrentness.require_callback_delegation_revision
+    def test_recall_binds_revision_in_claim_writer_and_retires_it_before_provider(self):
+        revision = FunctionToolRunCurrentness.require_callback_admission_in_current_transaction
         invoke = SequentialADR121MemoryRecallOwner.invoke_once
         owners, stages = [], []
 
         def read_revision(owner, *, storage_phase, **values):
-            if storage_phase.operation == "memory.callback.delegation":
-                owner._storage.require_phase(storage_phase, scope=None)
+            if storage_phase.operation == "move.intent":
+                self.assertIsNotNone(storage_phase.scope)
+                owner._storage.require_phase(storage_phase, scope=values["scope"])
                 owners.append(owner)
                 stages.append("revision")
             return revision(owner, storage_phase=storage_phase, **values)
@@ -432,7 +433,8 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
             return invoke(owner, **values)
 
         with (
-            patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision", read_revision),
+            patch.object(FunctionToolRunCurrentness,
+                         "require_callback_admission_in_current_transaction", read_revision),
             patch.object(SequentialADR121MemoryRecallOwner, "invoke_once", effect),
         ):
             self.assert_published(self.execute())
@@ -592,6 +594,12 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
         self.assertTrue(all(state is None for state in calls))
 
     def test_observe_grant_revoked_before_writer_admission_blocks_corpus_callback(self):
+        self._assert_corpus_revocation_prevents_callback("memory.observe", readonly=False)
+
+    def test_recall_grant_revoked_before_read_admission_blocks_corpus_callback(self):
+        self._assert_corpus_revocation_prevents_callback("memory.recall", readonly=True)
+
+    def _assert_corpus_revocation_prevents_callback(self, capability, *, readonly):
         from branespace.app.services.memory.provider_databases import commands, corpus_controller
 
         custody = self.consume()
@@ -606,16 +614,18 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
                     grants=writer.scoped_permissions, events=writer.events, transactions=writer,
                 ).revoke(
                     actor_id="fixture.admin", caller_plugin_id=binding["agent_provider_plugin_id"],
-                    capability_name="memory.observe", risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id="memory.observe.authority_scope.v1",
-                    authority_scope_digest=binding["memory_observe_authority_scope_digest"],
+                    capability_name=capability, risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id=capability + ".authority_scope.v1",
+                    authority_scope_digest=binding[capability.replace(".", "_") + "_authority_scope_digest"],
                 )
+
+        expected_readonly = readonly
 
         @contextmanager
         def before_admission(authority, provider, *, readonly):
             with session_owner(authority, provider, readonly=readonly) as owner:
-                if (not readonly and not revoked
-                        and authority._prepared.binding.capability_name == "memory.observe"):
+                if (readonly is expected_readonly and not revoked
+                        and authority._prepared.binding.capability_name == capability):
                     result = executor.submit(revoke).result(timeout=5)
                     self.assertTrue(result.grant_found)
                     self.assertFalse(result.already_revoked)
@@ -623,7 +633,7 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
                 yield owner
 
         def observed(controller, *args, **kwargs):
-            if controller.purpose == "observe":
+            if controller.purpose == capability.removeprefix("memory."):
                 actions.append(args[2])
             return dispatch(controller, *args, **kwargs)
 
@@ -632,7 +642,7 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
               patch.object(corpus_controller.SelectedMemoryCorpusController, "_dispatch", observed)):
             self.execute(custody)
         self.assertEqual(revoked, [True])
-        self.assertEqual(actions, [], "Revocation must precede every corpus action in the writer")
+        self.assertEqual(actions, [], "Revocation must precede every corpus action in the admitted phase")
 
     def test_embedding_definition_is_resolved_once_during_the_turn(self):
         from branespace.app.services.models.embedding import bound_invocations

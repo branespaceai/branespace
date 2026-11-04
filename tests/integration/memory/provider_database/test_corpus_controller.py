@@ -639,10 +639,10 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
     def test_read_transport_release_failure_withholds_result(self):
         self._release_failure('pin')
 
-    def test_committed_transport_release_failure_is_unknown_without_retry(self):
+    def test_committed_transport_release_failure_withholds_continuation_without_retry(self):
         self._release_failure('observe')
 
-    def test_primary_interrupt_survives_release_interrupt_and_marks_unknown(self):
+    def test_primary_interrupt_survives_release_interrupt_and_preserves_rollback(self):
         class Primary(BaseException):
             pass
         class Cleanup(BaseException):
@@ -662,9 +662,13 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         ):
             operation.provider_context.with_transaction(work)
         self.assertIs(caught.exception, primary)
-        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+        snapshot = operation.freeze_and_revoke()
+        self.assertEqual(snapshot.sessions[0].outcome, Outcome.KNOWN_ROLLED_BACK)
+        self.assertFalse(snapshot.sessions[0].cleanup_confirmed)
+        with self.assertRaises(MemoryCorpusUnavailable):
+            operation.provider_context.with_transaction(work)
 
-    def test_release_interrupt_is_preserved_and_commit_stays_unknown(self):
+    def test_release_interrupt_is_preserved_and_known_commit_cannot_continue(self):
         class Cleanup(BaseException):
             pass
         failure = Cleanup()
@@ -679,7 +683,11 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         ):
             operation.provider_context.with_transaction(lambda view: view.reserve())
         self.assertIs(caught.exception, failure)
-        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+        snapshot = operation.freeze_and_revoke()
+        self.assertEqual(snapshot.sessions[0].outcome, Outcome.KNOWN_COMMITTED)
+        self.assertFalse(snapshot.sessions[0].cleanup_confirmed)
+        with self.assertRaises(MemoryCorpusUnavailable):
+            operation.provider_context.with_transaction(lambda view: view.reserve())
 
     def _release_failure(self, purpose):
         called = []
@@ -697,4 +705,10 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         ):
             operation.provider_context.with_transaction(work)
         self.assertEqual(called, [True])
-        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+        snapshot = operation.freeze_and_revoke()
+        self.assertEqual(snapshot.sessions[0].outcome,
+                         Outcome.KNOWN_COMMITTED if purpose == 'observe' else Outcome.KNOWN_READ)
+        self.assertFalse(snapshot.sessions[0].cleanup_confirmed)
+        with self.assertRaises(MemoryCorpusUnavailable):
+            operation.provider_context.with_transaction(work)
+        self.assertEqual(called, [True])

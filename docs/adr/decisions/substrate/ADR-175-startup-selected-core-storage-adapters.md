@@ -6,6 +6,14 @@ Date: 2026-10-05
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121/123: Recall binds its current delegation
+revision and validates its intent in the claim writer; the invocation consumes
+that writer's exact acknowledged result without independent preflight or intent
+reads. Selected Memory corpus reads admit authority in their own snapshot and
+return after confirmed cleanup and local lifetime checks, without a separate
+runtime observation. Later effects and destination disclosures retain fresh
+admission, and unknown commit or cleanup never permits continuation or replay.
+
 Clarified 2026-11-04 with ADR-123: one owned worker-initialization read composes
 current Profile, runtime, participant and Run facts after Computer resource
 preparation. Inert constructors open no independent observation, and that read

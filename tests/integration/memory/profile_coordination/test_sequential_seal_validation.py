@@ -44,7 +44,6 @@ from branespace.app.services.memory.operation_invocations.observe_context import
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallContextController,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles.profile_fanout import _memory_events_at
@@ -447,21 +446,22 @@ class SequentialMemoryDispatchSnapshotTests(unittest.TestCase):
                             )
                         if operation == "observe":
                             facts = _memory_events_at(fixture.app_home)[-2:]
-                            reader = SQLiteEventStore(fixture.memory_owners.connection)
+                            provider = fixture.mounted_runtime.loading_result._publication_metadata.storage_provider
                             fact_arguments = {
                                 "operation_id": result.lanes[0].lane_operation_id,
                                 "parent_operation_id": facts[0].payload["parent_operation_id"],
                             }
                             # The sequential wrapper must match terminal facts using the
                             # same captured semantics, while the original token stays corrupt.
-                            matched = _operation_fact_pair(
-                                reader, participant=snapshot._materialize(), **fact_arguments
-                            )
-                            self.assertEqual(
-                                tuple(fact.id for fact in matched), tuple(fact.id for fact in facts)
-                            )
-                            with self.assertRaises((KeyError, ValueError)):
-                                _operation_fact_pair(reader, participant=token, **fact_arguments)
+                            with provider.session(readonly=True) as session, session.read_snapshot():
+                                matched = _operation_fact_pair(
+                                    session.events, participant=snapshot._materialize(), **fact_arguments
+                                )
+                                self.assertEqual(
+                                    tuple(fact.id for fact in matched), tuple(fact.id for fact in facts)
+                                )
+                                with self.assertRaises((KeyError, ValueError)):
+                                    _operation_fact_pair(session.events, participant=token, **fact_arguments)
                         self.assertEqual(
                             result.fanout_state,
                             "succeeded" if operation == "recall" else "completed",

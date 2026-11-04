@@ -53,8 +53,8 @@ class SequentialADR121MemoryRecallOwner:
     __slots__ = (
         "_app_home",
         "_command_origin",
-        "_event_reader",
         "_intent_draft",
+        "_intent_receipt",
         "_lane_custody",
         "_lock",
         "_mounted_runtime",
@@ -80,7 +80,6 @@ class SequentialADR121MemoryRecallOwner:
         prepared_owner: object,
         command_origin: str,
         vault: object | None,
-        event_reader: object = None,
         storage: RunStorage | None = None,
         revalidate: Callable[[], str | None],
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
@@ -91,11 +90,7 @@ class SequentialADR121MemoryRecallOwner:
             or type(plugin_source_roots) is not tuple
             or type(mounted_runtime) is not MountedPluginRuntime
             or type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination
-            or (
-                not callable(getattr(event_reader, "get_event", None))
-                if storage is None
-                else type(storage) is not RunStorage or event_reader is not None
-            )
+            or (storage is not None and type(storage) is not RunStorage)
             or not callable(revalidate)
             or (
                 pair_currentness is not None
@@ -109,7 +104,6 @@ class SequentialADR121MemoryRecallOwner:
         self._prepared_owner = prepared_owner
         self._command_origin = command_origin
         self._vault = vault
-        self._event_reader = event_reader
         self._storage = storage
         self._revalidate = revalidate
         self._revalidate_in_session = revalidate_in_session
@@ -121,6 +115,7 @@ class SequentialADR121MemoryRecallOwner:
         self._lane_custody: object | None = None
         self._operation_id: str | None = None
         self._intent_draft: object | None = None
+        self._intent_receipt = None
         if pair_currentness is not None:
             pair_currentness._bind_recall_owner(
                 wrapper=self,
@@ -214,6 +209,21 @@ class SequentialADR121MemoryRecallOwner:
             self.revoke()
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON) from None
 
+    def acknowledge_intent_commit(self, *, move_id: str, intent_event: Event) -> None:
+        """Accept the claim owner's exact event after acknowledged commit and cleanup."""
+        self._require_state("intent_prepared")
+        _require_uuid("move_id", move_id)
+        if self._storage is not None:
+            self._storage._require_available("memory.intent.acknowledge")
+        with self._lock:
+            if self._intent_receipt is not None or self._intent_draft is None:
+                raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+            proven = _prove_memory_operation_intent_draft(
+                draft=self._intent_draft, intent_event=intent_event,
+            )
+            self._intent_receipt = (move_id, intent_event, proven)
+            self._state = "intent_acknowledged"
+
     def invoke_once(
         self,
         *,
@@ -225,7 +235,7 @@ class SequentialADR121MemoryRecallOwner:
         _require_original_input(original_input)
         _require_uuid("move_id", move_id)
         _require_uuid("intent_event_id", intent_event_id)
-        self._require_state("intent_prepared")
+        self._require_state("intent_acknowledged")
         if revalidate is not self._revalidate:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         with self._lock:
@@ -234,24 +244,18 @@ class SequentialADR121MemoryRecallOwner:
             lane_custody = self._lane_custody
             operation_id = self._operation_id
             draft = self._intent_draft
+            receipt, self._intent_receipt = self._intent_receipt, None
         if (
             type(participant) is not PreparedMemoryRecallParticipant
             or lane_custody is None
             or operation_id is None
             or draft is None
+            or receipt is None
+            or receipt[0] != move_id
+            or receipt[1].id != intent_event_id
         ):
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        if self._storage is None:
-            intent_event = self._event_reader.get_event(intent_event_id)
-        else:
-            with self._storage.read("memory_recall_dispatch_intent") as phase:
-                intent_event = phase.session.events.get_event(intent_event_id)
-        if type(intent_event) is not Event:
-            raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        proven_intent = _prove_memory_operation_intent_draft(
-            draft=draft,
-            intent_event=intent_event,
-        )
+        proven_intent = receipt[2]
         if self._pair_currentness is not None:
             self._pair_currentness._begin_recall_invocation(
                 wrapper=self,
@@ -266,7 +270,7 @@ class SequentialADR121MemoryRecallOwner:
             participant=participant,
             operation_id=operation_id,
             text_inputs=original_input,
-            parent_operation_id=intent_event.payload["parent_operation_id"],
+            parent_operation_id=receipt[1].payload["parent_operation_id"],
             command_origin=self._command_origin,
             vault=self._vault,
             revalidate_outer_flow=self._revalidate,
@@ -306,6 +310,7 @@ class SequentialADR121MemoryRecallOwner:
     def revoke(self) -> None:
         with self._lock:
             self._state = "revoked"
+            self._intent_receipt = None
             owner = self._prepared_owner
             pair_currentness = self._pair_currentness
         if pair_currentness is not None:
@@ -347,7 +352,7 @@ class SequentialADR121MemoryRecallOwner:
             self._state = "revoked"
             self._prepared_owner = None
             self._pair_currentness = None
-            self._event_reader = None
+            self._intent_receipt = None
             self._storage = None
             self._intent_draft = None
             self._lane_custody = None

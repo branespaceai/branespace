@@ -54,11 +54,6 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _prepare_sequential_memory_profile_plan_coordinations,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
@@ -122,11 +117,11 @@ class SequentialBoundMemoryRuntimeOwners:
     recall_owner: SequentialADR121MemoryRecallOwner
     observe_owner: SequentialADR121MemoryObserveOwner
     recall_revalidate: Callable[[], str | None]
-    connection: object
 
     def close(self) -> None:
-        with suppress(BaseException):
-            self.connection.close()
+        for owner in (self.recall_owner, self.observe_owner):
+            with suppress(BaseException):
+                owner.revoke()
 
 
 def prepare_sequential_bound_memory_admission(
@@ -353,8 +348,6 @@ def build_sequential_bound_memory_runtime_owners(
         run_id=claim.run.id,
         host_generation_id=binding.payload["host_generation_id"],
     )
-    connection = connect_existing_database(database_path(fixture.app_home))
-    event_reader = SQLiteEventStore(connection)
 
     def revalidate_memory() -> str | None:
         result = currentness.inspect_bound_memory_pair_currentness(
@@ -376,7 +369,6 @@ def build_sequential_bound_memory_runtime_owners(
         prepared_owner=coordination.recall_prepared_owner,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
-        event_reader=event_reader,
         revalidate=revalidate_memory,
         pair_currentness=currentness,
     )
@@ -414,7 +406,6 @@ def build_sequential_bound_memory_runtime_owners(
         recall_owner=recall_owner,
         observe_owner=observe_owner,
         recall_revalidate=revalidate_memory,
-        connection=connection,
     )
 
 

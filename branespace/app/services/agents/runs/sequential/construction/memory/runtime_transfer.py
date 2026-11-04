@@ -672,7 +672,6 @@ def _build_sequential_response_construction_memory_runtime_owners(
             prepared_owner=recall_prepared_owner,
             command_origin=command_origin,
             vault=vault,
-            event_reader=event_reader,
             revalidate=revalidate_memory,
             revalidate_in_session=revalidate_memory,
             pair_currentness=currentness,

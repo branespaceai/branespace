@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/123/175's 2026-11-04 Recall ownership clarification places delegation
+revision binding and exact intent validation in the claim writer. Only its
+acknowledged, clean commit hands that intent to the invocation owner. Each
+selected corpus read admits authority in its own snapshot and returns after
+confirmed cleanup, without another runtime acquisition. Later effect and
+destination-disclosure authority remain separate.
+
 ADR-123/175's 2026-11-04 worker-initialization clarification places current
 Profile, runtime, participant and Run facts in one owned initialization read
 after Computer resource preparation. Constructors validate captured identity;

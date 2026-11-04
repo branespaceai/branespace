@@ -357,7 +357,6 @@ class SequentialBoundMemoryRunCustody:
                 prepared_owner=self._recall_owner,
                 command_origin=challenge.payload["command_origin"],
                 vault=vault,
-                event_reader=event_reader,
                 storage=storage,
                 revalidate=revalidate_memory,
                 revalidate_in_session=revalidate_memory,

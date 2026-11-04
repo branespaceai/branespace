@@ -90,6 +90,11 @@ class _SessionPredicate:
 
 
 class _RoleFacts:
+    def bind_admission_revision(self, revision):
+        return _move_metadata(SequentialMoveRole.MEMORY_RECALL) | {
+            "delegation_revision_at_admission": revision,
+        }
+
     def __init__(
         self,
         *,
@@ -854,7 +859,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 self.assertEqual(len(moves), 1)
                 self.assertEqual(
                     moves[0].state,
-                    MoveState.COMPLETED if stage == "terminal_readback" else MoveState.RUNNING,
+                    MoveState.RUNNING,
                 )
                 self.assertTrue(snapshot.poisoned)
                 self.assertTrue(snapshot.outcome_unknown)

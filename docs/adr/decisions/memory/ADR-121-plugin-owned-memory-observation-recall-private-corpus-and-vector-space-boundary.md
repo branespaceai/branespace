@@ -6,6 +6,13 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-123/175: caller-owned Recall claim validation
+supplies its exact intent after acknowledged commit and clean scope release;
+dispatch does not reread that immutable fact. Each selected corpus read owns
+authority admission in its coherent snapshot. It returns after successful
+cleanup and local lifetime validation, without an independent runtime read.
+This does not authorize subsequent provider effects or destination disclosure.
+
 Amended by ADR-175 on 2026-10-16: private Memory content, vectors, generations,
 mutations and recovery records reside in the selected instance database. Privacy
 is a logical contract boundary, not separate SQLite custody. Native persistence

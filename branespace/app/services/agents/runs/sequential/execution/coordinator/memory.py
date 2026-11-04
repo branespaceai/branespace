@@ -91,8 +91,6 @@ def _memory_callback(
         lifecycle=lifecycle,
         facts=facts,
         revalidate=revalidate,
-        session=prepared.currentness,
-        worker_generation_id=prepared.worker.worker_generation_id,
     )
 
 

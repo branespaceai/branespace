@@ -213,9 +213,9 @@ class _SelectedMemoryTransactionController:
                 try:
                     result = synchronous(work(self._view_type(dispatch)))
                     self._require_live()
-                    # Writers require authority before commit. Generic hooks keep
-                    # their original ordering. An admitted immutable read has no
-                    # effect to commit: fresh release authority follows cleanup.
+                    # The admitted read owns its authority observation. Its
+                    # callback has already consumed those facts in this snapshot;
+                    # returning them adds no independent runtime observation.
                     if not self._has_admitted_read():
                         # The selected writer excludes competing Core authority
                         # changes until commit. Recheck local lifetime here;
@@ -225,7 +225,7 @@ class _SelectedMemoryTransactionController:
                     view_active = False
             if self._has_admitted_read():
                 self._require_live()
-                self._check_authority()
+                self._check_authority(before_acquisition=True)
             completed = True
             outcome = Outcome.KNOWN_COMMITTED if self._mode is Mode.WRITE else Outcome.KNOWN_READ
             if not self._has_admitted_read():

@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
+from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
@@ -86,7 +87,7 @@ _NOW = "2026-08-01T12:00:00Z"
 
 
 class SequentialAgentMemoryCallbackTests(unittest.TestCase):
-    def test_recall_refreshes_delegation_revision_before_move_admission(self) -> None:
+    def test_recall_binds_delegation_revision_from_move_admission(self) -> None:
         ledger = _Ledger()
         owner = _Owner(state="empty", items=())
         lifecycle = _Lifecycle()
@@ -205,7 +206,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     prepared_owner=recall_coordination,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=None,
-                    event_reader=events,
                     revalidate=revalidate,
                 )
                 facts = SequentialMemoryRecallFacts(
@@ -226,11 +226,30 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     lifecycle=lifecycle,
                     facts=facts,
                     revalidate=revalidate,
-                    session=session,
-                    worker_generation_id=_WORKER_GENERATION_ID,
                 )
 
-                result = callback.recall()
+                acknowledge = SequentialMemoryRecallFacts.acknowledge_intent_commit
+                acknowledgements = []
+
+                def require_exact_committed_intent(current, *, move, intent):
+                    self.assertIs(current, facts)
+                    with self.assertRaises(SequentialMemoryRecallUnavailable):
+                        owner.invoke_once(
+                            original_input=("premature disclosure",), move_id=move.id,
+                            intent_event_id=intent.intent_event_id, revalidate=revalidate,
+                        )
+                    with self.assertRaises(SequentialMemoryRecallUnavailable):
+                        acknowledge(current, move=move,
+                                    intent=replace(intent, intent_event_id=_INTENT_ID))
+                    acknowledge(current, move=move, intent=intent)
+                    with self.assertRaises(SequentialMemoryRecallUnavailable):
+                        acknowledge(current, move=move, intent=intent)
+                    acknowledgements.append(intent.intent_event_id)
+
+                with patch.object(SequentialMemoryRecallFacts, "acknowledge_intent_commit",
+                                  require_exact_committed_intent):
+                    result = callback.recall()
+                self.assertEqual(len(acknowledgements), 1)
 
                 memory_events = events.list_events_by_type(
                     event_types=(
@@ -354,8 +373,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
             lifecycle=None,
             facts=None,
             revalidate=None,
-            session=None,
-            worker_generation_id=None,
         )
 
         with self.assertRaisesRegex(
@@ -489,6 +506,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
 class _Lifecycle:
     def __init__(self) -> None:
         self.move_metadata: Mapping[str, Any] = {}
+        self.revision = 1
 
     def invoke_memory_recall(
         self,
@@ -497,6 +515,7 @@ class _Lifecycle:
         facts: Any,
         execute_effect: Callable[..., SequentialMoveEffect[Any]],
     ) -> SequentialMoveCallbackResult[Any]:
+        move_metadata = facts.bind_admission_revision(self.revision)
         self.move_metadata = move_metadata
         running = _move(MoveState.RUNNING, payload=move_metadata)
         scope = TransactionScope()
@@ -506,6 +525,7 @@ class _Lifecycle:
             callback_ordinal=1,
         )
         facts.require_memory_recall_intent_readback(move=running, evidence=intent)
+        facts.acknowledge_intent_commit(move=running, intent=intent)
         effect = execute_effect(move=running, intent=intent)
         terminal = facts.append_memory_recall_terminal_in_current_transaction(
             scope=scope,
@@ -528,30 +548,6 @@ class _Lifecycle:
             terminal=terminal,
             value=effect.value,
         )
-
-
-class _RevisionSession:
-    def __init__(self, revision: int = 1) -> None:
-        self._revision = revision
-
-    def require_callback_delegation_revision(
-        self,
-        *,
-        run_id: str,
-        delegation_id: str,
-        delegation_scope_digest: str,
-        binding_digest: str,
-        worker_generation_id: str,
-    ) -> int:
-        if (
-            run_id != _RUN_ID
-            or delegation_id != _DELEGATION_ID
-            or delegation_scope_digest != _DIGEST
-            or binding_digest != _DIGEST
-            or worker_generation_id != _WORKER_GENERATION_ID
-        ):
-            raise RuntimeError("fixture callback delegation changed")
-        return self._revision
 
 
 class _SQLiteSession:
@@ -621,6 +617,7 @@ class _Owner:
         self.invocation_count = 0
         self.revoked = False
         self.retired_unused = False
+        self.acknowledged_intent = None
 
     def prepare_intent(
         self,
@@ -655,6 +652,12 @@ class _Owner:
         )
         return self.draft
 
+    def acknowledge_intent_commit(self, *, move_id, intent_event):
+        if (self.acknowledged_intent is not None or self.draft is None
+                or intent_event.payload != self.draft.payload):
+            raise AssertionError("Exact intent must be acknowledged only once")
+        self.acknowledged_intent = (move_id, intent_event.id)
+
     def invoke_once(
         self,
         *,
@@ -667,7 +670,8 @@ class _Owner:
         self.original_input = original_input
         if self.raise_during_effect:
             raise RuntimeError("private provider detail")
-        if move_id != _MOVE_ID or intent_event_id != _INTENT_ID or revalidate() is not None:
+        if (self.acknowledged_intent != (move_id, intent_event_id)
+                or move_id != _MOVE_ID or intent_event_id != _INTENT_ID or revalidate() is not None):
             raise AssertionError("effect identity was not current")
         if self.draft is None:
             raise AssertionError("intent was not prepared")
@@ -821,6 +825,7 @@ def _bound_callback(
     lifecycle: _Lifecycle,
     delegation_revision: int = 1,
 ) -> SequentialMemoryRecallCallback:
+    lifecycle.revision = delegation_revision
     identity = SequentialMemoryRecallIdentity(
         invocation_id=_INVOCATION_ID,
         run_id=_RUN_ID,
@@ -855,8 +860,6 @@ def _bound_callback(
         lifecycle=lifecycle,
         facts=facts,
         revalidate=lambda: None,
-        session=_RevisionSession(delegation_revision),
-        worker_generation_id=_WORKER_GENERATION_ID,
     )
 
 

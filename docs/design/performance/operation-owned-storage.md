@@ -2033,3 +2033,87 @@ existing fresh authority owner. Ruff, diff whitespace and structure checks pass
 for six changed Python files and five immediate directories. Exact commands,
 baseline failures, complete counts/stacks/statements and timing pairs are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-plugin-ownership-61v5py_5/`.
+
+## Recall claim and corpus-read ownership — 2026-11-04
+
+R&D continuation from `aa98deb97`. Recall's claim writer now binds the current
+delegation revision already admitted in that transaction and validates its exact
+Memory intent. Only acknowledged commit and confirmed cleanup hand the immutable
+intent to the one-use invocation owner. This removes the separate delegation
+pre-read and post-claim intent lookup. No permission decision is retained for a
+later effect. Each selected corpus read admits authority in its own coherent
+snapshot, then returns after successful cleanup and local lifetime validation;
+it no longer opens a separate runtime observation after the callback. Actual
+provider entry and destination disclosure retain their fresh authority owners.
+ADR-121/123/175, the decision spine and the exact ADR-123 companion record this
+ownership. No adapter, plugin API, dependency or timeout changed.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 65 | 61 |
+| Acquisitions | 56 | 52 |
+| Read/transaction starts | 65 | 61 |
+| Unbudgeted acquisitions | 31 | 29 |
+| Python `execute()` | 902 | 890 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged SQLite Memory fixture passes, with zero unattributed
+acquisitions and observer errors. The lowered ratchet prohibits the removed
+delegation/intent phases and requires one acquisition and one snapshot for each
+Recall corpus callback. The acceptance test remains red (`61 > 19`). Generation
+coordination, notifications and the complete turn remain inside the measurement.
+Recall still has redundant outer pair/participant checks and separate Move and
+worker delivery observations; this checkpoint does not claim the whole Recall
+budget is met. Model/context boundaries and statement density also remain open.
+
+The full Memory workflow plus claim-revision and real pre-admission grant
+revocation tests pass on all four native engines, without skips. Measurements
+wrap only the product turn; fixture work and subsequent guard cases are excluded.
+Driver-internal delegation is reported separately and is not counted twice.
+
+| Engine | Product Python `execute()` calls |
+| --- | ---: |
+| SQLite | 890 |
+| PostgreSQL | 1,249 |
+| MySQL | 1,998 |
+| Oracle | 1,776 |
+| SQL Server | 1,587 |
+
+These counts remain excessive. Native verification establishes consistent
+behavior for this ownership change, not achievement of the operation or SQL
+budget. Disposable fixtures were removed; no existing database was modified.
+
+Focused checks: 36 Recall/storage-phase/Move lifecycle tests pass, including
+real one-use intent handoff, rejection of unacknowledged/foreign/duplicate
+receipts, and cleanup failure withholding acknowledgement and invocation.
+Twenty-six corpus-controller tests and five selected-profile tests pass. The
+two complete SQLite corpus revocation cases pass; the existing real resolver
+revocation case also passes. Three dispatch snapshot/revocation cases pass
+after replacing a test's reference to the removed retained connection with a
+scoped selected-storage read. Sixty-six existing architecture checks and the
+new Recall decision-consistency check pass.
+
+Two stale test expectations were corrected against the current Accepted
+contract, with baseline failures preserved: T2 receipt-validation failure rolls
+back the terminal write, and a known commit/rollback remains known when cleanup
+fails. The latter tests now assert unconfirmed cleanup, withheld continuation,
+preserved primary interruption and no repeated callback; lost commit
+acknowledgement retains its separate unknown-outcome coverage.
+
+Three alternating uninstrumented baseline/current timing pairs, excluding
+fixtures and assertions, measured total medians 1.200 → 1.175 s, Recall
+0.175 → 0.159 s, model 0.336 → 0.330 s and Observe 0.054 → 0.054 s. This small
+sample does not establish a general latency improvement. CPU, Shell latency,
+the remaining boundaries and SQL density are unresolved. No exhaustive suite
+or release qualification was run.
+
+The dispatch fixture emitted unclosed SQLite transport warnings. A trace on
+the unchanged baseline reproduces them and identifies connection-pool checkout
+allocations; this does not establish a production leak or resolve fixture
+shutdown ownership. The warning and allocation evidence remain open. Ruff,
+diff whitespace and affected structure checks pass for eighteen Python files
+and fourteen immediate directories.
+
+Evidence, complete SQL/acquisition stacks, native driver records, baseline
+source and failures, exact commands and timing pairs are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-recall-owner-5rhfsyxq/`.

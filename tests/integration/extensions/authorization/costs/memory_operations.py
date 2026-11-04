@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 65
-BEST_ACQUISITIONS = 56
-BEST_CUTS = 65
-BEST_EXECUTES = 902
+BEST_DATABASE_UNITS = 61
+BEST_ACQUISITIONS = 52
+BEST_CUTS = 61
+BEST_EXECUTES = 890
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -233,10 +233,12 @@ def assert_ratchet(case, report):
                          "move.intent.readback", "move.terminal.readback",
                          "memory_observation_claim_readback", "memory_observation_effect_readback",
                          "memory_observation_terminal_readback", "memory_observation_dispatch",
+                         "memory.callback.delegation", "memory_recall_dispatch_intent",
                          "memory_observe_provider_readback", "run.terminal.delegation",
                          "run_terminal_readback", "model_move_readback",
                          "model_move_receipt", "model_context_terminal"})
         if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
+                                  "recall.generation", "recall.page",
                                   "observe.generation", "observe.reserve_decline",
                                   "context.begin", "context.publish", "worker.terminal",
                                   "embedding.claim", "embedding.settle", "model.settle", "turn.publish"}
