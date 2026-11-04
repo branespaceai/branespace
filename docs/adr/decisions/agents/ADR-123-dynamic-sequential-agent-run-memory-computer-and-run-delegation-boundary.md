@@ -6,6 +6,13 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-04 with ADR-121: a Run-owned Recall result passes from the
+semantic provider to its existing settlement owner without an intermediate
+disclosure read. Exact committed intent custody binds this internal handoff;
+it is not destination authority. Settlement preserves the known attempt, and
+the actual worker delivery window observes current Memory/Run authority before
+enqueue. Standalone Memory consumers retain their own final reveal owner.
+
 Clarified 2026-11-04 with ADR-175: the aggregate terminal writer validates its
 acknowledged Move prefix once. Its fixed terminal command changes only the
 terminal event, delegation and Run/Job state, so receipt validation consumes

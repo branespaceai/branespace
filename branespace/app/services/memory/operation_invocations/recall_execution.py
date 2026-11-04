@@ -343,7 +343,8 @@ def _run_memory_recall_profile_participant(
         return _result("unavailable")
 
     # A committed caller-owned claim already admitted this inert preparation.
-    # Provider entry and final result release retain their fresh observations.
+    # Provider entry remains fresh. The caller owns settlement and destination
+    # disclosure; standalone fanout retains its own final reveal observation.
     if proven_intent is None:
         initial_state = _inspect_profile_revalidation(profile_revalidation)
         if initial_state is not _CurrentMemoryRecallState.READY:
@@ -398,9 +399,10 @@ def _run_memory_recall_profile_participant(
             return _result("outcome_unknown")
         except Exception:
             return _result("unavailable")
-        final_state = _profile_revalidation_result_state(profile_revalidation)
-        if final_state is not None:
-            return _record_terminal_result(intent=intent, state=final_state)
+        if proven_intent is None:
+            final_state = _profile_revalidation_result_state(profile_revalidation)
+            if final_state is not None:
+                return _record_terminal_result(intent=intent, state=final_state)
         return _record_terminal_result(intent=intent, state="succeeded", response=response)
 
     try:
@@ -523,9 +525,10 @@ def _run_memory_recall_profile_participant(
         if response.text_items and database_evidence.session_count == 0:
             return _record_terminal_result(intent=intent, state="response_invalid")
 
-        reveal_state = _profile_reveal_result_state(profile_revalidation)
-        if reveal_state is not None:
-            return _record_terminal_result(intent=intent, state=reveal_state)
+        if proven_intent is None:
+            reveal_state = _profile_reveal_result_state(profile_revalidation)
+            if reveal_state is not None:
+                return _record_terminal_result(intent=intent, state=reveal_state)
         return _record_terminal_result(intent=intent, state="succeeded", response=response)
     except Exception:
         _interrupt_no_raise(controller, operation)

@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/123's 2026-11-04 Recall-handoff clarification treats a validated result
+under an exact caller-owned intent as internal settlement data. The Run records
+the known outcome and owns current destination authority before worker enqueue;
+there is no intermediate reveal acquisition. Standalone Memory fanout still
+owns its final reveal check, and provider/corpus/child-effect gates are unchanged.
+
 ADR-071/095's 2026-11-04 native-handoff clarification places fresh model/Context
 authority at actual provider entry. Consuming that invocation's exact prepared
 request checks local identity, single use and lifetime without acquiring storage.

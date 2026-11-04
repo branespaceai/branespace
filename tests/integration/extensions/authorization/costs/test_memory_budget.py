@@ -57,8 +57,11 @@ class MemoryOperationBudgetTests(unittest.TestCase):
 
     def test_host_result_handoffs_do_not_acquire_storage(self):
         for acquisition in self.report["acquisitions"]:
-            self.assertNotIn("accept_callback_settlement",
-                             [site.rsplit(":", 1)[-1] for site in acquisition["sites"]])
+            methods = {site.rsplit(":", 1)[-1] for site in acquisition["sites"]}
+            self.assertTrue(
+                {"accept_callback_settlement", "_profile_reveal_result_state"}.isdisjoint(methods),
+                f"Internal result handoff acquired storage: {acquisition['id']}",
+            )
         deliveries = [row for row in self.report["operations"] if row["name"] == "callback.delivery"]
         self.assertEqual(len(deliveries), 2, "Recall and model each have one actual frame disclosure")
 

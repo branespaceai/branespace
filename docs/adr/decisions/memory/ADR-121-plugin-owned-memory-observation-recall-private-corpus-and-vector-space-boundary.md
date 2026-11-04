@@ -6,6 +6,15 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-04 with ADR-123: when a Run owns the exact committed Recall
+intent and outcome settlement, a validated provider result returns to that
+host owner as internal value data. This handoff acquires no separate disclosure
+authority. The caller records the known outcome and owns fresh destination
+authorization before any worker enqueue. Revocation can withhold the result
+without changing the completed provider attempt into a failed Recall. Standalone
+Memory fanout retains its own final reveal check. Provider entry, corpus reads
+and child effects retain their independent authority owners in both paths.
+
 Clarified 2026-11-04 with ADR-175: claiming an exact prepared fanout plan and
 collecting its sealed lane metadata are local custody transitions. They may
 validate supplied claim-writer runtime facts but acquire no independent storage

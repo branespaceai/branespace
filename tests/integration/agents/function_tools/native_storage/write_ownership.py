@@ -658,6 +658,102 @@ class ContextWriteOwnershipContract:
 
 
 class TerminalReceiptOwnershipContract:
+    def test_recall_result_handoff_does_not_reauthorize_internal_value(self):
+        from branespace.app.services.memory.operation_invocations import recall_execution
+
+        custody = self.consume()
+        with patch.object(recall_execution, "_profile_reveal_result_state",
+                          side_effect=AssertionError("internal Recall handoff opened authority")) as reveal:
+            self.assert_published(self.execute(custody))
+        self.assertEqual(reveal.call_count, 0)
+
+    def test_recall_revoked_after_provider_return_settles_but_never_reaches_worker(self):
+        self._recall_return_change("grant")
+
+    def test_recall_settings_changed_after_provider_return_withholds_worker_delivery(self):
+        self._recall_return_change("settings")
+
+    def _recall_return_change(self, change):
+        from branespace.app.runtime.agent_worker import session as worker_session
+        from branespace.app.services.extensions.management.settings import replace_plugin_settings
+        from branespace.app.services.memory.operation_invocations.recall_context import (
+            _MemoryRecallContextController,
+        )
+        from branespace.kernel.domain.memory.memory_operation_invocations import (
+            MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+        )
+        from tests.integration.agents.function_tool_preparation.coordinators import (
+            test_memory as memory_fixture,
+        )
+
+        custody, changes, deliveries, enqueued = self.consume(), [], [], []
+        freeze = _MemoryRecallContextController.freeze
+        send = worker_session._send_host_callback_result
+        binding = self.prepared.binding.payload
+
+        def returned(controller):
+            result = freeze(controller)
+            if not changes and change == "grant":
+                with self.reopen().session() as writer:
+                    changed = ScopedPermissionGrantService(
+                        grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    ).revoke(
+                        actor_id="fixture.admin", caller_plugin_id=binding["agent_provider_plugin_id"],
+                        capability_name="memory.recall", risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="memory.recall.authority_scope.v1",
+                        authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+                    )
+                self.assertTrue(changed.grant_found)
+                self.assertFalse(changed.already_revoked)
+                changes.append(change)
+            elif not changes and change == "settings":
+                plugin_id = memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
+                with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+                    settings = reader.settings.get(plugin_id=plugin_id)
+                document = dict(settings.settings)
+                document["retention_target"] = {
+                    "provider_id": self.document.model_provider_id,
+                    "model_id": self.document.model_id,
+                }
+                self.assertNotEqual(document, settings.settings)
+                replace_plugin_settings(
+                    home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
+                    expected_revision=settings.revision, command_origin="local.cli",
+                    runtime_snapshot=self.generation, storage_provider=self.provider,
+                    settings=document,
+                )
+                changes.append(change)
+            return result
+
+        def delivery(**values):
+            if values["request"].operation == "memory_recall":
+                deliveries.append(True)
+                enqueue = values["send_operation_result"]
+
+                def observed(*args, **kwargs):
+                    enqueued.append(True)
+                    return enqueue(*args, **kwargs)
+
+                values["send_operation_result"] = observed
+            return send(**values)
+
+        with (patch.object(_MemoryRecallContextController, "freeze", returned),
+              patch.object(worker_session, "_send_host_callback_result", delivery)):
+            turn = self.execute(custody)
+        self.assertEqual(changes, [change])
+        self.assertEqual(deliveries, [True])
+        self.assertEqual(enqueued, [])
+        self.assertEqual(self.source.requests(), [])
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (outcome,) = reader.events.list_events_by_type(
+                event_types=(MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,),
+                capability_name="memory.recall",
+            )
+            self.assertEqual(outcome.payload["outcome_state"], "success")
+            (move,) = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertEqual(move.state.value, "completed")
+
     def test_terminal_writer_reads_prefix_once_and_uses_native_write_results(self):
         fence = integrity.SequentialAgentRunTerminalIntegrityFence
         before, receipt = fence.require_terminalizable_in_current_transaction, fence.require_terminal_readback

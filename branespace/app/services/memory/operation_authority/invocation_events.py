@@ -241,7 +241,11 @@ def _prove_memory_operation_intent_draft(
     storage_provider=None,
     storage_history=None,
 ) -> _ProvenMemoryOperationIntent:
-    """Bind one caller-written, strictly read event to its exact ADR-121 custody."""
+    """Bind the caller's committed event to exact ADR-121 settlement custody.
+
+    The caller owns outcome persistence and current destination disclosure.
+    Returned Recall data is an internal handoff, never release authority.
+    """
 
     inspected = _claim_intent_draft(draft)
     participant = _participant_metadata(inspected._participant, inspected._participant_snapshot)

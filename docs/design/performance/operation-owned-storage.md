@@ -2745,3 +2745,64 @@ measurement; `budget-assertions.log` retains the red target. `ownership-checks.l
 `consumer-checks.log`, `additional-consumers.log`, `architecture.log` and the
 baseline failure logs preserve the reported coverage. `run-latency.py` and six
 timing files preserve the comparisons. No timeout, target or fixture scope changed.
+
+## Recall settlement handoff owns no disclosure read — 2026-11-04
+
+R&D continuation from `8a2c0f336`. A Run-owned Recall result was opening two
+acquisitions between the semantic provider's return and the Run's settlement:
+Memory pair currentness and participant facts. The actual worker delivery
+already observes the current Run, Profile, Memory pair and permissions. The
+intermediate handoff now consumes its exact caller-owned intent custody without
+another reveal read. Standalone fanout retains its final reveal observation;
+provider entry, corpus reads and child-effect admission are unchanged. ADR-121,
+ADR-123, its exact companion and the decision spine record this ownership.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 39 | 37 |
+| Acquisitions | 38 | 36 |
+| Read/transaction starts | 39 | 37 |
+| Unbudgeted acquisitions | 16 | 14 |
+| Python `execute()` | 730 | 723 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged SQLite Memory workflow passes with zero unattributed
+acquisitions or observer errors. The fixed ceilings are lowered from the saved
+capture. Rerunning the full budget module confirms the same counts: six checks
+pass and the unchanged target fails (`37 > 19`). Its handoff assertion now also
+rejects acquisitions from the internal Memory reveal helper. The two independent
+reads at actual Recall provider entry remain; this does not close the Recall row.
+
+Three portable ownership cases pass on SQLite. One forbids the internal reveal
+helper during a complete turn. The other two use normal owner commands after
+the provider returns: revoke the exact Recall grant, or change Memory's retention
+model selection to the already installed main model. Both reach the actual
+delivery attempt but enqueue no Memory result, dispatch no main inference, and
+retain the successful canonical Recall outcome and completed Move. The existing
+standalone final-reveal revocation case, corpus-admission revocation case and
+receipt-validator rollback case also pass. A separate empty-corpus diagnostic
+passes with a worker that accepts empty Recall; the measured fixture is unchanged.
+Its first attempt failed because the synthetic worker explicitly requires a
+nonempty Recall, and that failure is preserved.
+
+The broader Recall cancellation case still expects `revoked` but receives
+`outcome_unknown`, identically on the isolated unchanged baseline. It remains an
+open failure. Fifty-nine storage-ADR and repository metadata checks pass; changed
+Python Ruff, whitespace and structural checks pass for five files and four
+directories. The three new ownership cases are inherited by all five native
+fixtures, but the four native engines were not rerun for this partial budget-row
+conversion. No exhaustive or release-qualification gate ran.
+
+Three alternating, unprofiled action samples exclude fixtures and assertions.
+Median total is 1.092 → 1.069 s, Recall 0.135 → 0.123 s, model 0.291 → 0.284 s
+and Observe 0.045 → 0.044 s. These are small local samples, not a Shell latency
+claim. Fourteen unbudgeted acquisitions, SQL density, the recorded cancellation
+and Computer failures, and connection-cleanup warnings still prevent closure.
+
+Evidence and the unchanged baseline are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-recall-handoff-4e_l2jwn/`.
+`verification-commands.json` lists the exact checks; `after-census.json` and
+`sqlite-driver.json` preserve attribution and statements. `final-ownership.log`,
+`focused-checks.log`, `baseline-cancellation.log`, `empty-recall.log`,
+`final-budget.log`, `architecture.log`, `structure.json` and the timing files
+retain the outcomes above. No target, timeout or measured workflow changed.

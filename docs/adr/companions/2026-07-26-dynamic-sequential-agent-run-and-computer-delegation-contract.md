@@ -2544,6 +2544,15 @@ cleanup succeed. Dispatch consumes that exact acknowledged intent without
 another event lookup. Provisional, foreign, duplicate or unacknowledged receipts
 cannot authorize invocation; actual provider and corpus admission remain fresh.
 
+Under the 2026-11-04 Recall-handoff clarification, the exact caller-owned intent
+also identifies the existing host settlement destination. Validated returned
+items pass to that owner without another Memory reveal read. The known outcome
+is recorded before any worker delivery; a later revocation does not rewrite that
+attempt as failed. The actual delivery window still validates current pair,
+Profile, Run, delegation and destination authority before enqueue. An unsuccessful
+delivery sends no items. Standalone ADR-121 fanout retains its own final reveal
+check, because it has no Run-owned settlement/delivery destination.
+
 The exact ADR-121 recall path runs outside the transaction. Known valid-empty
 or successful outcomes atomically record the Memory outcome,
 `core.move.attempted_memory_recall`, and Move completion before handles return.
