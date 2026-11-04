@@ -188,6 +188,11 @@ class PostgreSQLRelationStore:
             (relation_id,),
         ).fetchall()
 
+    def create_relations(self, projections):
+        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+
+        return create_relation_projections(self, projections, dialect="postgresql")
+
     def create_relation(
         self,
         *,

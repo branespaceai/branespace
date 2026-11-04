@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.transactions import canonical_commands
+from branespace.data_layer.agent_custody.graph_sets import write as graph_write
 from branespace.kernel.domain.substrate.branes import (
     RELATION_CREATED_EVENT_TYPE,
     RELATION_EVENT_SOURCE,
@@ -18,7 +18,17 @@ from branespace.kernel.domain.substrate.branes import (
     relation_participants_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.notifications import (
+    NotificationDraft,
+    NotificationEvidence,
+    NotificationsUnavailable,
+)
+from branespace.kernel.ports.substrate.relations import RelationProjection
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.services.status.notifications import NotificationService
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -27,6 +37,93 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 
 class CanonicalRelationCommandContract:
+    def test_notification_projection_set_preserves_publication_attention_and_missing_evidence(self):
+        provider, _ = self.graph_inputs()
+        draft = NotificationDraft(
+            source_kind="kernel", source_id="fixture.graph", source_key=str(uuid4()),
+            title="Fixture notice", body="Disposable graph projection", severity="info",
+            evidence=tuple(NotificationEvidence(RelationTargetType.JOB, str(uuid4())) for _ in range(8)),
+        )
+        with provider.session() as session, session.transaction() as scope:
+            service = NotificationService(session.notifications, session.events, session.branes,
+                                          session.relations, session.transactions)
+            notice = service.publish(draft, scope=scope)
+            self.assertEqual(service.publish(draft, scope=scope), notice)
+            self.assertTrue(service.mark_read(notice.notification_id, scope=scope).is_read)
+            self.assertTrue(service.dismiss(notice.notification_id, scope=scope).is_dismissed)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            current = session.notifications.get(notice.notification_id)
+            self.assertTrue(current.is_dismissed)
+            self.assertEqual(current.evidence, draft.evidence)
+        with provider.session() as session, session.transaction():
+            # Controlled corruption; production attention must never repair it.
+            if isinstance(self, SQLServerRestoreFixture):
+                from tests.integration.substrate.restore.sqlserver.fixture import (
+                    native_fixture_execute,
+                )
+
+                native_fixture_execute(session, "DELETE FROM [__core__].[relation_participants]")
+            else:
+                cursor = session._connection.cursor()
+                try:
+                    cursor.execute("DELETE FROM relation_participants")
+                finally:
+                    cursor.close()
+        with (provider.session(readonly=True) as session, session.read_snapshot(),
+              self.assertRaises(NotificationsUnavailable)):
+            session.notifications.get(notice.notification_id)
+
+    def test_projection_set_reuses_one_bounded_writer_and_keeps_all_evidence(self):
+        provider, draft = self.graph_inputs()
+        with provider.session() as session, session.transaction():
+            event_id = session.branes.get_brane(draft.participants[0].target_id).source_event_id
+            before = session.events.list_events()
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            for size in (1, 20):
+                projections = tuple(RelationProjection(str(uuid4()), event_id, draft)
+                                    for _ in range(size))
+                with meter.enabled(), meter.measure(str(size)):
+                    written = session.relations.create_relations(projections)
+                self.assertEqual(tuple(row.id for row in written),
+                                 tuple(row.relation_id for row in projections))
+                found = session.relations.get_relations(tuple(row.id for row in written))
+                self.assertEqual(tuple(found[row.id] for row in written), written)
+                self.assertTrue(all(row.participants == draft.participants for row in written))
+            self.assertEqual(session.events.list_events(), before)
+        self.assertTrue(meter.report()["valid"])
+        for size in (1, 20):
+            writes = [call for call in meter.calls if call["window"] == str(size)
+                      and call["method"] == "execute" and not call["driver_internal"]
+                      and any(site.startswith("branespace/data_layer/agent_custody/graph_sets/write.py:")
+                              and site.rsplit(":", 1)[-1] in {
+                                  "_graph_insert", "_graph_rows", "project_relations"
+                              } for site in call["sites"])]
+            self.assertEqual(len(writes), 4 if writes[0]["engine"] == "sqlite" else 3)
+
+    def test_projection_fragment_failure_rolls_back_all_relations(self):
+        provider, draft = self.graph_inputs()
+        with provider.session() as session, session.transaction():
+            event_id = session.branes.get_brane(draft.participants[0].target_id).source_event_id
+            projections = tuple(RelationProjection(str(uuid4()), event_id, draft) for _ in range(3))
+            before, insert, reached = session.events.list_events(), graph_write._graph_insert, []
+
+            def fail_after_participants(owner, table, columns, values):
+                insert(owner, table, columns, values)
+                if table == "relation_participants":
+                    reached.append(True)
+                    raise RuntimeError("synthetic projection failure")
+
+            with (patch.object(graph_write, "_graph_insert", fail_after_participants),
+                  self.assertRaisesRegex(RuntimeError, "synthetic projection")):
+                session.relations.create_relations(projections)
+            self.assertEqual(reached, [True])
+            self.assertEqual(session.relations.get_relations(tuple(p.relation_id for p in projections)), {})
+            self.assertEqual(session.events.list_events(), before)
+            written = session.relations.create_relations(projections)
+            self.assertEqual(len(written), 3)
+            with self.assertRaises(BraneValidationError):
+                session.relations.create_relations((projections[0], projections[0]))
+
     def graph_inputs(self):
         provider = self.provider()
         with provider.session(readonly=True) as reader, reader.read_snapshot():
@@ -211,7 +308,7 @@ class CanonicalRelationCommandContract:
 
     def test_caught_partial_projection_failure_rolls_back_the_complete_set(self):
         provider, draft = self.graph_inputs()
-        before, insert = self.graph_state(provider), canonical_commands._graph_insert
+        before, insert = self.graph_state(provider), graph_write._graph_insert
         reached = []
 
         def fail_after_relations(owner, table, columns, values):
@@ -221,7 +318,7 @@ class CanonicalRelationCommandContract:
                 raise RuntimeError("synthetic relation projection failure")
 
         with (
-            patch.object(canonical_commands, "_graph_insert", fail_after_relations),
+            patch.object(graph_write, "_graph_insert", fail_after_relations),
             provider.session() as session,
             session.transaction() as scope,
             self.assertRaisesRegex(RuntimeError, "synthetic relation"),
@@ -235,7 +332,7 @@ class CanonicalRelationCommandContract:
         self.assertEqual(self.graph_state(provider), before)
 
         with (
-            patch.object(canonical_commands, "_graph_insert", fail_after_relations),
+            patch.object(graph_write, "_graph_insert", fail_after_relations),
             self.assertRaises(TransactionScopeError),
             provider.phase_session(expected_history=self.command_history) as owner,
             owner.admitted_transaction() as (session, scope, _),

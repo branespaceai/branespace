@@ -7,6 +7,7 @@ import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -78,6 +79,22 @@ class NotificationTests(unittest.TestCase):
     def publish(self, draft=None):
         with self.transactions.transaction() as scope:
             return self.service.publish(draft or self.draft, scope=scope)
+
+    def test_attention_validates_existing_evidence_without_reprojecting_links(self):
+        notice = self.publish()
+        with patch(
+            "branespace.kernel.services.status.notifications.project_notification_links",
+            side_effect=AssertionError("attention must not rewrite publication projections"),
+        ), self.transactions.transaction() as scope:
+            read = self.service.mark_read(notice.notification_id, scope=scope)
+            dismissed = self.service.dismiss(notice.notification_id, scope=scope)
+        self.assertTrue(read.is_read)
+        self.assertTrue(dismissed.is_dismissed)
+        self.connection.execute(
+            "DELETE FROM relation_participants WHERE target_id=?", (notice.notification_id,)
+        )
+        with self.assertRaises(NotificationsUnavailable), self.transactions.transaction() as scope:
+            self.service.mark_read(notice.notification_id, scope=scope)
 
     def test_page_evidence_is_one_set_read_and_missing_evidence_still_refuses(self):
         notices = [

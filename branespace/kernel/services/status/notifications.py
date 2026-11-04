@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 
 from branespace.kernel.domain.substrate.branes import (
     Relation,
+    RelationDraft,
     RelationParticipant,
     RelationTargetType,
 )
@@ -34,7 +35,7 @@ from branespace.kernel.domain.substrate.notifications import (
 from branespace.kernel.ports.substrate.branes import BraneStore
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.notifications import NotificationRepository
-from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.relations import RelationProjection, RelationStore
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
@@ -148,7 +149,8 @@ class NotificationService:
             },
         )
         result = notification_from_event(event, current)
-        project_notification_links(result, self.branes, self.relations)
+        if event_type == PUBLISHED:
+            project_notification_links(result, self.branes, self.relations)
         self.store.put(result, event=event)
         return result
 
@@ -232,17 +234,20 @@ def project_notification_links(notice, branes: BraneStore, relations: RelationSt
         or current.source_event_id != notice.published_event_id
     ):
         raise NotificationConflict("notification identity belongs to another durable fact")
-    for relation_id, participants in notification_evidence_links(notice):
-        current_relation = relations.get_relation(relation_id)
+    links = tuple(notification_evidence_links(notice))
+    existing = relations.get_relations(tuple(relation_id for relation_id, _ in links))
+    missing = []
+    for relation_id, participants in links:
+        current_relation = existing.get(relation_id)
         if current_relation is None:
-            relations.create_relation(
-                relation_id=relation_id,
-                relation_type="core.notification.evidence",
-                participants=participants,
-                source_event_id=notice.published_event_id,
-            )
+            missing.append(RelationProjection(
+                relation_id, notice.published_event_id,
+                RelationDraft("core.notification.evidence", participants),
+            ))
         else:
             _require_evidence_relation(notice, current_relation, relation_id, participants)
+    if missing:
+        relations.create_relations(tuple(missing))
 
 
 def require_notification_evidence(

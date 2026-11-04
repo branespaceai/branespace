@@ -31,6 +31,11 @@ class SQLServerRelationStore:
         self._connection = connection
         self._transactions = transactions
 
+    def create_relations(self, projections):
+        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+
+        return create_relation_projections(self, projections, dialect="sqlserver")
+
     def create_relation(
         self,
         *,

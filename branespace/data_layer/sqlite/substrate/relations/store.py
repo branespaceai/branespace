@@ -110,6 +110,11 @@ class SQLiteRelationStore:
             descending=after_sequence is None,
         )
 
+    def create_relations(self, projections):
+        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+
+        return create_relation_projections(self, projections, dialect="sqlite")
+
     def create_relation(
         self,
         *,

@@ -1,9 +1,15 @@
 """Fixed canonical commands sharing one selected-storage writer."""
 
-from contextlib import closing, contextmanager
-from importlib import import_module
 from itertools import islice
 
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    _graph_bind,
+    _graph_rows,
+    _graph_table,
+    project_relations,
+    relation_set_savepoint,
+)
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.extensions.runtime import (
     require_non_empty,
@@ -14,7 +20,6 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
-    Relation,
     RelationDraft,
     RelationParticipant,
     relation_brane_target_ids,
@@ -194,7 +199,9 @@ class ObservedBraneCommands:
             return ()
         phase = self._transactions._storage_phase
         try:
-            with repository_write(self, scope), _relation_set_savepoint(self):
+            with repository_write(self, scope), relation_set_savepoint(RelationProjectionWriter(
+                self._transactions._connection, self._transactions, self._dialect,
+            )):
                 return _create_relation_set(self, drafts, actor_id)
         except BaseException:
             # A caught failure may not turn a partial/rolled-back command into
@@ -204,90 +211,8 @@ class ObservedBraneCommands:
             raise
 
 
-@contextmanager
-def _relation_set_savepoint(owner):
-    connection, dialect = owner._transactions._connection, owner._dialect
-    if dialect == "sqlite":
-        from branespace.data_layer.sqlite.substrate.relations.store import rollback_savepoint
-
-        name = "canonical_relation_set"
-        connection.execute("SAVEPOINT " + name).close()
-        try:
-            yield
-        except BaseException:
-            rollback_savepoint(connection, name)
-            raise
-        else:
-            connection.execute("RELEASE SAVEPOINT " + name).close()
-    elif dialect == "postgresql":
-        with connection.transaction():
-            yield
-    else:
-        with owner._transactions.savepoint():
-            yield
-
-
-def _graph_rows(owner, query, parameters):
-    connection, dialect = owner._transactions._connection, owner._dialect
-    if dialect in {"sqlite", "postgresql"}:
-        with closing(connection.execute(query, parameters)) as cursor:
-            return tuple(dict(row) for row in cursor)
-    return import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
-        connection,
-        query,
-        parameters,
-    )
-
-
-def _graph_bind(owner, name):
-    return ":" + name if owner._dialect in {"sqlite", "oracle"} else "%(" + name + ")s"
-
-
-def _graph_table(owner, name):
-    return f"[__core__].[{name}]" if owner._dialect == "sqlserver" else name
-
-
-def _graph_insert(owner, table, columns, values):
-    """Only fixed projection tables/columns chosen by this adapter call here."""
-    connection, dialect = owner._transactions._connection, owner._dialect
-    for offset in range(0, len(values), 100):
-        batch = values[offset : offset + 100]
-        parameters, groups = {}, []
-        for index, row in enumerate(batch):
-            keys = tuple(f"r{index}_{column}" for column in columns)
-            parameters.update(zip(keys, row, strict=True))
-            groups.append("(" + ",".join(_graph_bind(owner, key) for key in keys) + ")")
-        prefix = "INSERT INTO " + _graph_table(owner, table) + " (" + ",".join(columns) + ") "
-        if dialect == "sqlserver":
-            rows = _graph_rows(
-                owner,
-                "DECLARE @written TABLE (id nvarchar(512)); "
-                + prefix
-                + "OUTPUT INSERTED."
-                + columns[0]
-                + " INTO @written VALUES "
-                + ",".join(groups)
-                + "; SELECT COUNT(*) AS affected FROM @written",
-                parameters,
-            )
-            affected = rows[0]["affected"] if len(rows) == 1 else None
-        else:
-            query = prefix + (
-                " UNION ALL ".join("SELECT " + group[1:-1] + " FROM dual" for group in groups)
-                if dialect == "oracle"
-                else "VALUES " + ",".join(groups)
-            )
-            if dialect in {"sqlite", "postgresql"}:
-                with closing(connection.execute(query, parameters)) as cursor:
-                    affected = cursor.rowcount
-            else:
-                native = import_module(f"branespace.data_layer.{dialect}.database.statements")
-                affected = native.execute(connection, query, parameters)
-        if affected != len(batch):
-            raise TransactionScopeError("Canonical graph projection has an incomplete row set.")
-
-
 def _create_relation_set(owner, drafts, actor_id):
+    writer = RelationProjectionWriter(owner._transactions._connection, owner._transactions, owner._dialect)
     targets = tuple(
         sorted(
             {
@@ -302,11 +227,11 @@ def _create_relation_set(owner, drafts, actor_id):
         selected = targets[offset : offset + 100]
         parameters = {f"id{i}": value for i, value in enumerate(selected)}
         rows = _graph_rows(
-            owner,
+            writer,
             "SELECT id FROM "
-            + _graph_table(owner, "branes")
+            + _graph_table(writer, "branes")
             + " WHERE id IN ("
-            + ",".join(_graph_bind(owner, key) for key in parameters)
+            + ",".join(_graph_bind(writer, key) for key in parameters)
             + ")",
             parameters,
         )
@@ -318,70 +243,7 @@ def _create_relation_set(owner, drafts, actor_id):
     for draft, (identity, fields) in zip(drafts, prepared, strict=True):
         event = owner._events.append(**fields)
         created.append((identity, event.id, draft))
-    _graph_insert(
-        owner,
-        "relations",
-        ("id", "relation_type", "source_event_id", "weight", "schema_version"),
-        tuple(
-            (key, draft.relation_type, event_id, draft.weight, draft.schema_version)
-            for key, event_id, draft in created
-        ),
-    )
-    _graph_insert(
-        owner,
-        "relation_participants",
-        ("relation_id", "position", "role", "target_type", "target_id"),
-        tuple(
-            (key, p.position, p.role, p.target_type.value, p.target_id)
-            for key, _, draft in created
-            for p in draft.participants
-        ),
-    )
-    parameters = {f"id{i}": row[0] for i, row in enumerate(created)}
-    selected = ",".join(_graph_bind(owner, key) for key in parameters)
-    if owner._dialect == "sqlite":
-        with closing(
-            owner._transactions._connection.execute(
-                "INSERT INTO relation_adjacency (anchor_target_type,anchor_target_id,relation_type,"
-                "source_event_sequence,relation_id,peer_role,peer_target_type,peer_target_id,"
-                "relation_created_at,source_event_id) "
-                "SELECT a.target_type,a.target_id,r.relation_type,e.sequence,r.id,b.role,"
-                "b.target_type,b.target_id,r.created_at,e.id FROM relations r "
-                "JOIN events e ON e.id=r.source_event_id "
-                "JOIN relation_participants a ON a.relation_id=r.id "
-                "JOIN relation_participants b ON b.relation_id=r.id AND b.position<>a.position "
-                "WHERE r.id IN (" + selected + ")",
-                parameters,
-            )
-        ) as cursor:
-            if cursor.rowcount != sum(
-                len(d.participants) * (len(d.participants) - 1) for d in drafts
-            ):
-                raise TransactionScopeError("Canonical graph adjacency is incomplete.")
-    records = _graph_rows(
-        owner,
-        "SELECT id,relation_type,source_event_id,created_at,weight,schema_version FROM "
-        + _graph_table(owner, "relations")
-        + " WHERE id IN ("
-        + selected
-        + ")",
-        parameters,
-    )
-    found = {row["id"]: row for row in records}
-    if len(records) != len(created) or set(found) != set(parameters.values()):
-        raise TransactionScopeError("Canonical relation result is incomplete.")
-    result = []
-    for identity, event_id, draft in created:
-        record = found[identity]
-        if (
-            record["relation_type"],
-            record["source_event_id"],
-            record["weight"],
-            record["schema_version"],
-        ) != (draft.relation_type, event_id, draft.weight, draft.schema_version):
-            raise TransactionScopeError("Canonical relation result differs from its command.")
-        result.append(Relation(**record, participants=draft.participants))
-    return tuple(result)
+    return project_relations(writer, tuple(created))
 
 
 def _actor_id(value):

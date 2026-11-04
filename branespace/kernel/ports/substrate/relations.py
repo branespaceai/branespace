@@ -6,6 +6,7 @@ from typing import Protocol
 
 from branespace.kernel.domain.substrate.branes import (
     Relation,
+    RelationDraft,
     RelationParticipant,
     require_non_empty,
     validate_relation_participants,
@@ -18,6 +19,21 @@ class RelationReadError(RuntimeError):
 
 
 RELATION_READ_FAILED_REASON = "relation registry could not be read."
+
+
+@dataclass(frozen=True)
+class RelationProjection:
+    """One graph projection with identity and provenance fixed by its owner."""
+
+    relation_id: str
+    source_event_id: str
+    draft: RelationDraft
+
+    def __post_init__(self):
+        require_non_empty("relation_id", self.relation_id)
+        require_non_empty("source_event_id", self.source_event_id)
+        if type(self.draft) is not RelationDraft:
+            raise ValueError("Relation projection requires an exact relation draft.")
 
 
 @dataclass(frozen=True)
@@ -79,6 +95,19 @@ class RelationTargetWindow:
 
 
 class RelationStore(Protocol):
+    def create_relations(
+        self, projections: tuple[RelationProjection, ...]
+    ) -> tuple[Relation, ...]:
+        """Atomically project up to 100 relations in the caller's writer.
+
+        Input order and every participant are preserved. The owner supplies
+        canonical event identities; this creates no new events or authority.
+        Native chunks bound submissions without truncating relation arity.
+        """
+        ...
+
+    def get_relations(self, relation_ids: Sequence[str]) -> dict[str, Relation]: ...
+
     def read_matches(
         self, selectors: tuple[RelationMatch | RelationTargetWindow, ...]
     ) -> tuple[tuple[Relation, ...], ...]:
