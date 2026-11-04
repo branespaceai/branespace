@@ -1,6 +1,6 @@
 """Bounded native facts and exact writer custody for conversation/Run binding."""
 
-from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph, read_turn_graph
+from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
@@ -15,10 +15,8 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_uuid,
 )
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
     validate_function_tool_turn_run_bound,
 )
-from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -49,37 +47,8 @@ class SQLServerFunctionToolTurnStore:
         turn_id = validate_uuid("turn_id", turn_id)
         with authority_snapshot(self._connection, self._transactions):
             current = self._require_participants()
-            turn = self._turns.get(turn_id)
-            graph = decode_turn_graph(read_turn_graph(self._connection,
-                dialect="sqlserver", turn_id=turn_id), dialect="sqlserver")
-            lifecycle = graph.lifecycle
-            if turn is None and not lifecycle:
-                return None
-            if turn is None or not 1 <= len(lifecycle) <= 5:
-                raise ValueError("function_tool_turn_history_invalid")
-            self._turns._history.require_fact_history(
-                current.identity.history_id,
-                lifecycle[0].sequence,
-                last_sequence=lifecycle[-1].sequence,
-            )
-            if graph.brane is None:
-                raise ValueError("function_tool_turn_brane_missing")
-            bound = tuple(
-                event
-                for event in lifecycle
-                if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-            )
-            if len(bound) > 1:
-                raise ValueError("function_tool_turn_binding_not_unique")
-            challenge = (
-                None
-                if not bound
-                else self._challenges.get(bound[0].payload["initial_challenge_id"])
-            )
-            return FunctionToolTurnRows(
-                turn, graph.brane, graph.brane_event, lifecycle,
-                graph.relations, graph.relation_events, challenge
-            )
+            return read_function_turn(self._connection, dialect="sqlserver",
+                                      turn_id=turn_id, turns=self._turns, current=current)
 
     def for_run(self, *, job_id, run_id):
         job_id, run_id = validate_uuid("job_id", job_id), validate_uuid("run_id", run_id)

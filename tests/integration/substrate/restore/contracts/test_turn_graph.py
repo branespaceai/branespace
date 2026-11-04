@@ -13,6 +13,7 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
     require_function_tool_turn,
 )
 from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph, read_turn_graph
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnSelection
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -96,7 +97,7 @@ class TurnGraphContract:
             payload = [call for call in calls if any(
                 site.replace("\\", "/").startswith("branespace/data_layer/agent_custody/graph_sets/read.py:")
                 and site.endswith(":_rows") for site in call["sites"])]
-            self.assertEqual(len(payload), 2)
+            self.assertEqual(len(payload), 2 if label == "relation_set" else 1)
             controls = [call for call in calls if call not in payload]
             for call in controls:
                 witness = {"oracle": "_native_witness", "sqlserver": "_native_read_state"}
@@ -105,7 +106,8 @@ class TurnGraphContract:
                     f"branespace/data_layer/{call['engine']}/transactions/unit_of_work.py:"
                 ) and site.endswith(":" + witness[call["engine"]]) for site in call["sites"]))
             # Generic native snapshot custody remains part of the actual total;
-            # the bounded set acquisition itself uses exactly two data queries.
+            # Relations use two selector batches; event IDs are deduplicated
+            # into one data query before their original alignment is restored.
             self.assertLessEqual(len(controls), 1)
             self.assertEqual(report["windows"][label]["product"]["execute"],
                 len(payload) + len(controls))
@@ -202,20 +204,41 @@ class TurnGraphContract:
             facts = FunctionToolTurnRows(turn, graph.brane, graph.brane_event,
                 graph.lifecycle, graph.relations, graph.relation_events, None)
             self.assertEqual(require_function_tool_turn(facts), turn)
-            self.assertEqual(session.function_tool_turns.by_id(turn.turn_id), facts)
+            with meter.enabled(), meter.measure("turn_facts"):
+                self.assertEqual(session.function_tool_turns.by_id(turn.turn_id), facts)
         report = meter.report()
         self.assertTrue(report["valid"])
         calls = report["windows"]["turn_graph"]["product"]
         self.assertEqual(calls["execute"], 1)
         self.assertEqual(calls.get("executemany", 0), 0)
+        complete = [call for call in meter.calls if call["window"] == "turn_facts"
+                    and call["method"] == "execute" and not call["driver_internal"]
+                    and call["fixture"] is None]
+        payload = [call for call in complete if any(
+            site.startswith("branespace/data_layer/agent_custody/currentness/parents.py:")
+            and site.endswith(":_read") for site in call["sites"])]
+        self.assertEqual(len(payload), 1)
+        if self.dialect == "sqlite":
+            self.assertEqual(len(complete), 1)
 
     def test_duplicate_creation_and_overflow_participants_cannot_be_hidden(self):
         turn = self.arrange_graph()
-        for corruption in ("duplicate_brane", "duplicate_relation", "overflow_participants"):
+        for corruption in ("duplicate_brane", "duplicate_relation",
+                           "missing_projection", "overflow_participants"):
             with (self.subTest(corruption=corruption), self.assertRaises(_UndoFixture),
                     self.storage.session() as session, session.transaction()):
                 graph = session.function_tool_turns.by_id(turn.turn_id)
-                if corruption != "overflow_participants":
+                if corruption == "missing_projection":
+                    table = ("[__core__].[conversation_agent_turns]" if self.dialect == "sqlserver"
+                             else "conversation_agent_turns")
+                    bind = ":turn" if self.dialect in ("sqlite", "oracle") else "%(turn)s"
+                    sql = f"DELETE FROM {table} WHERE turn_id={bind}"
+                    if self.dialect in ("sqlite", "postgresql"):
+                        session._connection.execute(sql, {"turn": turn.turn_id}).close()
+                    else:
+                        native = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
+                        native.execute(session._connection, sql, {"turn": turn.turn_id})
+                elif corruption != "overflow_participants":
                     event = (graph.brane_event if corruption == "duplicate_brane"
                         else graph.relation_events[0])
                     session.events.append(event_type=event.event_type, source=event.source,
@@ -227,7 +250,7 @@ class TurnGraphContract:
                             brane_type="fixture.extra", source_event_id=graph.brane_event.id)
                         self.insert_participant(session, relation.id, extra.id, position)
                 with self.assertRaises(ValueError):
-                    session.function_tool_turns.by_id(turn.turn_id)
+                    require_function_tool_turn(session.function_tool_turns.by_id(turn.turn_id))
                 raise _UndoFixture
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(require_function_tool_turn(
@@ -264,11 +287,14 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
 
             def observed():
                 steps = []
-                session._connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+                # Test instrumentation uses the trusted native handle; invoking
+                # a driver escape through the runtime lease deliberately retires it.
+                native = native_sqlite_connection(session._connection)
+                native.set_progress_handler(lambda: steps.append(1) or 0, 100)
                 try:
                     rows = read_turn_graph(session._connection, dialect="sqlite", turn_id=turn.turn_id)
                 finally:
-                    session._connection.set_progress_handler(None, 0)
+                    native.set_progress_handler(None, 0)
                 self.assertEqual(decode_turn_graph(rows, dialect="sqlite"), expected)
                 return len(steps) * 100
 
@@ -307,11 +333,12 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
 
             def observed():
                 steps = []
-                session._connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+                native = native_sqlite_connection(session._connection)
+                native.set_progress_handler(lambda: steps.append(1) or 0, 100)
                 try:
                     found = session.relations.read_matches(selectors)
                 finally:
-                    session._connection.set_progress_handler(None, 0)
+                    native.set_progress_handler(None, 0)
                 self.assertEqual(found[0], (relation,))
                 return len(steps) * 100
 

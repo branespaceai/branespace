@@ -9,12 +9,16 @@ working composed system. The earlier dated read-model record remains historical.
 focused checks below, including representative native-engine cases. The existing
 runtime-import architecture guard now passes after distinguishing internal adapter
 composition from plugin loading; its adversarial checks remain enforced. The subsequent
-terminal-fact reuse checkpoint measures 31 operations, 637 executes and 12 batches;
+turn-reader consolidation checkpoint measures 31 operations, 622 executes and 12 batches;
 both the operation ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
 now collect the fresh Memory/OAuth measurements and remaining work; this document
 retains the detailed repair evidence.
+
+Two additional legacy turn-inspection cases fail on pristine `4916c3346` and
+the candidate. Their synthetic worker fixture is still under investigation;
+they are listed as open in the single inventory, not counted as verified repairs.
 
 Date: 2026-10-27. Mode: R&D. Status: implementation in progress.
 This is a design record, not architecture authority or release qualification.
@@ -303,6 +307,8 @@ items; it does not claim an exhaustive repository test result.
 | Native Windows locking | Prior evidence; no Windows runtime used in this repair | Native Windows behavior remains unverified; no platform qualification is claimed. |
 | Memory writer fence assertion | `7bef7377b`, verified source diff | The 0→1 change counts selected writer entry after the fence wait, not plugin execution. Current owner authorization occurs there. Fresh normal grant revocation still causes no plugin callback, no retained item and releases the fence. The complete three-case writer-fence module passes. |
 | Skills storage architecture pin | `RunSkillResources` constructor now consumes an injected provenance callback; origin untraced | Updated the structural check to require that callback and forbid a separate provider. Existing recorder storage/history requirements and no-adapter-import checks remain. |
+| Turn graph/binding fixture drift | Reproduced from a pristine `4916c3346` archive; introducing commits untraced | Graph metering expected two event-ID queries despite deduplication, and its progress instrumentation escaped the runtime lease. Binding used the retired Context v1 key and unnormalized selection event, an absent connection hook and obsolete object-read hooks. Fixtures now use the current Context writer and content reader, assert fault hooks are reached, and close selected owners. The complete SQLite graph and binding classes pass 19/19. No product guard was relaxed. |
+| Legacy function-tool turn inspection | **Open.** Two cases reproduce on pristine `4916c3346`; introducing commits untraced | `test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor` stops at model authority in its synthetic worker fixture; `test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch` then reports `structural_invalid` instead of the expected unknown outcome. Cause/repair remains unverified. The third empty/mismatch case passes. These failures do not become passes because current public-publication checks pass separately. |
 
 The scoped-write audit found 16 direct application event appends: three in Run
 writers, eight receiving caller-owned transactions and five owning ordinary
@@ -771,3 +777,30 @@ full native Standard Agent/artifact/managed-flow coverage, native Windows lockin
 or whole-repository structural compliance. The expired structural exceptions were
 not renewed; all six directories touched by this final repair pass satisfy the
 strict default checker without exceptions.
+
+
+### Turn-reader consolidation checkpoint — 2026-11-04
+
+The ordinary function-tool turn reader now acquires its projection, attachments,
+canonical lifecycle/graph and initial challenge together on all five adapters.
+Native snapshot/participant guards, history policy and attachment relation checks
+remain with their existing owners. No permission result is retained between
+operations. The identical complete Memory action measures 31 operations,
+622 executes and 12 batches; the statement ceiling is lowered, while the
+operation ratchet and target remain red.
+
+Verification: the final complete SQLite graph/binding classes pass 19/19;
+all 11 SQLite public-publication cases pass; the two architecture modules pass
+44/44. Three focused native cases per engine pass on PostgreSQL, MySQL, Oracle
+and SQL Server: combined fact acquisition, corruption rejection, and actual
+public publication/launch. The additional missing-projection corruption runs on
+SQLite, Oracle and SQL Server; PostgreSQL/MySQL retain their earlier three
+corruption subcases for this checkpoint. No full native suite is claimed.
+
+The pristine archive and candidate both expose the two open legacy inspection
+cases in the inventory above. The archive reproduces the old graph and binding
+fixture failures before their corrections. Initial sandbox listener refusals
+and a temporary MySQL runner path error are preserved separately from product
+results. All task-owned disposable containers were removed; no timeout was tuned.
+Exact commands, source hashes, limits and results:
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/verification.json`.

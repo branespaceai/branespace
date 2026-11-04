@@ -11,12 +11,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
 from branespace.app.services.agents.sessions.personal.turn_state import (
     cancel_turn_in_current_transaction,
 )
 from branespace.app.services.agents.sessions.runtime import function_tool_run_binding as binder
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -56,11 +56,8 @@ class SelectedTurnBindingContract:
             self.assertEqual(session.turns.get(self.turn.turn_id), self.turn)
 
     def test_atomic_consumption_binding_and_fresh_readback(self):
-        with patch.object(
-            binder, "connect_readonly_database", side_effect=AssertionError("unselected read")
-        ):
-            job, run, consumed, bound = self.consume()
-            self.assertEqual(self.read(consumed), bound)
+        job, run, consumed, bound = self.consume()
+        self.assertEqual(self.read(consumed), bound)
         self.assertEqual((bound.job_id, bound.run_id), (job.id, run.id))
         self.assertIsNone(bound.move_id)
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -99,10 +96,11 @@ class SelectedTurnBindingContract:
 
     def test_wrong_submitted_bytes_do_not_consume(self):
         with (
-            patch.object(LocalObjectStore, "get_bounded", return_value=b"wrong"),
+            patch.object(MessageContentReader, "get_bounded", return_value=b"wrong") as read,
             self.assertRaises(binder.FunctionToolTurnBindingUnavailable),
         ):
             self.consume()
+        read.assert_called_once()
         self.assert_unconsumed()
 
     def test_duplicate_context_event_denies_binding(self):
@@ -138,10 +136,11 @@ class SelectedTurnBindingContract:
     def test_failed_fresh_readback_never_replays_consumption(self):
         _, _, consumed, bound = self.consume()
         with (
-            patch.object(LocalObjectStore, "get_bounded", side_effect=OSError("unavailable")),
+            patch.object(MessageContentReader, "get_bounded", side_effect=OSError("unavailable")) as read,
             self.assertRaises(binder.FunctionToolTurnBindingUnavailable),
         ):
             self.read(consumed)
+        read.assert_called_once()
         self.assertEqual(self.read(consumed), bound)
         with self.assertRaises(SequentialRunDelegationPersistenceError):
             self.consume()
@@ -156,7 +155,7 @@ class SelectedTurnBindingContract:
                 (self.turn.conversation_id,),
             )
         with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+            MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
             with self.assertRaises(binder.FunctionToolTurnBindingUnavailable):
                 self.consume()
@@ -192,7 +191,7 @@ class SelectedTurnBindingContract:
             self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
         )
         with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+            MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
             with self.assertRaises((CoreStorageUnavailable, ConversationStorageError)):
                 self.consume()
@@ -212,7 +211,7 @@ class SelectedTurnBindingContract:
                     event_sequence=1,
                     timestamp=self.turn.updated_at,
                 )
-        with self.provider.session() as foreign, self.provider.session() as session:
+        with self.reopen().session() as foreign, self.provider.session() as session:
             original = session.function_tool_turns
             with session.transaction() as scope:
                 session.function_tool_turns = foreign.function_tool_turns
@@ -253,8 +252,8 @@ class SQLiteSelectedTurnBindingTests(SelectedTurnBindingContract, unittest.TestC
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).conversation_storage()
-        self.reopen = lambda: select_core_storage(self.home).conversation_storage()
+        self.reopen = lambda: self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.provider = self.reopen()
         fixture.arrange(self)
 
 

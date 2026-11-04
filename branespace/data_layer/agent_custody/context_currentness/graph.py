@@ -15,15 +15,15 @@ from branespace.data_layer.agent_custody.currentness.invocation_graph import (
     InvocationGraphFacts,
     acquire_private_invocation,
 )
-from branespace.data_layer.agent_custody.currentness.invocation_parts import (
-    SELECTION_FIELDS,
-    TURN_FIELDS,
-)
 from branespace.data_layer.agent_custody.currentness.invocation_private import (
     decode_private_ownership,
 )
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.agent_custody.turns.records import (
+    SELECTION_FIELDS,
+    TURN_FIELDS,
+)
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,

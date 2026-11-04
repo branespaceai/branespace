@@ -60,10 +60,21 @@ It introduces no general writer cache. Evidence and exact commands are in
 `/private/tmp/brane-terminal-facts-5KfzOv/verification.json`; the complete new
 Memory capture is in its `measurement/` directory.
 
+The turn-reader follow-up joins the turn projection, attachments, canonical
+graph and canonical initial-challenge selector in one data query on all five
+adapters. Native history and attachment owners retain their validation; the
+query keeps duplicate and overflow witnesses. This is the ordinary reader,
+without a new retained authority cache or secondary getter path. The same full
+Memory turn falls from 637 to 622 executes: initialization 32 → 29, Recall intent
+50 → 47, Run terminal 51 → 48, and turn publication 85 → 79. Operations remain 31.
+Evidence is in `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-function-turn-kpj2tsjs/`.
+Two older synthetic turn-inspection cases also fail in its pristine `4916c3346`
+archive and remain explicitly open in the repair inventory.
+
 Run-policy evidence, native-engine checks, source manifests and pristine-source
 test comparisons are in `/private/tmp/brane-run-policy-oj06paai/`. The earlier
 canonical-event checkpoint remains in `/private/tmp/brane-event-windows-7jtaijhd/`.
-Only Memory was remeasured for the terminal-fact follow-up. The MCP, OAuth,
+Only Memory was remeasured for the turn-reader follow-up. The MCP, OAuth,
 timing and complete connection-lifetime figures below retain their earlier
 checkpoint provenance. OAuth's latest performance count remains the preceding consolidation capture in
 `/private/tmp/brane-performance-consolidation-r5it9s9g/oauth/`; it was not rerun for
@@ -71,13 +82,13 @@ this follow-up. Its complete focused execution module was rerun for correctness.
 
 | Scenario | Latest recorded SQLite measurement | Scope |
 | --- | ---: | --- |
-| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 637 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 622 executes, 12 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
 | Public model → MCP → model launch | **1,248 executes, 18 batches; 893 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
 | Memory action wall time, without SQL profiling | **1.237 / 1.282 / 1.185 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
-current count is substantially lower, but 637 is not a small justified final
+current count is substantially lower, but 622 is not a small justified final
 budget. An execute is a Python driver submission, not necessarily a transaction
 or wire round trip. The current 31 operations are implemented acquisition/snapshot
 boundaries, not 31 distinct user intentions.
@@ -102,23 +113,23 @@ phase twice. “Operation” retains the acquisition definition in the
 
 | Workflow step | Operations | Execute | Executemany |
 | --- | ---: | ---: | ---: |
-| Computer resource preparation and worker admission | 2 | 43 | 0 |
+| Computer resource preparation and worker admission | 2 | 40 | 0 |
 | Seal supplied text | 0 | 0 | 0 |
-| Recall claim, provider entry, corpus, embedding and settlement | 7 | 125 | 2 |
+| Recall claim, provider entry, corpus, embedding and settlement | 7 | 122 | 2 |
 | Recall result delivery | 1 | 5 | 0 |
 | Model claim, Context preparation/journal, provider admission and settlement | 12 | 210 | 4 |
 | Model result delivery | 1 | 5 | 0 |
-| Worker/Run terminal | 1 | 51 | 0 |
+| Worker/Run terminal | 1 | 48 | 0 |
 | Observe claim, provider entry, corpus and settlement | 5 | 74 | 0 |
-| Turn publication and independent completion notification | 2 | 124 | 6 |
-| **Total** | **31** | **637** | **12** |
+| Turn publication and independent completion notification | 2 | 118 | 6 |
+| **Total** | **31** | **622** | **12** |
 
-The 637 executes contain **414 reads, 88 mutations, 82 transaction/savepoint
+The 622 executes contain **399 reads, 88 mutations, 82 transaction/savepoint
 controls and 53 PRAGMAs**. Batch cardinalities are not measured by this table;
 12 batches does not mean 12 affected rows. Statement density is a distinct defect
-from acquisition count: turn publication alone uses 85 executes, Run terminal
-51, and notification publication 39. Together those three writers contain
-117 reads and account for 175 executes.
+from acquisition count: turn publication alone uses 79 executes, Run terminal
+48, and notification publication 39. Together those three writers contain
+108 reads and account for 166 executes.
 
 Conservative repeat analysis finds **43 repeated identical expanded reads inside
 an observed transaction without an intervening non-read/native boundary**. These
@@ -142,7 +153,7 @@ label would save no operation or SQL. The other six correspond to Computer
 preparation, the two provider entries, the two deliveries and notification.
 
 The eight budget assertions produce **six passes and two failures**:
-the 29-operation/637-execute ratchet and the 19-operation target. The latest statement ceiling fell from 645 to 637; the operation ceiling was not
+the 29-operation/622-execute ratchet and the 19-operation target. The latest statement ceiling fell from 637 to 622; the operation ceiling was not
 raised, skipped or made green by narrowing the scenario. The 19-row design
 already records an unresolved independent-notification requirement under ADR-169;
 it is not a fully reconciled closeout budget. Any revision must explain necessary

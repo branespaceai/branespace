@@ -29,6 +29,7 @@ from branespace.app.services.agents.sessions.context import function_tool_contex
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.agents.sessions.context.selection import record_context_selection
 from branespace.app.services.agents.sessions.context.turn_context import (
     conversation_context,
     operation_workspace,
@@ -62,7 +63,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
-    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
@@ -124,7 +124,7 @@ def arrange(test):
     source = AgentRunConversationHistorySource((), False)
     request["request"]["metadata"] = {
         "branespace.conversation_turn.v1": turn_binding(test.turn),
-        "branespace.conversation_context.v1": conversation_context(source),
+        "branespace.conversation_context.v2": conversation_context(source),
         "branespace.operation_workspace.v1": operation_workspace(workspace),
     }
     request["computer_cwd"] = str(workspace.work)
@@ -163,9 +163,8 @@ def arrange(test):
     test.grants = []
     with test.provider.session() as session:
         with session.transaction():
-            session.events.append(
-                event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-                source=AGENT_SESSION_TURN_EVENT_SOURCE,
+            record_context_selection(
+                session.events,
                 actor_id=ACTOR,
                 payload=context._selection_payload(test.turn, source, []),
             )

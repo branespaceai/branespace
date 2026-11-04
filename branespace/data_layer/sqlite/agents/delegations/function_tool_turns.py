@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph, read_turn_graph
+from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
-from branespace.data_layer.sqlite.agents.challenges import SQLiteSequentialRunChallengeStore
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -23,7 +21,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
-from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 
 TURN_LIFECYCLE_EVENTS = (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -43,33 +40,7 @@ def function_tool_turn_for_run(connection, *, job_id, run_id):
 
 
 def function_tool_turn_by_id(connection, *, turn_id):
-    turn_id = validate_uuid("turn_id", turn_id)
-    turn = SQLiteAgentSessionTurnStore(connection).get(turn_id)
-    graph = decode_turn_graph(read_turn_graph(connection, dialect="sqlite", turn_id=turn_id),
-        dialect="sqlite")
-    lifecycle = graph.lifecycle
-    if turn is None and not lifecycle:
-        return None
-    if turn is None or not 1 <= len(lifecycle) <= 5:
-        raise ValueError("function_tool_turn_history_invalid")
-    if graph.brane is None:
-        raise ValueError("function_tool_turn_brane_missing")
-    bound = tuple(
-        event for event in lifecycle if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-    )
-    if len(bound) > 1:
-        raise ValueError("function_tool_turn_binding_not_unique")
-    challenge = (
-        None
-        if not bound
-        else SQLiteSequentialRunChallengeStore(
-            connection, transactions=SQLiteUnitOfWork(connection)
-        ).get(bound[0].payload["initial_challenge_id"])
-    )
-    return FunctionToolTurnRows(
-        turn, graph.brane, graph.brane_event, lifecycle,
-        graph.relations, graph.relation_events, challenge
-    )
+    return read_function_turn(connection, dialect="sqlite", turn_id=turn_id)
 
 
 def function_tool_turn_context_events(connection, *, turn_id):

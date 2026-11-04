@@ -1,14 +1,14 @@
 """Bounded conversation and personal-turn evidence for one Context acquisition."""
 
-from branespace.data_layer.agent_custody.currentness.invocation_parts import (
-    SELECTION_FIELDS,
-    TURN_FIELDS,
-)
 from branespace.data_layer.agent_custody.currentness.invocation_private import (
     private_inventory_part,
     private_ownership_parts,
 )
 from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.agent_custody.turns.records import (
+    SELECTION_FIELDS,
+    TURN_FIELDS,
+)
 from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import (

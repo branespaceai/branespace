@@ -7,8 +7,6 @@ from types import FunctionType
 
 from branespace.data_layer.agent_custody.currentness.invocation_parts import (
     MAXIMUM_ROWS,
-    SELECTION_FIELDS,
-    TURN_FIELDS,
     invocation_parts,
 )
 from branespace.data_layer.agent_custody.currentness.invocation_private import (
@@ -17,6 +15,7 @@ from branespace.data_layer.agent_custody.currentness.invocation_private import (
 from branespace.data_layer.agent_custody.currentness.parents import _read, decode_parents
 from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.agent_custody.turns.records import SELECTION_FIELDS, TURN_FIELDS
 from branespace.data_layer.transactions.observations import (
     detached,
     graph_reader_implementations,

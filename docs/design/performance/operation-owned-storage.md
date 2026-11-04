@@ -6,7 +6,7 @@ settlement and cancellation. The owner approved this direction after the manual
 Recall → model → Observe walkthrough.
 
 **2026-11-04 standing after bug repair:** the latest unchanged SQLite action is
-31 operations, 647 executes and 12 batches. The fixed ratchet and target both
+31 operations, 622 executes and 12 batches. The fixed operation ratchet and target both
 remain red. The [consolidated results](storage-performance-results-2026-10-31.md)
 give fresh timings, statement density, verification limits and manual retest
 scope. The dated checkpoints below retain their original evidence; lower counts
