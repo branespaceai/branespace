@@ -1,8 +1,9 @@
-import { Badge, Button } from "@brane-uikit";
+import { Badge, Button, Icon, type IconName } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId } from "solid-js";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations } from "../../bridge/operational/types";
 import { FailureHistory, formatObservationTime } from "./FailureHistory";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
+import { UiTooltip } from "../ui/UiPrimitives";
 
 export function FailureRow(props: {
   failure: OperationalFailure;
@@ -38,37 +39,40 @@ export function FailureRow(props: {
       <Show when={props.message}>{(message) => <p role="status">{message()}</p>}</Show>
       <div class="operational-actions">
         <Show when={props.failure.pendingRecovery !== null}>
-          <Button variant="secondary" type="button" class="system-action"
+          <FailureActionButton label="Check recovery outcome" icon="search"
+            description="Check the result of the previously requested recovery."
             disabled={props.unavailable || props.requesting}
             onClick={() => props.onCheckRecovery()}
-          >Check recovery outcome</Button>
+          />
         </Show>
         <For each={props.failure.actions}>{(action) => (
           <span class="operational-action">
-            <Button variant="secondary"
-              type="button"
-              class="system-action"
+            <FailureActionButton label={action.label}
+              icon={actionPresentation(action).icon}
+              description={[actionPresentation(action).description,
+                !action.available ? action.unavailableReason : null].filter(Boolean).join(" ")}
+              danger={action.kind === "plugin" || action.id === "rebuild_index" || action.id === "clean_unused_index"}
               disabled={!action.available || props.unavailable ||
                 (action.kind === "command" && (props.busy || props.failure.status === "recovering"))}
               onClick={() => action.id === "rebuild_index" ? setConfirmRebuild(action) : props.onAction(action)}
-            >{action.label}</Button>
+            />
             <Show when={!action.available && action.unavailableReason}>
               {(reason) => <small>{reason()}</small>}
             </Show>
           </span>
         )}</For>
-        <Button variant="secondary"
-          type="button"
-          class="system-action"
-          aria-expanded={historyOpen()}
-          aria-controls={historyId}
+        <FailureActionButton label={historyOpen() ? "Hide history" : "View history"} icon="file"
+          description={historyOpen() ? "Collapse this issue's recorded history." : "Show this issue's recorded events and recovery attempts."}
+          expanded={historyOpen()} controls={historyId}
           disabled={props.operations === undefined}
           onClick={() => setHistoryOpen((value) => !value)}
-        >{historyOpen() ? "Hide history" : "View history"}</Button>
-        <Button variant="secondary" type="button" class="system-action"
-          aria-label={`${props.dismissed ? "Restore" : "Dismiss"} warning: ${props.failure.title}`}
+        />
+        <FailureActionButton label={props.dismissed ? "Restore warning" : "Dismiss"}
+          icon={props.dismissed ? "reset" : "close"}
+          description={props.dismissed ? "Show this warning again in this tab." : "Hide this warning in this tab. The issue stays unresolved."}
+          accessibleLabel={`${props.dismissed ? "Restore" : "Dismiss"} warning: ${props.failure.title}`}
           onClick={() => props.dismissed ? props.onRestore() : props.onDismiss()}
-        >{props.dismissed ? "Restore warning" : "Dismiss"}</Button>
+        />
       </div>
       </td>
     </tr>
@@ -93,4 +97,34 @@ export function FailureRow(props: {
       )}</Show>
     </>
   );
+}
+
+function FailureActionButton(props: {
+  label: string; description: string; icon: IconName; accessibleLabel?: string;
+  disabled?: boolean; danger?: boolean; expanded?: boolean; controls?: string;
+  onClick(): void;
+}) {
+  return <UiTooltip material="glass" label={`${props.label}: ${props.description}`}>{id =>
+    <Button class="br-icon-button" size="small" variant={props.danger ? "danger-quiet" : "quiet"}
+      aria-label={props.accessibleLabel ?? props.label} aria-describedby={id}
+      aria-expanded={props.expanded} aria-controls={props.controls}
+      disabled={props.disabled} onClick={props.onClick}>
+      <Icon name={props.icon} />
+    </Button>
+  }</UiTooltip>;
+}
+
+function actionPresentation(action: OperationalAction): { icon: IconName; description: string } {
+  if (action.kind === "settings") return { icon: "sliders", description: "Open settings for this plugin." };
+  if (action.kind === "plugin") return { icon: "stop", description: "Open plugin controls to review disabling this plugin." };
+  switch (action.id) {
+    case "retry_indexing": return { icon: "reset", description: "Retry related-item indexing using current permissions." };
+    case "rebuild_index": return { icon: "layers", description: "Review discarding the unfinished index and starting a new build." };
+    case "clean_unused_index": return { icon: "trash", description: "Remove an unused index left by an earlier attempt." };
+    case "check_index_cleanup": return { icon: "search", description: "Check whether the previously requested index cleanup finished." };
+    case "check_indexing_outcome": return { icon: "search", description: "Check the result of the previous indexing attempt." };
+    case "check_request_outcome": return { icon: "search", description: "Check the result of the previous request." };
+    case "finish_connection_setup": return { icon: "link", description: "Review and finish the affected connection's setup." };
+    default: return { icon: "reset", description: "Request recovery for this issue." };
+  }
 }

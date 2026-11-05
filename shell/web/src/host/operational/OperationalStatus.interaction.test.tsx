@@ -99,7 +99,12 @@ describe("global operational status", () => {
     await ready(host);
     const table = host.querySelector('table[aria-label="Operational warnings"]');
     expect([...table!.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["Issue", "Source", "State", "Last changed", "Actions"]);
-    expect(table?.querySelector("tbody tr td:last-child")?.textContent).toContain("Retry indexing");
+    const retry = button(table!, "Retry indexing");
+    expect(retry.textContent).toBe("");
+    expect(retry.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    retry.focus();
+    await vi.waitFor(() => expect(document.getElementById(retry.getAttribute("aria-describedby") ?? "")?.textContent)
+      .toBe("Retry indexing: Request recovery for this issue."));
     button(host, `Dismiss warning: ${failure.title}`).click();
     expect(host.querySelector("[data-operational-failure]")).toBeNull();
     expect(host.textContent).toContain("They remain unresolved");
