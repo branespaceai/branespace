@@ -92,6 +92,12 @@ callback spans a writer. Settlement records terminal and Context use together.
 Fresh admission after the outer callback remains required. Optional generic
 tracing retains its independent best-effort contract.
 
+Clarified 2026-11-05 with ADR-079/175: public model preparation shares one owned
+admission read across generic, primary and downstream authority. Invocation owns
+one claim writer for fresh authority, prior recovery facts and started, closing it
+before dispatch. Terminal facts retain their settlement writer. Pure helper checks
+share the owner's facts; no preparation fact grants later effect authority.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,

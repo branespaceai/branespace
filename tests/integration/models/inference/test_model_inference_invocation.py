@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
@@ -457,6 +458,32 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             runtime_arguments = []
             actual_invoke_model_inference = model_inference_commands.invoke_model_inference
+
+            provider = runtime_generation._publication_metadata.storage_provider
+            phase_session = type(provider).phase_session
+            cuts = []
+
+            @contextmanager
+            def counted(owner, **kwargs):
+                self.assertIs(owner, provider)
+                cuts.append(kwargs.get("readonly", False))
+                with phase_session(owner, **kwargs) as session:
+                    yield session
+
+            with (
+                patch.object(type(provider), "phase_session", counted),
+                patch.object(type(provider), "session", side_effect=AssertionError("helper session")),
+            ):
+                prepared = prepare_model_inference_provider_invocation(
+                    home=app_home, caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("delegated hello"), provider_id=MODEL_PROVIDER_ID,
+                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    plugin_source_roots=(plugin_source_root,), runtime_loading_result=runtime_generation,
+                    storage_provider=provider,
+                )
+                self.assertEqual(prepared.preparation.preparation_state, "ready")
+            self.assertEqual(cuts, [True])
 
             def invoke_with_runtime_capture(**kwargs):
                 runtime_arguments.append(kwargs.get("runtime_loading_result"))

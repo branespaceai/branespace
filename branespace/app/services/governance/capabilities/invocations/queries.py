@@ -187,6 +187,7 @@ def _prepare_untyped_capability_provider_invocation(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider,
     native_stats_repository=None,
+    _permission_reader=None,
 ) -> PreparedCapabilityProviderInvocation:
     source_roots = tuple(plugin_source_roots)
     if storage_provider is None and runtime_loading_result is not None:
@@ -203,6 +204,7 @@ def _prepare_untyped_capability_provider_invocation(
         plugin_source_roots=source_roots,
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
+        _permission_reader=_permission_reader,
     )
     mounted_runtime = runtime_loading_result
     if mounted_runtime is None and preparation.preflight is not None:

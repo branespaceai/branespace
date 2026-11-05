@@ -76,6 +76,7 @@ def inspect_capability_admission(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider: ConversationStorageProvider | None = None,
     _permission_observation: PermissionAdmissionObservation | None = None,
+    _permission_reader=None,
 ) -> CapabilityAdmissionInspectionResult:
     from branespace.app.services.governance.permissions.storage import (
         read_permission_grants,
@@ -99,6 +100,7 @@ def inspect_capability_admission(
             type(_permission_observation) is not PermissionAdmissionObservation
             or provider is None
             or runtime_result is None
+            or _permission_reader is not None
         ):
             raise PermissionGrantReadError("Current permission facts are unavailable.")
         if runtime_result is None:
@@ -180,7 +182,7 @@ def inspect_capability_admission(
 
         try:
             records = (
-                read_permission_grants(
+                (read_permission_grants if _permission_reader is None else _permission_reader)(
                     app_home,
                     storage_provider=provider,
                     runtime_loading_result=runtime_result,

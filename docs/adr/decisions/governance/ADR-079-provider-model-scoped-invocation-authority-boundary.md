@@ -60,6 +60,14 @@ typed validation, prior recovery facts and started belong to one claim writer. S
 terminal and Context-use facts. Authority after a reentrant outer callback and
 the existing optional generic-trace semantics remain unchanged.
 
+Clarified 2026-11-05 with ADR-071/175: ordinary public model preparation owns one
+coherent admission read for generic permission and exact primary/downstream model
+grants. Runtime loading and invalid-command rejection precede that acquisition.
+Invocation owns one claim writer for fresh admission, prior recovery facts and
+the existing started fact; preparation observations never authorize later effects.
+Typed validation still follows exact authority. Claim cleanup precedes dispatch;
+no provider callback spans the read or writer. Terminal facts retain their writer.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad

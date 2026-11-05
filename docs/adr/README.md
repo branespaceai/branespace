@@ -307,6 +307,10 @@ commit and cleanup. The existing ADR-123 companion records the order.
 ADR-115/175's 2026-11-05 delegation clarification assigns intent and settlement
 validation to their admitted writers; commit and cleanup release receipts, while
 only live-owner rollback proof permits a failure variant.
+ADR-071/079/175's 2026-11-05 public-model clarification assigns generic and exact
+primary/downstream authority to one owned admission read. Invocation joins fresh
+authority, prior recovery facts and started in one claim writer before dispatch;
+prepared observations grant no later effect authority and no callback spans storage.
 ADR-071/079/095/175's 2026-11-05 bound-inference clarification joins exact
 authority, typed validation and started in claim, and Context use in settlement.
 Compaction preparation, post-callback authority and optional tracing retain their

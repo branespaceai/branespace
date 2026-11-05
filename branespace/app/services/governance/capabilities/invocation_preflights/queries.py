@@ -160,6 +160,7 @@ def inspect_capability_invocation_preflight(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider: ConversationStorageProvider | None = None,
     _permission_observation: PermissionAdmissionObservation | None = None,
+    _permission_reader=None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -204,6 +205,7 @@ def inspect_capability_invocation_preflight(
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
         _permission_observation=_permission_observation,
+        _permission_reader=_permission_reader,
     )
     return result_from_admission(
         command_name=command_decision.command_name,

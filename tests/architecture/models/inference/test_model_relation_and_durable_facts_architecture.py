@@ -306,6 +306,10 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         # selected store. Native query constants carry the same read-only rule.
         # Keep unrelated methods in those repositories outside this exception.
         readers = {
+            Path("data_layer/agent_custody/currentness/receipt_parts.py"): None,
+            # The fixed command writes canonical events through RuntimeService;
+            # it must not introduce model tables or direct mutating model SQL.
+            Path("data_layer/agent_custody/model_start/command.py"): None,
             Path("data_layer/sqlite/agents/delegations/inspection.py"): None,
             Path("data_layer/postgresql/agents/inspection/diagnostics.py"): None,
             Path("data_layer/sqlite/substrate/statistics/repository.py"): "read_agent_runs",
@@ -365,6 +369,14 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
     def test_model_fact_guard_rejects_new_tables_and_mutating_readers(self) -> None:
         cases = (
+            (
+                "data_layer/agent_custody/model_start/command.py",
+                "sql = 'INSERT INTO model_invocations VALUES (1)'",
+            ),
+            (
+                "data_layer/agent_custody/currentness/receipt_parts.py",
+                "sql = 'WITH model_invocations AS (SELECT 1) DELETE FROM events'",
+            ),
             (
                 "data_layer/example/model_invocations.py",
                 "sql = 'CREATE TABLE model_invocations(id TEXT)'",

@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
@@ -50,7 +51,6 @@ from tests.support.models.scoped_authority import (
     scoped_fixture,
 )
 from tests.support.plugins.lifecycle import initialized_home
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ModelInferenceScopedAuthorityTests(unittest.TestCase):
@@ -64,7 +64,10 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             selected_home, source, calls = scoped_fixture(root / "selected")
             grant_scoped_model_infer(selected_home, model_id="deterministic.echo")
             local_home = root / "absent-local-home"
-            provider = FalseyProvider(database_path(selected_home))
+            provider = FalseyProvider(
+                database_path(selected_home),
+                expected_identity=select_core_storage(selected_home).conversation_storage().expected_identity,
+            )
             prepared = prepare_capability_provider_invocation(
                 home=local_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -109,7 +112,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                     payload=model_request("native metrics"),
                     provider_id=SCOPED_MODEL_PROVIDER_ID,
                     plugin_source_roots=(source,),
-                    storage_provider=sqlite_storage_provider(home),
+                    storage_provider=select_core_storage(home).conversation_storage(),
                     native_stats_repository=None
                     if explicit
                     else select_core_storage(home).native_statistics_repository(),
@@ -136,7 +139,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                     "revoked_by = NULL, revoked_at = NULL"
                 )
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(home),
+                storage_provider=select_core_storage(home).conversation_storage(),
                 home=home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -159,7 +162,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             grant_scoped_model_infer(home, model_id="deterministic.echo")
             grant_scoped_model_infer(other_home, model_id="deterministic.echo")
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(home),
+                storage_provider=select_core_storage(home).conversation_storage(),
                 home=home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -213,7 +216,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             )
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -248,7 +251,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             )
 
             traced = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,

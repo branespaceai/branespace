@@ -383,7 +383,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
 
             with patch(
                 "branespace.app.services.models.inference.commands."
-                "record_model_invocation_started_event",
+                "record_model_invocation_started_event_in_current_transaction",
                 side_effect=RuntimeError("event store unavailable"),
             ):
                 result = invoke_scoped_model(app_home, plugin_source_root, "hello")

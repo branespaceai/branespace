@@ -152,9 +152,12 @@ def read_published_permission_grants(
                           caller_plugin_id=caller_plugin_id, capability_name=capability_name)
             with PermissionAdmissionObservation.for_runtime_authority(facts=facts, **values) as observed:
                 return observed.require_grants(**values)
-    except (CoreStorageUnavailable, ConversationStorageError, ProfilePreparationChangesUnavailable,
-            TransactionError, TypeError, ValueError):
-        raise PermissionGrantReadError("Permission persistence is unavailable.") from None
+    except Exception:
+        # Native adapter errors must cross this read boundary as the permission
+        # contract's content-free unavailable result, never as driver exceptions.
+        raise PermissionGrantReadError(
+            "Permission grants contradict canonical authority or are unavailable."
+        ) from None
 
 
 @contextmanager

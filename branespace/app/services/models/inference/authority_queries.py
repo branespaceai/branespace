@@ -1,5 +1,6 @@
 """Exact canonical model authority reads on the retained selected Core store."""
 
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,54 @@ MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 
 
+class ModelAdmissionRead:
+    """One lazy read owner, shared by generic and exact model permission checks.
+
+    Generic syntax and runtime loading finish before read_grants is called.
+    This host dependency cannot escape preparation or open a second session.
+    """
+
+    def __init__(self, *, storage_session=None, transaction_scope=None):
+        self._borrowed = storage_session
+        self.scope = transaction_scope
+        self._lifetime = ExitStack()
+        self._active = False
+        self.session = None
+
+    def __enter__(self):
+        self._active = True
+        return self
+
+    def __exit__(self, *error):
+        try:
+            return self._lifetime.__exit__(*error)
+        finally:
+            self.session = None
+            self._active = False
+
+    def read_grants(
+        self, home, *, storage_provider, runtime_loading_result,
+        caller_plugin_id, capability_name, status,
+    ):
+        if not self._active or self.session is not None:
+            raise PermissionGrantReadError("Model admission read is unavailable.")
+        boundary = (
+            permission_read_session(home, storage_provider, runtime_loading_result=runtime_loading_result)
+            if self._borrowed is None else runtime_authority_snapshot(
+                home=home, storage_provider=storage_provider, runtime_loading_result=runtime_loading_result,
+                storage_session=self._borrowed, transaction_scope=self.scope,
+            )
+        )
+        try:
+            self.session = self._lifetime.enter_context(boundary)
+            return self.session.permissions.list_filtered_grants(
+                caller_plugin_id=caller_plugin_id, capability_name=capability_name,
+                status=status, limit=100,
+            )
+        except Exception:
+            raise PermissionGrantReadError("Model admission read is unavailable.") from None
+
+
 @dataclass(frozen=True)
 class ModelInferenceAuthorityDecision:
     allowed: bool
@@ -54,6 +103,7 @@ def decide_model_inference_authority(
     authority: ModelInferenceProviderAuthorityDescriptor | None,
     storage_provider: PluginRuntimeStorageProvider,
     runtime_loading_result: PluginRuntimeLoadingResult,
+    storage_session=None, transaction_scope=None,
 ) -> ModelInferenceAuthorityDecision:
     if authority is None:
         return ModelInferenceAuthorityDecision(
@@ -89,9 +139,17 @@ def decide_model_inference_authority(
             runtime_loading_result, PluginRuntimeLoadingResult
         ):
             raise ScopedPermissionGrantReadError(MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
-        with permission_read_session(
-            app_home, storage_provider, runtime_loading_result=runtime_loading_result
+        with (
+            nullcontext(storage_session) if storage_session is not None
+            else permission_read_session(
+                app_home, storage_provider, runtime_loading_result=runtime_loading_result,
+            )
         ) as session:
+            if transaction_scope is None:
+                session.require_coherent_read()
+            else:
+                session.require_participants(transaction_scope)
+            session.require_observed_history(runtime_loading_result._publication_metadata.history)
             record, _ = session.scoped_permissions.get_current_with_event_revision(
                 caller_plugin_id=caller_plugin_id,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,

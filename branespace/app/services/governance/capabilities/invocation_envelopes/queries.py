@@ -39,6 +39,7 @@ def prepare_capability_invocation_envelope(
     runtime_loading_result: Any | None = None,
     storage_provider=None,
     _permission_observation: PermissionAdmissionObservation | None = None,
+    _permission_reader=None,
 ) -> CapabilityInvocationEnvelopePreparationResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -117,6 +118,7 @@ def prepare_capability_invocation_envelope(
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
         _permission_observation=_permission_observation,
+        _permission_reader=_permission_reader,
     )
 
     if preflight.preflight_state != "ready":

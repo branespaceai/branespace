@@ -207,6 +207,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app/services/agents/tools/preparation/model.py"),
             Path("app/services/agents/tools/preparation/snapshot.py"),
             Path("app/services/memory/operation_authority/prepared_pair_snapshot.py"),
+            # The strict child owns its captured provider-binding plan before claim.
+            Path("app/services/agents/runs/core/model_child.py"),
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",

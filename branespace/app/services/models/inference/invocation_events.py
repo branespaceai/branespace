@@ -258,12 +258,15 @@ def model_invocation_context_from_prepared(
 @contextmanager
 def _model_fact_transaction(runtime):
     """Release a bound model's facts only after its selected writer closes."""
+    from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+
     publication = runtime._publication_metadata
     committed = False
     try:
-        with publication.storage_provider.phase_session(
-            expected_history=publication.history
-        ) as owner:
+        with (
+            plugin_runtime_callback_gate(),
+            publication.storage_provider.phase_session(expected_history=publication.history) as owner,
+        ):
             with owner.admitted_transaction() as (session, scope, _):
                 yield session, scope
             committed = True

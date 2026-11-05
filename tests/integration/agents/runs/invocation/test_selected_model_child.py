@@ -18,6 +18,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.models.inference import (
     grant_model_inference_authority,
+    invoke_prepared_model_inference_provider,
     prepare_model_inference_provider_invocation,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -83,6 +84,112 @@ class SelectedModelChildContract:
         self.assertEqual(prepared.preparation.preparation_state, "ready")
         self.assertIs(prepared._storage_provider, self.provider)
         return prepared
+
+    def public_arguments(self, prepared):
+        return dict(
+            home=self.home, caller_plugin_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+            command_origin="local.cli", payload=leaf.model_request("owned model fixture"),
+            provider_id=leaf.MODEL_PROVIDER_ID, plugin_source_roots=(self.root,),
+            storage_provider=self.provider, runtime_loading_result=prepared.runtime_loading_result,
+        )
+
+    def test_public_model_admission_owns_one_read_and_closes_before_dispatch(self):
+        from branespace.app.services.models.inference import commands as inference
+
+        prepared = self.prepare()
+        phase_session = type(self.provider).phase_session
+        invoke = inference._invoke_untyped_prepared_capability_provider
+        cuts, active, entered = [], [], []
+
+        @contextmanager
+        def counted(provider, **kwargs):
+            if kwargs.get("readonly", False):
+                self.assertIs(provider, self.provider)
+            self.assertEqual(active, [])
+            cuts.append(kwargs.get("readonly", False))
+            active.append(True)
+            try:
+                with phase_session(provider, **kwargs) as owner:
+                    yield owner
+            finally:
+                active.clear()
+
+        def dispatch(*args, **kwargs):
+            self.assertEqual(active, [])
+            entered.append(True)
+            return invoke(*args, **kwargs)
+
+        with (
+            patch.object(type(self.provider), "phase_session", counted),
+            patch.object(type(self.provider), "session", side_effect=AssertionError("helper session")),
+        ):
+            prepared = prepare_model_inference_provider_invocation(**self.public_arguments(prepared))
+            self.assertEqual(prepared.preparation.preparation_state, "ready")
+            self.assertEqual(cuts, [True])
+        with (
+            patch.object(type(self.provider), "phase_session", counted),
+            patch.object(inference, "_invoke_untyped_prepared_capability_provider", dispatch),
+        ):
+            result = invoke_prepared_model_inference_provider(prepared)
+        self.assertEqual(result.invocation_state, "succeeded", result.invocation_reason)
+        self.assertEqual(cuts, [True, False, False])
+        self.assertEqual(entered, [True])
+        self.assertEqual(self.calls(), 1)
+
+    def test_public_model_lost_claim_acknowledgement_never_dispatches_or_replays(self):
+        prepared = self.prepare()
+        original = DeferredStorageSession.admitted_transaction
+        claims = []
+
+        @contextmanager
+        def lost(owner, **kwargs):
+            with original(owner, **kwargs) as values:
+                yield values
+            claims.append(True)
+            raise TransactionCommitOutcomeUnknownError("controlled claim acknowledgement loss")
+
+        with patch.object(DeferredStorageSession, "admitted_transaction", lost):
+            result = invoke_prepared_model_inference_provider(prepared)
+        self.assertEqual(result.invocation_state, "unavailable")
+        self.assertEqual(claims, [True])
+        self.assertEqual(self.calls(), 0)
+        self.assertEqual(len(self.events(prepared)), 1)
+
+    def test_public_model_revocation_after_preparation_blocks_dispatch(self):
+        prepared = self.prepare()
+        self.change_grant(revoke=True)
+        result = invoke_prepared_model_inference_provider(prepared)
+        self.assertEqual(result.invocation_state, "admission_denied")
+        self.assertEqual(self.calls(), 0)
+        self.assertEqual(self.events(prepared), ())
+
+    def test_public_model_invalid_syntax_never_acquires_storage(self):
+        prepared = self.prepare()
+        with (
+            patch.object(type(self.provider), "phase_session", side_effect=AssertionError("phase")),
+            patch.object(type(self.provider), "session", side_effect=AssertionError("session")),
+        ):
+            invalid = prepare_model_inference_provider_invocation(
+                **(self.public_arguments(prepared) | {"payload": ["invalid object"]}),
+            )
+        self.assertEqual(invalid.preparation.preparation_state, "payload_invalid")
+        self.assertEqual(self.calls(), 0)
+
+    def test_public_model_read_cleanup_failure_withholds_preparation(self):
+        prepared = self.prepare()
+        original = type(self.provider).phase_session
+
+        @contextmanager
+        def lost(provider, **kwargs):
+            with original(provider, **kwargs) as owner:
+                yield owner
+            raise TransactionCommitOutcomeUnknownError("controlled read cleanup failure")
+
+        with patch.object(type(self.provider), "phase_session", lost):
+            unavailable = prepare_model_inference_provider_invocation(**self.public_arguments(prepared))
+        self.assertEqual(unavailable.preparation.preparation_state, "unavailable")
+        self.assertIsNone(unavailable.request_envelope)
+        self.assertEqual(self.calls(), 0)
 
     def events(self, prepared):
         with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
