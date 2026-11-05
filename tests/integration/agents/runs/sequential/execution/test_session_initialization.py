@@ -158,7 +158,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             with (
                 patch.object(
                     type(provider),
-                    "session",
+                    "phase_session",
                     side_effect=RuntimeError("private provider data must not be logged"),
                 ) as acquire,
                 self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,

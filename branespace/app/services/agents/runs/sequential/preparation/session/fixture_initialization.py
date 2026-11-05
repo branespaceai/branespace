@@ -49,6 +49,7 @@ def _initialize_sequential_agent_session_for_test_fixture(
     return _initialize_sequential_agent_session(
         app_home=app_home,
         storage_provider=storage_provider,
+        fixture_history=_fixture_history(storage_provider),
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,
@@ -85,6 +86,7 @@ def _consume_approved_challenge_for_test_fixture(
     return _initialize_sequential_agent_session(
         app_home=app_home,
         storage_provider=storage_provider,
+        fixture_history=_fixture_history(storage_provider) if sealed_authority is None else None,
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,
@@ -97,3 +99,9 @@ def _consume_approved_challenge_for_test_fixture(
         sealed_authority=sealed_authority,
         fixture_challenge_consumption_guard=_FIXTURE_CHALLENGE_CONSUMPTION_GUARD,
     )
+
+
+def _fixture_history(provider):
+    """Capture synthetic fixture admission before entering the production owner."""
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        return session.history.current()

@@ -18,6 +18,9 @@ class PostgreSQLInitializationRestoreTests(fixture.PostgreSQLRestoreFixture):
         selected = [self.provider(history, operator=True)]
 
         class CurrentProvider:
+            def phase_session(self, **values):
+                return selected[0].phase_session(**values)
+
             def session(self, *, readonly=False):
                 return selected[0].session(readonly=readonly)
 
@@ -26,6 +29,7 @@ class PostgreSQLInitializationRestoreTests(fixture.PostgreSQLRestoreFixture):
         proof = SelectedInitializationContract()
         proof.home = path.parent
         proof.provider = CurrentProvider()
+        proof.enterContext = self.enterContext
         proof.assertEqual = self.assertEqual
         proof.assertTrue = self.assertTrue
         proof.arrange()

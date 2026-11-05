@@ -4,7 +4,7 @@ from branespace.data_layer.agent_custody.turns.function_reads import read_functi
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.postgresql.runtime.history import history_snapshot
 from branespace.data_layer.postgresql.substrate.events import _event
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AgentSessionTurnState,
@@ -110,16 +110,17 @@ class PostgreSQLFunctionToolTurnStore:
             )
         ):
             raise AgentSessionTurnValidationError("function-tool turn binding is not current.")
-        return self._turns._change(
-            expected.turn_id,
-            expected.revision,
-            AgentSessionTurnState.RUNNING,
-            agent_run_invocation_id=value["agent_run_invocation_id"],
-            job_id=value["job_id"],
-            run_id=value["run_id"],
-            latest_event_id=event_id,
-            latest_event_sequence=event_sequence,
-            updated_at=timestamp,
-            reason_code="agent_run_bound",
-            reason="Core bound the approved Agent Run.",
-        )
+        with repository_write(self, scope):
+            return self._turns._change(
+                expected.turn_id,
+                expected.revision,
+                AgentSessionTurnState.RUNNING,
+                agent_run_invocation_id=value["agent_run_invocation_id"],
+                job_id=value["job_id"],
+                run_id=value["run_id"],
+                latest_event_id=event_id,
+                latest_event_sequence=event_sequence,
+                updated_at=timestamp,
+                reason_code="agent_run_bound",
+                reason="Core bound the approved Agent Run.",
+            )

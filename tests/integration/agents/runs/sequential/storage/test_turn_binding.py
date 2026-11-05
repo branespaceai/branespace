@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
 from branespace.app.services.agents.sessions.personal.turn_state import (
     cancel_turn_in_current_transaction,
@@ -30,14 +32,18 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.runs.sequential.storage import turn_binding_fixture as fixture
 from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native import fixture as restore_fixture
 from tests.integration.substrate.restore.native import test_native_tools
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class SelectedTurnBindingContract:
     def consume(self):
-        with self.provider.session() as session, session.transaction() as scope:
-            return fixture.consume_and_bind(self, session, scope)
+        with (closing(RunStorage(self.provider, self.history)) as owner,
+              owner.write("fixture.initialize") as phase):
+            return fixture.consume_and_bind(self, phase.session, phase.scope)
 
     def read(self, consumed):
         return binder.read_bound_function_tool_turn(
@@ -149,11 +155,23 @@ class SelectedTurnBindingContract:
 
     def test_missing_ownership_projection_is_denied_before_reading_objects(self):
         with self.provider.session() as session, session.transaction():
-            marker = "?" if self.engine == "sqlite" else "%s"
-            session._connection.execute(
-                "DELETE FROM resource_ownerships WHERE resource_id = " + marker,
-                (self.turn.conversation_id,),
-            )
+            marker = {"sqlite": "?", "sqlserver": "?", "oracle": ":1"}.get(self.engine, "%s")
+            if self.engine == "sqlserver":
+                from branespace.data_layer.sqlserver.database.statements import execute
+
+                # SQL Server requires its owned cursor; exposing a raw cursor
+                # intentionally retires the selected transport.
+                execute(
+                    session.transactions._connection,
+                    "DELETE FROM resource_ownerships WHERE resource_id = %(1)s",
+                    (self.turn.conversation_id,),
+                )
+            else:
+                with closing(session.transactions._connection.cursor()) as cursor:
+                    cursor.execute(
+                        "DELETE FROM resource_ownerships WHERE resource_id = " + marker,
+                        (self.turn.conversation_id,),
+                    )
         with patch.object(
             MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
@@ -193,7 +211,7 @@ class SelectedTurnBindingContract:
         with patch.object(
             MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
-            with self.assertRaises((CoreStorageUnavailable, ConversationStorageError)):
+            with self.assertRaises((CoreStorageUnavailable, ConversationStorageError, TransactionScopeError)):
                 self.consume()
             read.assert_not_called()
         self.assert_unconsumed()
@@ -211,7 +229,7 @@ class SelectedTurnBindingContract:
                     event_sequence=1,
                     timestamp=self.turn.updated_at,
                 )
-        with self.reopen().session() as foreign, self.provider.session() as session:
+        with self.provider.session() as session, self.reopen().session(readonly=True) as foreign:
             original = session.function_tool_turns
             with session.transaction() as scope:
                 session.function_tool_turns = foreign.function_tool_turns
@@ -270,6 +288,35 @@ class PostgreSQLSelectedTurnBindingTests(SelectedTurnBindingContract, unittest.T
         fixture.arrange(self)
 
 
+class _NativeTurnBindingSetup:
+    def setUp(self):
+        native_fixture = self.fixture_type()
+        self.addCleanup(native_fixture.doCleanups)
+        native_fixture.setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.provider = native_fixture.provider()
+        self.reopen = native_fixture.provider
+        fixture.arrange(self)
+
+
+class MySQLSelectedTurnBindingTests(
+    SelectedTurnBindingContract, _NativeTurnBindingSetup, MySQLRestoreFixture,
+):
+    engine, fixture_type = "mysql", MySQLRestoreFixture
+
+
+class OracleSelectedTurnBindingTests(
+    SelectedTurnBindingContract, _NativeTurnBindingSetup, OracleRestoreFixture,
+):
+    engine, fixture_type = "oracle", OracleRestoreFixture
+
+
+class SQLServerSelectedTurnBindingTests(
+    SelectedTurnBindingContract, _NativeTurnBindingSetup, SQLServerRestoreFixture,
+):
+    engine, fixture_type = "sqlserver", SQLServerRestoreFixture
+
+
 # Exercise populated native backup/replacement at the adapter boundary. The
 # administrator's restore review/disposition workflow is a separate integration.
 
@@ -287,6 +334,9 @@ class PostgreSQLTurnBindingRestoreTests(restore_fixture.PostgreSQLRestoreFixture
         selected = [self.provider(history, operator=True)]
 
         class CurrentProvider:
+            def phase_session(self, **values):
+                return selected[0].phase_session(**values)
+
             def session(self, *, readonly=False):
                 return selected[0].session(readonly=readonly)
 

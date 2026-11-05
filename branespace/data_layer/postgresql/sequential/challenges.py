@@ -281,7 +281,8 @@ class PostgreSQLSequentialRunChallengeStore:
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge cannot expire safely."
             ) from exc
-        return self._replace(expected=current, replacement=expired)
+        with repository_write(self, scope):
+            return self._replace(expected=current, replacement=expired)
 
     def compare_and_set(
         self,

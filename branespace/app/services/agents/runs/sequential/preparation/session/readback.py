@@ -1,9 +1,8 @@
-"""Strict fresh selected-store readback for initialized sequential agent sessions."""
+"""Validate initialized lifecycle facts in their owner's fresh confirmation phase."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -23,16 +22,13 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
 def _strict_session_initialization_readback(
     *,
-    app_home: Path,
     expected_job: Job,
     expected_run: Run,
     expected_delegation: SequentialRunDelegation,
@@ -41,22 +37,26 @@ def _strict_session_initialization_readback(
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
     require_turn_binding: bool = False,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None = None,
-) -> tuple[Job, Run, SequentialRunDelegation]:
-    provider = storage_provider
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        if expected_history is not None:
-            session.history.require_current(expected_history)
-        runtime = session.runtime
-        delegation_store = session.sequential_delegations
-        job = runtime.get_job(expected_job.id)
-        run = runtime.get_run(expected_run.id)
-        delegation = delegation_store.get(expected_delegation.delegation_id)
-        move_prefix = delegation_store.get_move_prefix(expected_run.id)
-        matching_events = session.events.list_events_for_job_or_run(
-            job_id=expected_job.id, run_id=expected_run.id
-        )
+    storage_phase: RunStoragePhase,
+    allow_absent: bool = False,
+) -> tuple[Job, Run, SequentialRunDelegation] | None:
+    if type(storage_phase) is not RunStoragePhase:
+        raise TypeError("initialization confirmation requires its owning phase")
+    storage_phase.require(scope=None)
+    session = storage_phase.session
+    runtime = session.runtime
+    delegation_store = session.sequential_delegations
+    job = runtime.get_job(expected_job.id)
+    run = runtime.get_run(expected_run.id)
+    delegation = delegation_store.get(expected_delegation.delegation_id)
+    if allow_absent and job is None and run is None and delegation is None:
+        # Recovery still has to prove that the same snapshot retains the
+        # unconsumed challenge. Partial lifecycle presence is never absence.
+        return None
+    move_prefix = delegation_store.get_move_prefix(expected_run.id)
+    matching_events = session.events.list_events_for_job_or_run(
+        job_id=expected_job.id, run_id=expected_run.id
+    )
     if (
         job != expected_job
         or run != expected_run
@@ -93,8 +93,8 @@ def _strict_session_initialization_readback(
             or matching_events[-1].actor_id != initiator.actor_id
         ):
             raise RuntimeError("sequential session initialization turn binding is missing.")
-        # The caller follows this Root readback with strict consumed-challenge
-        # and canonical turn readback before returning any launch custody.
+        # The owner also validates the consumed challenge and canonical turn
+        # within this same snapshot before returning launch custody.
         matching_events = matching_events[:-1]
     if tuple(event.event_type for event in matching_events) != (
         JOB_CREATED_EVENT_TYPE,

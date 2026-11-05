@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import closing, suppress
 from os import getpid
 from threading import RLock, current_thread, get_ident
 from typing import NoReturn
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.construction.initial.approval_abandon import (
     _complete_approved_response_construction_destination_abandon,
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
-    read_durable_sequential_run_response_construction_challenge,
+    _v2_challenge,
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
     SequentialRunResponseConstructionInitialCurrentnessCustody,
@@ -275,47 +276,28 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
             expected_history,
         ) = proof
         try:
-            readback = _strict_session_initialization_readback(
-                app_home=app_home,
-                storage_provider=storage_provider,
-                expected_history=expected_history,
-                expected_job=job,
-                expected_run=run,
-                expected_delegation=delegation,
-                initiator=initiator,
-                agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
-                binding=binding,
-                authority_scope=authority_scope,
-            )
-            durable = read_durable_sequential_run_response_construction_challenge(
-                app_home=app_home,
-                storage_provider=storage_provider,
-                expected_history=expected_history,
-                challenge_id=challenge.challenge_id,
-            )
-        except BaseException:
-            pass
-        else:
-            if readback == (job, run, delegation) and durable == receipt.challenge:
-                terminal._mark_committed()
-                return "committed"
-            return "unknown"
-        try:
-            with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-                storage.history.require_current(expected_history)
-                retained_job = storage.runtime.get_job(job.id)
-                retained_run = storage.runtime.get_run(run.id)
-                retained_delegation = storage.sequential_delegations.get(delegation.delegation_id)
-                durable = storage.sequential_challenges.get(challenge.challenge_id)
-                storage.history.require_current(expected_history)
+            with (closing(RunStorage(storage_provider, expected_history)) as owner,
+                  owner.read("response_construction.initialize_recovery") as phase):
+                readback = _strict_session_initialization_readback(
+                    storage_phase=phase,
+                    expected_job=job,
+                    expected_run=run,
+                    expected_delegation=delegation,
+                    initiator=initiator,
+                    agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    allow_absent=True,
+                )
+                durable = _v2_challenge(
+                    phase.session.sequential_challenges.get(challenge.challenge_id)
+                )
         except BaseException:
             return "unknown"
-        if (
-            retained_job is None
-            and retained_run is None
-            and retained_delegation is None
-            and durable == challenge
-        ):
+        if readback == (job, run, delegation) and durable == receipt.challenge:
+            terminal._mark_committed()
+            return "committed"
+        if readback is None and durable == challenge:
             return "not_committed"
         return "unknown"
     except BaseException:

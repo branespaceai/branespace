@@ -6,7 +6,7 @@ from branespace.data_layer.agent_custody.turns.function_reads import read_functi
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
@@ -73,6 +73,7 @@ class SQLiteFunctionToolTurnStore:
 
     def mark_run_bound(self, *, scope, **transition):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        return SQLiteAgentSessionTurnStore(self._connection).mark_function_tool_run_bound(
-            **transition
-        )
+        with repository_write(self, scope):
+            return SQLiteAgentSessionTurnStore(self._connection).mark_function_tool_run_bound(
+                **transition
+            )

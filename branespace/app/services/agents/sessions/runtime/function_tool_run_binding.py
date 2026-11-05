@@ -6,8 +6,6 @@ canonical turn state, exact saved selection and approved request must agree.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
@@ -86,7 +84,8 @@ def bind_consumed_function_tool_turn(
     events = storage.events
     turn = require_unbound_function_tool_turn(connection, consent=consent, storage=storage)
     payload = _payload(turn, consent, challenge, previous_revision=turn.revision)
-    event = events.append(
+    event = events.append_in_current_transaction(
+        scope=scope,
         event_type=FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         actor_id=consent.prepare_result.plan.payload["actor_id"],
@@ -105,33 +104,34 @@ def bind_consumed_function_tool_turn(
 def read_bound_function_tool_turn(
     *, consent, challenge, storage_provider=None, expected_history=None
 ):
-    """Strict live-launch readback; cancellation or projection drift never launches."""
+    """Own an independent live-launch confirmation when no parent owns its read."""
     try:
-        with _read_binding_snapshot(consent, storage_provider, expected_history) as (
-            connection,
-            storage,
-        ):
-            rows = _turn_for_consent(connection, consent, storage=storage)
-            turn, event = rows.turn, rows.lifecycle[-1]
-            if (
-                event.event_type != FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-                or event.payload
-                != _payload(turn, consent, challenge, previous_revision=turn.revision - 1)
-                or turn.move_id is not None
-            ):
-                raise ValueError
-            return turn
+        if expected_history is None:
+            raise FunctionToolTurnBindingUnavailable()
+        with (storage_provider.phase_session(readonly=True, expected_history=expected_history) as owner,
+              owner.admitted_read() as (storage, _)):
+            return read_bound_function_tool_turn_in_session(
+                consent=consent, challenge=challenge, storage=storage,
+            )
     except Exception:
         raise FunctionToolTurnBindingUnavailable() from None
 
 
-@contextmanager
-def _read_binding_snapshot(consent, provider, history):
-    if history is None:
-        raise FunctionToolTurnBindingUnavailable()
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        session.history.require_current(history)
-        yield None, session
+def read_bound_function_tool_turn_in_session(*, consent, challenge, storage):
+    """Validate the canonical turn in the initialization owner's coherent read."""
+    try:
+        storage.require_coherent_read()
+        rows = _turn_for_consent(None, consent, storage=storage)
+        turn, event = rows.turn, rows.lifecycle[-1]
+        if (
+            event.event_type != FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+            or event.payload != _payload(turn, consent, challenge, previous_revision=turn.revision - 1)
+            or turn.move_id is not None
+        ):
+            raise ValueError
+        return turn
+    except Exception:
+        raise FunctionToolTurnBindingUnavailable() from None
 
 
 def _turn_for_consent(connection, consent, *, storage):

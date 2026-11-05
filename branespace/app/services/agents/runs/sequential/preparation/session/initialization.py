@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from threading import get_ident
@@ -9,9 +10,6 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     _transaction_utc_timestamp,
 )
@@ -53,6 +51,7 @@ from branespace.kernel.domain.governance.agent_run_policy import (
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
 
@@ -360,6 +359,7 @@ def _initialize_sequential_agent_session(
     sealed_authority: object | None,
     fixture_challenge_consumption_guard: object | None,
     storage_provider: ConversationStorageProvider | None = None,
+    fixture_history: CoreHistoryAdmission | None = None,
 ) -> SequentialAgentSessionInitializationResult:
     """Initialize either the explicit fixture seam or the production launch fence."""
 
@@ -466,15 +466,11 @@ def _initialize_sequential_agent_session(
             if storage_provider is None:
                 raise ValueError("Fixture initialization requires its owning selected storage.")
             provider = storage_provider
-            expected_history = None
-        with provider.session() as session:
-            challenge_store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as transaction_scope:
-                if expected_history is None:
-                    # Fixture consent is synthetic; storage history remains exact.
-                    expected_history = session.history.current(scope=transaction_scope)
-                else:
-                    session.history.require_current(expected_history, scope=transaction_scope)
+            expected_history = fixture_history
+        with closing(RunStorage(provider, expected_history)) as owner:
+            with owner.write("sequential.initialize") as phase:
+                session, transaction_scope = phase.session, phase.scope
+                challenge_store = session.sequential_challenges
                 effective_seed = delegation_scope_seed
                 durable_challenge = None
                 if approved_challenge is not None:
@@ -556,7 +552,7 @@ def _initialize_sequential_agent_session(
                             authority=sealed_authority,
                         )
             committed = True
-    except TransactionOutcomeUnknownError:
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",
             reason=SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON,
@@ -587,12 +583,11 @@ def _initialize_sequential_agent_session(
 
     if invalidated_challenge is not None:
         try:
-            durable_invalidated = _strict_sequential_run_challenge_readback(
-                app_home=app_home,
-                expected=invalidated_challenge,
-                storage_provider=provider,
-                expected_history=expected_history,
-            )
+            with (closing(RunStorage(provider, expected_history)) as owner,
+                  owner.read("sequential.initialize_confirmation") as phase):
+                durable_invalidated = _strict_sequential_run_challenge_readback(
+                    expected=invalidated_challenge, storage_phase=phase,
+                )
         except Exception:
             return SequentialAgentSessionInitializationResult(
                 state="outcome_unknown",
@@ -617,30 +612,28 @@ def _initialize_sequential_agent_session(
         )
     durable_consumed: SequentialRunSupervisedChallenge | None = None
     try:
-        readback = _strict_session_initialization_readback(
-            app_home=app_home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            expected_job=job,
-            expected_run=run,
-            expected_delegation=delegation,
-            initiator=initiator,
-            agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
-            binding=binding,
-            authority_scope=authority_scope,
-            require_turn_binding=sealed_authority is not None
-            and sealed_authority.function_tool_consent is not None,
-        )
-        if consumed_challenge is not None:
-            durable_consumed = _strict_sequential_run_challenge_readback(
-                app_home=app_home,
-                expected=consumed_challenge,
-                storage_provider=provider,
-                expected_history=expected_history,
+        with (closing(RunStorage(provider, expected_history)) as owner,
+              owner.read("sequential.initialize_confirmation") as phase):
+            readback = _strict_session_initialization_readback(
+                storage_phase=phase,
+                expected_job=job,
+                expected_run=run,
+                expected_delegation=delegation,
+                initiator=initiator,
+                agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
+                binding=binding,
+                authority_scope=authority_scope,
+                require_turn_binding=sealed_authority is not None
+                and sealed_authority.function_tool_consent is not None,
             )
-            _require_initialization_turn_readback(
-                challenge=durable_consumed, authority=sealed_authority
-            )
+            if consumed_challenge is not None:
+                durable_consumed = _strict_sequential_run_challenge_readback(
+                    expected=consumed_challenge,
+                    storage_phase=phase,
+                )
+                _require_initialization_turn_readback(
+                    challenge=durable_consumed, authority=sealed_authority, storage_phase=phase
+                )
     except Exception:
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown",

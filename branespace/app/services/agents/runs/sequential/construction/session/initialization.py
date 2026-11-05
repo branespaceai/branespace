@@ -13,7 +13,6 @@ from branespace.app.services.agents.runs.sequential.construction.initial.challen
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     SequentialRunResponseConstructionChallengeConsumptionReceipt,
-    read_durable_sequential_run_response_construction_challenge,
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     consume_sequential_run_response_construction_challenge_in_current_transaction_with_receipt as _consume_v2_challenge,
@@ -61,6 +60,7 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     invalidate_sequential_run_response_construction_challenge,
+    revalidate_sequential_run_response_construction_supervised_challenge,
     validate_sequential_run_response_construction_challenge_prepare_result,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -80,8 +80,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
@@ -404,11 +402,12 @@ def _initialize_approved_sequential_response_construction_agent_session(
 
     if invalidated is not None:
         try:
-            durable_invalidated = _strict_v2_challenge_readback(
-                **storage_inputs,
-                app_home=app_home,
-                expected=invalidated,
-            )
+            with (closing(RunStorage(
+                storage_inputs["storage_provider"], storage_inputs["expected_history"],
+            )) as owner, owner.read("response_construction.initialize_confirmation") as phase):
+                durable_invalidated = _strict_v2_challenge_readback(
+                    expected=invalidated, storage_phase=phase,
+                )
         except Exception:
             return _failed_result("outcome_unknown")
         except BaseException:
@@ -434,22 +433,23 @@ def _initialize_approved_sequential_response_construction_agent_session(
             or delegation is None
         ):
             raise RuntimeError(_INITIALIZATION_OUTCOME_UNKNOWN)
-        readback = _strict_session_initialization_readback(
-            **storage_inputs,
-            app_home=app_home,
-            expected_job=job,
-            expected_run=run,
-            expected_delegation=delegation,
-            initiator=initiator,
-            agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
-            binding=binding,
-            authority_scope=authority_scope,
-        )
-        durable_consumed = _strict_v2_challenge_readback(
-            **storage_inputs,
-            app_home=app_home,
-            expected=receipt.challenge,
-        )
+        with (closing(RunStorage(
+            storage_inputs["storage_provider"], storage_inputs["expected_history"],
+        )) as owner, owner.read("response_construction.initialize_confirmation") as phase):
+            readback = _strict_session_initialization_readback(
+                storage_phase=phase,
+                expected_job=job,
+                expected_run=run,
+                expected_delegation=delegation,
+                initiator=initiator,
+                agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
+                binding=binding,
+                authority_scope=authority_scope,
+            )
+            durable_consumed = _strict_v2_challenge_readback(
+                storage_phase=phase,
+                expected=receipt.challenge,
+            )
         consumed_claim = token_custody.claim_consumed(durable_consumed)
         if exact_memory_owner is not None:
             memory_run_custody = exact_memory_owner.transfer_after_readback(
@@ -664,21 +664,15 @@ def _require_exact_consumption_receipt(
 
 
 def _strict_v2_challenge_readback(
-    *,
-    app_home: Path,
-    expected: SequentialRunResponseConstructionSupervisedChallenge,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None,
+    *, expected: SequentialRunResponseConstructionSupervisedChallenge, storage_phase,
 ) -> SequentialRunResponseConstructionSupervisedChallenge:
-    current = read_durable_sequential_run_response_construction_challenge(
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        app_home=app_home,
-        challenge_id=expected.challenge_id,
+    storage_phase.require(scope=None)
+    current = revalidate_sequential_run_response_construction_supervised_challenge(
+        storage_phase.session.sequential_challenges.get(expected.challenge_id)
     )
     if current != expected:
         raise RuntimeError(_INITIALIZATION_OUTCOME_UNKNOWN)
-    return expected
+    return current
 
 
 def _failed_result(state: str) -> SequentialResponseConstructionAgentSessionInitializationResult:

@@ -11,6 +11,7 @@ from pickle import dumps
 from threading import Event
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as persistence,
 )
@@ -144,6 +145,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)
             captured = {}
+            owners = []
             original = session_readback._strict_session_initialization_readback
             read_events = SQLiteEventStore.list_events_for_job_or_run
 
@@ -153,8 +155,14 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             def readback(**values):
                 captured.update(values)
+                owners.append(values["storage_phase"].owner)
                 with patch.object(SQLiteEventStore, "list_events_for_job_or_run", read_in_snapshot):
                     return original(**values)
+
+            def fresh_readback(**values):
+                with (closing(RunStorage(owners[0].provider, owners[0].history)) as owner,
+                      owner.read("fixture.initialize_confirmation") as phase):
+                    return original(**dict(values, storage_phase=phase))
 
             with (
                 patch.object(
@@ -171,7 +179,9 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             live = handoff.claim_initialized()
             handoff.acknowledge_initialized(live)
             try:
-                expected = original(**captured)
+                with self.assertRaisesRegex(RuntimeError, "inactive"):
+                    original(**captured)
+                expected = fresh_readback(**captured)
                 with closing(
                     connect_existing_database(database_path(arranged.base.app_home))
                 ) as connection:
@@ -213,13 +223,13 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                                     with self.assertRaisesRegex(
                                         RuntimeError, "initialization events are incoherent"
                                     ):
-                                        original(**captured)
+                                        fresh_readback(**captured)
                                 finally:
                                     preserved.backup(connection)
-                                self.assertEqual(original(**captured), expected)
+                                self.assertEqual(fresh_readback(**captured), expected)
                         turn_values = dict(captured, require_turn_binding=True)
                         with self.assertRaisesRegex(RuntimeError, "turn binding is missing"):
-                            original(**turn_values)
+                            fresh_readback(**turn_values)
                         for source, actor, accepted in (
                             (
                                 session_readback.AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -237,15 +247,15 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                                     payload={"job_id": job_id, "run_id": run_id},
                                 )
                                 if accepted:
-                                    self.assertEqual(original(**turn_values), expected)
+                                    self.assertEqual(fresh_readback(**turn_values), expected)
                                 else:
                                     with self.assertRaisesRegex(
                                         RuntimeError, "turn binding is missing"
                                     ):
-                                        original(**turn_values)
+                                        fresh_readback(**turn_values)
                             finally:
                                 preserved.backup(connection)
-                self.assertEqual(original(**captured), expected)
+                self.assertEqual(fresh_readback(**captured), expected)
             finally:
                 live._revoke_after_execution()
 

@@ -211,7 +211,22 @@ class SelectedInitializationContract:
             )
 
     def test_selected_production_consumption_returns_fresh_zero_move_custody(self):
-        sealed = self.seal()
+        selected = self.provider
+
+        class OwnedProvider:
+            sealed = False
+
+            def session(self, **values):
+                if self.sealed:
+                    raise AssertionError("Initialization opened an unowned session")
+                return selected.session(**values)
+
+            def phase_session(self, **values):
+                return selected.phase_session(**values)
+
+        provider = OwnedProvider()
+        sealed = self.seal(provider)
+        provider.sealed = True
         with patch(
             "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("reselected"),
@@ -233,6 +248,34 @@ class SelectedInitializationContract:
             app_home=self.consent.app_home, challenge_id=self.challenge.challenge_id
         )
         self.assertEqual(original, self.challenge)
+
+    def test_initialization_confirmation_shares_one_phase_for_lifecycle_and_challenge(self):
+        sealed = self.seal()
+        lifecycle = initialization._strict_session_initialization_readback
+        challenge = initialization._strict_sequential_run_challenge_readback
+        phases = []
+        owners = []
+
+        def read_lifecycle(**values):
+            phases.append(values.get("storage_phase"))
+            owners.append(values["storage_phase"].owner)
+            return lifecycle(**values)
+
+        def read_challenge(**values):
+            phases.append(values.get("storage_phase"))
+            return challenge(**values)
+
+        with (patch.object(initialization, "_strict_session_initialization_readback", read_lifecycle),
+              patch.object(initialization, "_strict_sequential_run_challenge_readback", read_challenge)):
+            result = self.consume(sealed)
+        self.assertEqual(result.state, "initialized", result.reason)
+        self.assertEqual(len(phases), 2)
+        self.assertIsNotNone(phases[0])
+        self.assertIs(phases[0], phases[1])
+        self.assertEqual(phases[0].operation, "sequential.initialize_confirmation")
+        self.assertIsNone(owners[0]._phase)
+        with self.assertRaisesRegex(RuntimeError, "inactive"):
+            phases[0].require()
 
     def assert_no_lifecycle(self, *, state="approved"):
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -318,15 +361,15 @@ class SelectedInitializationContract:
         selected = self.provider
 
         class UncertainCleanup:
-            def phase_session(self, **values):
-                return selected.phase_session(**values)
-
             @contextmanager
-            def session(self, *, readonly=False):
-                with selected.session(readonly=readonly) as session:
-                    yield session
-                if not readonly:
+            def phase_session(self, **values):
+                with selected.phase_session(**values) as owner:
+                    yield owner
+                if not values.get("readonly", False):
                     raise LookupError("injected cleanup uncertainty")
+
+            def session(self, *, readonly=False):
+                return selected.session(readonly=readonly)
 
         result = self.consume(self.seal(UncertainCleanup()))
         self.assertEqual(result.state, "outcome_unknown")
@@ -366,17 +409,17 @@ class SelectedInitializationContract:
         class SwitchAfterCommit:
             committed = False
 
+            @contextmanager
             def phase_session(self, **values):
                 provider = foreign if self.committed else selected
-                return provider.phase_session(**values)
+                with provider.phase_session(**values) as owner:
+                    yield owner
+                if not values.get("readonly", False):
+                    self.committed = True
 
-            @contextmanager
             def session(self, *, readonly=False):
                 provider = foreign if self.committed else selected
-                with provider.session(readonly=readonly) as session:
-                    yield session
-                if not readonly:
-                    self.committed = True
+                return provider.session(readonly=readonly)
 
         result = self.consume(self.seal(SwitchAfterCommit()))
         self.assertEqual(result.state, "outcome_unknown")

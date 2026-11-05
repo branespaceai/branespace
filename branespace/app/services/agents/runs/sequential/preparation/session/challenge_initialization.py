@@ -747,33 +747,27 @@ def _consume_initial_challenge_in_transaction(
     return consumed
 
 
-def _require_initialization_turn_readback(*, challenge, authority):
+def _require_initialization_turn_readback(*, challenge, authority, storage_phase):
+    storage_phase.require(scope=None)
     if authority is not None and authority.function_tool_consent is not None:
         from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
-            read_bound_function_tool_turn,
+            read_bound_function_tool_turn_in_session,
         )
 
-        consent = authority.function_tool_consent
-        read_bound_function_tool_turn(
-            consent=consent,
-            challenge=challenge,
-            storage_provider=authority.storage_provider,
-            expected_history=authority.history,
+        if (storage_phase.owner.provider is not authority.storage_provider
+                or storage_phase.owner.history != authority.history):
+            raise ValueError("initialization confirmation belongs to another owner")
+        read_bound_function_tool_turn_in_session(
+            consent=authority.function_tool_consent, challenge=challenge,
+            storage=storage_phase.session,
         )
 
 
 def _strict_sequential_run_challenge_readback(
-    *,
-    app_home: Path,
-    expected: SequentialRunSupervisedChallenge,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None = None,
+    *, expected: SequentialRunSupervisedChallenge, storage_phase: RunStoragePhase,
 ) -> SequentialRunSupervisedChallenge:
-    provider = storage_provider
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        if expected_history is not None:
-            session.history.require_current(expected_history)
-        current = session.sequential_challenges.get(expected.challenge_id)
+    storage_phase.require(scope=None)
+    current = storage_phase.session.sequential_challenges.get(expected.challenge_id)
     if current != expected:
         raise ValueError("sequential Run challenge strict readback is inexact.")
     return current
