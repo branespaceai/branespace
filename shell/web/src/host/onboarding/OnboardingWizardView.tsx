@@ -1,5 +1,5 @@
 import type { RuntimeSetupOperations } from "../../contracts/onboarding/runtimeSetup";
-import { Accordion, Button, Collapsible, DialogWindow, Icon, SegmentedControl } from "@brane-uikit";
+import { Accordion, Button, DialogWindow, Icon, SegmentedControl } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, type Accessor } from "solid-js";
 import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import { SystemManagedWorkspacesPanel } from "../system/managed/SystemManagedWorkspacesPanel";
@@ -425,13 +425,17 @@ function PermissionsStep(props: { model: OnboardingWizardViewModel }) {
           </tr>}</For>
         </UiKeyValueTable>
         <p>These grants permit the exact recipients above to process the corresponding conversation or memory material. They persist until revoked or their bindings change.</p>
-        <Collapsible>
-          <Collapsible.Trigger class="br-button br-collapsible__trigger" data-variant="quiet" data-size="small"><Icon name="chevron" />Exact profile scope</Collapsible.Trigger>
-          <Collapsible.Content class="br-collapsible__content"><UiKeyValueTable label="Exact profile grants" compact>
-            <tr><th scope="row">Binding</th><td><code>{authority().bindingDigest}</code></td></tr>
-            <For each={authority().requiredGrants}>{grant => <tr><th scope="row">{authorityGrantLabel(grant.kind)}</th><td><code>{grant.authorityScopeDigest}</code></td></tr>}</For>
-          </UiKeyValueTable></Collapsible.Content>
-        </Collapsible>
+        <Accordion class="br-accordion" collapsible>
+          <Accordion.Item class="br-accordion__item" value="profile-scope">
+            <Accordion.Header class="br-accordion__heading">
+              <Accordion.Trigger class="br-accordion__trigger">Exact profile scope<Icon name="plus" /></Accordion.Trigger>
+            </Accordion.Header>
+            <Accordion.Content class="br-accordion__content"><UiKeyValueTable label="Exact profile grants" compact>
+              <tr><th scope="row">Binding</th><td><code>{authority().bindingDigest}</code></td></tr>
+              <For each={authority().requiredGrants}>{grant => <tr><th scope="row">{authorityGrantLabel(grant.kind)}</th><td><code>{grant.authorityScopeDigest}</code></td></tr>}</For>
+            </UiKeyValueTable></Accordion.Content>
+          </Accordion.Item>
+        </Accordion>
       </>}</Show>
       <div class="br-dialog__actions">
         <UiAsyncButton variant="secondary" disabled={model.busy()} onClick={() => profile.refresh()}>Refresh profile permissions</UiAsyncButton>
