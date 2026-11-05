@@ -193,7 +193,10 @@ class SequentialComputerOperationPreparation(Protocol):
     @property
     def contract_id(self) -> str: ...
 
-    def freeze_into(self, *, handoff: ComputerResourceOperationHandoff) -> None: ...
+    def freeze_into(
+        self, *, handoff: ComputerResourceOperationHandoff,
+        durable_quarantined_physical_resource_lock_ids: tuple[str, ...],
+    ) -> None: ...
 
     def operation_request_commitment(
         self,
@@ -214,6 +217,7 @@ class SequentialComputerOperationCurrentness(Protocol):
         delegation: SequentialRunDelegation,
         run_id: str,
         operation_id: str,
+        storage: RunStorage,
     ) -> SequentialComputerOperationPreparation: ...
 
 

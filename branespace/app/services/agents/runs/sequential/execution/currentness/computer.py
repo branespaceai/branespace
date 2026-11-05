@@ -317,37 +317,50 @@ class SequentialFixtureComputerCurrentnessProof:
         delegation: SequentialRunDelegation,
         run_id: str,
         operation_id: str,
+        storage,
     ) -> SequentialComputerOperationPreparation:
         """Prepare one exact fresh resource under the still-current Run profile."""
 
         if type(operation_id) is not str or get_ident() != self._owner_thread_id:
             raise RuntimeError("sequential computer operation preparation is unavailable.")
         with plugin_runtime_callback_gate(), self._lock:
-            current = self.inspect_fixture_computer_currentness(
-                binding=self._binding,
-                authority_scope=self._authority_scope,
-                delegation=delegation,
-                run_id=run_id,
-                host_generation_id=self._direct_binding.host_generation_id,
-                output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-            )
-            if current is not SEQUENTIAL_EXECUTION_CURRENT:
+            resource = self._run_resource
+            if (storage.provider is not resource._storage_provider
+                    or storage.history != resource._storage_history):
                 raise RuntimeError("sequential computer operation preparation is unavailable.")
-            prepared = self._prepare_mounted_resource()
-            fresh = self._run_resource._fresh_operation_from(
-                prepared_resource=prepared,
-                delegation_id=delegation.delegation_id,
-                operation_id=operation_id,
-                lock=self._lock,
-            )
-            if not sequential_run_computer_resource_matches_profile(
-                fresh,
-                binding=self._run_binding,
-                policy=self._run_policy,
-                limits=self._run_limits,
-            ):
-                raise RuntimeError("sequential computer operation preparation is unavailable.")
-            return fresh
+            with storage.read("computer_resource.prepare") as phase:
+                current = self.inspect_fixture_computer_currentness(
+                    binding=self._binding, authority_scope=self._authority_scope,
+                    delegation=delegation, run_id=run_id,
+                    host_generation_id=self._direct_binding.host_generation_id,
+                    output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+                    storage_session=phase.session, resolve_resource=False,
+                )
+                if current is not SEQUENTIAL_EXECUTION_CURRENT:
+                    raise RuntimeError("sequential computer operation preparation is unavailable.")
+                phase.session.computer_delegation_policy.inspect().policy.require_permits(
+                    computer_allowance=self._run_policy.payload["computer_allowance"],
+                    delegation_lifetime_seconds=self._run_policy.payload["delegation_lifetime_seconds"],
+                )
+                quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+            prepared = self._prepare_mounted_resource(durable_quarantine_ids=quarantine)
+            try:
+                if not _prepared_resource_matches_sealed_run_profile(
+                    prepared=prepared, direct_binding=self._direct_binding,
+                    run_binding=self._run_binding, run_policy=self._run_policy,
+                    run_limits=self._run_limits,
+                ):
+                    raise RuntimeError("sequential computer operation preparation is unavailable.")
+                remote = resource._remote_presenter_context_for_operation_approval()
+                if remote is not None:
+                    remote.require_current()
+                return resource._fresh_operation_from(
+                    prepared_resource=prepared, delegation_id=delegation.delegation_id,
+                    operation_id=operation_id, lock=self._lock,
+                )
+            except BaseException:
+                self._catalog.revoke_prepared_resource(prepared)
+                raise
 
     def __copy__(self) -> NoReturn:
         raise TypeError("fixture computer currentness proof is noncopyable.")
@@ -393,7 +406,7 @@ class SequentialFixtureComputerCurrentnessProof:
                         runtime_session = storage_session
                         owns_preparation_read = (
                             enforce_shared_quarantine and owned_active_operation_id is None
-                            and runtime_observation is None and storage_session is None
+                            and storage_session is None
                         )
                         if owns_preparation_read:
                             resource = self._run_resource
@@ -414,7 +427,7 @@ class SequentialFixtureComputerCurrentnessProof:
                                 "storage_session": runtime_session, "transaction_scope": transaction_scope,
                             }),
                         )
-                        if owns_preparation_read:
+                        if enforce_shared_quarantine and owned_active_operation_id is None:
                             preparation_quarantine_ids = (
                                 runtime_session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
                             )
@@ -465,8 +478,6 @@ class SequentialFixtureComputerCurrentnessProof:
                     if owned_active_operation_id is not None
                     else preparation_quarantine_ids
                     if preparation_quarantine_ids is not None
-                    else self._quarantine_snapshot()
-                    if enforce_shared_quarantine
                     else ()
                 )
                 physical_lock_id = self._direct_binding.physical_resource_lock_id
@@ -659,24 +670,13 @@ class SequentialFixtureComputerCurrentnessProof:
     def _prepare_mounted_resource(
         self,
         *,
-        durable_quarantine_ids: tuple[str, ...] | None = None,
+        durable_quarantine_ids: tuple[str, ...],
     ) -> PreparedComputerResource:
-        quarantine_ids = (
-            self._quarantine_snapshot()
-            if durable_quarantine_ids is None
-            else durable_quarantine_ids
-        )
         return self._catalog.prepare_resource(
             resource_reference=self._identity.resource_reference,
             identity=self._identity,
-            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantine_ids,
         )
-
-    def _quarantine_snapshot(self):
-        resource = self._run_resource
-        with resource._storage_provider.session(readonly=True) as session, session.read_snapshot():
-            session.history.require_current(resource._storage_history)
-            return session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
 
 
 _FIXTURE_COMPUTER_PROOF_GUARD = object()
@@ -981,6 +981,6 @@ def _canonical_source_roots(value: Any) -> tuple[Path, ...]:
 _CURRENTNESS_INSPECTION_IMPLEMENTATIONS = tuple(
     (name, getattr(SequentialComputerCurrentnessProof, name)) for name in (
         "inspect_fixture_computer_currentness", "_inspect_mounted_resource",
-        "_prepare_mounted_resource", "_quarantine_snapshot",
+        "_prepare_mounted_resource",
     )
 )

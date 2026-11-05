@@ -271,22 +271,23 @@ class SequentialRunComputerResourcePreparation:
         operation_id: str | None,
         lock: RLock,
     ) -> SequentialRunComputerResourcePreparation:
-        """Rebind the same sealed Run profile to one fresh catalog preparation."""
+        """Rebind locally after the Run owner validates policy and fresh resource metadata."""
 
         self._require_thread()
         if self._channel_grant_review is not None:
             raise RuntimeError("channel_grant_review_is_not_execution_authority")
-        policy = self._policy.payload
-        fresh = prepare_sequential_run_computer_resource(
+        if prepared_resource.binding != self._prepared_resource.binding:
+            raise RuntimeError("sequential computer resource profile changed.")
+        return SequentialRunComputerResourcePreparation(
+            _guard=_PROFILE_PREPARATION_GUARD,
             app_home=self._app_home,
             storage_provider=self._storage_provider,
+            storage_history=self._storage_history,
             catalog=self._catalog,
             prepared_resource=prepared_resource,
-            presenter_id=policy["presenter_id"],
-            approval_method=policy["approval_method"],
-            predicate_count=policy["predicate_count"],
-            computer_allowance=policy["computer_allowance"],
-            delegation_lifetime_seconds=policy["delegation_lifetime_seconds"],
+            binding=self._binding,
+            policy=self._policy,
+            limits=self._limits,
             challenge_token=self._challenge_token,
             delegation_id=delegation_id,
             operation_id=operation_id,
@@ -294,22 +295,12 @@ class SequentialRunComputerResourcePreparation:
             web_presenter=self._web_presenter,
             remote_presenter=self._remote_presenter,
         )
-        if (
-            fresh._storage_history != self._storage_history
-            or not sequential_run_computer_resource_matches_profile(
-                fresh,
-                binding=self._binding,
-                policy=self._policy,
-                limits=self._limits,
-            )
-        ):
-            raise RuntimeError("sequential computer resource profile changed.")
-        return fresh
 
     def freeze_into(
         self,
         *,
         handoff: ComputerResourceOperationHandoff,
+        durable_quarantined_physical_resource_lock_ids: tuple[str, ...],
     ) -> None:
         """Freeze the exact operation-bound preparation once."""
 
@@ -319,16 +310,11 @@ class SequentialRunComputerResourcePreparation:
         with self._lock:
             if self._used or self._operation_id is None:
                 raise RuntimeError("sequential computer resource preparation is unavailable.")
-            with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
-                session.history.require_current(self._storage_history)
-                quarantine_ids = (
-                    session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
-                )
             self._used = True
             self._catalog.freeze_prepared_resource(
                 preparation=self._prepared_resource,
                 operation_id=self._operation_id,
-                durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+                durable_quarantined_physical_resource_lock_ids=durable_quarantined_physical_resource_lock_ids,
                 handoff=handoff,
             )
 
@@ -567,8 +553,10 @@ def prepare_sequential_run_computer_resource(
     if storage_provider is None:
         raise TypeError("computer resource preparation requires selected runtime storage.")
     provider = storage_provider
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        history = session.history.current()
+    with (
+        provider.phase_session(readonly=True) as owner,
+        owner.admitted_read() as (session, history),
+    ):
         session.computer_delegation_policy.inspect().policy.require_permits(
             computer_allowance=computer_allowance,
             delegation_lifetime_seconds=delegation_lifetime_seconds,

@@ -231,6 +231,7 @@ class SequentialAgentComputerCallback:
                 delegation=delegation,
                 run_id=self._identity.run_id,
                 operation_id=operation_id,
+                storage=self._persistence.storage,
             )
             _require_preparation_matches_callback(
                 preparation,
@@ -273,6 +274,7 @@ class SequentialAgentComputerCallback:
                     delegation=delegation,
                     run_id=self._identity.run_id,
                     operation_id=operation_id,
+                    storage=self._persistence.storage,
                 )
                 _require_preparation_matches_callback(
                     preparation,
@@ -328,7 +330,12 @@ class SequentialAgentComputerCallback:
             approval_invalidation_code = (
                 SequentialComputerOperationApprovalInvalidationCode.BINDING_CHANGED
             )
-            preparation.freeze_into(handoff=resource)
+            with self._persistence.storage.read("computer_resource.freeze") as phase:
+                quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+            preparation.freeze_into(
+                handoff=resource,
+                durable_quarantined_physical_resource_lock_ids=quarantine,
+            )
             self._publish_active_operation_handoff(
                 operation_id=operation_id,
                 handoff=resource,

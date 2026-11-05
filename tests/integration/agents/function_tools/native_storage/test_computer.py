@@ -15,8 +15,15 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
+    SequentialComputerCurrentnessProof,
+)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
+)
+from branespace.app.services.governance.computer_delegation_policy import (
+    inspect_computer_delegation_policy,
+    replace_computer_delegation_policy,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE as INTENT,
@@ -112,6 +119,40 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
 
     def test_actual_worker_completes_one_selected_computer_operation(self):
         self.assert_completed(self.launch())
+
+    def test_policy_change_during_resource_resolution_blocks_the_effect(self):
+        custody = self.consume()
+        original = SequentialComputerCurrentnessProof.prepare_computer_operation
+        changed = []
+
+        def preparing(proof, **arguments):
+            catalog = type(proof._catalog)
+            resolve = catalog.prepare_resource
+
+            def resolve_then_tighten(owner, **values):
+                self.assertIsNone(arguments["storage"]._phase)
+                resource = resolve(owner, **values)
+                current = inspect_computer_delegation_policy(storage_provider=self.provider)
+                replace_computer_delegation_policy(
+                    storage_provider=self.provider,
+                    expected_revision=current.revision,
+                    policy={**current.policy.value(), "maximum_delegation_lifetime_seconds": 1},
+                    command_origin="local.http",
+                )
+                changed.append(True)
+                return resource
+
+            with patch.object(catalog, "prepare_resource", new=resolve_then_tighten):
+                return original(proof, **arguments)
+
+        with patch.object(SequentialComputerCurrentnessProof, "prepare_computer_operation", preparing):
+            result = self.launch(custody)
+        self.assertEqual(changed, [True])
+        self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertFalse(self.source.computer_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
+            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
 
     def test_operation_approval_is_consumed_by_the_actual_worker_once(self):
         self.operation_approval = True

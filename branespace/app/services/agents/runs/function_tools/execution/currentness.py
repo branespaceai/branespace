@@ -476,8 +476,10 @@ class FunctionToolRunCurrentness:
         # Computer T1 reserves its allowance in the same transaction as the Move.
         return revision + 1 if role is SequentialMoveRole.COMPUTER_EXECUTION else revision
 
-    def prepare_computer_operation(self, *, delegation, run_id, operation_id):
+    def prepare_computer_operation(self, *, delegation, run_id, operation_id, storage):
         self._check()
+        if storage is not self._storage:
+            raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
         self._require_retained_role(SequentialMoveRole.COMPUTER_EXECUTION)
         with self._storage.read("run.currentness.read") as phase:
             scope = phase.scope
@@ -489,6 +491,7 @@ class FunctionToolRunCurrentness:
                 delegation=delegation,
                 run_id=run_id,
                 operation_id=operation_id,
+                storage=storage,
             )
         )
 

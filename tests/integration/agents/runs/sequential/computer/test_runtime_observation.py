@@ -92,8 +92,8 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             with (
                 patch.object(type(provider), "phase_session", phase_session),
                 patch.object(type(catalog), "prepare_resource", prepare_resource),
-                patch.object(type(harness.proof), "_quarantine_snapshot",
-                             side_effect=AssertionError("Quarantine opened its own reader")),
+                patch.object(type(provider), "session",
+                             side_effect=AssertionError("Preparation opened a raw session")),
             ):
                 self.assertIs(
                     harness.proof._inspect_mounted_resource(enforce_shared_quarantine=True),

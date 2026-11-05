@@ -525,6 +525,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 resolve.assert_not_called()
                 with self.assertRaises(RuntimeError):
                     harness.custody.prepare_computer_operation(
+                        storage=harness.storage,
                         delegation=harness.claim.delegation, run_id=harness.claim.run.id,
                         operation_id="20000000-0000-4000-8000-000000000009",
                     )

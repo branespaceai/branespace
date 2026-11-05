@@ -313,6 +313,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     "mounted computer resources unavailable",
                 ):
                     harness.custody.prepare_computer_operation(
+                        storage=harness.storage,
                         delegation=harness.claim.delegation,
                         run_id=harness.claim.run.id,
                         operation_id="40000000-0000-4000-8000-000000000004",
@@ -332,11 +333,33 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
     def test_fresh_computer_operation_uses_run_profile_and_private_token_custody(self) -> None:
         with _currentness_harness() as harness:
             operation_id = "40000000-0000-4000-8000-000000000001"
-            preparation = harness.custody.prepare_computer_operation(
-                delegation=harness.claim.delegation,
-                run_id=harness.claim.run.id,
-                operation_id=operation_id,
-            )
+            provider = harness.storage.provider
+            acquire = provider.phase_session
+            catalog = harness.mounted_runtime.computer_resources
+            resolve = type(catalog).prepare_resource
+            acquisitions, resolutions = [], []
+
+            def phase(owner, *args, **kwargs):
+                self.assertIs(owner, provider)
+                acquisitions.append(True)
+                return acquire(*args, **kwargs)
+
+            def prepared_resource(owner, **values):
+                self.assertIsNone(harness.storage._phase)
+                resolutions.append(True)
+                return resolve(owner, **values)
+
+            with (
+                patch.object(type(provider), "phase_session", new=phase),
+                patch.object(type(provider), "session", side_effect=AssertionError("raw session")),
+                patch.object(type(catalog), "prepare_resource", new=prepared_resource),
+            ):
+                preparation = harness.custody.prepare_computer_operation(
+                    storage=harness.storage, delegation=harness.claim.delegation,
+                    run_id=harness.claim.run.id, operation_id=operation_id,
+                )
+            self.assertEqual(acquisitions, [True])
+            self.assertEqual(resolutions, [True])
             self.assertIsInstance(preparation, SequentialComputerOperationPreparation)
             self.assertEqual(preparation.operation_id, operation_id)
             self.assertEqual(preparation.binding, harness.claim.binding.computer_binding)
@@ -360,7 +383,11 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             )
             self.assertRegex(commitment, r"^hmac-sha256:[0-9a-f]{64}$")
             handoff = ComputerResourceOperationHandoff()
-            preparation.freeze_into(handoff=handoff)
+            with harness.storage.read("computer_resource.freeze") as phase:
+                quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+            preparation.freeze_into(
+                handoff=handoff, durable_quarantined_physical_resource_lock_ids=quarantine,
+            )
             handoff.close_proven_pre_t1()
 
     def test_policy_tightening_fences_new_authority_without_blocking_settlement(self):
@@ -381,6 +408,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             self.assertIs(initial, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
             with self.assertRaises(ComputerDelegationPolicyDenied):
                 harness.custody.prepare_computer_operation(
+                    storage=harness.storage,
                     delegation=harness.claim.delegation,
                     run_id=harness.claim.run.id,
                     operation_id="40000000-0000-4000-8000-000000000009",
@@ -474,6 +502,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             def prepare() -> None:
                 try:
                     custody.prepare_computer_operation(
+                        storage=harness.storage,
                         delegation=delegation,
                         run_id=run.id,
                         operation_id="40000000-0000-4000-8000-000000000003",
@@ -584,6 +613,7 @@ class _Harness:
     computer_proof: SequentialFixtureComputerCurrentnessProof
     computer_resource: SequentialRunComputerResourcePreparation
     custody: SequentialAgentExecutionCurrentnessCustody
+    storage: RunStorage
 
     def observe(self, inspect, **values):
         with (
@@ -725,6 +755,7 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
                 memory_currentness=None,
                 fixture_computer_currentness=proof,
             )
+            storage = RunStorage(claim._storage_provider, claim._history)
             try:
                 yield _Harness(
                     app_home=fixture.app_home,
@@ -737,8 +768,10 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
                     computer_proof=proof,
                     computer_resource=computer_resource,
                     custody=custody,
+                    storage=storage,
                 )
             finally:
+                storage.close()
                 runtime_scope.revoke()
                 asyncio.run(mounted.stop())
 

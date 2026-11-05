@@ -352,6 +352,7 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         self.arrange()
         operation_id = str(uuid4())
         prepared = self.outer.prepare_computer_operation(
+            storage=self.storage,
             delegation=self.claim.delegation,
             run_id=self.claim.run.id,
             operation_id=operation_id,

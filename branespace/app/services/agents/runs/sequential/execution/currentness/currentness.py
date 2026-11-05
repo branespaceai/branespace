@@ -294,16 +294,19 @@ class SequentialAgentExecutionCurrentnessCustody:
         delegation: SequentialRunDelegation,
         run_id: str,
         operation_id: str,
+        storage,
     ) -> SequentialComputerOperationPreparation:
         """Prepare one exact current mounted resource for a computer callback."""
 
-        if run_id != self._run.id:
+        if (run_id != self._run.id or storage.provider is not self._storage_provider
+                or storage.history != self._history):
             raise RuntimeError("sequential computer operation preparation is unavailable.")
         with plugin_runtime_callback_gate(), self._lock:
             return self._computer_currentness.prepare_computer_operation(
                 delegation=delegation,
                 run_id=run_id,
                 operation_id=operation_id,
+                storage=storage,
             )
 
     def native_tool_effect_currentness(
