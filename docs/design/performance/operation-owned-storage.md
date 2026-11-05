@@ -14,6 +14,41 @@ record verification scope and manual retest limits. The dated checkpoints below
 retain their original evidence; earlier lower counts without native-consumption
 authority do not establish a correct final implementation.
 
+## 2026-11-05 consolidation checkpoint
+
+Profile preparation now has one selected admitted reader. The duplicate ordinary
+reader and test-only routing switch are removed. Native Web/Image currentness
+uses one implementation: acquire complete facts, release the lease, run required
+participant callbacks, then acquire fresh facts. Its parallel generic/candidate
+implementations are removed. Native claim composition supplies an explicit command
+factory and writer callback; it no longer recognizes a fast path through exact
+private method identities. Command preparation stays outside the transaction.
+The fixed command, canonical writes and receipt validation stay inside one writer.
+
+The unchanged actual Web worker launch measures 18 acquisitions/21 database units
+and 224 executes before, versus 14 acquisitions/15 units and 201 executes after;
+both use two batches. Fixture setup and assertions are excluded. This is a launch,
+not the full conversation-publication scenario. The pristine `911daeb20` baseline
+has 8,355 verified blobs and no mismatches. Memory remains 30/614/6.
+
+Evidence is `/private/tmp/brane-owner-consolidation-z1prd2qq/`. Profile checks pass
+11/11; shared lifecycle, Memory handoff and Computer checks pass 24/24; the callback
+phase module passes 13/13 with canonical delegations restored in its two native
+fixtures. Web/Memory composition passes seven checks after allowing its synthetic
+loopback server. Web/Image initially had 33 passes and one stale append-hook error;
+the retargeted rollback check and added unowned-ledger-write check both pass.
+Five native checks pass on each engine. PostgreSQL/MySQL ran before the subsequent
+pure-command preparation move outside the writer; that final placement is also
+checked on SQLite, Oracle and SQL Server. These are focused R&D checks.
+
+Consolidation remains open. The native callback's separate pre-claim delegation
+read still duplicates the claim's observation. Model currentness still has a
+generic path for missing/uncached configuration; its callback placement needs
+review before claiming a single ownership design. Both production Agent
+coordinators already use RunStorage; the lifecycle's raw-participant constructor
+path remains in test fixtures. SQL density inside the surviving writers is a
+separate, unfinished performance task.
+
 ## Reference and accounting
 
 Use `SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database`.

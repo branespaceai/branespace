@@ -261,7 +261,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(owner.invocation_count, 0)
 
     def test_native_callback_writes_and_reads_facts_without_retaining_phase_ledger(self):
-        identity = replace(native_fixture._identity(), job_id=self.job.id, run_id=self.run.id)
+        identity = self.native_identity()
         prepared = native_fixture._prepared(IMAGE_GENERATE_CAPABILITY_NAME)
         callback = SequentialImageGenerationCallback(
             identity=identity,
@@ -281,7 +281,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assert_native_callback(callback)
 
     def test_classic_native_factory_uses_fresh_phase_ledger_and_releases_before_effect(self):
-        identity = replace(native_fixture._identity(), job_id=self.job.id, run_id=self.run.id)
+        identity = self.native_identity()
         prepared = SimpleNamespace(
             image_generation=native_fixture._prepared(IMAGE_GENERATE_CAPABILITY_NAME),
             web_search=None,
@@ -303,6 +303,26 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertIsNone(composed.web_search)
         self.assert_native_callback(composed.image_generation)
         self.assertEqual(len(composed.image_drafts.claim_after_success()), 1)
+
+    def native_identity(self):
+        from tests.integration.agents.runs.sequential.execution.test_native_tool_terminal_facts import (
+            _tool_binding,
+        )
+        from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
+            _initialize,
+        )
+
+        initialized = _initialize(
+            self.home, storage_provider=self.provider, binding=_tool_binding(),
+        )
+        self.assertIsNotNone(initialized.custody)
+        claim = initialized.custody.claim_for_worker_launch()
+        self.job, self.run = claim.job, claim.run
+        return native_tools._identity(
+            SimpleNamespace(session=claim, worker=SimpleNamespace(
+                worker_generation_id=native_fixture._identity().worker_generation_id,
+            )), claim.job.payload, role=native_fixture._identity().role,
+        )
 
     def assert_native_callback(self, callback):
         effects = []

@@ -532,46 +532,9 @@ class FunctionToolRunCurrentness:
     def native_tool_effect_currentness(
         self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
     ):
-        return self._native_tool_effect_currentness_generic(
-            role=role, run_id=run_id, move_id=move_id, callback_ordinal=callback_ordinal,
-            binding_digest=binding_digest, worker_generation_id=worker_generation_id,
-        )
-
-    def _native_tool_effect_currentness_generic(
-        self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
-    ):
-        try:
-            self._affinity(run_id, binding_digest, worker_generation_id)
-            self._require_native_role(role)
-            self._require_live_worker(allow_ready=False)
-            with self._storage.read("run.currentness.read") as phase:
-                scope = phase.scope
-                self.read_current_boundary(scope, (), phase=phase)
-                self._model_move(
-                    move_id, callback_ordinal, MoveState.RUNNING, phase=phase, role=role
-                )
-            return None
-        except FunctionToolSessionUnavailable:
-            return "binding_changed"
-        except Exception:
-            return "outcome_unknown"
-
-    def _native_tool_effect_currentness_closed(
-        self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
-    ):
-        """Candidate native effect boundary; ordinary routing remains unchanged."""
+        """Own fresh facts on both sides of participant callbacks, outside a lease."""
         from .selected_currentness import _ClosedCurrentnessNeedsGeneric
 
-        values = dict(role=role, run_id=run_id, move_id=move_id, callback_ordinal=callback_ordinal,
-                      binding_digest=binding_digest, worker_generation_id=worker_generation_id)
-        profile = self._profile
-        if (
-            type(self) is not FunctionToolRunCurrentness
-            or role not in (SequentialMoveRole.WEB_SEARCH, SequentialMoveRole.IMAGE_GENERATION)
-            or profile._configuration is None or not profile._configuration.cacheable
-            or self._selected._remote_context is not None
-        ):
-            return self._native_tool_effect_currentness_generic(**values)
         try:
             self._affinity(run_id, binding_digest, worker_generation_id)
             self._require_native_role(role)
@@ -586,9 +549,8 @@ class FunctionToolRunCurrentness:
             finally:
                 self._closed_observing = False
             return None
-        except _ClosedCurrentnessNeedsGeneric:
-            return self._native_tool_effect_currentness_generic(**values)
-        except (FunctionToolSessionUnavailable, FunctionToolProfileConfigurationChanged):
+        except (FunctionToolSessionUnavailable, FunctionToolProfileConfigurationChanged,
+                _ClosedCurrentnessNeedsGeneric):
             return "binding_changed"
         except Exception:
             return "outcome_unknown"

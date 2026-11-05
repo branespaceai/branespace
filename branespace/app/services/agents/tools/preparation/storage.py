@@ -29,19 +29,7 @@ def runtime_storage_provider(home, generation):
 
 @contextmanager
 def profile_read_session(home, generation):
-    provider = runtime_storage_provider(home, generation)
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        changes = session.preparation_changes.read(
-            cursor=generation._publication_metadata.cursor, runtime_only=True
-        )
-        if changes.invalidate_all or changes.changed_keys:
-            raise ValueError("profile_runtime_publication_changed")
-        yield session
-
-
-@contextmanager
-def _admitted_profile_read_session(home, generation):
-    """Candidate: the mounted publication supplies the exact read owner pins."""
+    """One read owned by the mounted publication's exact storage/history pins."""
     provider = runtime_storage_provider(home, generation)
     publication = generation._publication_metadata
     with (

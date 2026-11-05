@@ -29,7 +29,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts i
     AgentRunSequentialMoveMetadata,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
-    SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
     sequential_native_tool_intent_payload,
@@ -285,12 +284,6 @@ class SequentialNativeToolMoveFacts:
             self._storage.require_phase(storage_phase, scope=scope)
         return self._ledger_for_phase(storage_phase)
 
-    def append_image_generation_intent_in_current_transaction(self, **values: Any):
-        return self._append_intent(role=SequentialMoveRole.IMAGE_GENERATION, **values)
-
-    def append_web_search_intent_in_current_transaction(self, **values: Any):
-        return self._append_intent(role=SequentialMoveRole.WEB_SEARCH, **values)
-
     def require_image_generation_intent_readback(self, **values: Any) -> None:
         self._require_intent(role=SequentialMoveRole.IMAGE_GENERATION, **values)
 
@@ -309,48 +302,37 @@ class SequentialNativeToolMoveFacts:
     def require_web_search_terminal_readback(self, **values: Any) -> None:
         self._require_terminal(role=SequentialMoveRole.WEB_SEARCH, **values)
 
-    def prepare_start_command(self, *, history, job, run, prefix, actor_id, move_metadata):
+    def prepare_native_move(self, *, history, job, run, prefix, actor_id, move_metadata):
+        """Capture inert command values before the claim's native transaction."""
         from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCommand
 
+        if self._storage is None or history != self._storage.history:
+            raise ValueError("Native Move preparation requires its Run storage history.")
+        self._storage._require_available("native_move.prepare")
         return FunctionToolNativeStartCommand(
             history=history, job=job, run=run, prefix=prefix, actor_id=actor_id,
             move_metadata=move_metadata,
             intent_fields=_native_tool_intent_fields(self._identity, self._custody.prepared),
         )
 
-    def accept_started_intent(self, result, *, role, callback_ordinal):
+    def start_native_move_in_current_transaction(
+        self, *, command, storage_phase, role, callback_ordinal,
+    ):
+        """Claim this native Move through its owning phase's fixed command."""
+        if self._storage is None or role is not self._identity.role:
+            raise ValueError("Native Move claim requires its Run storage owner and exact role.")
+        self._storage.require_phase(storage_phase)
+        self._phase_ledger(storage_phase, scope=storage_phase.scope).require_active(storage_phase.scope)
+        result = self._storage.start_native_move(command, phase=storage_phase)
         self._require_running_move(result.move, role=role, callback_ordinal=callback_ordinal)
         if result.intent.payload != native_tool_intent_payload(
             self._identity, prepared=self._custody.prepared, move=result.move,
         ):
             raise SequentialMoveOutcomeUnknown("native-tool T1 result is uncertain.")
         self._captured_intent = result.intent
-        return SequentialMoveIntentEvidence(role=role, intent_event_id=result.intent.id)
-
-    def _append_intent(
-        self,
-        *,
-        role: SequentialMoveRole,
-        scope: TransactionScope,
-        move: Move,
-        callback_ordinal: int,
-        storage_phase=None,
-    ) -> SequentialMoveIntentEvidence:
-        ledger = self._phase_ledger(storage_phase, scope=scope)
-        ledger.require_active(scope)
-        self._require_running_move(move, role=role, callback_ordinal=callback_ordinal)
-        intent = ledger.append(
-            event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
-            actor_id=self._identity.agent_provider_plugin_id,
-            source=SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
-            payload=native_tool_intent_payload(
-                self._identity,
-                prepared=self._custody.prepared,
-                move=move,
-            ),
+        return result.move, SequentialMoveIntentEvidence(
+            role=role, intent_event_id=result.intent.id,
         )
-        self._captured_intent = intent
-        return SequentialMoveIntentEvidence(role=role, intent_event_id=intent.id)
 
     def _require_intent(
         self,

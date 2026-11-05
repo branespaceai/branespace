@@ -295,11 +295,9 @@ class SequentialAgentMoveLifecycleOwner:
         return self._invoke_role(
             role=SequentialMoveRole.IMAGE_GENERATION,
             move_metadata=move_metadata,
-            append_intent=getattr(
-                facts,
-                "append_image_generation_intent_in_current_transaction",
-                None,
-            ),
+            append_intent=None,
+            prepare_intent=getattr(facts, "prepare_native_move", None),
+            start_intent=getattr(facts, "start_native_move_in_current_transaction", None),
             read_intent=getattr(facts, "require_image_generation_intent_readback", None),
             append_terminal=getattr(
                 facts,
@@ -321,11 +319,9 @@ class SequentialAgentMoveLifecycleOwner:
         return self._invoke_role(
             role=SequentialMoveRole.WEB_SEARCH,
             move_metadata=move_metadata,
-            append_intent=getattr(
-                facts,
-                "append_web_search_intent_in_current_transaction",
-                None,
-            ),
+            append_intent=None,
+            prepare_intent=getattr(facts, "prepare_native_move", None),
+            start_intent=getattr(facts, "start_native_move_in_current_transaction", None),
             read_intent=getattr(facts, "require_web_search_intent_readback", None),
             append_terminal=getattr(
                 facts,
@@ -409,6 +405,8 @@ class SequentialAgentMoveLifecycleOwner:
         append_terminal: _AppendTerminal | None,
         read_terminal: _ReadTerminal | None,
         execute_effect: _ExecuteEffect | None,
+        prepare_intent=None,
+        start_intent=None,
         bind_admission_revision=None,
         after_intent_commit=None,
         after_terminal_commit=None,
@@ -416,7 +414,9 @@ class SequentialAgentMoveLifecycleOwner:
         callback_ordinal = self._enter_callback(role)
         try:
             methods = (
-                append_intent,
+                start_intent if role in {
+                    SequentialMoveRole.WEB_SEARCH, SequentialMoveRole.IMAGE_GENERATION,
+                } else append_intent,
                 read_intent,
                 append_terminal,
                 read_terminal,
@@ -427,6 +427,8 @@ class SequentialAgentMoveLifecycleOwner:
                 for hook in (bind_admission_revision, after_intent_commit, after_terminal_commit)
             ):
                 self._raise_unavailable()
+            if start_intent is not None and (self._storage is None or not callable(prepare_intent)):
+                self._raise_unavailable()
             try:
                 normalized_metadata = validate_retained_move_metadata_payload(move_metadata)
             except Exception:
@@ -434,7 +436,6 @@ class SequentialAgentMoveLifecycleOwner:
             if normalized_metadata["move_role"] != role.value:
                 self._raise_unavailable()
 
-            assert append_intent is not None
             assert read_intent is not None
             assert append_terminal is not None
             assert read_terminal is not None
@@ -444,6 +445,8 @@ class SequentialAgentMoveLifecycleOwner:
                 callback_ordinal=callback_ordinal,
                 move_metadata=normalized_metadata,
                 append_intent=append_intent,
+                prepare_intent=prepare_intent,
+                start_intent=start_intent,
                 read_intent=read_intent,
                 bind_admission_revision=bind_admission_revision,
                 after_commit=after_intent_commit,
@@ -540,8 +543,10 @@ class SequentialAgentMoveLifecycleOwner:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_metadata: Mapping[str, Any],
-        append_intent: _AppendIntent,
+        append_intent: _AppendIntent | None,
         read_intent: _ReadIntent,
+        prepare_intent=None,
+        start_intent=None,
         bind_admission_revision=None,
         after_commit=None,
     ) -> tuple[Move, SequentialMoveIntentEvidence]:
@@ -550,8 +555,17 @@ class SequentialAgentMoveLifecycleOwner:
         scope: TransactionScope | None = None
         storage_phase = None
         try:
-            command = self._native_intent_command(append_intent, role, move_metadata)
-            with self._write_storage("move.intent", native_command=command) as (storage_phase, scope):
+            command = None if prepare_intent is None else prepare_intent(
+                history=self._storage.history, job=self._job, run=self._run,
+                prefix=tuple(record.move for record in self._records), actor_id=self._actor_id,
+                move_metadata=move_metadata,
+            )
+        except Exception:
+            self._raise_unavailable()
+        try:
+            with self._write_storage(
+                "move.intent", native_intent=start_intent is not None,
+            ) as (storage_phase, scope):
                 runtime = self._runtime_for(storage_phase)
                 with self._receipt_validation(storage_phase, scope):
                     self._require_completed_prefix_in_current_transaction(storage_phase)
@@ -576,14 +590,13 @@ class SequentialAgentMoveLifecycleOwner:
                     or move_metadata["delegation_revision_at_admission"] != proven_revision
                 ):
                     raise _SequentialMoveStructuralInvalid
-                if command is not None:
-                    append_intent.__self__._phase_ledger(storage_phase, scope=scope).require_active(scope)
-                    result = self._storage.start_native_move(command, phase=storage_phase)
-                    started = result.move
-                    intent = append_intent.__self__.accept_started_intent(
-                        result, role=role, callback_ordinal=callback_ordinal,
+                if start_intent is not None:
+                    started, intent = start_intent(
+                        command=command, storage_phase=storage_phase,
+                        role=role, callback_ordinal=callback_ordinal,
                     )
                 else:
+                    assert append_intent is not None
                     pending = runtime.create_move_in_current_transaction(
                         scope=scope,
                         run_id=self._run.id,
@@ -624,42 +637,6 @@ class SequentialAgentMoveLifecycleOwner:
         except Exception:
             self._raise_outcome_unknown()
         return started, intent
-
-    def _native_intent_command(self, append_intent, role, move_metadata):
-        return None
-
-    def _prepare_native_intent_command(self, append_intent, role, move_metadata):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-        from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
-            SequentialNativeToolMoveFacts,
-        )
-        from branespace.app.services.agents.tools.execution.model_moves import (
-            FunctionToolModelMoves,
-        )
-
-        method = {
-            SequentialMoveRole.WEB_SEARCH:
-                SequentialNativeToolMoveFacts.append_web_search_intent_in_current_transaction,
-            SequentialMoveRole.IMAGE_GENERATION:
-                SequentialNativeToolMoveFacts.append_image_generation_intent_in_current_transaction,
-        }.get(role)
-        facts = getattr(append_intent, "__self__", None)
-        ledger = None if type(facts) is not SequentialNativeToolMoveFacts else facts._ledger_for_phase
-        ledger_owner = getattr(ledger, "__self__", None)
-        if (type(self._storage) is not RunStorage or type(facts) is not SequentialNativeToolMoveFacts
-                or facts._storage is not self._storage
-                or type(ledger_owner) is not FunctionToolModelMoves
-                or ledger_owner._storage is not self._storage
-                or getattr(ledger, "__func__", None) is not FunctionToolModelMoves._ledger
-                or method is None or getattr(append_intent, "__func__", None) is not method):
-            return None
-        return facts.prepare_start_command(
-            history=self._storage.history, job=self._job, run=self._run,
-            prefix=tuple(record.move for record in self._records), actor_id=self._actor_id,
-            move_metadata=move_metadata,
-        )
 
     def _commit_t2(
         self,
@@ -871,13 +848,13 @@ class SequentialAgentMoveLifecycleOwner:
         manager.require_phase_unchanged(scope, checkpoint)
 
     @contextmanager
-    def _write_storage(self, operation, *, native_command=None):
+    def _write_storage(self, operation, *, native_intent=False):
         if self._storage is None:
             with runtime_currentness_transaction(self._transactions) as scope:
                 yield None, scope
         else:
             writer = (
-                self._storage.write(operation) if native_command is None
+                self._storage.write(operation) if not native_intent
                 else self._storage.native_intent_writer()
             )
             with writer as storage_phase:

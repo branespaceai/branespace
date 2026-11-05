@@ -59,37 +59,22 @@ def handle(request, context):
 """
 
 
-@contextmanager
-def closed_native_currentness():
-    with patch.object(
-        FunctionToolRunCurrentness, "native_tool_effect_currentness",
-        FunctionToolRunCurrentness._native_tool_effect_currentness_closed,
-    ):
-        yield
-
-
-@contextmanager
-def closed_native_intent():
-    from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
-        SequentialAgentMoveLifecycleOwner,
-    )
-
-    with patch.object(
-        SequentialAgentMoveLifecycleOwner, "_native_intent_command",
-        SequentialAgentMoveLifecycleOwner._prepare_native_intent_command,
-    ):
-        yield
-
-
 class SelectedWebSearchContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
 
-    def test_closed_native_intent_preserves_actual_worker_and_independent_readback(self):
+    def test_native_intent_preserves_actual_worker_and_independent_readback(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
         apply = RunStorage.start_native_move
-        seen = []
+        prepare = SequentialNativeToolMoveFacts.prepare_native_move
+        seen, prepared = [], []
+
+        def capture(owner, **values):
+            self.assertIsNone(owner._storage._phase)
+            command = prepare(owner, **values)
+            prepared.append(command)
+            return command
 
         def observe(owner, command, *, phase):
             result = apply(owner, command, phase=phase)
@@ -100,12 +85,15 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             return result
 
         custody = self.consume()
-        with closed_native_intent(), patch.object(RunStorage, "start_native_move", observe):
+        with (patch.object(SequentialNativeToolMoveFacts, "prepare_native_move", capture),
+              patch.object(RunStorage, "start_native_move", observe)):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertEqual(len(seen), 1)
+        self.assertEqual(len(prepared), 1)
+        self.assertIs(seen[0].command, prepared[0])
 
-    def test_closed_native_intent_outer_catch_cannot_commit_a_failed_fragment(self):
+    def test_native_intent_outer_catch_cannot_commit_a_failed_fragment(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
@@ -128,7 +116,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                 except OSError:
                     caught.append(True)
 
-        with (closed_native_intent(), patch.object(runtime_type, "create_move", fail),
+        with (patch.object(runtime_type, "create_move", fail),
               patch.object(RunStorage, "native_intent_writer", catch)):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
@@ -138,7 +126,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.list_moves_for_run(inserted[0].run_id), ())
 
-    def test_closed_native_intent_refuses_changed_original_native_witness(self):
+    def test_native_intent_refuses_changed_original_native_witness(self):
         from branespace.data_layer.agent_custody.model_start import native
 
         custody = self.consume()
@@ -153,7 +141,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                 source="fixture", payload={"attempt": "must_roll_back"},
             ))
 
-        with closed_native_intent(), patch.object(native, "_require_parents", changed):
+        with patch.object(native, "_require_parents", changed):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(len(mutations), 1)
@@ -162,7 +150,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             self.assertEqual(reader.runtime.list_moves_for_run(commands[0].run_id), ())
             self.assertIsNone(reader.events.get_event(mutations[0].id))
 
-    def test_closed_native_intent_false_cleanup_withholds_provider_after_commit(self):
+    def test_native_intent_false_cleanup_withholds_provider_after_commit(self):
         from types import SimpleNamespace
 
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
@@ -189,7 +177,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                 sessions.append(phase.session)
                 yield phase
 
-        with closed_native_intent(), patch.object(RunStorage, "native_intent_writer", unconfirmed):
+        with patch.object(RunStorage, "native_intent_writer", unconfirmed):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
         self.assertEqual(len(sessions), 1)
@@ -197,7 +185,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(len(reader.runtime.list_moves_for_run(result.run_id)), 1)
 
-    def test_closed_native_intent_preserves_substituted_ledger_callback(self):
+    def test_native_intent_preserves_substituted_ledger_callback(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
@@ -216,16 +204,21 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
 
             owner._ledger_for_phase = ledger
 
-        with (closed_native_intent(),
-              patch.object(SequentialNativeToolMoveFacts, "__init__", substituted),
-              patch.object(RunStorage, "start_native_move",
-                           side_effect=AssertionError("custom ledger must stay generic"))):
+        start, claims = RunStorage.start_native_move, []
+
+        def claim(owner, command, *, phase):
+            claims.append(command)
+            return start(owner, command, phase=phase)
+
+        with (patch.object(SequentialNativeToolMoveFacts, "__init__", substituted),
+              patch.object(RunStorage, "start_native_move", claim)):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertIn("move.intent", calls)
         self.assertIn("move.terminal", calls)
+        self.assertEqual(len(claims), 1)
 
-    def test_closed_native_intent_invalid_receipt_rolls_back_before_provider(self):
+    def test_native_intent_invalid_receipt_rolls_back_before_provider(self):
         custody = self.consume()
         read = SequentialNativeToolMoveFacts.require_web_search_intent_readback
         observed = []
@@ -239,7 +232,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
                 values["evidence"], intent_event_id=str(uuid4())
             )}))
 
-        with (closed_native_intent(), patch.object(
+        with (patch.object(
             SequentialNativeToolMoveFacts, "require_web_search_intent_readback", mismatched
         )):
             result = execute_function_tool_cli_launch(custody)
@@ -252,7 +245,35 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             self.assertEqual(reader.events.list_events_by_type(
                 event_types=(INTENT,), move_id=observed[0].id), ())
 
-    def test_closed_native_intent_checks_revocation_after_writer_wait(self):
+    def test_native_intent_rejects_unowned_write_from_phase_ledger_factory(self):
+        custody = self.consume()
+        initialize = SequentialNativeToolMoveFacts.__init__
+        mutations = []
+
+        def substituted(owner, **values):
+            initialize(owner, **values)
+            original = owner._ledger_for_phase
+
+            def ledger(phase):
+                if phase.operation == "move.intent":
+                    mutations.append(phase.session.events.append(
+                        event_type="fixture.native_intent.foreign_write", source="fixture",
+                        actor_id="fixture", payload={},
+                    ))
+                return original(phase)
+
+            owner._ledger_for_phase = ledger
+
+        with patch.object(SequentialNativeToolMoveFacts, "__init__", substituted):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(len(mutations), 1)
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertFalse(self.source.native_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
+            self.assertIsNone(reader.events.get_event(mutations[0].id))
+
+    def test_native_intent_checks_revocation_after_writer_wait(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
@@ -268,7 +289,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             with writer(owner) as phase:
                 yield phase
 
-        with closed_native_intent(), patch.object(RunStorage, "native_intent_writer", waited):
+        with patch.object(RunStorage, "native_intent_writer", waited):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(revoked, [True])
@@ -276,7 +297,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
 
-    def test_closed_native_intent_rejects_wrapper_backing_before_callback_execution(self):
+    def test_native_intent_rejects_wrapper_backing_before_callback_execution(self):
         from collections.abc import Mapping
         from dataclasses import fields
         from types import MappingProxyType
@@ -316,7 +337,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             attempted.append(command.run_id)
             return apply(owner, value, phase=phase)
 
-        with closed_native_intent(), patch.object(RunStorage, "start_native_move", substituted):
+        with patch.object(RunStorage, "start_native_move", substituted):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(calls, [])
@@ -325,7 +346,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.list_moves_for_run(attempted[0]), ())
 
-    def test_closed_native_currentness_preserves_actual_worker_result(self):
+    def test_native_currentness_preserves_actual_worker_result(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
         )
@@ -346,28 +367,25 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
 
         custody = self.consume()
         with (
-            closed_native_currentness(),
             patch.object(SelectedFunctionToolCurrentness, "observe_move_currentness", inspect),
-            patch.object(FunctionToolRunCurrentness, "_native_tool_effect_currentness_generic",
-                         side_effect=AssertionError("unexpected generic fallback")),
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assert_search_completed(result)
         self.assertEqual(len(observed), 2)
 
-    def test_closed_native_currentness_observes_callback_native_grant_revocation(self):
-        self._closed_native_callback_change("native_grant")
+    def test_native_currentness_observes_callback_native_grant_revocation(self):
+        self._native_callback_change("native_grant")
 
-    def test_closed_native_currentness_observes_callback_model_grant_revocation(self):
-        self._closed_native_callback_change("model_grant")
+    def test_native_currentness_observes_callback_model_grant_revocation(self):
+        self._native_callback_change("model_grant")
 
-    def test_closed_native_currentness_observes_callback_turn_cancellation(self):
-        self._closed_native_callback_change("cancellation")
+    def test_native_currentness_observes_callback_turn_cancellation(self):
+        self._native_callback_change("cancellation")
 
-    def test_closed_native_currentness_exposes_extra_move_beyond_original_tail(self):
-        self._closed_native_callback_change("extra_move")
+    def test_native_currentness_exposes_extra_move_beyond_original_tail(self):
+        self._native_callback_change("extra_move")
 
-    def _closed_native_callback_change(self, change):
+    def _native_callback_change(self, change):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
@@ -439,7 +457,6 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
 
         custody = self.consume()
         with (
-            closed_native_currentness(),
             patch.object(SelectedFunctionToolCurrentness, "observe_move_currentness", inspect),
             patch.object(RunStorage, "currentness_facts", acquired),
             patch.object(SequentialComputerCurrentnessProof,
@@ -700,14 +717,16 @@ def handler(request, context):
         self.assert_unsettled(result, terminal=True)
 
     def test_intent_rollback_leaves_no_move_fact_or_effect(self):
-        append = SequentialNativeToolMoveFacts._append_intent
+        claim = SequentialNativeToolMoveFacts.start_native_move_in_current_transaction
+        appended = []
 
         def fail(owner, **values):
-            append(owner, **values)
+            appended.append(claim(owner, **values))
             raise RuntimeError("synthetic native intent rollback")
 
-        with patch.object(SequentialNativeToolMoveFacts, "_append_intent", fail):
+        with patch.object(SequentialNativeToolMoveFacts, "start_native_move_in_current_transaction", fail):
             result = execute_function_tool_cli_launch(self.consume())
+        self.assertEqual(len(appended), 1)
         self.assertEqual(result.state, "failed", result.reason_code)
         self.assertFalse(self.source.native_calls.exists())
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():

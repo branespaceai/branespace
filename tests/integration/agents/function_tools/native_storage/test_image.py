@@ -197,13 +197,20 @@ def handler(request, context):
     def test_actual_worker_image_is_published_and_downloaded_from_selected_storage(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()))
 
-    def test_closed_native_intent_preserves_image_publication_and_private_download(self):
-        from tests.integration.agents.function_tools.native_storage.test_web_search import (
-            closed_native_intent,
+    def test_native_intent_preserves_image_publication_and_private_download(self):
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
         )
 
-        with closed_native_intent():
+        apply, claims = RunStorage.start_native_move, []
+
+        def claim(owner, command, *, phase):
+            claims.append(command)
+            return apply(owner, command, phase=phase)
+
+        with patch.object(RunStorage, "start_native_move", claim):
             self.assert_published(execute_function_tool_cli_turn(self.consume()))
+        self.assertEqual(len(claims), 1)
 
     def test_model_after_image_retains_both_move_proofs_and_one_published_image(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()), model=True)

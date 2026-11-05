@@ -10,7 +10,8 @@ from typing import Any, Protocol
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_move_metadata_payload,
 )
-from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     ACQUISITION_MOVE_METADATA_SCHEMA_ID,
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
@@ -18,6 +19,7 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCommand
 
 SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE = "agent.run.memory_recall.v1"
 SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE = "agent.run.model_inference.v1"
@@ -371,13 +373,15 @@ class SequentialComputerExecutionMoveFacts(Protocol):
 class SequentialImageGenerationMoveFacts(Protocol):
     """Exact image-generation fact adapter; it owns no provider dispatch."""
 
-    def append_image_generation_intent_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        move: Move,
-        callback_ordinal: int,
-    ) -> SequentialMoveIntentEvidence: ...
+    def prepare_native_move(
+        self, *, history: CoreHistoryAdmission, job: Job, run: Run,
+        prefix: tuple[Move, ...], actor_id: str, move_metadata: Mapping[str, Any],
+    ) -> FunctionToolNativeStartCommand: ...
+
+    def start_native_move_in_current_transaction(
+        self, *, command: FunctionToolNativeStartCommand, storage_phase: object,
+        role: SequentialMoveRole, callback_ordinal: int,
+    ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_image_generation_intent_readback(
         self,
@@ -408,13 +412,15 @@ class SequentialImageGenerationMoveFacts(Protocol):
 class SequentialWebSearchMoveFacts(Protocol):
     """Exact web-search fact adapter; it owns no provider dispatch."""
 
-    def append_web_search_intent_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        move: Move,
-        callback_ordinal: int,
-    ) -> SequentialMoveIntentEvidence: ...
+    def prepare_native_move(
+        self, *, history: CoreHistoryAdmission, job: Job, run: Run,
+        prefix: tuple[Move, ...], actor_id: str, move_metadata: Mapping[str, Any],
+    ) -> FunctionToolNativeStartCommand: ...
+
+    def start_native_move_in_current_transaction(
+        self, *, command: FunctionToolNativeStartCommand, storage_phase: object,
+        role: SequentialMoveRole, callback_ordinal: int,
+    ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_web_search_intent_readback(
         self,
