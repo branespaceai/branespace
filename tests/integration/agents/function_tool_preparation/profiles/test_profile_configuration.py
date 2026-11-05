@@ -259,7 +259,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
-    def test_oversize_metadata_uses_original_proof_without_retaining_prepared_values(self):
+    def test_oversize_metadata_keeps_consumer_witness_without_global_retention(self):
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)
         with patch.object(
@@ -279,7 +279,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             self.assertIsNot(first.agent.model, second.agent.model)
             prior = compile_values.call_count
             first.require_current()
-            self.assertGreater(compile_values.call_count, prior)
+            self.assertEqual(compile_values.call_count, prior)
         object.__setattr__(
             first.record, "document", replace(first.record.document, display_name="forged")
         )
@@ -288,6 +288,26 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         second.require_current()
         self.assertEqual(harness.events.list_events(), before)
         self.assertEqual(harness.requests(), [])
+
+    def test_uncached_profile_observation_never_reenters_preparation_inside_storage(self):
+        case, harness = self.arranged(native=False)
+        arguments = case.arguments(harness)
+        with patch.object(preparation, "capture_profile_metadata",
+                          side_effect=preparation._ProfileMetadataCacheIneligible):
+            configuration = warm_function_tool_profile_configuration(**arguments)
+        self.assertFalse(configuration.cacheable)
+        profile = prepare_function_tool_profile(**arguments)
+        publication = profile.agent.generation._publication_metadata
+        with (
+            publication.storage_provider.phase_session(
+                readonly=True, expected_history=publication.history,
+            ) as owner,
+            owner.admitted_read() as (session, _),
+            patch.object(preparation, "_configuration_values",
+                         side_effect=AssertionError("provider preparation inside owned storage")),
+            profile._configuration_in_storage(session, scope=None),
+        ):
+            self.assertIs(profile._configuration, configuration)
 
     def test_borrowed_lease_cannot_authorize_foreign_configuration_metadata(self):
         case, harness = self.arranged(native=False)

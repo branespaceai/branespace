@@ -366,20 +366,23 @@ def _schema_index():
 
 
 class _Encoder:
-    def __init__(self, leaves=None):
+    def __init__(self, leaves=None, *, limits=None):
         self.schema_index = _schema_index()
         self.leaves = [] if leaves is None else list(leaves)
         self.existing = leaves is not None
         self.indices = {id(item[0]): i for i, item in enumerate(self.leaves)}
         self.nodes = 0
         self.bytes = 0
+        self.depth = 0
+        self.limits = limits
         self.table = []
         self.memo = {}
         self.active = set()
 
     def encode(self, value, depth=0, retain=False):
         self.nodes += 1
-        if depth > _MAX_DEPTH or self.nodes > _MAX_NODES:
+        self.depth = max(self.depth, depth)
+        if self.limits is not None and (depth > self.limits[2] or self.nodes > self.limits[0]):
             raise _ProfileMetadataUnavailable()
         cls = type(value)
         if value is None:
@@ -418,13 +421,13 @@ class _Encoder:
     def _scalar(self, value, cls):
         if cls is str or cls is bytes:
             self.bytes += len(value)
-            if self.bytes > _MAX_BYTES:
+            if self.limits is not None and self.bytes > self.limits[1]:
                 raise _ProfileMetadataUnavailable()
             if cls is str:
                 self.bytes += len(value.encode("utf-8", errors="strict")) - len(value)
         elif cls is int and value.bit_length() > 256 or cls is float and not math.isfinite(value):
             raise _ProfileMetadataUnavailable()
-        if self.bytes > _MAX_BYTES:
+        if self.limits is not None and self.bytes > self.limits[1]:
             raise _ProfileMetadataUnavailable()
         return ("scalar", cls, value)
 
@@ -459,7 +462,7 @@ class _Encoder:
                 backing = gc.get_referents(value)
                 if len(backing) != 1 or type(backing[0]) is not dict:
                     raise _ProfileMetadataUnavailable()
-            if len(value) > _MAX_NODES - self.nodes:
+            if self.limits is not None and len(value) > self.limits[0] - self.nodes:
                 raise _ProfileMetadataUnavailable()
             if cls is dict or cls is MappingProxyType:
                 if any(type(key) is not str for key in value):
@@ -591,7 +594,6 @@ def _require_roots(values):
         if index in (6, 7):
             if (
                 type(value) is not tuple
-                or len(value) > _MAX_NODES
                 or any(type(item) is not cls for item in value)
             ):
                 raise _ProfileMetadataUnavailable()
@@ -602,8 +604,8 @@ def _require_roots(values):
 class _ProfileMetadataSnapshot(tuple):
     __slots__ = ()
 
-    def __new__(cls, tree, leaves, nodes):
-        return tuple.__new__(cls, (tree, leaves, nodes))
+    def __new__(cls, tree, leaves, nodes, limits):
+        return tuple.__new__(cls, (tree, leaves, nodes, limits))
 
     @property
     def _tree(self):
@@ -622,7 +624,7 @@ class _ProfileMetadataSnapshot(tuple):
 
     def require_integrity(self):
         try:
-            encoder = _Encoder(self._leaves)
+            encoder = _Encoder(self._leaves, limits=self[3])
             for value, witness in self._leaves:
                 current = encoder.descriptor(value, 0)
                 if witness is None and current is None:
@@ -665,7 +667,7 @@ class _ProfileMetadataSnapshot(tuple):
         try:
             self.require_integrity()
             _require_roots(values)
-            encoder = _Encoder(self._leaves)
+            encoder = _Encoder(self._leaves, limits=self[3])
             current = encoder.encode(values)
             if not _same_tree(self._tree, self._nodes, current, encoder.table):
                 raise _ProfileMetadataUnavailable()
@@ -682,8 +684,14 @@ def capture_profile_metadata(
     web_search,
     projections,
     manifests,
+    *,
+    retained=True,
 ):
-    """Capture static values once; subsequent acquisitions return detached DTOs."""
+    """Capture inert metadata; only generation retention uses the cache budget.
+
+    An uncached consumer already owns its prepared values. Its local witness is
+    sized to those values and never retained by the generation's index.
+    """
     values = (
         record,
         agent,
@@ -696,10 +704,14 @@ def capture_profile_metadata(
     )
     try:
         _require_roots(values)
-        encoder = _Encoder()
+        limits = (_MAX_NODES, _MAX_BYTES, _MAX_DEPTH) if retained else None
+        encoder = _Encoder(limits=limits)
         tree = encoder.encode(values)
     except AttributeError, KeyError, TypeError, ValueError, RecursionError:
         raise _ProfileMetadataCacheIneligible() from None
-    snapshot = _ProfileMetadataSnapshot(tree, tuple(encoder.leaves), tuple(encoder.table))
+    snapshot = _ProfileMetadataSnapshot(
+        tree, tuple(encoder.leaves), tuple(encoder.table),
+        limits or (encoder.nodes, encoder.bytes, encoder.depth),
+    )
     snapshot.require_integrity()
     return snapshot

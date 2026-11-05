@@ -255,6 +255,8 @@ class StorageBaselineDecisionTests(unittest.TestCase):
             "plugin callbacks do not inherit this access",
         ):
             self.assertIn(clause, records["175"])
+        self.assertIn("Generation retention bounds are not Profile validity limits", records["159"])
+        self.assertIn("without provider callbacks inside a storage phase", records["159"])
 
     def test_content_sealing_has_no_database_authority_boundary(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY

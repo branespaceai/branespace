@@ -1,4 +1,4 @@
-"""Owned immutable Profile configuration and its explicit uncached fallback."""
+"""Owned immutable Profile configuration with bounded generation retention."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import NamedTuple
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 
 from .index import ProfilePreparationLease
-from .snapshot import _ProfileMetadataCacheIneligible, _ProfileMetadataSnapshot
+from .snapshot import _ProfileMetadataSnapshot
 
 
 class FunctionToolProfileUnavailable(RuntimeError):
@@ -43,10 +43,6 @@ class _PreparedFunctionToolConfiguration(NamedTuple):
     def require_profile(self, profile) -> None:
         if type(self.metadata) not in (_ProfileMetadataSnapshot, _UncachedProfileMetadata):
             raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
-        if type(self.metadata) is _UncachedProfileMetadata:
-            # The fallback can re-enter provider preparation and still needs
-            # independent observations on both sides of those callbacks.
-            self.lease.require_configuration(self)
         self._require_profile_matches(profile)
         # A cached metadata comparison is pure and bounded. Observe committed
         # dependencies once after it, instead of opening two identical snapshots
@@ -55,7 +51,10 @@ class _PreparedFunctionToolConfiguration(NamedTuple):
 
     def _require_profile_matches(self, profile):
         try:
-            self.metadata.require_matches(
+            metadata = self.metadata if self.cacheable else profile._metadata
+            if type(metadata) is not _ProfileMetadataSnapshot:
+                raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
+            metadata.require_matches(
                 profile.record,
                 profile.agent,
                 profile.worker_settings,
@@ -84,38 +83,27 @@ class _PreparedFunctionToolConfiguration(NamedTuple):
             session.require_coherent_read()
         else:
             session.require_participant_lifetime(scope)
-        if not self.cacheable:
-            # Uncached preparation can call providers. Keep its existing fresh
-            # observations; it cannot participate in the pure metadata contract.
-            self.require_profile(profile)
-            yield
-            self.require_profile(profile)
-        else:
-            observation = self.capture_profile_observation(profile)
-            try:
-                changes = session.preparation_changes.read(cursor=observation.cursor, scope=scope)
-            except BaseException:
-                self.lease.fail_observation(observation)
-                raise
-            self.lease.reconcile_observation(observation, changes, publish=False)
-            yield
-            self.lease.require_local_configuration(self)
-            self._require_profile_matches(profile)
+        observation = self.capture_profile_observation(profile)
+        try:
+            changes = session.preparation_changes.read(cursor=observation.cursor, scope=scope)
+        except BaseException:
+            self.lease.fail_observation(observation)
+            raise
+        self.lease.reconcile_observation(observation, changes, publish=False)
+        yield
+        self.lease.require_local_configuration(self)
+        self._require_profile_matches(profile)
         if scope is None:
             session.require_coherent_read()
         else:
             session.require_participant_lifetime(scope)
 
     def capture_profile_observation(self, profile):
-        if type(self.metadata) is not _ProfileMetadataSnapshot:
-            raise _ProfileMetadataCacheIneligible
         self._require_profile_matches(profile)
         return self.lease.capture_observation(self)
 
     def reconcile_profile_observation(self, profile, observation, changes):
         self.lease.reconcile_observation(observation, changes)
-        if type(self.metadata) is not _ProfileMetadataSnapshot:
-            raise _ProfileMetadataCacheIneligible
         self._require_profile_matches(profile)
 
 
@@ -141,33 +129,6 @@ class _UncachedProfileMetadata(NamedTuple):
         )
         return values
 
-    def require_matches(self, *values):
-        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_values import (
-            _worker_recipe_identity,
-        )
-
-        current = self.materialize()
-        if len(values) != 8 or current != values:
-            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
-        old_agent, fresh_agent = values[1], current[1]
-        if (
-            fresh_agent.generation is not old_agent.generation
-            or fresh_agent.worker_recipe is not old_agent.worker_recipe
-            or fresh_agent.model.handler is not old_agent.model.handler
-            or fresh_agent.role.facet is not old_agent.role.facet
-            or fresh_agent.role.handler_registration is not old_agent.role.handler_registration
-            or _worker_recipe_identity(fresh_agent.role.worker_recipe_snapshot)
-            != _worker_recipe_identity(old_agent.role.worker_recipe_snapshot)
-            or any(
-                fresh.handler is not old.handler
-                for fresh, old in zip(current[6], values[6], strict=True)
-            )
-            or any(
-                fresh is not None and fresh.resolved.handler is not old.resolved.handler
-                for fresh, old in zip(current[4:6], values[4:6], strict=True)
-            )
-        ):
-            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
 
 
 _TRANSFER_DISPATCH = tuple(

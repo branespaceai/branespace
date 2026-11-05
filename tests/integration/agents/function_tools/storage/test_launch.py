@@ -110,6 +110,20 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(self.custody._closed)
 
+    def test_uncached_profile_launch_uses_the_same_owned_model_observations(self):
+        from branespace.app.services.agents.tools.preparation import snapshot
+
+        consume, retained = self.consume, []
+
+        def cold():
+            custody = consume()
+            retained.append(custody._prepared.profile._configuration.cacheable)
+            return custody
+
+        with patch.object(snapshot, "_MAX_BYTES", 1), patch.object(self, "consume", cold):
+            self.test_public_launch_uses_closed_model_observations()
+        self.assertEqual(retained, [False])
+
     def test_public_launch_uses_closed_model_observations(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
@@ -278,10 +292,7 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         self.assertTrue(custody._closed)
 
     def test_admitted_profile_reads_preserve_public_preparation_and_launch(self):
-        with (
-            test_profile.admitted_profile_reads(),
-        ):
-            result = self.launch()
+        result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(result.response["move_count"], 1)
         self.assertEqual(len(self.source.requests()), 1)

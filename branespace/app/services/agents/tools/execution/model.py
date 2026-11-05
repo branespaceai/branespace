@@ -444,7 +444,7 @@ class _BoundFunctionToolModel:
 
         profile = self._configured_profile
         if (
-            profile is None or profile._configuration is None or not profile._configuration.cacheable
+            profile is None or profile._configuration is None
             or type(self.session) is not FunctionToolRunCurrentness
         ):
             return self._require_generic_current_boundary(

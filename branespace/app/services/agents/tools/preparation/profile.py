@@ -59,6 +59,7 @@ from branespace.app.services.agents.tools.preparation.services import (
 )
 from branespace.app.services.agents.tools.preparation.snapshot import (
     _ProfileMetadataCacheIneligible,
+    _ProfileMetadataSnapshot,
     capture_profile_metadata,
 )
 from branespace.app.services.agents.tools.preparation.storage import (
@@ -140,6 +141,7 @@ class PreparedFunctionToolProfile:
     )
     _manifests: tuple[ActivatedPluginManifest, ...] = field(default=(), repr=False)
     _host_tool_services: tuple = field(default=(), repr=False, compare=False)
+    _metadata: _ProfileMetadataSnapshot | None = field(default=None, repr=False, compare=False)
 
     @contextmanager
     def _configuration_in_storage(self, session, *, scope, cancellation=False):
@@ -397,9 +399,9 @@ def _prepare(
         preset_id=preset_id,
         expected_revision=revision,
     )
-    record, agent, settings, computer, image, web, projections, manifests = (
-        configuration.metadata.materialize()
-    )
+    values = configuration.metadata.materialize()
+    record, agent, settings, computer, image, web, projections, manifests = values
+    metadata = None if configuration.cacheable else capture_profile_metadata(*values, retained=False)
     current_computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
         selection_id=record.document.computer_selection_id,
         durable_quarantined_physical_resource_lock_ids=(
@@ -434,6 +436,7 @@ def _prepare(
         remote_tools,
         configuration,
         manifests,
+        _metadata=metadata,
     )
     profile._require_configuration_current()
     from .services import prepare_profile_tool_services
@@ -450,8 +453,8 @@ def _compile_configuration(home, roots, mounted, preset_id, revision, lease):
         metadata = capture_profile_metadata(*values)
     except _ProfileMetadataCacheIneligible:
         # Cache limits are implementation bounds, not new Profile validity
-        # limits. This strategy retains no prepared DTO and redoes the original
-        # proof on every acquisition/check; authority failures never select it.
+        # limits. The generation retains only a cold recipe; each consumer
+        # captures its own inert witness before opening operation storage.
         metadata = _UncachedProfileMetadata(home, roots, mounted, preset_id, revision)
     return _PreparedFunctionToolConfiguration(metadata, dependencies, lease)
 

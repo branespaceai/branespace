@@ -1765,6 +1765,13 @@ a concurrent dependency change cannot publish a stale entry. Unrelated selected
 dependencies remain reusable. Entries are bounded, generation-owned and erased
 on owner shutdown; they confer no permission and are not durable truth.
 
+A configuration that exceeds the generation retention budget is prepared outside
+storage and receives a consumer-local immutable metadata witness. Its comparison
+budget is the captured data size, not an additional global cache allocation or
+Profile validity limit. The generation index retains only the cold preparation
+recipe. Both forms validate the same selected dependencies through the caller's
+owned phase; neither invokes provider preparation while that phase is active.
+
 Source declarations, packages and executable bytes belong to the loaded
 release. Out-of-band source edits are inert until explicit lifecycle update;
 new code loading and worker launch still validate the exact pinned bytes.

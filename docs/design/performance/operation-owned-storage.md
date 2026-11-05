@@ -42,9 +42,9 @@ pure-command preparation move outside the writer; that final placement is also
 checked on SQLite, Oracle and SQL Server. These are focused R&D checks.
 
 Consolidation remains open. The native pre-claim delegation read is now removed
-by the 2026-11-05 checkpoint below. Model currentness still has a
-generic path for missing/uncached configuration; its callback placement needs
-review before claiming a single ownership design. Both production Agent
+by the 2026-11-05 checkpoint below. Uncached Profile metadata now uses the same owned
+observation path. Model compatibility branches and the older sequential
+currentness composition still need closure before claiming one implementation. Both production Agent
 coordinators already use RunStorage; the lifecycle's raw-participant constructor
 path remains in test fixtures. SQL density inside the surviving writers is a
 separate, unfinished performance task.
@@ -73,6 +73,24 @@ Architecture checks pass 60/60. ADR-148's pre-existing 311-versus-300 line failu
 was repaired by paragraph reflow only; normalized words are identical, now 283 lines.
 Earlier failed diagnostics are retained. These are focused R&D checks, not release
 qualification or a claim that all operation ownership is finished.
+
+## Uncached Profile ownership checkpoint, 2026-11-05
+
+Generation retention and operation ownership are now separate. An oversized
+configuration retains only a cold recipe in the generation index; each prepared
+consumer captures an immutable witness outside storage. The witness comparison
+budget is derived from the already prepared data. Cached and uncached consumers
+then share the same in-phase dependency observation, with no provider preparation
+or nested storage acquisition. The model's cacheability fallback is removed.
+
+Evidence: `/private/tmp/brane-profile-ownership-9i7kq5nj/`. The new regression first
+reproduced provider preparation inside a read phase. The complete configuration
+module passes 21/21 after repair. A real public model launch forced beyond the
+retention budget passes through the same closed observations and Context path.
+The combined launch/model/preparation/architecture run had 103 passes and one stale
+`admitted_profile_reads` fixture hook left by `482b7f027`; the hook is removed and
+that exact case plus 60 architecture checks pass. Whole-module reruns are tracked
+with the subsequent November 5 regression review. No new performance claim follows.
 
 ## Reference and accounting
 
