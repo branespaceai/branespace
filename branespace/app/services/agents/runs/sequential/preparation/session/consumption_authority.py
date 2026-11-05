@@ -77,6 +77,7 @@ def _seal_sequential_run_consumption_authority(
     model_child: _PresealedModelInferenceChild,
     memory_owner: SequentialBoundMemoryInitialOwner | None,
     storage_provider,
+    storage_phase,
 ) -> _SequentialRunConsumptionAuthoritySnapshot:
     """Seal every selected activation, grant, and physical-lock predicate."""
 
@@ -90,6 +91,7 @@ def _seal_sequential_run_consumption_authority(
     return _capture_sequential_run_consumption_authority_snapshot(
         app_home=app_home,
         storage_provider=storage_provider,
+        storage_phase=storage_phase,
         activations=activations,
         grants=grants,
         binding_digest=binding.digest,

@@ -524,6 +524,7 @@ class SequentialBoundMemoryInitialOwner:
         prepare_result: SequentialRunPrepareResult,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
+        storage_session=None, transaction_scope=None,
     ) -> str:
         """Return current, generation_changed, or memory_owner_unavailable."""
 
@@ -565,6 +566,7 @@ class SequentialBoundMemoryInitialOwner:
                     mounted_runtime=self._mounted_runtime,
                     recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
                     observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+                    storage_session=storage_session, transaction_scope=transaction_scope,
                 )
             return (
                 "current"

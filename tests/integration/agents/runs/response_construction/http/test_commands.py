@@ -676,16 +676,18 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
 @contextmanager
 def _initial_resolver_callback(case, callback):
     inspect = SequentialRunResponseConstructionInitialCurrentnessCustody.inspect_before_consumption
+    prepare = SequentialRunResponseConstructionInitialCurrentnessCustody.prepare_computer_for_consumption
     resolve = ComputerResourceResolverReference.resolve
     invoked = []
 
     def inspect_boundary(custody, **arguments):
-        if arguments.get("storage_phase") is not None:
-            with patch.object(
-                ComputerResourceResolverReference, "resolve",
-                side_effect=AssertionError("Resource resolver entered an initialization writer"),
-            ):
-                return inspect(custody, **arguments)
+        with patch.object(
+            ComputerResourceResolverReference, "resolve",
+            side_effect=AssertionError("Resource resolver entered an initialization writer"),
+        ):
+            return inspect(custody, **arguments)
+
+    def prepare_boundary(custody, **arguments):
         provider = custody._storage_inputs(custody._composition.app_home)["storage_provider"]
 
         def resolved(resolver):
@@ -699,11 +701,13 @@ def _initial_resolver_callback(case, callback):
             return result
 
         with patch.object(ComputerResourceResolverReference, "resolve", resolved):
-            return inspect(custody, **arguments)
+            return prepare(custody, **arguments)
 
-    with patch.object(
-        SequentialRunResponseConstructionInitialCurrentnessCustody,
-        "inspect_before_consumption", inspect_boundary,
+    with (
+        patch.object(SequentialRunResponseConstructionInitialCurrentnessCustody,
+                     "inspect_before_consumption", inspect_boundary),
+        patch.object(SequentialRunResponseConstructionInitialCurrentnessCustody,
+                     "prepare_computer_for_consumption", prepare_boundary),
     ):
         yield
     case.assertEqual(invoked, [True])

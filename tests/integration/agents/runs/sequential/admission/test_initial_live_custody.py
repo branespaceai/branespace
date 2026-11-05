@@ -305,8 +305,8 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
             _arranged_live_bound(Path(temporary)) as arranged,
         ):
             before = _lifecycle_counts(arranged.base.app_home)
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.currentness.read_plugin_settings",
+            with patch.object(
+                SQLitePluginSettingsStore, "get",
                 side_effect=PluginSettingsReadError("injected read failure"),
             ):
                 result = _present(arranged)

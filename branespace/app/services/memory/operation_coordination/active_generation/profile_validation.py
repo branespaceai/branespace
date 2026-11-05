@@ -687,7 +687,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         self._validate_static_custody()
         return _runtime_publications(self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody)
 
-    def _validate_runtime_currentness(self, *, runtime_observation=None) -> None:
+    def _validate_runtime_currentness(self, *, runtime_observation=None, storage_session=None) -> None:
         self._validate_static_custody()
         custodies = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
         boundary = (observe_runtime_publications(_runtime_publications(custodies))
@@ -696,6 +696,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             for ordinal, custody in enumerate(custodies):
                 self._validate_profile_lane_runtime_currentness_after_static(
                     custody=custody, ordinal=ordinal, runtime_observation=observed,
+                    storage_session=storage_session,
                 )
 
     def _validate_profile_lane_runtime_currentness(
@@ -771,7 +772,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             provider_currentness=admission.provider_currentness,
             _source_discovery=discovery,
             runtime_observation=runtime_observation,
-            storage_session=storage_session,
+            storage_session=storage_session if runtime_observation is None else None,
         )
         # Published metadata is separate from custody tokens. Dependency and
         # handler currentness still belong to this live operation boundary.
@@ -824,7 +825,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
                 seal=embedding_seal,
                 runtime_observation=runtime_observation,
-                storage_session=storage_session,
+                storage_session=storage_session if runtime_observation is None else None,
             )
         _require_memory_profile_resolver_current(
             runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
@@ -938,8 +939,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 )
             )
             or (
-                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"
-                and self._VolatileMemoryProfilePlanCoordinationCapsule__state != "revoked"
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state not in ("prepared", "revoked")
                 and self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
                 is not None
             )

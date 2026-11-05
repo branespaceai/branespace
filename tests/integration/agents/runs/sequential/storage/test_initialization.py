@@ -4,13 +4,14 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.preparation.initial import persistence
 from branespace.app.services.agents.runs.sequential.preparation.session import (
     challenge_initialization as authority,
@@ -51,6 +52,9 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.runs.sequential.admission import test_initial_challenge as fixture
 from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 CONSUMED_AT = "2026-08-01T12:00:03Z"
 
@@ -167,14 +171,18 @@ class SelectedInitializationContract:
         self.approved = approved.challenge
 
     def seal(self, provider=None):
-        return authority._capture_sequential_run_consumption_authority_snapshot(
-            app_home=self.consent.app_home,
-            storage_provider=provider or self.provider,
-            activations=self.activations,
-            grants=self.grants,
-            binding_digest=self.binding.digest,
-            physical_resource_lock_id=self.binding.computer_binding["physical_resource_lock_id"],
-        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        provider = self.provider if provider is None else provider
+        with closing(RunStorage(provider, history)) as owner, owner.read("fixture.authority") as phase:
+            return authority._capture_sequential_run_consumption_authority_snapshot(
+                app_home=self.consent.app_home,
+                storage_provider=provider, storage_phase=phase,
+                activations=self.activations,
+                grants=self.grants,
+                binding_digest=self.binding.digest,
+                physical_resource_lock_id=self.binding.computer_binding["physical_resource_lock_id"],
+            )
 
     def consume(self, sealed, *, clock=CONSUMED_AT):
         initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
@@ -310,6 +318,9 @@ class SelectedInitializationContract:
         selected = self.provider
 
         class UncertainCleanup:
+            def phase_session(self, **values):
+                return selected.phase_session(**values)
+
             @contextmanager
             def session(self, *, readonly=False):
                 with selected.session(readonly=readonly) as session:
@@ -330,6 +341,9 @@ class SelectedInitializationContract:
         selected = [self.provider]
 
         class SwitchingProvider:
+            def phase_session(self, **values):
+                return selected[0].phase_session(**values)
+
             def session(self, *, readonly=False):
                 return selected[0].session(readonly=readonly)
 
@@ -351,6 +365,10 @@ class SelectedInitializationContract:
 
         class SwitchAfterCommit:
             committed = False
+
+            def phase_session(self, **values):
+                provider = foreign if self.committed else selected
+                return provider.phase_session(**values)
 
             @contextmanager
             def session(self, *, readonly=False):
@@ -447,3 +465,32 @@ class PostgreSQLSelectedInitializationTests(SelectedInitializationContract, unit
     def setUp(self):
         native.PostgreSQLConversationStorageTests.setUp(self)
         self.arrange()
+
+
+class _NativeInitializationSetup:
+    def setUp(self):
+        fixture = self.fixture_type()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.provider = fixture.provider()
+        self.reopen = fixture.provider
+        self.arrange()
+
+
+class MySQLSelectedInitializationTests(
+    SelectedInitializationContract, _NativeInitializationSetup, MySQLRestoreFixture,
+):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleSelectedInitializationTests(
+    SelectedInitializationContract, _NativeInitializationSetup, OracleRestoreFixture,
+):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerSelectedInitializationTests(
+    SelectedInitializationContract, _NativeInitializationSetup, SQLServerRestoreFixture,
+):
+    fixture_type = SQLServerRestoreFixture

@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.app.services.extensions.runtime import ActivatedPluginManifestDigest
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -220,6 +221,7 @@ def _capture_sequential_run_consumption_authority_snapshot(
     physical_resource_lock_id: str,
     function_tool_consent: object | None = None,
     storage_provider: ConversationStorageProvider,
+    storage_phase: RunStoragePhase,
 ) -> _SequentialRunConsumptionAuthoritySnapshot:
     """Seal exact Core authority rows before entering the lifecycle transaction."""
 
@@ -241,39 +243,43 @@ def _capture_sequential_run_consumption_authority_snapshot(
             or not physical_resource_lock_id
         ):
             raise ValueError
-        provider = storage_provider
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-            if function_tool_consent is not None:
-                _require_unbound_turn_in_session(session, function_tool_consent)
-            lifecycle_store = session.lifecycle
-            statuses = activation_statuses_from_events(
-                session.events.list_events_by_type(
-                    event_types=_ACTIVATION_EVENT_TYPES,
-                )
+        if type(storage_phase) is not RunStoragePhase:
+            raise ValueError
+        storage_phase.require(scope=None)
+        provider = storage_phase.owner.provider
+        if provider is not storage_provider:
+            raise ValueError
+        session, history = storage_phase.session, storage_phase.owner.history
+        if function_tool_consent is not None:
+            _require_unbound_turn_in_session(session, function_tool_consent)
+        lifecycle_store = session.lifecycle
+        statuses = activation_statuses_from_events(
+            session.events.list_events_by_type(
+                event_types=_ACTIVATION_EVENT_TYPES,
             )
-            participant_snapshots = tuple(
-                _capture_participant_snapshot(
-                    lifecycle_store=lifecycle_store,
-                    statuses=statuses,
-                    expectation=expectation,
-                )
-                for expectation in normalized_activations
+        )
+        participant_snapshots = tuple(
+            _capture_participant_snapshot(
+                lifecycle_store=lifecycle_store,
+                statuses=statuses,
+                expectation=expectation,
             )
-            grant_store = session.scoped_permissions
-            grant_snapshots = tuple(
-                _capture_grant_snapshot(
-                    grant_store=grant_store,
-                    expectation=expectation,
-                )
-                for expectation in normalized_grants
+            for expectation in normalized_activations
+        )
+        grant_store = session.scoped_permissions
+        grant_snapshots = tuple(
+            _capture_grant_snapshot(
+                grant_store=grant_store,
+                expectation=expectation,
             )
-            if physical_resource_lock_id in (
-                session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
-            ):
-                raise _SequentialConsumptionAuthorityDrift(
-                    SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
-                )
+            for expectation in normalized_grants
+        )
+        if physical_resource_lock_id in (
+            session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+        ):
+            raise _SequentialConsumptionAuthorityDrift(
+                SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
+            )
         return _SequentialRunConsumptionAuthoritySnapshot(
             _guard=_CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD,
             participants=participant_snapshots,

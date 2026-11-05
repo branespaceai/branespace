@@ -170,7 +170,9 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 )
                 for capsule in capsules:
                     try:
-                        capsule._validate_runtime_currentness(runtime_observation=observed)
+                        capsule._validate_runtime_currentness(
+                            runtime_observation=observed, storage_session=storage_session,
+                        )
                     except BaseException:
                         capsule._revoke_no_raise()
                         raise

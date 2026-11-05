@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock, get_ident
@@ -9,7 +10,10 @@ from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     sequential_run_computer_resource_matches_profile,
@@ -261,6 +265,24 @@ class SequentialRunResponseConstructionInitialCurrentnessCustody:
             storage_phase=storage_phase,
             resolver_cursor=resolver_cursor,
         )
+
+    def prepare_computer_for_consumption(self, *, challenge):
+        """Resolve the resource; the consumption writer owns metadata admission."""
+        try:
+            with plugin_runtime_callback_gate(), self._lock:
+                if (get_ident() != self._owner_thread_id or self._state != "ready"
+                        or type(challenge) is not SequentialRunResponseConstructionSupervisedChallenge
+                        or challenge.state is not SequentialRunSupervisedChallengeState.APPROVED):
+                    return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
+                validate_sequential_run_response_construction_challenge_prepare_result(
+                    challenge, prepare_result=self._composition.prepare_result,
+                )
+                generation = _inspect_generation(self._composition, self._mounted_loading_result)
+                if generation is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
+                    return generation
+                return _inspect_resource_preparation(self._composition)
+        except Exception:
+            return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
 
     def _transfer_after_consumed_readback(self, **values: object):
         from branespace.app.services.agents.runs.sequential.construction.session.consumed_live import (
@@ -540,9 +562,6 @@ def _inspect_composition(
     storage_phase=None,
 ) -> SequentialRunResponseConstructionInitialCurrentnessResult:
     composition = custody._composition
-    storage_inputs = {} if storage_phase is None else {
-        "storage_session": storage_phase.session, "transaction_scope": storage_phase.scope,
-    }
     construction = _inspect_construction(composition, challenge=challenge)
     if construction is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
         return construction
@@ -557,7 +576,10 @@ def _inspect_composition(
             SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
         )
 
-    def inspect_live() -> SequentialRunResponseConstructionInitialCurrentnessResult:
+    def inspect_live(storage_phase) -> SequentialRunResponseConstructionInitialCurrentnessResult:
+        storage_inputs = {
+            "storage_session": storage_phase.session, "transaction_scope": storage_phase.scope,
+        }
         generation = _inspect_generation(composition, custody._mounted_loading_result)
         if generation is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
             return generation
@@ -615,7 +637,18 @@ def _inspect_composition(
         )
 
     try:
-        result = composition.runtime_scope._run_while_active(inspect_live)
+        with ExitStack() as owned:
+            if storage_phase is None:
+                # Resource callbacks run before the coherent metadata observation.
+                classified = _inspect_resource_preparation(composition)
+                if classified is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
+                    return classified
+                inputs = custody._storage_inputs(composition.app_home)
+                owner = owned.enter_context(closing(RunStorage(
+                    inputs["storage_provider"], inputs["expected_history"],
+                )))
+                storage_phase = owned.enter_context(owner.read("response_construction.preparation"))
+            result = composition.runtime_scope._run_while_active(lambda: inspect_live(storage_phase))
     except PluginRuntimeOperationScopeUnavailable:
         return _drift(
             SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
@@ -626,6 +659,18 @@ def _inspect_composition(
         result
         if type(result) is SequentialRunResponseConstructionInitialCurrentnessResult
         else UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
+    )
+
+
+def _inspect_resource_preparation(composition):
+    resource = composition.computer_currentness.inspect_initial_computer_currentness(
+        binding=composition.binding, authority_scope=composition.authority_scope,
+        run_policy=composition.computer_policy, run_limits=composition.computer_limits,
+        host_generation_id=composition.binding.payload["host_generation_id"],
+    )
+    return _classify_external(
+        resource,
+        SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED,
     )
 
 

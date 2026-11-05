@@ -8,6 +8,7 @@ import asyncio
 import json
 import threading
 from contextlib import ExitStack
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -187,6 +188,9 @@ class SelectedStandardAgentFixture:
     def arrange(self, *, response_operator=False):
         self.home = self.home.resolve()
         ensure_home(self.home)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.provider = replace(self.provider, expected_history=history)
         self.roots = onboarding.fixture.stage_first_run_bundle_catalogs(self.home / "catalogs")
         if response_operator:
             _copy_response_construction_provider(self.roots[0])

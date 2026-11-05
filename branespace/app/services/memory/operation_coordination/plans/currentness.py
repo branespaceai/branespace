@@ -743,7 +743,7 @@ def _revalidate_profile_dependencies(
             currentness=retention_currentness,
             _dependency_token=None if dependency_token is None else dependency_token[1],
             _source_discovery=_source_discovery,
-            storage_session=storage_session,
+            storage_session=storage_session if runtime_observation is None else None,
             runtime_observation=runtime_observation,
         )
     if dependency.desired_embedding_settings_revision is not None:

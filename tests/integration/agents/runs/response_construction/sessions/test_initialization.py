@@ -119,6 +119,11 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             with (
                 patch.object(
                     type(arranged.currentness),
+                    "prepare_computer_for_consumption",
+                    return_value=session_service.CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN,
+                ),
+                patch.object(
+                    type(arranged.currentness),
                     "inspect_before_consumption",
                     return_value=session_service.CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN,
                 ),

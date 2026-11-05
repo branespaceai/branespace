@@ -7,6 +7,9 @@ Profile/source/connection preparation while holding its write lock.
 
 from __future__ import annotations
 
+from contextlib import closing
+
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     PreparedFunctionToolInitialConsent,
@@ -62,25 +65,26 @@ def _capture(prepared):
                 observe=observe,
                 invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
             )
-        captured = _capture_sequential_run_consumption_authority_snapshot(
-            app_home=prepared.profile.home,
-            storage_provider=runtime_storage_provider(
-                prepared.profile.home, prepared.profile.agent.generation
-            ),
-            activations=(*_participants(prepared), *memory_activations),
-            grants=tuple(
-                _SequentialConsumptionGrantExpectation(
-                    grant=item.request.grant,
-                    authority_scope=item.request.authority_scope,
-                    invalidation_code=code,
+        provider = runtime_storage_provider(prepared.profile.home, prepared.profile.agent.generation)
+        history = prepared.profile.agent.generation._publication_metadata.history
+        with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
+            captured = _capture_sequential_run_consumption_authority_snapshot(
+                app_home=prepared.profile.home,
+                storage_provider=provider, storage_phase=phase,
+                activations=(*_participants(prepared), *memory_activations),
+                grants=tuple(
+                    _SequentialConsumptionGrantExpectation(
+                        grant=item.request.grant,
+                        authority_scope=item.request.authority_scope,
+                        invalidation_code=code,
+                    )
+                    for item in authority._requirements
                 )
-                for item in authority._requirements
+                + tuple(memory_grants),
+                binding_digest=prepared.binding.digest,
+                physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
+                function_tool_consent=prepared,
             )
-            + tuple(memory_grants),
-            binding_digest=prepared.binding.digest,
-            physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
-            function_tool_consent=prepared,
-        )
         prepared.require_current()
         return captured
     finally:

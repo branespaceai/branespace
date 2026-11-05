@@ -267,7 +267,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
         )) as owner:
             with owner.read("response_construction.resolve_inputs") as phase:
                 resolver_cursor = phase.session.preparation_changes.read().cursor
-            inspection = currentness.inspect_before_consumption(challenge=approved_challenge)
+            inspection = currentness.prepare_computer_for_consumption(challenge=approved_challenge)
             with owner.write("response_construction.initialize") as phase:
                 storage, scope = phase.session, phase.scope
                 challenge_store = storage.sequential_challenges

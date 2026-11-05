@@ -6,6 +6,7 @@ metadata is supplied by a loopback fixture; no external model service is used.
 
 import os
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -55,6 +56,44 @@ from tests.support.agents.sequential.selected_runtime import SelectedStandardAge
 
 
 class SelectedPreparationContract(SelectedStandardAgentFixture):
+    def test_consumption_inspection_and_authority_sealing_share_one_snapshot(self):
+        prepared = self.prepare_standard()
+        self.approve(prepared)
+        initial = prepared._approval_inputs()[1].live_currentness
+        challenge = self.durable(prepared)
+        provider = initial._mounted_loading_result._publication_metadata.storage_provider
+        observed = []
+
+        def borrowed(original):
+            def inspect(*arguments, **keywords):
+                phase = keywords.get("storage_phase")
+                session = keywords.get("storage_session") if phase is None else phase.session
+                self.assertIsNotNone(session, "Preparation helper opened its own observation")
+                session.require_coherent_read()
+                observed.append(session)
+                with (
+                    patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
+                    patch.object(type(provider), "phase_session", side_effect=AssertionError("nested phase")),
+                ):
+                    return original(*arguments, **keywords)
+            return inspect
+
+        with ExitStack() as patches:
+            for owner, name in (
+                (currentness, "_inspect_sequential_agent_runtime_currentness"),
+                (currentness, "_inspect_sequential_model_runtime_currentness"),
+                (currentness, "_seal_sequential_run_consumption_authority"),
+                (currentness._SequentialAgentSettingsCurrentnessCustody, "inspect"),
+            ):
+                patches.enter_context(patch.object(owner, name, borrowed(getattr(owner, name))))
+            result, authority = initial.inspect_and_seal_before_consumption(
+                challenge=challenge, prepare_result=prepared.prepare_result, binding=initial.binding,
+            )
+        self.assertEqual(result.state, "current")
+        self.assertIsNotNone(authority)
+        self.assertEqual(len(observed), 4)
+        self.assertTrue(all(value is observed[0] for value in observed))
+
     def test_standard_computer_approval_executes_and_records_one_effect(self):
         result, _model, _capture = self.execute_standard(
             computer_decision=SequentialRunApprovalDecisionValue.APPROVE
@@ -147,6 +186,10 @@ class SelectedPreparationContract(SelectedStandardAgentFixture):
             def session(self, *, readonly=False):
                 opened.append(readonly)
                 return provider.session(readonly=readonly)
+
+            def phase_session(self, *, readonly=False, **values):
+                opened.append(readonly)
+                return provider.phase_session(readonly=readonly, **values)
 
         supplied = SuppliedProvider()
         self.service = AgentSessionService(
