@@ -2,12 +2,14 @@
 
 Updated: 2026-11-05. Mode: R&D. **The performance goal remains open.**
 The native-handoff and late-cancellation misclassifications are repaired.
-The remaining reviewed modules now pass focused checks, and the additional
-delegated-allowance writer has been repaired across all five adapters. The whole
-SQLite Memory class passes 103/103; the native follow-ups are complete. See the
-[current repair evidence](current-state-correction.md#2026-11-05-remaining-review-repairs-and-delegated-allowance-publication)
-and [single inventory](current-state-correction.md#single-repair-inventory).
-The listed review blockers are ready for manual retesting. This is not architecture
+The subsequent slow-cancellation and fixture review is repaired at `5ed10406a`,
+where the complete SQLite Memory class passes 106/106. Ownership consolidation
+continues through `071140281`: whole affected groups cover 172 unique passing
+tests, with focused native checks and the three independent probes verified again.
+The full Memory class has not been rerun at that later checkpoint. See the
+[current review and ownership record](review-2026-11-05.md) and the
+[earlier repair inventory](current-state-correction.md#single-repair-inventory).
+The reviewed blockers are repaired; remaining ownership work is explicit. This is not architecture
 authority, release qualification, or evidence that every product workflow has
 passed on every engine.
 The earlier unqualified “implementation complete” status was too broad and is

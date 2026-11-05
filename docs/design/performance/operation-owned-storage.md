@@ -46,8 +46,9 @@ by the 2026-11-05 checkpoint below. Uncached Profile metadata now uses the same 
 observation path. Model compatibility branches and the older sequential
 currentness composition still need closure before claiming one implementation.
 The later `de361d1a7` checkpoint removes the lifecycle and Computer composition's
-raw-participant paths; its [review record](review-2026-11-05.md) lists verification
-and remaining ownership work. SQL density inside surviving writers remains open.
+raw-participant paths; `6347aac53` removes the runtime-change model fallback, and
+`071140281` checks phase ownership pins locally. The [review record](review-2026-11-05.md)
+lists verification and remaining work. SQL density inside surviving writers remains open.
 
 ## Native claim and reporting checkpoint, 2026-11-05
 
