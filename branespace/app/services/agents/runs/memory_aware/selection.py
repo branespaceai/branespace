@@ -99,19 +99,14 @@ def _write_agent_run_memory_selection(
     outcome_unknown_seen = False
     append_attempted = False
     try:
-        with storage_provider.session() as session:
-            events = session.events
-            relations = session.relations
-            runtime = session.runtime
-            transactions = session.transactions
+        with storage_provider.phase_session() as owner:
             try:
-                with session.transaction() as active_scope:
+                with owner.admitted_transaction() as (session, active_scope, _):
                     scope = active_scope
+                    events, relations, runtime = session.events, session.relations, session.runtime
+                    transactions = session.transactions
                     try:
-                        transactions.require_active(active_scope)
-                        history = session.history.require_current(
-                            session.admitted_history, scope=active_scope
-                        )
+                        checkpoint = transactions.phase_checkpoint(active_scope)
                         before = validate_agent_run_running_prefix(
                             runtime=runtime,
                             events=events,
@@ -123,14 +118,16 @@ def _write_agent_run_memory_selection(
                             identity=identity,
                             expected_selection_event=None,
                         )
+                        transactions.require_phase_unchanged(active_scope, checkpoint)
                         append_attempted = True
-                        written = events.append(
+                        written = events.append_in_current_transaction(
+                            scope=active_scope,
                             event_type=AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
                             actor_id=actor_id,
                             source=AGENT_RUN_EVENT_SOURCE,
                             payload=payload,
                         )
-                        transactions.require_active(active_scope)
+                        checkpoint = transactions.phase_checkpoint(active_scope)
                         after_append = validate_agent_run_running_prefix(
                             runtime=runtime,
                             events=events,
@@ -142,6 +139,8 @@ def _write_agent_run_memory_selection(
                             identity=identity,
                             expected_selection_event=written,
                         )
+                        transactions.require_phase_unchanged(active_scope, checkpoint)
+                        canonical_selection = after_append.memory_selection_event
                     except Exception as exc:
                         body_error = exc
                         raise
@@ -174,28 +173,17 @@ def _write_agent_run_memory_selection(
 
             if early_state is None:
                 commit_confirmed = True
-                with session.read_snapshot():
-                    session.history.require_current(history)
-                    readback = validate_agent_run_running_prefix(
-                        runtime=runtime,
-                        events=events,
-                        relations=relations,
-                        job_id=lifecycle.job_id,
-                    )
-                    if not agent_run_memory_selection_prefix_matches(
-                        readback,
-                        identity=identity,
-                        expected_selection_event=written,
-                    ):
-                        outcome_unknown_seen = True
-                        early_state = "outcome_unknown"
-                    else:
-                        canonical_selection = readback.memory_selection_event
+        if scope is not None:
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is None or cleanup.confirmed is not True:
+                return _result("outcome_unknown" if append_attempted else "unavailable")
     except Exception:
         if preserved_fatal is not None:
             raise preserved_fatal from None
         return _result(
-            "outcome_unknown" if commit_confirmed or outcome_unknown_seen else "unavailable"
+            "outcome_unknown"
+            if commit_confirmed or outcome_unknown_seen or append_attempted
+            else "unavailable"
         )
     except BaseException:
         if preserved_fatal is not None:

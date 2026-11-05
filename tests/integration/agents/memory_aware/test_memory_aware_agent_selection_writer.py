@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +29,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.database import manager as sqlite_manager
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -75,6 +73,9 @@ from branespace.kernel.services.agent_runs import (
     validate_agent_run_running_prefix,
 )
 from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.agents.runs.bindings import _profile
 
 _CALLER_PLUGIN_ID = "ai.example.caller"
@@ -87,7 +88,7 @@ _PRIVATE_SENTINELS = (
 
 
 class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
-    def test_confirmed_write_is_exact_metadata_only_and_validated_three_times(self) -> None:
+    def test_confirmed_write_owns_one_phase_and_validates_exact_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             transaction_states: list[bool] = []
@@ -98,16 +99,23 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 transaction_states.append(runtime._connection.in_transaction)
                 return original(**kwargs)
 
-            with patch.object(
-                memory_aware_selection,
-                "validate_agent_run_running_prefix",
-                new=observed_validation,
+            with (
+                patch.object(
+                    memory_aware_selection,
+                    "validate_agent_run_running_prefix",
+                    new=observed_validation,
+                ),
+                patch.object(
+                    SQLiteConversationStorageProvider,
+                    "session",
+                    side_effect=AssertionError("selection opened an independent session"),
+                ),
             ):
                 result = fixture.write(_evidence(recall_attempted=False))
 
             self.assertEqual(result.state, "confirmed")
             self.assertIsInstance(result.selection_event, Event)
-            self.assertEqual(transaction_states, [True, True, True])
+            self.assertEqual(transaction_states, [True, True])
             selection_events = fixture.selection_events()
             self.assertEqual(selection_events, (result.selection_event,))
             selection = selection_events[0]
@@ -192,7 +200,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
             malformed_result = fixture.write(malformed)
             foreign_result = _write_agent_run_memory_selection(
-                storage_provider=SQLiteConversationStorageProvider(database_path(fixture.app_home)),
+                storage_provider=fixture.storage_provider,
                 app_home=fixture.app_home,
                 lifecycle=foreign_lifecycle,
                 agent_run_invocation_id=fixture.invocation_id,
@@ -366,42 +374,17 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.assertEqual(result.state, "outcome_unknown")
                 self.assertEqual(fixture.selection_events(), ())
 
-    def test_lost_or_mismatched_post_commit_readback_is_outcome_unknown(self) -> None:
-        for mode in ("lost", "mismatched"):
+    def test_lost_commit_or_cleanup_acknowledgement_withholds_receipt(self) -> None:
+        for mode in ("commit_after", "cleanup"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = _Fixture.create(Path(tmpdir), recall_required=())
-                original = memory_aware_selection.validate_agent_run_running_prefix
-                calls = 0
-
-                def lose_confirmation(
-                    *,
-                    mode=mode,
-                    original=original,
-                    **kwargs,
-                ):
-                    nonlocal calls
-                    calls += 1
-                    facts = original(**kwargs)
-                    if calls != 3:
-                        return facts
-                    if mode == "lost":
-                        return AgentRunFactValidationResult(
-                            validation_state="unavailable",
-                            reason_code="agent_run_facts_unavailable",
-                            errors=(),
-                        )
-                    return replace(facts, memory_selection_event=None)
-
-                with patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=lose_confirmation,
+                failure = RuntimeError("synthetic storage acknowledgement loss")
+                with _faulted_selection_transactions(
+                    failure, mode=mode, close_error=failure if mode == "cleanup" else None
                 ):
                     result = fixture.write(_evidence(recall_attempted=False))
-
                 self.assertEqual(result.state, "outcome_unknown")
                 self.assertIsNone(result.selection_event)
-                self.assertEqual(calls, 3)
                 self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_preappend_transaction_uncertainty_is_unavailable_and_never_retried(self) -> None:
@@ -473,18 +456,10 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
             fatal.__context__ = BaseException("decoy fatal context")
-            original_connect = sqlite_manager.connect_existing_database
-
-            def connect_with_fatal_commit(path):
-                return _faulted_connection(original_connect, path, fatal, mode="commit_after")
 
             caught: BaseException | None = None
             try:
-                with patch.object(
-                    sqlite_manager,
-                    "connect_existing_database",
-                    new=connect_with_fatal_commit,
-                ):
+                with _faulted_selection_transactions(fatal, mode="commit_after"):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
                 caught = exc
@@ -496,23 +471,11 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = sqlite_manager.connect_existing_database
-
-            def connect_with_fatal_commit_and_failed_close(path):
-                return _faulted_connection(
-                    original_connect,
-                    path,
-                    fatal,
-                    mode="commit_after",
-                    close_error=RuntimeError("connection close failure"),
-                )
 
             caught: BaseException | None = None
             try:
-                with patch.object(
-                    sqlite_manager,
-                    "connect_existing_database",
-                    new=connect_with_fatal_commit_and_failed_close,
+                with _faulted_selection_transactions(
+                    fatal, mode="commit_after", close_error=RuntimeError("close failure")
                 ):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
@@ -525,18 +488,8 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = sqlite_manager.connect_existing_database
             original_validate = memory_aware_selection.validate_agent_run_running_prefix
             calls = 0
-
-            def connect_with_fatal_rollback_and_failed_close(path):
-                return _faulted_connection(
-                    original_connect,
-                    path,
-                    fatal,
-                    mode="rollback",
-                    close_error=RuntimeError("connection close failure"),
-                )
 
             def fail_after_append(**kwargs):
                 nonlocal calls
@@ -552,10 +505,8 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             caught: BaseException | None = None
             try:
                 with (
-                    patch.object(
-                        sqlite_manager,
-                        "connect_existing_database",
-                        new=connect_with_fatal_rollback_and_failed_close,
+                    _faulted_selection_transactions(
+                        fatal, mode="rollback", close_error=RuntimeError("close failure")
                     ),
                     patch.object(
                         memory_aware_selection,
@@ -576,18 +527,10 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = sqlite_manager.connect_existing_database
-
-            def connect_with_fatal_commit_and_failed_rollback(path):
-                return _faulted_connection(original_connect, path, fatal, mode="commit_before")
 
             caught: BaseException | None = None
             try:
-                with patch.object(
-                    sqlite_manager,
-                    "connect_existing_database",
-                    new=connect_with_fatal_commit_and_failed_rollback,
-                ):
+                with _faulted_selection_transactions(fatal, mode="commit_before"):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
                 caught = exc
@@ -603,46 +546,41 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             _AgentRunMemorySelectionWriteResult(state="unsupported", selection_event=None)
 
 
-class _FaultedConnection(sqlite3.Connection):
-    mode = None
-    fatal = None
-    close_error = None
-    writer_started = False
+@contextmanager
+def _faulted_selection_transactions(failure, *, mode, close_error=None):
+    execute = SQLiteUnitOfWork._execute_owned_transaction
+    phase = SQLiteConversationStorageProvider.phase_session
+    writers = set()
 
-    def execute(self, statement, parameters=()):
-        operation = statement.strip().upper()
-        if operation == "BEGIN IMMEDIATE":
-            self.writer_started = True
-        if operation == "COMMIT" and self.mode == "commit_before":
-            raise self.fatal
-        if operation == "ROLLBACK" and self.writer_started:
-            if self.mode == "commit_before":
+    def faulted_execute(transactions, statement):
+        if statement == "BEGIN IMMEDIATE":
+            writers.add(id(transactions))
+        if statement == "COMMIT" and mode == "commit_before":
+            raise failure
+        if statement == "ROLLBACK" and id(transactions) in writers:
+            if mode == "commit_before":
                 raise RuntimeError("compensating rollback failure")
-            if self.mode == "rollback":
-                raise self.fatal
-        result = super().execute(statement, parameters)
-        if operation == "COMMIT" and self.mode == "commit_after":
-            raise self.fatal
+            if mode == "rollback":
+                raise failure
+        result = execute(transactions, statement)
+        if statement == "COMMIT" and mode == "commit_after":
+            raise failure
         return result
 
-    def close(self):
-        super().close()
-        if self.close_error is not None:
-            raise self.close_error
+    @contextmanager
+    def faulted_phase(provider, **options):
+        try:
+            with phase(provider, **options) as owner:
+                yield owner
+        finally:
+            if close_error is not None:
+                raise close_error
 
-
-def _faulted_connection(opener, path, fatal, *, mode, close_error=None):
-    # Keep the real native connection contract while injecting acknowledgement
-    # faults at the adapter's transaction boundary, after its opening snapshot.
-    connect = sqlite3.connect
-    with patch.object(
-        sqlite3,
-        "connect",
-        side_effect=lambda *args, **kwargs: connect(*args, **kwargs, factory=_FaultedConnection),
+    with (
+        patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", new=faulted_execute),
+        patch.object(SQLiteConversationStorageProvider, "phase_session", new=faulted_phase),
     ):
-        connection = opener(path)
-    connection.mode, connection.fatal, connection.close_error = mode, fatal, close_error
-    return connection
+        yield
 
 
 class _Fixture:
@@ -654,21 +592,24 @@ class _Fixture:
         lifecycle: AgentRunLifecycle,
         binding: AgentRunMemoryAwareBinding,
         authority: AgentRunMemoryAwareAuthorityScope,
+        storage_provider,
     ) -> None:
         self.app_home = app_home
         self.invocation_id = invocation_id
         self.lifecycle = lifecycle
         self.binding = binding
         self.authority = authority
+        self.storage_provider = storage_provider
 
     @classmethod
     def create(cls, root: Path, *, recall_required: tuple[bool, ...]) -> _Fixture:
         app_home = ensure_home(root / ".branespace")
         initialize_selected_core(app_home)
+        provider = _pinned_provider(SQLiteConversationStorageProvider(database_path(app_home)))
         binding, authority = _profile(recall_required=recall_required)
         invocation_id = str(uuid.uuid4())
         initialized = initialize_memory_aware_agent_run_lifecycle(
-            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            storage_provider=provider,
             app_home=app_home,
             agent_run_invocation_id=invocation_id,
             initiator=AgentRunInitiator.for_plugin(_CALLER_PLUGIN_ID),
@@ -683,6 +624,7 @@ class _Fixture:
             lifecycle=initialized.lifecycle,
             binding=binding,
             authority=authority,
+            storage_provider=provider,
         )
 
     @property
@@ -699,7 +641,7 @@ class _Fixture:
         evidence: _AgentRunMemorySelectionEvidence,
     ) -> _AgentRunMemorySelectionWriteResult:
         return _write_agent_run_memory_selection(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+            storage_provider=self.storage_provider,
             app_home=self.app_home,
             lifecycle=self.lifecycle,
             agent_run_invocation_id=self.invocation_id,
@@ -802,6 +744,97 @@ def _evidence(
 
 
 class SelectedMemorySelectionContract:
+    def _initialize(self):
+        binding, authority = _profile(recall_required=())
+        invocation_id = str(uuid.uuid4())
+        initialized = initialize_memory_aware_agent_run_lifecycle(
+            app_home=self.home,
+            storage_provider=self.provider,
+            agent_run_invocation_id=invocation_id,
+            initiator=AgentRunInitiator.for_plugin(_CALLER_PLUGIN_ID),
+            binding=binding,
+            authority_scope=authority,
+        )
+        self.assertEqual(initialized.state, "initialized")
+        return dict(
+            app_home=self.home,
+            storage_provider=self.provider,
+            lifecycle=initialized.lifecycle,
+            agent_run_invocation_id=invocation_id,
+            binding=binding,
+            authority_scope=authority,
+            evidence=_evidence(recall_attempted=False),
+        )
+
+    def test_prefix_and_receipt_validation_cannot_acknowledge_an_extra_write(self):
+        for validation_index in (1, 2):
+            with self.subTest(validation_index=validation_index):
+                arguments = self._initialize()
+                validate = memory_aware_selection.validate_agent_run_running_prefix
+                calls = 0
+
+                def mutating_validator(
+                    *, validate=validate, validation_index=validation_index, **facts
+                ):
+                    nonlocal calls
+                    calls += 1
+                    result = validate(**facts)
+                    if calls == validation_index:
+                        events = facts["events"]
+                        events.append_in_current_transaction(
+                            scope=events._transactions._storage_phase.scope,
+                            event_type="test.selection.unexpected",
+                            source="test.selection",
+                            actor_id=None,
+                            payload={},
+                        )
+                    return result
+
+                with patch.object(
+                    memory_aware_selection,
+                    "validate_agent_run_running_prefix",
+                    new=mutating_validator,
+                ):
+                    result = _write_agent_run_memory_selection(**arguments)
+                self.assertEqual(calls, validation_index)
+                self.assertEqual(result.state, "unavailable")
+                with (
+                    self.provider.phase_session(readonly=True) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    self.assertEqual(
+                        session.events.list_events_by_type(
+                            event_types=(
+                                AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+                                "test.selection.unexpected",
+                            )
+                        ),
+                        (),
+                    )
+
+    def test_cleanup_loss_withholds_one_committed_selection_without_replay(self):
+        arguments = self._initialize()
+        phase = type(self.provider).phase_session
+
+        @contextmanager
+        def lose_cleanup(provider, **options):
+            with phase(provider, **options) as owner:
+                yield owner
+            raise RuntimeError("selection cleanup acknowledgement unavailable")
+
+        with patch.object(type(self.provider), "phase_session", new=lose_cleanup):
+            result = _write_agent_run_memory_selection(**arguments)
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertIsNone(result.selection_event)
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            events = session.events.list_events_by_type(
+                event_types=(AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,),
+            )
+        self.assertEqual(len(events), 1)
+
     def test_selection_uses_captured_provider_and_survives_reopen(self):
         binding, authority = _profile(recall_required=())
         invocation_id = str(uuid.uuid4())
@@ -849,8 +882,11 @@ class SelectedMemorySelectionContract:
 
 
 class SQLiteSelectedMemorySelectionTests(SelectedMemorySelectionContract, unittest.TestCase):
-    setUp = native.SQLiteConversationStorageTests.setUp
     reopen = native.SQLiteConversationStorageTests.reopen
+
+    def setUp(self):
+        native.SQLiteConversationStorageTests.setUp(self)
+        self.provider = _pinned_provider(self.provider)
 
 
 @unittest.skipUnless(
@@ -859,8 +895,53 @@ class SQLiteSelectedMemorySelectionTests(SelectedMemorySelectionContract, unitte
     "disposable PostgreSQL was not explicitly supplied",
 )
 class PostgreSQLSelectedMemorySelectionTests(SelectedMemorySelectionContract, unittest.TestCase):
-    setUp = native.PostgreSQLConversationStorageTests.setUp
     reopen = native.PostgreSQLConversationStorageTests.reopen
+
+    def setUp(self):
+        native.PostgreSQLConversationStorageTests.setUp(self)
+        self.provider = _pinned_provider(self.provider)
+
+
+class _NativeSelectionFixture:
+    def setUp(self):
+        fixture = self.fixture_type()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.provider = _pinned_provider(fixture.provider())
+
+    def reopen(self):
+        return self.provider
+
+
+class MySQLSelectedMemorySelectionTests(
+    SelectedMemorySelectionContract,
+    _NativeSelectionFixture,
+    MySQLRestoreFixture,
+):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleSelectedMemorySelectionTests(
+    SelectedMemorySelectionContract,
+    _NativeSelectionFixture,
+    OracleRestoreFixture,
+):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerSelectedMemorySelectionTests(
+    SelectedMemorySelectionContract,
+    _NativeSelectionFixture,
+    SQLServerRestoreFixture,
+):
+    fixture_type = SQLServerRestoreFixture
+
+
+def _pinned_provider(provider):
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+    return replace(provider, expected_history=history)
 
 
 if __name__ == "__main__":  # pragma: no cover

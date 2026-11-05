@@ -6,6 +6,12 @@ Date: 2026-07-17
 
 Accepted
 
+Clarified 2026-11-05 with ADR-175: the Memory-aware selection owner validates
+the current Run prefix, appends its canonical selection and validates that
+receipt in one admitted writer. Native mutation guards protect both validators;
+acknowledged commit and confirmed cleanup replace routine post-commit readback.
+The receipt grants no authority for a later model effect or disclosure.
+
 Clarified 2026-11-04 with ADR-071/175: an optional retention-model child's
 construction uses captured binding/publication metadata without a database
 observation. It grants no child authority; actual child invocation retains fresh

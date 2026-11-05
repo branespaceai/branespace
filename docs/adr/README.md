@@ -145,6 +145,10 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/175's 2026-11-05 Memory-selection clarification places prefix admission,
+canonical selection and guarded receipt validation in one owned writer. Commit
+and cleanup precede release; the receipt supplies no later effect authority.
+
 ADR-123's 2026-11-05 native-claim clarification binds the Web/Image delegation
 revision inside the claim writer, preserving inert preparation before it and
 independent current effect/disclosure gates afterward.
