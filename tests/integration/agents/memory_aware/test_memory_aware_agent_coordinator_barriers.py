@@ -25,7 +25,9 @@ from branespace.app.services.memory.operation_invocations.fanout_types import (
     _MemoryRecallFanoutLaneResult,
     _MemoryRecallFanoutResult,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.integration.agents.runs.lifecycle.test_terminalization import (
+    lose_terminal_commit_acknowledgement,
+)
 from tests.support.agents.memory_aware.coordination import (
     _ORIGINAL_PROMPT,
     _build_profile_fixture_with_model,
@@ -329,7 +331,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 self.assertIsNotNone(facts.memory_selection_event)
                 self.assertIsNone(facts.intent_event)
 
-    def test_terminal_readback_unknown_never_observes(self) -> None:
+    def test_terminal_commit_unknown_never_observes(self) -> None:
         for expected_durable_state in ("completed", "failed"):
             with (
                 self.subTest(expected_durable_state=expected_durable_state),
@@ -352,28 +354,9 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                         agent_runtime_source=_invalid_agent_source(),
                     )
                 invocation_id = str(uuid4())
-                original_list = SQLiteEventStore.list_events_by_type
-
-                def fail_after_terminal_commit(
-                    store,
-                    *,
-                    event_types,
-                    _original=original_list,
-                ):
-                    terminal = store._connection.execute(
-                        "SELECT 1 FROM jobs WHERE state IN ('completed', 'failed') LIMIT 1"
-                    ).fetchone()
-                    if terminal is not None:
-                        raise RuntimeError("fault-injected terminal readback failure")
-                    return _original(store, event_types=event_types)
-
                 with (
                     _prepared_execution(joined) as prepared,
-                    patch.object(
-                        SQLiteEventStore,
-                        "list_events_by_type",
-                        new=fail_after_terminal_commit,
-                    ),
+                    lose_terminal_commit_acknowledgement(),
                     patch.object(
                         memory_aware_coordinator,
                         "_invoke_memory_observe_profile_plan",

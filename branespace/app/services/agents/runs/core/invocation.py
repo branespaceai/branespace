@@ -319,22 +319,16 @@ def _prepare_agent_run_invocation(
 
 def revalidate_agent_run_operation(
     *,
-    app_home: Path,
     prepared: PreparedAgentRunBinding,
     runtime_loading_result: PluginRuntimeLoadingResult,
-    storage_provider=None,
+    storage_session,
 ) -> PreparedAgentRunBinding | None:
     try:
         current = revalidate_prepared_agent_run_binding(
             runtime_snapshot=runtime_loading_result,
             prepared=prepared,
         )
-        require_exact_agent_run_grants(
-            app_home=app_home,
-            prepared=current,
-            runtime_loading_result=runtime_loading_result,
-            storage_provider=storage_provider,
-        )
+        _require_exact_agent_run_grants_in_session(storage_session, current)
     except AgentRunBindingError, AgentRunAuthorityUnavailable, OSError, RuntimeError, ValueError:
         return None
     return current
@@ -373,6 +367,17 @@ def require_exact_agent_run_grants(
     prepared: PreparedAgentRunBinding,
     storage_provider=None,
 ) -> None:
+    try:
+        with permission_read_session(
+            app_home, storage_provider, runtime_loading_result=runtime_loading_result,
+        ) as session:
+            _require_exact_agent_run_grants_in_session(session, prepared)
+    except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
+        raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc
+
+
+def _require_exact_agent_run_grants_in_session(session, prepared) -> None:
+    session.require_coherent_read()
     grants = [
         ScopedPermissionGrant(
             caller_plugin_id=prepared.agent_provider_plugin_id,
@@ -393,15 +398,7 @@ def require_exact_agent_run_grants(
                 authority_scope_digest=prepared.authority_scope.digest,
             ),
         )
-    try:
-        with permission_read_session(
-            app_home,
-            storage_provider,
-            runtime_loading_result=runtime_loading_result,
-        ) as session:
-            records = read_current_scoped_grants(session.scoped_permissions, grants)
-    except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
-        raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc
+    records = read_current_scoped_grants(session.scoped_permissions, grants)
     if prepared.caller_plugin_id is not None:
         agent_record, model_record = records
         if (

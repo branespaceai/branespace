@@ -782,7 +782,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agents.runs.core.terminalization."
+                "branespace.kernel.services.branes.service."
                 "BraneRegistryService.create_relation_in_current_transaction",
                 side_effect=RuntimeError("private storage detail"),
             ):

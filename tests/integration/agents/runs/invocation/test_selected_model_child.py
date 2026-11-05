@@ -1,28 +1,45 @@
-"""The actual strict child uses the same owned writers on each selected adapter."""
+"""Actual single-Move Run and strict-child ownership on every selected adapter."""
 
 import os
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
-from branespace.app.services.agents.runs.core import model_child
+from branespace.app.services.agents.runs.core import commands, model_child, terminalization
+from branespace.app.services.agents.runs.core.authority_commands import grant_agent_run_authority
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
+from branespace.app.services.models.inference import (
+    grant_model_inference_authority,
+    prepare_model_inference_provider_invocation,
+)
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.transactions.phase import DeferredStorageSession
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.runs.invocation import strict_model_child_fixture as leaf
+from tests.integration.agents.runs.lifecycle.test_terminalization import (
+    read_counter,
+    write_counting_fixture_plugins,
+)
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.plugins import lifecycle as run_fixture
 
 
 class SelectedModelChildContract:
@@ -144,6 +161,213 @@ class SelectedModelChildContract:
         self.assertEqual(attempt.attempt_state, "authority_denied")
         self.assertEqual(self.events(prepared), (attempt.intent_event, attempt.started_event))
         self.assertEqual(self.calls(), 0)
+
+    def test_memory_aware_child_preserves_its_closed_intent_schema(self):
+        # The leaf contract accepts a caller-admitted parent. The complete Memory
+        # coordinator tests separately prove selection and parent ownership.
+        for invalid in (True, False):
+            with self.subTest(missing_selection=invalid):
+                prepared = self.prepare()
+
+                def intent(invocation_id, invalid=invalid):
+                    value = dict(leaf.intent_payload(invocation_id))
+                    caller = value.pop("caller_plugin_id")
+                    value.update(
+                        schema_id=AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID,
+                        execution_profile=AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+                        agent_authority_scope_schema_id=AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
+                        initiator=AgentRunInitiator.for_plugin(caller).payload,
+                        memory_selection_event_id=str(uuid4()),
+                    )
+                    for key in ("agent_run_invocation_id", "job_id", "run_id", "move_id"):
+                        value[key] = str(uuid4())
+                    if invalid:
+                        del value["memory_selection_event_id"]
+                    return value
+
+                attempt = model_child.execute_strict_model_child(
+                    prepared=prepared, intent_actor_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
+                    intent_payload_factory=intent,
+                )
+                self.assertEqual(attempt.attempt_state, "unavailable" if invalid else "succeeded")
+                self.assertEqual(len(self.events(prepared)), 0 if invalid else 4)
+                self.assertEqual(self.calls(), 0 if invalid else 1)
+
+    def arrange_run(self, *, behavior="success"):
+        source = self.home / "run-plugins"
+        self.agent_counter, self.model_counter = self.home / "agent-count", self.home / "model-count"
+        write_counting_fixture_plugins(
+            source, behavior=behavior, agent_counter=self.agent_counter,
+            model_counter=self.model_counter,
+        )
+        for plugin in (run_fixture.MODEL_PLUGIN_ID, run_fixture.AGENT_PLUGIN_ID,
+                       run_fixture.CALLER_PLUGIN_ID):
+            values = dict(home=self.home, plugin_id=plugin, command_origin="local.cli",
+                          storage_provider=self.provider)
+            install_plugin(plugin_source_roots=(source,), **values)
+            enable_plugin(**values)
+            self.assertTrue(activate_plugin(plugin_source_roots=(source,), **values).activated)
+        authority = dict(home=self.home, plugin_source_roots=(source,), command_origin="local.cli",
+                         storage_provider=self.provider, model_id=run_fixture.MODEL_ID)
+        grant_model_inference_authority(
+            **authority, caller_plugin_id=run_fixture.AGENT_PLUGIN_ID,
+            provider_id=run_fixture.MODEL_PROVIDER_ID,
+        )
+        grant_agent_run_authority(
+            **authority, caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
+            agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
+            model_provider_id=run_fixture.MODEL_PROVIDER_ID,
+        )
+        return dict(
+            **authority, caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
+            agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
+            model_provider_id=run_fixture.MODEL_PROVIDER_ID,
+            request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "owned Run"}]},
+        )
+
+    def assert_run(self, result, expected_state):
+        self.assertEqual(read_counter(self.agent_counter), 1)
+        self.assertEqual(read_counter(self.model_counter), 1)
+        facts = terminalization.read_agent_run_facts(
+            app_home=self.home, storage_provider=self.provider, job_id=result.job_id,
+        )
+        self.assertEqual(facts.validation_state, expected_state, facts.errors)
+        return facts
+
+    def test_public_run_initialization_and_closure_each_own_one_writer(self):
+        arguments = self.arrange_run()
+        observed = []
+        original_phase = type(self.provider).phase_session
+
+        def wrapped(original, name):
+            def invoke(**kwargs):
+                cuts = []
+
+                @contextmanager
+                def phase(provider, **options):
+                    cuts.append(options.get("readonly", False))
+                    with original_phase(provider, **options) as owner:
+                        yield owner
+
+                with (
+                    patch.object(type(self.provider), "phase_session", phase),
+                    patch.object(type(self.provider), "session", side_effect=AssertionError("unowned acquisition")),
+                ):
+                    result = original(**kwargs)
+                observed.append((name, cuts))
+                return result
+            return invoke
+
+        with ExitStack() as patches:
+            for name in ("initialize_agent_run_lifecycle", "write_success_terminal", "write_failure_terminal"):
+                patches.enter_context(patch.object(commands, name, wrapped(getattr(commands, name), name)))
+            result = commands.invoke_agent_run(**arguments)
+        self.assertEqual(result.invocation_state, "succeeded", result.invocation_reason)
+        self.assertEqual(observed, [
+            ("initialize_agent_run_lifecycle", [False]), ("write_success_terminal", [False]),
+        ])
+        self.assert_run(result, "completed")
+
+    def test_public_run_terminal_validation_failure_rolls_back_before_failure_closure(self):
+        arguments = self.arrange_run()
+        original = terminalization._validate_terminal_receipt
+        validated = []
+
+        def fail_success(**kwargs):
+            facts = original(**kwargs)
+            validated.append(kwargs["expected_state"])
+            if kwargs["expected_state"] == "completed":
+                raise ValueError("controlled invalid terminal receipt")
+            return facts
+
+        with patch.object(terminalization, "_validate_terminal_receipt", fail_success):
+            result = commands.invoke_agent_run(**arguments)
+        self.assertEqual(result.invocation_state, "failed", result.invocation_reason)
+        self.assertEqual(validated, ["completed", "failed"])
+        facts = self.assert_run(result, "failed")
+        self.assertIsNotNone(facts.failure_closure_event)
+
+    def test_public_run_terminal_validator_cannot_register_an_extra_write(self):
+        arguments = self.arrange_run()
+        original = terminalization._validate_terminal_receipt
+        matches = terminalization.agent_run_terminal_readback_matches
+        mutated = []
+
+        def validate(**kwargs):
+            def mutate(*args, **options):
+                if options["expected_state"] == "completed":
+                    kwargs["session"].events.append_in_current_transaction(
+                        scope=kwargs["scope"], event_type="test.validator_write", actor_id=None,
+                        source="test", payload={},
+                    )
+                    mutated.append(True)
+                return matches(*args, **options)
+            with patch.object(terminalization, "agent_run_terminal_readback_matches", mutate):
+                return original(**kwargs)
+
+        with patch.object(terminalization, "_validate_terminal_receipt", validate):
+            result = commands.invoke_agent_run(**arguments)
+        self.assertEqual(result.invocation_state, "failed", result.invocation_reason)
+        self.assertEqual(mutated, [True])
+        self.assert_run(result, "failed")
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            self.assertEqual(session.events.list_events_by_type(event_types=("test.validator_write",)), ())
+
+    def test_public_run_lost_terminal_commit_acknowledgement_never_replays(self):
+        arguments = self.arrange_run()
+        original = DeferredStorageSession.admitted_transaction
+        validate = terminalization._validate_terminal_receipt
+        scopes = []
+
+        def receipt(**kwargs):
+            facts = validate(**kwargs)
+            scopes.append(kwargs["scope"])
+            return facts
+
+        @contextmanager
+        def lost(owner, **kwargs):
+            with original(owner, **kwargs) as values:
+                yield values
+            if any(values[1] is scope for scope in scopes):
+                raise TransactionCommitOutcomeUnknownError("controlled lost terminal acknowledgement")
+
+        with (
+            patch.object(terminalization, "_validate_terminal_receipt", receipt),
+            patch.object(DeferredStorageSession, "admitted_transaction", lost),
+        ):
+            result = commands.invoke_agent_run(**arguments)
+        self.assertEqual(result.invocation_state, "outcome_unknown", result.invocation_reason)
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(len(scopes), 1)
+        self.assert_run(result, "completed")
+
+    def test_public_run_lost_terminal_cleanup_never_replays(self):
+        arguments = self.arrange_run()
+        original, scopes = type(self.provider).phase_session, []
+        validate = terminalization._validate_terminal_receipt
+
+        def receipt(**kwargs):
+            facts = validate(**kwargs)
+            scopes.append(kwargs["scope"])
+            return facts
+
+        @contextmanager
+        def lost(provider, **kwargs):
+            before = len(scopes)
+            with original(provider, **kwargs) as owner:
+                yield owner
+            if len(scopes) != before:
+                raise RuntimeError("controlled terminal lease cleanup failure")
+
+        with (
+            patch.object(terminalization, "_validate_terminal_receipt", receipt),
+            patch.object(type(self.provider), "phase_session", lost),
+        ):
+            result = commands.invoke_agent_run(**arguments)
+        self.assertEqual(result.invocation_state, "outcome_unknown", result.invocation_reason)
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(len(scopes), 1)
+        self.assert_run(result, "completed")
 
 
 class SQLiteSelectedModelChildTests(SelectedModelChildContract, unittest.TestCase):

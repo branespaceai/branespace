@@ -39,8 +39,10 @@ from branespace.kernel.domain.capabilities.provider_failures import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
-from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationEventStore,
+    ConversationStorageSession,
+)
 from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     ScopedTransactionManager,
@@ -57,8 +59,6 @@ from branespace.kernel.services.agent_runs import (
     validate_agent_run_facts,
 )
 from branespace.kernel.services.agent_runs.facts import MEMORY_SELECTION_PROVENANCE_INVALID_REASON
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .bindings import PreparedAgentRunBinding
 from .context import AgentRunBoundModelAttemptResult
@@ -162,11 +162,11 @@ def _write_success_terminal_for_profile(
             permission_storage_scope(
                 app_home, storage_provider, preserve_result=lambda: confirmed
             ) as provider,
-            provider.session() as session,
+            provider.phase_session() as owner,
         ):
-            transactions = session.transactions
             try:
-                with session.transaction() as active_scope:
+                with owner.admitted_transaction() as (session, active_scope, _):
+                    transactions = session.transactions
                     scope = active_scope
                     trace = _write_success_terminal_for_profile_in_current_transaction(
                         session=session,
@@ -176,6 +176,11 @@ def _write_success_terminal_for_profile(
                         agent_run_invocation_id=agent_run_invocation_id,
                         attempt=attempt,
                         progress=progress,
+                    )
+                    readback = _validate_terminal_receipt(
+                        session=session, scope=scope, lifecycle=lifecycle,
+                        agent_run_invocation_id=agent_run_invocation_id,
+                        expected_state="completed", expected_failure_reason=None,
                     )
             except TransactionOutcomeUnknownError:
                 return AgentRunTerminalWriteResult(
@@ -227,29 +232,10 @@ def _write_success_terminal_for_profile(
                     state="failed",
                     reason=classify_agent_run_success_terminal_write_failure(progress.stage),
                 )
-            try:
-                readback = read_agent_run_facts_in_snapshot(
-                    session=session, job_id=lifecycle.job_id
-                )
-            except Exception:
-                return AgentRunTerminalWriteResult(
-                    state="outcome_unknown",
-                    reason=OUTCOME_UNKNOWN_REASON,
-                )
-            if not agent_run_terminal_readback_matches(
-                readback,
-                identity=lifecycle_identity(
-                    lifecycle=lifecycle,
-                    agent_run_invocation_id=agent_run_invocation_id,
-                ),
-                expected_state="completed",
-                expected_failure_reason=None,
-            ):
-                return AgentRunTerminalWriteResult(
-                    state="outcome_unknown",
-                    reason=OUTCOME_UNKNOWN_REASON,
-                )
-            confirmed = True
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Terminal cleanup is unconfirmed.")
+        confirmed = True
     except Exception:
         return AgentRunTerminalWriteResult(
             state=("outcome_unknown" if scope is not None else "unavailable"),
@@ -402,34 +388,10 @@ def _write_failure_terminal_with_provider(
                 state="unavailable",
                 reason=TERMINALIZATION_UNAVAILABLE_REASON,
             )
-        try:
-            readback = read_agent_run_facts(
-                app_home=app_home,
-                job_id=lifecycle.job_id,
-                storage_provider=storage_provider,
-            )
-        except Exception:
-            return AgentRunTerminalWriteResult(
-                state="outcome_unknown",
-                reason=OUTCOME_UNKNOWN_REASON,
-            )
-        if not agent_run_terminal_readback_matches(
-            readback,
-            identity=lifecycle_identity(
-                lifecycle=lifecycle,
-                agent_run_invocation_id=agent_run_invocation_id,
-            ),
-            expected_state="failed",
-            expected_failure_reason=committed_reason,
-        ):
-            return AgentRunTerminalWriteResult(
-                state="outcome_unknown",
-                reason=OUTCOME_UNKNOWN_REASON,
-            )
         return AgentRunTerminalWriteResult(
             state="failed",
             reason=committed_reason,
-            trace_event=readback.outer_trace_event or trace,
+            trace_event=trace,
         )
     return AgentRunTerminalWriteResult(
         state="unavailable",
@@ -487,52 +449,52 @@ def _attempt_failure_terminal_variant_for_profile(
             permission_storage_scope(
                 app_home, storage_provider, preserve_result=lambda: committed
             ) as provider,
-            provider.session() as session,
+            provider.phase_session() as owner,
         ):
-            transactions = session.transactions
-            with session.transaction() as active_scope:
-                scope = active_scope
-                trace, committed_reason = (
-                    _attempt_failure_terminal_variant_for_profile_in_current_transaction(
-                        session=session,
-                        scope=active_scope,
-                        profile=profile,
-                        lifecycle=lifecycle,
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        failure_reason=failure_reason,
-                        attempt=attempt,
-                        include_relation=include_relation,
-                        include_trace=include_trace,
-                        progress=progress,
+            try:
+                with owner.admitted_transaction() as (session, active_scope, _):
+                    transactions, scope = session.transactions, active_scope
+                    trace, committed_reason = (
+                        _attempt_failure_terminal_variant_for_profile_in_current_transaction(
+                            session=session,
+                            scope=scope,
+                            profile=profile,
+                            lifecycle=lifecycle,
+                            agent_run_invocation_id=agent_run_invocation_id,
+                            failure_reason=failure_reason,
+                            attempt=attempt,
+                            include_relation=include_relation,
+                            include_trace=include_trace,
+                            progress=progress,
+                        )
                     )
-                )
+                    receipt = _validate_terminal_receipt(
+                        session=session, scope=scope, lifecycle=lifecycle,
+                        agent_run_invocation_id=agent_run_invocation_id,
+                        expected_state="failed", expected_failure_reason=committed_reason,
+                    )
+                    trace = receipt.outer_trace_event or trace
+            except TransactionOutcomeUnknownError:
+                raise
+            except Exception as exc:
+                if scope is None:
+                    raise
+                # Native proof belongs to the still-live owner, before lease cleanup.
+                require_confirmed_rollback(transactions=transactions, scope=scope, failure=exc)
+                if isinstance(exc, (_StructuralAgentFactInvalid, _FailureVariantRetryable)):
+                    raise
+                if agent_run_failure_terminal_stage_allows_degraded_retry(progress.stage):
+                    raise _FailureVariantRetryable from exc
+                raise
             committed = True
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Terminal cleanup is unconfirmed.")
     except TransactionOutcomeUnknownError:
         raise
-    except _StructuralAgentFactInvalid as exc:
-        require_confirmed_rollback(
-            transactions=transactions,
-            scope=scope,
-            failure=exc,
-        )
-        raise
-    except _FailureVariantRetryable as exc:
-        require_confirmed_rollback(
-            transactions=transactions,
-            scope=scope,
-            failure=exc,
-        )
-        raise
     except Exception as exc:
-        if scope is None:
-            raise
-        require_confirmed_rollback(
-            transactions=transactions,
-            scope=scope,
-            failure=exc,
-        )
-        if agent_run_failure_terminal_stage_allows_degraded_retry(progress.stage):
-            raise _FailureVariantRetryable from exc
+        if committed:
+            raise TransactionOutcomeUnknownError("Terminal cleanup is unconfirmed.") from exc
         raise
     return trace, committed_reason
 
@@ -556,7 +518,7 @@ def write_success_terminal_in_current_transaction(
 ) -> Event:
     """Stage canonical closure, not a committed result or permission to disclose.
 
-    Caller owns namespace/authority admission, rollback, commit and readback.
+    Caller owns admission, receipt validation, rollback, commit and cleanup.
     This phase never opens a connection, commits or retries.
     """
     return _write_success_terminal_for_profile_in_current_transaction(
@@ -587,10 +549,7 @@ def _write_success_terminal_for_profile_in_current_transaction(
         session.transactions,
         session.runtime,
     )
-    service = RuntimeService(runtime=runtime, events=events, transactions=transactions)
-    registry = BraneRegistryService(
-        branes=session.branes, relations=relations, events=events, transactions=transactions
-    )
+    service, registry = session.runtime_commands, session.brane_commands
     progress = AgentRunTerminalWriteProgress() if progress is None else progress
     relation_participants = None
     facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
@@ -671,7 +630,7 @@ def write_failure_terminal_variant_in_current_transaction(
 ) -> tuple[Event | None, str]:
     """Stage one existing failure shape; rollback must precede any degraded retry.
 
-    Returned trace/reason are tentative until caller commit and coherent readback.
+    Returned trace/reason are tentative until validation, commit and clean release.
     Unknown rollback/commit never permits another variant or external dispatch.
     """
     return _attempt_failure_terminal_variant_for_profile_in_current_transaction(
@@ -708,10 +667,7 @@ def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
         session.transactions,
         session.runtime,
     )
-    service = RuntimeService(runtime=runtime, events=events, transactions=transactions)
-    registry = BraneRegistryService(
-        branes=session.branes, relations=relations, events=events, transactions=transactions
-    )
+    service, registry = session.runtime_commands, session.brane_commands
     progress = AgentRunTerminalWriteProgress() if progress is None else progress
     progress.stage = (
         AgentRunTerminalWriteStage.RELATION
@@ -780,7 +736,8 @@ def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
     )
     progress.stage = AgentRunTerminalWriteStage.CLOSURE
     transactions.require_active(scope)
-    events.append(
+    events.append_in_current_transaction(
+        scope=scope,
         event_type=AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
         actor_id=profile.agent_provider_plugin_id,
         source=AGENT_RUN_EVENT_SOURCE,
@@ -838,7 +795,7 @@ def require_confirmed_rollback(
 
 def append_outer_trace(
     *,
-    events: EventAppender,
+    events: ConversationEventStore,
     transactions: ScopedTransactionManager,
     scope: TransactionScope,
     prepared: PreparedAgentRunBinding | AgentRunBindingFacts,
@@ -859,7 +816,7 @@ def append_outer_trace(
 
 def _append_outer_trace_for_terminalization_profile(
     *,
-    events: EventAppender,
+    events: ConversationEventStore,
     transactions: ScopedTransactionManager,
     scope: TransactionScope,
     profile: _AgentRunTerminalizationProfile,
@@ -890,7 +847,7 @@ def _append_outer_trace_for_terminalization_profile(
 
 def _append_outer_trace_from_terminalization_profile(
     *,
-    events: EventAppender,
+    events: ConversationEventStore,
     transactions: ScopedTransactionManager,
     scope: TransactionScope,
     profile: _AgentRunTerminalizationProfile,
@@ -930,12 +887,36 @@ def _append_outer_trace_from_terminalization_profile(
             initiator=profile.initiator.payload,
             **trace_arguments,
         )
-    return events.append(
+    return events.append_in_current_transaction(
+        scope=scope,
         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
         actor_id=profile.initiator.actor_id,
         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
         payload=payload,
     )
+
+
+def _validate_terminal_receipt(
+    *, session, scope, lifecycle, agent_run_invocation_id,
+    expected_state, expected_failure_reason,
+):
+    """Validate provisional canonical facts without allowing validator writes."""
+    checkpoint = session.transactions.phase_checkpoint(scope)
+    facts = validate_agent_run_facts(
+        runtime=session.runtime, events=session.events, relations=session.relations,
+        job_id=lifecycle.job_id,
+    )
+    if not agent_run_terminal_readback_matches(
+        facts,
+        identity=lifecycle_identity(
+            lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id,
+        ),
+        expected_state=expected_state,
+        expected_failure_reason=expected_failure_reason,
+    ):
+        raise ValueError("Agent terminal receipt differs from the owned closure.")
+    session.transactions.require_phase_unchanged(scope, checkpoint)
+    return facts
 
 
 def read_agent_run_facts_in_snapshot(
@@ -961,6 +942,14 @@ def read_agent_run_facts(
 ) -> AgentRunFactValidationResult:
     with (
         permission_storage_scope(app_home, storage_provider) as provider,
-        provider.session(readonly=True) as session,
+        provider.phase_session(readonly=True) as owner,
+        owner.admitted_read() as (session, _),
     ):
-        return read_agent_run_facts_in_snapshot(session=session, job_id=job_id)
+        facts = validate_agent_run_facts(
+            runtime=session.runtime, events=session.events,
+            relations=session.relations, job_id=job_id,
+        )
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is None or cleanup.confirmed is not True:
+        raise TransactionScopeError("Run inspection cleanup is unconfirmed.")
+    return facts

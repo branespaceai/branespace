@@ -12,8 +12,8 @@ existing profiles and their text-only result retain their exact meaning.
 
 Accepted on 2026-07-10.
 
-Clarified 2026-11-05 with ADR-175: the single-Move model child uses an owned
-claim and settlement, preserving its canonical facts and effect boundary.
+Clarified 2026-11-05 with ADR-175: single-Move initialization, model claim and
+settlement, and terminal closure use owned phases with canonical validation.
 
 Amended in place on 2026-07-14 to add honest direct local-operator CLI and HTTP
 initiation while preserving the accepted plugin-caller contract.
@@ -333,7 +333,9 @@ or Move.
 
 One initialization transaction creates and transitions the Job from `queued`
 to `running`, its Run from `queued` to `running`, and its sequence-1 Move from
-`pending` to `running`.
+`pending` to `running`. Current authority and the initialized prefix share the
+subsequent pre-dispatch observation. Scoped canonical commands retain kernel
+validation and register only their own writes in the selected transaction.
 
 Provider code executes outside database transactions. Core is the only direct
 mutator. Actor attribution identifies the original caller plugin for v1 Job
@@ -362,6 +364,12 @@ mandatory outer `agent.run` trace, and transitions Move, Run, and Job to
 using one of the exact contract-defined closure shapes. Structural corruption
 is not overwritten with replacement facts.
 
+Terminal receipt validation belongs to that same writer, under a native mutation
+guard. Only acknowledged commit and confirmed cleanup release the validated
+receipt; ordinary closure does not open a separate readback. A confirmed rollback
+permits only the already-defined degraded failure shapes. A failed validator
+cannot acknowledge a commit or justify retry after commit/cleanup uncertainty.
+
 The strict model child admits current runtime and exact model authority in its
 claim writer, then appends intent and started together. Its settlement writer
 appends terminal, trace and any Context-generation use together. A rollback
@@ -371,7 +379,7 @@ The provider runs outside both writers; subsequent effect callbacks retain fresh
 authority. Lost commit or cleanup acknowledgement withholds continuation and
 never permits replay.
 
-Commit-dispatch uncertainty or terminal readback uncertainty returns
+Commit-dispatch uncertainty or unconfirmed terminal cleanup returns
 `outcome_unknown`. Core performs no compensating transition, retry, provider
 reinvocation, or guessed terminalization against possibly committed facts.
 Crashes may leave an inspectable running prefix; v1 has no automatic recovery

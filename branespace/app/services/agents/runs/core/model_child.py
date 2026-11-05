@@ -39,6 +39,12 @@ from branespace.app.services.models.inference.invocation_events import (
     record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    parse_agent_run_memory_aware_model_inference_intent_payload,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID,
+)
 from branespace.kernel.domain.agents.runs.agent_run_facts import (
     parse_agent_run_model_inference_intent_payload,
 )
@@ -303,7 +309,12 @@ def append_model_intent_in_current_transaction(
     """Append tentative intent after the caller admits the canonical parent."""
     session.require_participants(scope)
     _model_started_payload(context)
-    payload = parse_agent_run_model_inference_intent_payload(intent_payload)
+    parser = (
+        parse_agent_run_memory_aware_model_inference_intent_payload
+        if intent_payload.get("schema_id") == AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID
+        else parse_agent_run_model_inference_intent_payload
+    )
+    payload = parser(intent_payload)
     expected = {
         "child_model_invocation_id": context.invocation_id,
         "agent_provider_plugin_id": context.caller_plugin_id,

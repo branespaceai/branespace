@@ -43,11 +43,11 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.extensions.runtime import RuntimeCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 INITIALIZATION_UNAVAILABLE_REASON = "agent lifecycle initialization unavailable."
 INITIALIZATION_OUTCOME_UNKNOWN_REASON = "agent lifecycle initialization outcome unknown."
@@ -192,9 +192,7 @@ def initialize_agent_run_lifecycle_in_current_transaction(
     job_payload, move_payload, actor_id, provider_id = _validate_agent_run_lifecycle_payload_pair(
         job_payload, move_payload
     )
-    service = RuntimeService(
-        runtime=session.runtime, events=session.events, transactions=session.transactions
-    )
+    service = session.runtime_commands
     allocation.job = service.create_job_in_current_transaction(
         scope=scope, job_type=AGENT_RUN_JOB_TYPE, payload=job_payload, actor_id=actor_id
     )
@@ -237,9 +235,9 @@ def _initialize_agent_run_lifecycle_with_payloads(
             permission_storage_scope(
                 app_home, storage_provider, preserve_result=lambda: committed
             ) as provider,
-            provider.session() as session,
+            provider.phase_session() as owner,
         ):
-            with session.transaction() as scope:
+            with owner.admitted_transaction() as (session, scope, _):
                 initialize_agent_run_lifecycle_in_current_transaction(
                     session=session,
                     scope=scope,
@@ -248,6 +246,9 @@ def _initialize_agent_run_lifecycle_with_payloads(
                     allocation=allocation,
                 )
             committed = True
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Lifecycle cleanup is unconfirmed.")
     except TransactionOutcomeUnknownError:
         return AgentRunInitializationResult(
             state="outcome_unknown",
@@ -307,7 +308,7 @@ def _validate_agent_run_lifecycle_payload_pair(
 
 def transition_agent_run_lifecycle_in_current_transaction(
     *,
-    service: RuntimeService,
+    service: RuntimeCommands,
     scope: TransactionScope,
     lifecycle: AgentRunLifecycle,
     terminal_state: str,

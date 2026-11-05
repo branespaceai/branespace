@@ -23,11 +23,9 @@ from branespace.app.services.agents.runs.core.model_child import incomplete_atte
 from branespace.app.services.models.inference.dtos import (
     BoundModelInferenceInvocationResult,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -80,6 +78,9 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.services.agent_runs.facts import (
     MEMORY_SELECTION_PROVENANCE_INVALID_REASON,
+)
+from tests.integration.agents.runs.lifecycle.test_terminalization import (
+    lose_terminal_commit_acknowledgement,
 )
 from tests.support.agents.runs.bindings import _profile, prepared_binding
 from tests.support.plugins.lifecycle import (
@@ -350,17 +351,13 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             )
             self.assertEqual(fixture.durable_counts(), before)
 
-    def test_failure_readback_uncertainty_is_not_retried(self) -> None:
+    def test_failure_commit_uncertainty_is_not_retried(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _TerminalFixture.build(Path(tmpdir))
             fixture.append_selection()
             original = agent_run_terminalization.read_agent_run_facts
 
-            with patch.object(
-                agent_run_terminalization,
-                "read_agent_run_facts",
-                side_effect=RuntimeError("fault-injected readback failure"),
-            ):
+            with lose_terminal_commit_acknowledgement():
                 terminal = fixture.write_failure(
                     failure_reason="bound_model_not_attempted",
                     attempt=None,
@@ -462,8 +459,7 @@ class _TerminalFixture:
         recall_required: tuple[bool, ...] = (),
         local_operator: bool = False,
     ) -> _TerminalFixture:
-        app_home = ensure_home(root / ".branespace")
-        initialize_database(app_home)
+        app_home = initialized_home(root)
         invocation_id = str(uuid.uuid4())
         initiator = (
             AgentRunInitiator.for_local_operator(command_origin=AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN)

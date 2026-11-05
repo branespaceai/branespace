@@ -290,11 +290,14 @@ No helper terminal lookup or separate Context-use transaction follows. Native
 guards keep receipt validation pure; acknowledgement and release follow confirmed
 commit and cleanup. The existing ADR-123 companion records the order.
 
-ADR-116/175's 2026-11-05 single-Move clarification applies owned claim and
-settlement to the strict model child. Claim admits current runtime/model authority
+ADR-116/175's 2026-11-05 single-Move clarification applies owned initialization,
+closure, and strict model claim/settlement. Claim admits current runtime/model authority
 and writes intent/start atomically; settlement writes terminal/trace/Context use
 atomically. Acknowledged commit and confirmed cleanup replace routine readbacks;
 provider effects remain outside both transactions with fresh callback authority.
+Initialization-prefix and authority checks share pre-dispatch observation. Closure
+validates its terminal receipt under a native guard inside the writer; only proven
+rollback permits an existing degraded failure variant.
 
 ADR-121/175's 2026-11-04 bound-embedding clarification joins current parent/child
 authority and the started fact in the claim, then outcome/trace and release

@@ -8,6 +8,7 @@ from typing import Any
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
+from branespace.app.services.governance.permissions.storage import permission_read_session
 from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactProviderResult,
@@ -42,7 +43,10 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.agent_runs import agent_run_initialized_prefix_matches
+from branespace.kernel.services.agent_runs import (
+    agent_run_initialized_prefix_matches,
+    validate_agent_run_facts,
+)
 
 from .bindings import PreparedAgentRunBinding
 from .context import (
@@ -79,7 +83,7 @@ from .terminal_values import (
     TERMINALIZATION_UNAVAILABLE_REASON,
     lifecycle_identity,
 )
-from .terminalization import read_agent_run_facts, write_failure_terminal, write_success_terminal
+from .terminalization import write_failure_terminal, write_success_terminal
 
 
 def invoke_agent_run(
@@ -373,12 +377,19 @@ def _invoke_prepared_agent_run(
         )
     lifecycle = initialized.lifecycle
 
+    current = None
     try:
-        initialized_facts = read_agent_run_facts(
-            app_home=app_home,
-            job_id=lifecycle.job_id,
-            storage_provider=storage_provider,
-        )
+        with permission_read_session(
+            app_home, storage_provider, runtime_loading_result=preparation.runtime_loading_result,
+        ) as session:
+            initialized_facts = validate_agent_run_facts(
+                runtime=session.runtime, events=session.events,
+                relations=session.relations, job_id=lifecycle.job_id,
+            )
+            current = revalidate_agent_run_operation(
+                prepared=prepared, runtime_loading_result=preparation.runtime_loading_result,
+                storage_session=session,
+            )
     except Exception:
         initialized_facts = None
     if initialized_facts is None or initialized_facts.validation_state == "unavailable":
@@ -414,12 +425,6 @@ def _invoke_prepared_agent_run(
             lifecycle=lifecycle,
         )
 
-    current = revalidate_agent_run_operation(
-        app_home=app_home,
-        prepared=prepared,
-        runtime_loading_result=preparation.runtime_loading_result,
-        storage_provider=storage_provider,
-    )
     if current is None:
         return close_failed_agent_run(
             app_home=app_home,

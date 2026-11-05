@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,7 +41,10 @@ from branespace.kernel.domain.extensions.runtime import (
     RUN_CREATED_EVENT_TYPE,
     RUN_STATE_CHANGED_EVENT_TYPE,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.plugins import lifecycle as support_plugin_lifecycle
 from tests.support.plugins.lifecycle import (
@@ -292,7 +295,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 outer_trace_recorded=True,
             )
 
-    def test_success_readback_failure_after_commit_is_outcome_unknown(self) -> None:
+    def test_success_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             source_root = root / "plugins"
@@ -300,27 +303,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             app_home = initialized_home(root)
             activate_fixture_plugins(app_home, source_root)
             grant_fixture_authority(app_home, source_root)
-            original = SQLiteEventStore.list_events_by_type
-
-            def fail_only_after_terminal_commit(store, *, event_types):
-                terminal = store._connection.execute(
-                    """
-                    SELECT 1
-                    FROM jobs
-                    WHERE job_type = ? AND state IN ('completed', 'failed')
-                    LIMIT 1
-                    """,
-                    (AGENT_RUN_JOB_TYPE,),
-                ).fetchone()
-                if terminal is not None:
-                    raise RuntimeError("fault-injected terminal readback failure")
-                return original(store, event_types=event_types)
-
-            with patch.object(
-                SQLiteEventStore,
-                "list_events_by_type",
-                new=fail_only_after_terminal_commit,
-            ):
+            with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "outcome_unknown", result)
@@ -364,7 +347,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 ):
                     nonlocal open_count
                     open_count += 1
-                    if open_count == 2:
+                    if open_count == 1:
                         raise RuntimeError("fault-injected pretransaction connection failure")
                     return original_select(home, storage_provider, **kwargs)
 
@@ -414,7 +397,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     (),
                 )
 
-    def test_failure_readback_failure_after_commit_is_outcome_unknown_without_retry(self) -> None:
+    def test_failure_lost_commit_acknowledgement_is_outcome_unknown_without_retry(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             source_root = root / "plugins"
@@ -429,27 +412,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             app_home = initialized_home(root)
             activate_fixture_plugins(app_home, source_root)
             grant_fixture_authority(app_home, source_root)
-            original = SQLiteEventStore.list_events_by_type
-
-            def fail_only_after_terminal_commit(store, *, event_types):
-                terminal = store._connection.execute(
-                    """
-                    SELECT 1
-                    FROM jobs
-                    WHERE job_type = ? AND state IN ('completed', 'failed')
-                    LIMIT 1
-                    """,
-                    (AGENT_RUN_JOB_TYPE,),
-                ).fetchone()
-                if terminal is not None:
-                    raise RuntimeError("fault-injected terminal readback failure")
-                return original(store, event_types=event_types)
-
-            with patch.object(
-                SQLiteEventStore,
-                "list_events_by_type",
-                new=fail_only_after_terminal_commit,
-            ):
+            with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "outcome_unknown", result)
@@ -770,8 +733,8 @@ def inject_preterminal_fact(
         return
 
     with closing(connect_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
         transactions = SQLiteUnitOfWork(connection)
+        events = SQLiteEventStore(connection, transactions=transactions)
         if corruption == "outer_trace":
             with transactions.transaction() as scope:
                 terminalization.append_outer_trace(
@@ -981,3 +944,23 @@ def read_counter(path: Path) -> int:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@contextmanager
+def lose_terminal_commit_acknowledgement():
+    """Lose the native acknowledgement after the real terminal writer commits."""
+    original = SQLiteUnitOfWork.transaction
+
+    @contextmanager
+    def lost(manager):
+        with original(manager) as scope:
+            yield scope
+            terminal = manager._connection.execute(
+                "SELECT 1 FROM jobs WHERE job_type = ? AND state IN ('completed', 'failed') LIMIT 1",
+                (AGENT_RUN_JOB_TYPE,),
+            ).fetchone()
+        if terminal is not None:
+            raise TransactionCommitOutcomeUnknownError("controlled lost terminal acknowledgement")
+
+    with patch.object(SQLiteUnitOfWork, "transaction", lost):
+        yield
