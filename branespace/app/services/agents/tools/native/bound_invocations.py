@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -521,6 +522,7 @@ def _exact_grant_state(
     caller_plugin_id: str,
     prepared: PreparedSequentialNativeTool,
     runtime: PluginRuntimeLoadingResult | None = None,
+    storage_session=None,
 ) -> _CurrentNativeToolState:
     try:
         expected = ScopedPermissionGrant(
@@ -530,7 +532,8 @@ def _exact_grant_state(
             authority_scope_schema_id=prepared.authority_scope.schema_id,
             authority_scope_digest=prepared.authority_scope.digest,
         )
-        with profile_read_session(app_home, runtime) as session:
+        with (nullcontext(storage_session) if storage_session is not None
+              else profile_read_session(app_home, runtime)) as session:
             record, _ = session.scoped_permissions.get_current_with_event_revision(
                 caller_plugin_id=expected.caller_plugin_id,
                 capability_name=expected.capability_name,

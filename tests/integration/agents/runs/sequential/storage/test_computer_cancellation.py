@@ -30,7 +30,10 @@ from branespace.kernel.ports.computer.computer_executions import ComputerExecuti
 from tests.integration.agents.runs.sequential.storage.computer_operation_fixture import (
     SelectedComputerOperationFixture,
 )
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native import fixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
@@ -80,13 +83,15 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
         )
 
     def snapshot(self, *, delegation=None):
-        return SequentialComputerCurrentnessProof._cancellation_quarantine_snapshot(
-            self.view,
-            delegation=delegation
-            or self.delegation(),
-            run_id=self.run_id,
-            operation_id=self.operation_id,
-        )
+        current = delegation or self.delegation()
+        with (self.storage.phase_session(expected_history=self.history) as owner,
+              owner.admitted_read() as (session, _)):
+            return SequentialComputerCurrentnessProof._cancellation_quarantine_snapshot(
+                self.view, storage_session=session,
+                delegation=current,
+                run_id=self.run_id,
+                operation_id=self.operation_id,
+            )
 
     def exclude(self, operation):
         with self.storage.session(readonly=True) as reader, reader.read_snapshot():
@@ -333,3 +338,31 @@ class PostgreSQLSelectedComputerCancellationTests(
                 quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
                     operation=operation
                 )
+
+
+class _NativeCancellationSetup:
+    def setUp(self):
+        fixture = self.fixture_type()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        self.storage = fixture.provider()
+        self.arrange_cancellation()
+
+
+class MySQLSelectedComputerCancellationTests(
+    SelectedComputerCancellationContract, _NativeCancellationSetup, MySQLRestoreFixture,
+):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleSelectedComputerCancellationTests(
+    SelectedComputerCancellationContract, _NativeCancellationSetup, OracleRestoreFixture,
+):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerSelectedComputerCancellationTests(
+    SelectedComputerCancellationContract, _NativeCancellationSetup, SQLServerRestoreFixture,
+):
+    fixture_type = SQLServerRestoreFixture

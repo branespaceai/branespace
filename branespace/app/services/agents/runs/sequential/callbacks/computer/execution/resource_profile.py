@@ -227,8 +227,9 @@ class SequentialRunComputerResourcePreparation:
         return None if context is None else context.session.presenter_session_id
 
     def _direct_binding_for_currentness(self) -> ComputerExecutionBinding:
-        self._require_thread()
-        return self._prepared_resource.binding
+        """Immutable metadata only; cancellation may inspect it on its own thread."""
+        with self._lock:
+            return self._prepared_resource.binding
 
     def _prepared_resource_for_currentness(self) -> PreparedComputerResource:
         self._require_thread()
@@ -697,12 +698,15 @@ def sequential_run_computer_resource_matches_profile(
             or type(limits) is not SequentialRunComputerLimits
         ):
             return False
-        observed = preparation.binding
+        # This comparison conveys no resource, token or execution custody.
+        with preparation._lock:
+            observed = preparation._binding
+            observed_policy, observed_limits = preparation._policy, preparation._limits
         expected = validate_sequential_computer_binding(binding)
         return (
             observed == expected
-            and preparation.policy == policy
-            and preparation.limits == limits
+            and observed_policy == policy
+            and observed_limits == limits
             and observed["policy_digest"] == policy.digest
             and observed["limits_digest"] == limits.digest
         )

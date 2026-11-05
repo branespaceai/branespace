@@ -19,6 +19,7 @@ class SequentialExecutionCurrentnessState(StrEnum):
 
 
 class SequentialExecutionLifecycleCurrentnessPhase(StrEnum):
+    INITIALIZATION = "initialization"
     TERMINAL_TRANSACTION = "terminal_transaction"
     TERMINAL_READBACK = "terminal_readback"
     CANCELLATION_TRANSACTION = "cancellation_transaction"
@@ -74,4 +75,6 @@ class SequentialExecutionLifecycleCurrentness(Protocol):
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
+        storage_phase,
+        transaction_scope=None,
     ) -> SequentialExecutionCurrentnessResult: ...

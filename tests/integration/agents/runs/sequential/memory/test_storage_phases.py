@@ -98,8 +98,9 @@ class _Currentness:
         self.case.storage.require_phase(storage_phase, scope=None)
         return 1
 
-    def native_tool_effect_currentness(self, **values):
-        self.case.assertEqual(self.case.counter.active, 0)
+    def native_tool_effect_currentness(self, *, storage_phase, **values):
+        self.case.storage.require_phase(storage_phase)
+        self.case.assertEqual(self.case.counter.active, 1)
         return None
 
 
@@ -391,7 +392,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             result = callback.invoke(prompt="Draw a circle", display_name="circle.png")
         self.assertEqual(result["artifact"]["display_name"], "circle.png")
         self.assertEqual(len(effects), 1)
-        self.assertIsNone(callback._ledger)
+        self.assertFalse(hasattr(callback, "_ledger"))
         self.assertIs(callback.terminal_move.state, MoveState.COMPLETED)
         self.assertEqual(self.counter.active, 0)
         self.assertEqual(self.counter.opened, self.counter.closed)

@@ -16,7 +16,6 @@ from branespace.app.runtime.plugins.artifacts import (
 )
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
-    prepare_sequential_native_tool,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.custody import (
     _sequential_exact_host_loading_result,
@@ -321,46 +320,67 @@ def _inspect_sequential_model_runtime_currentness(
 
 
 def _inspect_sequential_native_tool_runtime_currentness(
-    *,
-    app_home: Path,
-    source_roots: tuple[Path, ...],
-    mounted_runtime: MountedPluginRuntime,
-    binding: SequentialAgentRunBinding,
-    prepared: PreparedSequentialNativeTool | None,
-    binding_field: str,
+    *, app_home, source_roots, mounted_runtime, binding, prepared, binding_field,
+    storage_session, transaction_scope,
 ) -> SequentialExecutionCurrentnessResult:
-    """Re-resolve one closed optional native-tool route and exact authority."""
+    """Validate captured native metadata and grants in the caller's snapshot.
+
+    Compatibility/options and connection callbacks belong to native effect
+    preparation. They must not run while validating another role or its result.
+    """
+    from branespace.app.services.agents.tools.native.bound_invocations import (
+        _CurrentNativeToolState,
+        _exact_grant_state,
+        _validate_prepared,
+    )
 
     try:
         sealed = binding.payload.get(binding_field)
         if sealed is None:
-            return (
-                SEQUENTIAL_EXECUTION_CURRENT
-                if prepared is None
-                else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            )
+            return (SEQUENTIAL_EXECUTION_CURRENT if prepared is None
+                    else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
         if type(prepared) is not PreparedSequentialNativeTool or prepared.binding.payload != sealed:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        fresh = prepare_sequential_native_tool(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            capability_name=sealed["capability_name"],
-            provider_id=sealed["provider_id"],
-            provider_plugin_id=sealed["provider_plugin_id"],
-            model_id=sealed["model_id"],
+        _validate_prepared(prepared, capability_name=sealed["capability_name"])
+        caller = binding.payload["agent_provider_plugin_id"]
+        fresh = _require_mounted_runtime_current(
+            home=app_home, plugin_source_roots=source_roots, mounted_runtime=mounted_runtime,
+            selected_plugin_ids=(caller, sealed["provider_plugin_id"]),
+            storage_session=storage_session, transaction_scope=transaction_scope,
         )
+        if fresh is not mounted_runtime.loading_result:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        if runtime_admission_unavailable_reason(fresh, caller_plugin_id=caller) is not None:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        resolved = prepared.resolved
+        for expected, candidates in (
+            (resolved.provider, fresh.active_capabilities.descriptors_for(sealed["capability_name"])),
+            (resolved.authority, fresh.agent_tool_authorities),
+            (resolved.activation, fresh.activated_manifest_digests),
+            (resolved.contract, fresh.provider_contract_sidecars),
+            (resolved.handler, fresh.provider_handlers),
+            (resolved.resolver, fresh.agent_tool_provider_option_resolvers),
+        ):
+            if sum(item is expected for item in candidates) != 1:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        verify_plugin_runtime_artifact_stage(
+            app_home=app_home, plugin_id=resolved.activation.plugin_id,
+            runtime_artifact_revision=resolved.activation.runtime_artifact_revision,
+        )
+        state = _exact_grant_state(
+            app_home=app_home, caller_plugin_id=caller, prepared=prepared,
+            runtime=fresh, storage_session=storage_session,
+        )
+        return {
+            _CurrentNativeToolState.READY: SEQUENTIAL_EXECUTION_CURRENT,
+            _CurrentNativeToolState.DENIED: SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+            _CurrentNativeToolState.UNAVAILABLE: SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+        }[state]
+    except (PluginRuntimeArtifactError, RuntimeArtifactValidationError,
+            _MountedRuntimeParticipantChanged):
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     except Exception:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-    if fresh is None:
-        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-    if (
-        fresh.binding.payload != sealed
-        or fresh.authority_scope.schema_id != sealed["authority_scope_schema_id"]
-        or fresh.authority_scope.digest != sealed["authority_scope_digest"]
-    ):
-        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-    return SEQUENTIAL_EXECUTION_CURRENT
 
 
 def _one_exact_provider(

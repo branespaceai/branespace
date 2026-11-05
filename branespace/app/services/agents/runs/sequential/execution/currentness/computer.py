@@ -39,6 +39,7 @@ from branespace.app.services.extensions.runtime.facets.computer_facets import (
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _MountedRuntimeNamespaceChanged,
+    _MountedRuntimeParticipantChanged,
     _require_mounted_runtime_current,
 )
 from branespace.app.services.governance.computer_delegation_policy import (
@@ -82,6 +83,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     ComputerDelegationPolicyDenied,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
 )
@@ -210,7 +212,6 @@ class SequentialFixtureComputerCurrentnessProof:
             or host_generation_id != self._direct_binding.host_generation_id
             or output_flow_id != SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID
             or type(resolve_resource) is not bool
-            or not resolve_resource and cancellation_active_operation_id is not None
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         try:
@@ -248,6 +249,7 @@ class SequentialFixtureComputerCurrentnessProof:
                 runtime_observation=runtime_observation,
                 storage_session=storage_session, transaction_scope=transaction_scope,
                 resolve_resource=resolve_resource,
+                inspect_namespace=resolve_resource,
             )
 
     def inspect_initial_computer_currentness(
@@ -453,21 +455,12 @@ class SequentialFixtureComputerCurrentnessProof:
                     != self._runtime_artifact_paths
                 ):
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-                if not resolve_resource:
-                    if (enforce_shared_quarantine or owned_active_operation_id is not None
-                            or self._run_resource._direct_binding_for_currentness() != self._direct_binding
-                            or not _sequential_binding_matches_direct(
-                                sequential=self._binding.computer_binding, direct=self._direct_binding)
-                            or not sequential_run_computer_resource_matches_profile(
-                                self._run_resource, binding=self._run_binding,
-                                policy=self._run_policy, limits=self._run_limits)):
-                        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-                    return SEQUENTIAL_EXECUTION_CURRENT
                 durable_quarantine_ids = (
                     self._cancellation_quarantine_snapshot(
                         delegation=delegation,
                         run_id=run_id,
                         operation_id=owned_active_operation_id,
+                        storage_session=storage_session, transaction_scope=transaction_scope,
                     )
                     if owned_active_operation_id is not None
                     else preparation_quarantine_ids
@@ -479,6 +472,15 @@ class SequentialFixtureComputerCurrentnessProof:
                 physical_lock_id = self._direct_binding.physical_resource_lock_id
                 if physical_lock_id in durable_quarantine_ids:
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                if not resolve_resource:
+                    if (self._run_resource._direct_binding_for_currentness() != self._direct_binding
+                            or not _sequential_binding_matches_direct(
+                                sequential=self._binding.computer_binding, direct=self._direct_binding)
+                            or not sequential_run_computer_resource_matches_profile(
+                                self._run_resource, binding=self._run_binding,
+                                policy=self._run_policy, limits=self._run_limits)):
+                        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                    return SEQUENTIAL_EXECUTION_CURRENT
                 prepared = self._prepare_mounted_resource(
                     durable_quarantine_ids=durable_quarantine_ids,
                 )
@@ -502,7 +504,7 @@ class SequentialFixtureComputerCurrentnessProof:
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             except PluginRuntimeArtifactError, RuntimeArtifactValidationError:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            except _ComputerRuntimeIdentityDrift:
+            except (_ComputerRuntimeIdentityDrift, _MountedRuntimeParticipantChanged):
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -517,6 +519,7 @@ class SequentialFixtureComputerCurrentnessProof:
         delegation: SequentialRunDelegation | None,
         run_id: str | None,
         operation_id: str,
+        storage_session, transaction_scope=None,
     ) -> tuple[str, ...]:
         """Exclude only this Run's coherently proven, exact active T1 owner."""
 
@@ -526,65 +529,69 @@ class SequentialFixtureComputerCurrentnessProof:
             or delegation.active_operation_id != operation_id
         ):
             raise ValueError("active computer operation lineage is unavailable.")
-        resource = self._run_resource
-        with resource._storage_provider.session(readonly=True) as session, session.read_snapshot():
-            session.history.require_current(resource._storage_history)
-            operations = session.sequential_computer_operations
-            operation = operations.get_operation(operation_id)
-            if (
-                operation is None
-                or operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED
-            ):
-                raise ValueError("active computer operation projection is unavailable.")
-            event_store = session.events
-            event = event_store.get_event(operation.payload["intent_event_id"])
-            if (
-                event is None
-                or event.event_type != SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
-                or event.source != SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
-                or event.actor_id != self._binding.payload["agent_provider_plugin_id"]
-            ):
-                raise ValueError("active computer operation intent is unavailable.")
-            intent = SequentialRunComputerExecutionIntent(event.payload)
-            if (
-                create_intent_sequential_run_computer_operation(
-                    intent=intent,
-                    intent_event_id=event.id,
-                )
-                != operation
-            ):
-                raise ValueError("active computer operation projection is inconsistent.")
-            if any(
-                candidate.payload.get("operation_id") == operation_id
-                for candidate in event_store.list_events_by_type(
-                    event_types=(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
-                )
-            ):
-                raise ValueError("active computer operation already has terminal evidence.")
-            expected_reservation = ComputerExecutionPhysicalResourceReservation(
-                physical_resource_lock_id=operation.payload["physical_resource_lock_id"],
-                operation_schema_id=SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
-                operation_id=operation.operation_id,
-                reserved_at=operation.payload["created_at"],
-            )
-            if (
-                operations.get_physical_resource_reservation(
-                    operation.payload["physical_resource_lock_id"]
-                )
-                != expected_reservation
-            ):
-                raise ValueError("active computer operation reservation is inconsistent.")
-            move = session.runtime.get_move(operation.payload["move_id"])
-            self._require_exact_active_operation_move(
-                move,
+        session = storage_session
+        if session.admitted_history != self._run_resource._storage_history:
+            raise ConversationStorageError("Computer currentness belongs to another history.")
+        if transaction_scope is None:
+            session.require_coherent_read()
+        else:
+            session.require_participant_lifetime(transaction_scope)
+        operations = session.sequential_computer_operations
+        operation = operations.get_operation(operation_id)
+        if (
+            operation is None
+            or operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED
+        ):
+            raise ValueError("active computer operation projection is unavailable.")
+        event_store = session.events
+        event = event_store.get_event(operation.payload["intent_event_id"])
+        if (
+            event is None
+            or event.event_type != SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+            or event.source != SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
+            or event.actor_id != self._binding.payload["agent_provider_plugin_id"]
+        ):
+            raise ValueError("active computer operation intent is unavailable.")
+        intent = SequentialRunComputerExecutionIntent(event.payload)
+        if (
+            create_intent_sequential_run_computer_operation(
                 intent=intent,
-                delegation=delegation,
-                run_id=run_id,
+                intent_event_id=event.id,
             )
-            quarantine = session.computer_quarantine
-            return quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-                operation=operation,
+            != operation
+        ):
+            raise ValueError("active computer operation projection is inconsistent.")
+        if any(
+            candidate.payload.get("operation_id") == operation_id
+            for candidate in event_store.list_events_by_type(
+                event_types=(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
             )
+        ):
+            raise ValueError("active computer operation already has terminal evidence.")
+        expected_reservation = ComputerExecutionPhysicalResourceReservation(
+            physical_resource_lock_id=operation.payload["physical_resource_lock_id"],
+            operation_schema_id=SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
+            operation_id=operation.operation_id,
+            reserved_at=operation.payload["created_at"],
+        )
+        if (
+            operations.get_physical_resource_reservation(
+                operation.payload["physical_resource_lock_id"]
+            )
+            != expected_reservation
+        ):
+            raise ValueError("active computer operation reservation is inconsistent.")
+        move = session.runtime.get_move(operation.payload["move_id"])
+        self._require_exact_active_operation_move(
+            move,
+            intent=intent,
+            delegation=delegation,
+            run_id=run_id,
+        )
+        quarantine = session.computer_quarantine
+        return quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+            operation=operation,
+        )
 
     def _require_exact_active_operation_move(
         self,

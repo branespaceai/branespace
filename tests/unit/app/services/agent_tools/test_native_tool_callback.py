@@ -6,11 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.native import (
     callback as native_tool_callback,
 )
@@ -175,6 +178,12 @@ class SequentialImageDraftCustodyTests(unittest.TestCase):
 
 
 class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.storage = object.__new__(RunStorage)
+        read = patch.object(RunStorage, "read", lambda owner, name: nullcontext(SimpleNamespace()))
+        read.start()
+        self.addCleanup(read.stop)
+
     def test_insufficient_workspace_headroom_rejects_before_provider_dispatch(self) -> None:
         prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
         with tempfile.TemporaryDirectory() as temporary:
@@ -195,7 +204,7 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
             callback = SequentialImageGenerationCallback(
                 identity=_identity(),
                 session=_CurrentSession(),
-                ledger=object(),
+                storage=self.storage, ledger_for_phase=lambda phase: object(),
                 lifecycle=_EffectLifecycle(),
                 custody=SequentialNativeToolEffectCustody(
                     app_home=ensure_home(root / "provider-home"),
@@ -247,7 +256,7 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
             callback = SequentialImageGenerationCallback(
                 identity=_identity(),
                 session=session,
-                ledger=object(),
+                storage=self.storage, ledger_for_phase=lambda phase: object(),
                 lifecycle=lifecycle,
                 custody=SequentialNativeToolEffectCustody(
                     app_home=Path(temporary),

@@ -60,6 +60,7 @@ from .currentness import (
 )
 from .durable import (
     SequentialRunLineage,
+    _currentness_snapshot,
     _inspect_lifecycle_durable_currentness,
 )
 from .runtime import (
@@ -155,6 +156,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         *,
         phase: SequentialExecutionLifecycleCurrentnessPhase,
         reason_code: str,
+        storage_phase,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
@@ -168,11 +170,17 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
             or reason_code != WORKER_LAUNCH_FAILED_REASON_CODE
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        try:
+            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
+                pass
+        except Exception:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
                 lineage=self._lineage,
                 storage_provider=self._storage_provider,
                 expected_history=self._history,
+                storage_phase=storage_phase,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -185,6 +193,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
             )
             return self._inspect_full_composition(
                 durable=durable,
+                storage_phase=storage_phase,
                 run=run,
                 delegation=delegation,
             )
@@ -210,6 +219,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         self,
         *,
         durable: SequentialExecutionCurrentnessResult,
+        storage_phase,
         run: Run,
         delegation: SequentialRunDelegation,
     ) -> SequentialExecutionCurrentnessResult:
@@ -230,17 +240,20 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                     binding=self._binding,
                     recipe=self._recipe,
                     model_child=self._model_child,
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_model_runtime_currentness(
                     app_home=self._app_home,
                     source_roots=self._source_roots,
                     binding=self._binding,
                     child=self._model_child,
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
-                self._inspect_memory_currentness(run_id=run.id),
+                self._inspect_memory_currentness(run_id=run.id, storage_phase=storage_phase),
                 self._inspect_computer_currentness(
                     delegation=delegation,
                     run_id=run.id,
+                    storage_phase=storage_phase,
                 ),
             ]
             if any(type(result) is not SequentialExecutionCurrentnessResult for result in results):
@@ -270,6 +283,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         self,
         *,
         run_id: str,
+        storage_phase,
     ) -> SequentialExecutionCurrentnessResult:
         owner = self._memory_currentness
         if owner is None:
@@ -286,6 +300,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                 authority_scope=self._authority_scope,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
+                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -296,6 +311,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         *,
         delegation: SequentialRunDelegation,
         run_id: str,
+        storage_phase,
     ) -> SequentialExecutionCurrentnessResult:
         try:
             result = self._computer_currentness.inspect_fixture_computer_currentness(
@@ -304,7 +320,9 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                 delegation=delegation,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
+                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+                resolve_resource=False,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -402,15 +420,6 @@ def capture_sequential_agent_prelaunch_failure_currentness_custody(
             memory_currentness=memory_currentness,
             computer_currentness=fixture_computer_currentness,
         )
-        initial = custody.inspect_worker_launch_failure_currentness(
-            phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-            reason_code=WORKER_LAUNCH_FAILED_REASON_CODE,
-            job=job,
-            run=run,
-            delegation=delegation,
-        )
-        if initial is not SEQUENTIAL_EXECUTION_CURRENT:
-            raise ValueError
         return custody
     except SequentialAgentExecutionCurrentnessUnavailable:
         raise

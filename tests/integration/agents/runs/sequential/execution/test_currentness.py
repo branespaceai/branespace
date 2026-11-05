@@ -209,7 +209,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     )
                 )
 
-            lifecycle = harness.custody.inspect_lifecycle_currentness(
+            lifecycle = harness.observe(harness.custody.inspect_lifecycle_currentness,
                 phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                 job=harness.claim.job,
                 run=harness.claim.run,
@@ -249,7 +249,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     )
 
             self.assertIsNone(
-                harness.custody.model_effect_currentness(
+                harness.observe(harness.custody.model_effect_currentness,
                     run_id=harness.claim.run.id,
                     move_id=move.id,
                     callback_ordinal=1,
@@ -258,7 +258,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 )
             )
             self.assertEqual(
-                harness.custody.model_effect_currentness(
+                harness.observe(harness.custody.model_effect_currentness,
                     run_id=harness.claim.run.id,
                     move_id=move.id,
                     callback_ordinal=1,
@@ -268,7 +268,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "binding_changed",
             )
             self.assertEqual(
-                harness.custody.model_effect_currentness(
+                harness.observe(harness.custody.model_effect_currentness,
                     run_id="20000000-0000-4000-8000-000000000001",
                     move_id=move.id,
                     callback_ordinal=1,
@@ -286,7 +286,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "verify_plugin_runtime_artifact_stage",
                 return_value=wrong_stage,
             ):
-                result = harness.custody.inspect_lifecycle_currentness(
+                result = harness.observe(harness.custody.inspect_lifecycle_currentness,
                     phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                     job=harness.claim.job,
                     run=harness.claim.run,
@@ -300,7 +300,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "SQLiteComputerExecutionStore.list_quarantining_physical_resource_lock_ids",
                 return_value=(physical_lock_id,),
             ):
-                lifecycle_result = harness.custody.inspect_lifecycle_currentness(
+                lifecycle_result = harness.observe(harness.custody.inspect_lifecycle_currentness,
                     phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                     job=harness.claim.job,
                     run=harness.claim.run,
@@ -326,7 +326,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             self.assertIs(initial_result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
             harness.runtime_scope.revoke()
-            result = harness.custody.inspect_lifecycle_currentness(
+            result = harness.observe(harness.custody.inspect_lifecycle_currentness,
                 phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
                 job=harness.claim.job,
                 run=harness.claim.run,
@@ -396,7 +396,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             ):
                 with self.subTest(phase=phase):
                     self.assertIs(
-                        harness.custody.inspect_lifecycle_currentness(
+                        harness.observe(harness.custody.inspect_lifecycle_currentness,
                             phase=phase,
                             job=harness.claim.job,
                             run=harness.claim.run,
@@ -429,7 +429,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                         expected_state=SequentialRunDelegationState.ACTIVE,
                         replacement=reserved,
                     )
-            result = harness.custody.inspect_lifecycle_currentness(
+            result = harness.observe(harness.custody.inspect_lifecycle_currentness,
                 phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
                 job=harness.claim.job,
                 run=harness.claim.run,
@@ -449,7 +449,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             def inspect() -> None:
                 try:
                     results.append(
-                        custody.inspect_lifecycle_currentness(
+                        harness.observe(custody.inspect_lifecycle_currentness,
                             phase=(
                                 SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION
                             ),
@@ -538,7 +538,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     )
 
             self.assertEqual(
-                harness.custody.model_effect_currentness(
+                harness.observe(harness.custody.model_effect_currentness,
                     run_id=harness.claim.run.id,
                     move_id=move.id,
                     callback_ordinal=1,
@@ -678,6 +678,13 @@ class _Harness:
     computer_proof: SequentialFixtureComputerCurrentnessProof
     computer_resource: SequentialRunComputerResourcePreparation
     custody: SequentialAgentExecutionCurrentnessCustody
+
+    def observe(self, inspect, **values):
+        with (
+            closing(RunStorage(self.claim._storage_provider, self.claim._history)) as storage,
+            storage.read("fixture.currentness") as phase,
+        ):
+            return inspect(**values, storage_phase=phase)
 
 
 @contextmanager

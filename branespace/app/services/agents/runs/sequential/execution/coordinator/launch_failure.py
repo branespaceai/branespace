@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.prelaunch import (
     SequentialAgentPrelaunchFailureCurrentnessCustody,
 )
@@ -25,7 +27,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.initiali
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 SEQUENTIAL_LAUNCH_FAILURE_TERMINALIZATION_UNAVAILABLE_REASON = (
     "sequential agent launch failure terminalization is unavailable."
@@ -70,28 +71,16 @@ def terminalize_sequential_agent_worker_launch_failure(
             or claim._history != currentness._history
         ):
             raise ValueError("launch failure persistence differs from its currentness custody.")
-        with claim._storage_provider.session() as storage:
-            with storage.read_snapshot():
-                storage.history.require_current(claim._history)
-            transactions = storage.transactions
-            runtime_store, events = storage.runtime, storage.events
+        with closing(RunStorage(claim._storage_provider, claim._history)) as storage:
             terminalizer = SequentialAgentRunTerminalizer(
-                runtime_store=runtime_store,
-                runtime=RuntimeService(
-                    runtime=runtime_store,
-                    events=events,
-                    transactions=transactions,
-                ),
-                events=events,
-                delegations=storage.sequential_delegations,
-                transactions=transactions,
-                fence=SequentialAgentRunTerminalIntegrityFence(
-                    transactions=transactions,
-                    events=events,
-                    relations=storage.relations,
-                    computer_operations=storage.sequential_computer_operations,
-                    computer_approvals=storage.sequential_computer_approvals,
-                    currentness=currentness,
+                storage=storage,
+                fence_for_phase=lambda phase: SequentialAgentRunTerminalIntegrityFence(
+                    transactions=phase.session.transactions,
+                    events=phase.session.events,
+                    relations=phase.session.relations,
+                    computer_operations=phase.session.sequential_computer_operations,
+                    computer_approvals=phase.session.sequential_computer_approvals,
+                    currentness=currentness, storage_phase=phase,
                 ),
             )
             return terminalizer.terminalize_failure(

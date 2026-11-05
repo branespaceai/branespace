@@ -30,6 +30,7 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
+from branespace.data_layer.agent_custody.terminal import command as terminal_command
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -128,28 +129,19 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                     (),
                 )
 
-    def test_terminal_readback_loss_rolls_back_uncommitted_closure(self) -> None:
+    def test_terminal_receipt_validation_loss_rolls_back_uncommitted_closure(self) -> None:
         with _currentness_harness() as harness, _ready_runtime_currentness():
             custody = _prelaunch_custody(harness)
             cleanup = _proven_launch_cleanup(harness)
-            actual_get_event = SQLiteEventStore.get_event
-            closure_reads = 0
+            validate_result = terminal_command._require_result
+            receipt_checks = []
 
-            def lose_provisional_closure_readback(store, event_id):
-                nonlocal closure_reads
-                event = actual_get_event(store, event_id)
-                if event is not None and event.event_type == SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE:
-                    closure_reads += 1
-                    if closure_reads == 2:
-                        return None
-                return event
+            def lose_provisional_receipt(command, result):
+                validate_result(command, result)
+                receipt_checks.append(result.event.id)
+                raise ValueError("fixture receipt validation lost")
 
-            with patch.object(
-                SQLiteEventStore,
-                "get_event",
-                autospec=True,
-                side_effect=lose_provisional_closure_readback,
-            ):
+            with patch.object(terminal_command, "_require_result", side_effect=lose_provisional_receipt):
                 result = terminalize_sequential_agent_worker_launch_failure(
                     app_home=harness.app_home,
                     claim=harness.claim,
@@ -159,7 +151,7 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                     recorded_at="2026-08-01T12:00:03Z",
                 )
 
-            self.assertEqual(closure_reads, 2)
+            self.assertEqual(len(receipt_checks), 1)
             self.assertEqual(result.state, "unavailable")
             with closing(connect_existing_database(database_path(harness.app_home))) as connection:
                 runtime = SQLiteRuntimeStore(connection)

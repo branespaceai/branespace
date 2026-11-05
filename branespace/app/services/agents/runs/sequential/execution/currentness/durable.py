@@ -51,19 +51,14 @@ _LIVE_DELEGATION_STATES = frozenset(
 
 
 @contextmanager
-def _currentness_snapshot(storage_provider, expected_history, *, storage_phase=None):
-    if storage_phase is not None:
-        if type(storage_phase) is not RunStoragePhase:
-            raise TypeError("Sequential currentness storage phase is invalid.")
-        owner = storage_phase.owner
-        if owner.provider is not storage_provider or owner.history != expected_history:
-            raise TypeError("Sequential currentness storage phase belongs to another selection.")
-        owner.require_phase(storage_phase)
-        yield storage_phase.session
-    else:
-        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            storage.history.require_current(expected_history)
-            yield storage
+def _currentness_snapshot(storage_provider, expected_history, *, storage_phase):
+    if type(storage_phase) is not RunStoragePhase:
+        raise TypeError("Sequential currentness requires its operation's storage phase.")
+    owner = storage_phase.owner
+    if owner.provider is not storage_provider or owner.history != expected_history:
+        raise TypeError("Sequential currentness storage phase belongs to another selection.")
+    owner.require_phase(storage_phase)
+    yield storage_phase.session
 
 
 def _inspect_callback_durable_currentness(
@@ -71,7 +66,7 @@ def _inspect_callback_durable_currentness(
     lineage,
     storage_provider,
     expected_history,
-    storage_phase=None,
+    storage_phase,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -146,7 +141,7 @@ def _inspect_model_effect_durable_currentness(
     lineage,
     storage_provider,
     expected_history,
-    storage_phase=None,
+    storage_phase,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -178,7 +173,7 @@ def _inspect_native_tool_effect_durable_currentness(
     lineage,
     storage_provider,
     expected_history,
-    storage_phase=None,
+    storage_phase,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -213,7 +208,7 @@ def _inspect_effect_durable_currentness(
     lineage,
     storage_provider,
     expected_history,
-    storage_phase=None,
+    storage_phase,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -276,7 +271,7 @@ def _inspect_lifecycle_durable_currentness(
     lineage,
     storage_provider,
     expected_history,
-    storage_phase=None,
+    storage_phase,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -316,6 +311,10 @@ def _inspect_lifecycle_durable_currentness(
         ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
+            if phase is SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION and (
+                delegation.active_operation_id is not None or runtime.list_moves_for_run(run.id)
+            ):
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             if (
                 runtime.get_job(job.id) != job
                 or runtime.get_run(run.id) != run
@@ -427,7 +426,8 @@ def _phase_states_match(
     run: Run,
     delegation: SequentialRunDelegation,
 ) -> bool:
-    if phase is SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION:
+    if phase in {SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
+                 SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION}:
         return (
             job.state is JobState.RUNNING
             and run.state is RunState.RUNNING

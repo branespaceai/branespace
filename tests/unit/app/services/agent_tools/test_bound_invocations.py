@@ -479,6 +479,53 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
         self.assertEqual(binding["contract_id"], IMAGE_GENERATE_CONTRACT_ID)
         self.assertEqual(binding["runtime_sidecar_contract_id"], IMAGE_GENERATE_CONTRACT_ID)
 
+    def test_sequential_metadata_currentness_uses_supplied_grant_rows_without_options_callback(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.agents.runs.sequential.execution.currentness import (
+            runtime as checks,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
+            SEQUENTIAL_EXECUTION_CURRENT,
+            SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+        )
+
+        for capability, field in ((IMAGE_GENERATE_CAPABILITY_NAME, "image_generation_binding"),
+                                  (WEB_SEARCH_CAPABILITY_NAME, "web_search_binding")):
+            with self.subTest(capability=capability):
+                prepared = _prepared(capability)
+                route = prepared.resolved
+                runtime = replace(_runtime(prepared), agent_tool_authorities=(route.authority,),
+                    activated_manifest_digests=(route.activation,), provider_contract_sidecars=(route.contract,),
+                    provider_handlers=(route.handler,), agent_tool_provider_option_resolvers=(route.resolver,))
+                mounted = SimpleNamespace(loading_result=runtime)
+                record = ScopedPermissionGrantRecord(
+                    caller_plugin_id=_CALLER_PLUGIN_ID, capability_name=capability, risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id=prepared.authority_scope.schema_id,
+                    authority_scope=prepared.authority_scope.payload,
+                    authority_scope_digest=prepared.authority_scope.digest,
+                    granted_by="local-operator", granted_at="2026-08-29T00:00:00Z",
+                )
+                session = Mock(scoped_permissions=Mock(get_current_with_event_revision=Mock(return_value=(record, 1))))
+                values = dict(app_home=Path("/tmp/example-home"), source_roots=(), mounted_runtime=mounted,
+                    binding=SimpleNamespace(payload={field: prepared.binding.payload,
+                                                     "agent_provider_plugin_id": _CALLER_PLUGIN_ID}),
+                    prepared=prepared, binding_field=field, storage_session=session, transaction_scope=None)
+                with (
+                    patch.object(checks, "_require_mounted_runtime_current", return_value=runtime) as current,
+                    patch.object(checks, "verify_plugin_runtime_artifact_stage"),
+                    patch.object(bound_invocations, "profile_read_session",
+                                 side_effect=AssertionError("opened storage")),
+                    patch.object(bound_invocations, "prepare_sequential_native_tool",
+                                 side_effect=AssertionError("options callback")),
+                ):
+                    self.assertIs(checks._inspect_sequential_native_tool_runtime_currentness(**values),
+                                  SEQUENTIAL_EXECUTION_CURRENT)
+                    self.assertIs(current.call_args.kwargs["storage_session"], session)
+                    session.scoped_permissions.get_current_with_event_revision.return_value = (None, 2)
+                    self.assertIs(checks._inspect_sequential_native_tool_runtime_currentness(**values),
+                                  SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+
     def test_scoped_grant_and_generic_surfaces_are_exactly_closed(self) -> None:
         for capability_name in (IMAGE_GENERATE_CAPABILITY_NAME, WEB_SEARCH_CAPABILITY_NAME):
             with self.subTest(capability_name=capability_name):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Any, NoReturn
@@ -12,7 +11,6 @@ from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
 )
@@ -191,24 +189,17 @@ class SequentialAgentExecutionCurrentnessCustody:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
-        storage_phase=None,
+        storage_phase,
     ) -> bool:
         """Implement the initialized-session admission/delivery currentness seam."""
 
-        if (
-            (storage_phase is None and not isinstance(scope, TransactionScope))
-            or binding is not self._binding
-            or authority_scope is not self._authority_scope
-        ):
+        if binding is not self._binding or authority_scope is not self._authority_scope:
             return False
-        if storage_phase is not None:
-            try:
-                with _currentness_snapshot(
-                    self._storage_provider, self._history, storage_phase=storage_phase
-                ):
-                    storage_phase.owner.require_phase(storage_phase, scope=scope)
-            except Exception:
-                return False
+        try:
+            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
+                storage_phase.owner.require_phase(storage_phase, scope=scope)
+        except Exception:
+            return False
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_callback_durable_currentness(
                 lineage=self._lineage,
@@ -230,6 +221,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             )
             result = self._inspect_full_composition(
                 durable=durable,
+                storage_phase=storage_phase,
                 job=job,
                 run=run,
                 delegation=delegation,
@@ -244,7 +236,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> str | None:
         """Implement the bound-model pre-provider process/durable fence."""
 
@@ -258,7 +250,9 @@ class SequentialAgentExecutionCurrentnessCustody:
             with (
                 plugin_runtime_callback_gate(),
                 self._lock,
-                self._inspection_phase(storage_phase) as storage_phase,
+                _currentness_snapshot(
+                    self._storage_provider, self._history, storage_phase=storage_phase
+                ),
             ):
                 durable = _inspect_model_effect_durable_currentness(
                     lineage=self._lineage,
@@ -281,6 +275,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                     return "cancelled"
                 result = self._inspect_full_composition(
                     durable=durable,
+                    storage_phase=storage_phase,
                     job=self._job,
                     run=self._run,
                     delegation=delegation,
@@ -320,7 +315,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> str | None:
         """Fence one exact bound image/search provider effect just before dispatch."""
 
@@ -339,7 +334,9 @@ class SequentialAgentExecutionCurrentnessCustody:
             with (
                 plugin_runtime_callback_gate(),
                 self._lock,
-                self._inspection_phase(storage_phase) as storage_phase,
+                _currentness_snapshot(
+                    self._storage_provider, self._history, storage_phase=storage_phase
+                ),
             ):
                 durable = _inspect_native_tool_effect_durable_currentness(
                     lineage=self._lineage,
@@ -363,6 +360,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                     return "cancelled"
                 result = self._inspect_full_composition(
                     durable=durable,
+                    storage_phase=storage_phase,
                     job=self._job,
                     run=self._run,
                     delegation=delegation,
@@ -383,7 +381,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> int:
         """Read the exact post-terminal revision for non-computer Move metadata.
 
@@ -425,16 +423,16 @@ class SequentialAgentExecutionCurrentnessCustody:
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
-        storage_phase=None,
+        storage_phase,
         transaction_scope=None,
     ) -> SequentialExecutionCurrentnessResult:
         """Return only the closed external-currentness classification."""
 
-        if storage_phase is not None:
-            try:
+        try:
+            with _currentness_snapshot(self._storage_provider, self._history, storage_phase=storage_phase):
                 storage_phase.owner.require_phase(storage_phase, scope=transaction_scope)
-            except Exception:
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        except Exception:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
                 lineage=self._lineage,
@@ -453,6 +451,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             )
             return self._inspect_full_composition(
                 durable=durable,
+                storage_phase=storage_phase,
                 job=job,
                 run=run,
                 delegation=delegation,
@@ -485,6 +484,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         self,
         *,
         durable: SequentialExecutionCurrentnessResult,
+        storage_phase,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
@@ -507,12 +507,14 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     recipe=self._recipe,
                     model_child=self._model_child,
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_model_runtime_currentness(
                     app_home=self._app_home,
                     source_roots=self._source_roots,
                     binding=self._binding,
                     child=self._model_child,
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_native_tool_runtime_currentness(
                     app_home=self._app_home,
@@ -521,6 +523,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     prepared=self._image_generation,
                     binding_field="image_generation_binding",
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
                 _inspect_sequential_native_tool_runtime_currentness(
                     app_home=self._app_home,
@@ -529,10 +532,12 @@ class SequentialAgentExecutionCurrentnessCustody:
                     binding=self._binding,
                     prepared=self._web_search,
                     binding_field="web_search_binding",
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 ),
-                self._inspect_memory_currentness(run_id=run.id),
+                self._inspect_memory_currentness(run_id=run.id, storage_phase=storage_phase),
                 self._inspect_computer_currentness(
                     delegation=delegation,
+                    storage_phase=storage_phase,
                     run_id=run.id,
                     cancellation_active_operation_id=(cancellation_active_computer_operation_id),
                 ),
@@ -565,6 +570,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         self,
         *,
         run_id: str,
+        storage_phase,
     ) -> SequentialExecutionCurrentnessResult:
         owner = self._memory_currentness
         if owner is None:
@@ -581,6 +587,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                 authority_scope=self._authority_scope,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
+                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -592,6 +599,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         delegation: SequentialRunDelegation,
         run_id: str,
         cancellation_active_operation_id: str | None = None,
+        storage_phase,
     ) -> SequentialExecutionCurrentnessResult:
         try:
             result = self._computer_currentness.inspect_fixture_computer_currentness(
@@ -600,29 +608,16 @@ class SequentialAgentExecutionCurrentnessCustody:
                 delegation=delegation,
                 run_id=run_id,
                 host_generation_id=self._host_generation_id,
+                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
                 output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+                resolve_resource=False,
                 cancellation_active_operation_id=cancellation_active_operation_id,
             )
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         return _exact_external_result(result)
 
-    @contextmanager
-    def _inspection_phase(self, storage_phase):
-        if storage_phase is not None:
-            with _currentness_snapshot(
-                self._storage_provider, self._history, storage_phase=storage_phase
-            ):
-                yield storage_phase
-        else:
-            owner = RunStorage(self._storage_provider, self._history)
-            try:
-                with owner.read("sequential.effect_currentness") as phase:
-                    yield phase
-            finally:
-                owner.close()
-
-    def _current_delegation(self, *, storage_phase=None) -> SequentialRunDelegation | None:
+    def _current_delegation(self, *, storage_phase) -> SequentialRunDelegation | None:
         try:
             with _currentness_snapshot(
                 self._storage_provider, self._history, storage_phase=storage_phase
@@ -652,7 +647,7 @@ def capture_sequential_agent_execution_currentness_custody(
     memory_currentness: SequentialADR121MemoryPairCurrentness | None,
     fixture_computer_currentness: SequentialFixtureComputerCurrentnessProof,
 ) -> SequentialAgentExecutionCurrentnessCustody:
-    """Capture one exact Run composition, or fail without returning custody."""
+    """Capture local composition identity; the disclosure owner admits current facts."""
 
     try:
         home = resolve_home(app_home)
@@ -743,14 +738,6 @@ def capture_sequential_agent_execution_currentness_custody(
             memory_currentness=memory_currentness,
             computer_currentness=fixture_computer_currentness,
         )
-        initial = custody.inspect_lifecycle_currentness(
-            phase=(SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION),
-            job=job,
-            run=run,
-            delegation=delegation,
-        )
-        if initial is not SEQUENTIAL_EXECUTION_CURRENT:
-            raise ValueError
         return custody
     except SequentialAgentExecutionCurrentnessUnavailable:
         raise

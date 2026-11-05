@@ -609,6 +609,7 @@ def _require_currentness(
             job=job,
             run=run,
             delegation=delegation,
+            storage_phase=storage_phase,
         )
     else:
         if type(currentness) not in {

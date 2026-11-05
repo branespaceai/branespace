@@ -88,11 +88,8 @@ class SequentialNativeToolCallbackUnavailable(RuntimeError):
         super().__init__("sequential native-tool callback is unavailable.")
 
 
-def _require_ledger_ownership(storage, ledger, ledger_for_phase):
-    if storage is None:
-        if ledger is None or ledger_for_phase is not None:
-            raise TypeError("Legacy native-tool callback requires its explicit ledger.")
-    elif type(storage) is not RunStorage or ledger is not None or not callable(ledger_for_phase):
+def _require_ledger_ownership(storage, ledger_for_phase):
+    if type(storage) is not RunStorage or not callable(ledger_for_phase):
         raise TypeError("Native-tool callback requires its logical storage and phase ledger.")
 
 
@@ -210,6 +207,7 @@ class SequentialNativeToolSessionCustody(Protocol):
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase,
     ) -> str | None: ...
 
 
@@ -231,7 +229,6 @@ class SequentialNativeToolMoveFacts:
         "_custody",
         "_display_name",
         "_identity",
-        "_ledger",
         "_ledger_for_phase",
         "_prompt_or_query",
         "_session",
@@ -243,18 +240,16 @@ class SequentialNativeToolMoveFacts:
         *,
         identity: SequentialNativeToolCallbackIdentity,
         session: SequentialNativeToolSessionCustody,
-        ledger: SequentialNativeToolFactLedger | None = None,
-        storage: RunStorage | None = None,
-        ledger_for_phase=None,
+        storage: RunStorage,
+        ledger_for_phase,
         custody: SequentialNativeToolEffectCustody,
         prompt_or_query: str,
         display_name: str | None,
     ) -> None:
-        _require_ledger_ownership(storage, ledger, ledger_for_phase)
+        _require_ledger_ownership(storage, ledger_for_phase)
         self._storage, self._ledger_for_phase = storage, ledger_for_phase
         self._identity = identity
         self._session = session
-        self._ledger = ledger
         self._custody = custody
         self._prompt_or_query = prompt_or_query
         self._display_name = display_name
@@ -262,10 +257,6 @@ class SequentialNativeToolMoveFacts:
         self._captured_terminal: tuple[Event, Relation | None] | None = None
 
     def _phase_ledger(self, storage_phase, *, scope=None):
-        if self._storage is None:
-            if storage_phase is not None:
-                raise ValueError("Legacy native-tool facts cannot receive a Run storage phase.")
-            return self._ledger
         if scope is None:
             self._storage.require_phase(storage_phase)
         else:
@@ -447,14 +438,16 @@ class SequentialNativeToolMoveFacts:
 
     def _effect_currentness(self, move: Move) -> str | None:
         try:
-            state = self._session.native_tool_effect_currentness(
-                role=self._identity.role,
-                run_id=self._identity.run_id,
-                move_id=move.id,
-                callback_ordinal=move.sequence,
-                binding_digest=self._identity.binding_digest,
-                worker_generation_id=self._identity.worker_generation_id,
-            )
+            with self._storage.read("sequential_native_effect_current") as phase:
+                state = self._session.native_tool_effect_currentness(
+                    role=self._identity.role,
+                    storage_phase=phase,
+                    run_id=self._identity.run_id,
+                    move_id=move.id,
+                    callback_ordinal=move.sequence,
+                    binding_digest=self._identity.binding_digest,
+                    worker_generation_id=self._identity.worker_generation_id,
+                )
         except Exception:
             return "outcome_unknown"
         if state is None or state in _KNOWN_FAILURE_STATES | {"outcome_unknown"}:
@@ -616,7 +609,6 @@ class _SequentialNativeToolCallback:
         "_frozen",
         "_identity",
         "_in_flight",
-        "_ledger",
         "_ledger_for_phase",
         "_lifecycle",
         "_lock",
@@ -632,13 +624,12 @@ class _SequentialNativeToolCallback:
         *,
         identity: SequentialNativeToolCallbackIdentity,
         session: SequentialNativeToolSessionCustody,
-        ledger: SequentialNativeToolFactLedger | None = None,
-        storage: RunStorage | None = None,
-        ledger_for_phase=None,
+        storage: RunStorage,
+        ledger_for_phase,
         lifecycle: SequentialNativeToolMoveLifecycle,
         custody: SequentialNativeToolEffectCustody,
     ) -> None:
-        _require_ledger_ownership(storage, ledger, ledger_for_phase)
+        _require_ledger_ownership(storage, ledger_for_phase)
         self._storage, self._ledger_for_phase = storage, ledger_for_phase
         expected_capability = {
             SequentialMoveRole.IMAGE_GENERATION: IMAGE_GENERATE_CAPABILITY_NAME,
@@ -648,7 +639,6 @@ class _SequentialNativeToolCallback:
             raise ValueError("sequential native-tool callback role is invalid.")
         self._identity = identity
         self._session = session
-        self._ledger = ledger
         self._lifecycle = lifecycle
         self._custody = custody
         self._owner_thread_id = get_ident()
@@ -676,7 +666,6 @@ class _SequentialNativeToolCallback:
             facts = SequentialNativeToolMoveFacts(
                 identity=identity,
                 session=self._session,
-                ledger=self._ledger,
                 storage=self._storage,
                 ledger_for_phase=self._ledger_for_phase,
                 custody=self._custody,

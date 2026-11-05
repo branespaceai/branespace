@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace as dataclass_replace
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _exact_cancellation_t1_delegation,
 )
@@ -169,7 +170,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 if admission_revision_drift:
                     with (
                         self.assertRaises(SequentialCancellationCurrentnessUnavailable),
-                        transactions.transaction() as scope,
+                        _owned_cancellation_fence(harness) as (fence, scope),
                     ):
                         fence.require_cancellation_current_in_transaction(
                             scope=scope,
@@ -179,7 +180,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                             reason_code="operator_cancelled",
                         )
                 else:
-                    with transactions.transaction() as scope:
+                    with _owned_cancellation_fence(harness) as (fence, scope):
                         fence.require_cancellation_current_in_transaction(
                             scope=scope,
                             job=harness.claim.job,
@@ -247,15 +248,15 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
             )
 
             before = delegations.get(harness.claim.delegation.delegation_id)
-            with transactions.transaction() as scope:
-                fence.require_cancellation_current_in_transaction(
+            with _owned_cancellation_fence(harness) as (owned_fence, scope):
+                owned_fence.require_cancellation_current_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
                     run=harness.claim.run,
                     delegation=harness.claim.delegation,
                     reason_code="operator_cancelled",
                 )
-                fence.invalidate_pending_computer_approval_in_transaction(
+                owned_fence.invalidate_pending_computer_approval_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
                     run=harness.claim.run,
@@ -782,3 +783,15 @@ def _prepared_approval(harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@contextmanager
+def _owned_cancellation_fence(harness):
+    with (
+        closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
+        storage.write("fixture.cancellation") as phase,
+    ):
+        yield SequentialAgentRunCancellationIntegrityFence(
+            transactions=phase.session.transactions, currentness=harness.custody,
+            approvals=phase.session.sequential_computer_approvals, storage_phase=phase,
+        ), phase.scope

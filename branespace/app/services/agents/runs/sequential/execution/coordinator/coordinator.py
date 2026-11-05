@@ -316,6 +316,7 @@ class SequentialAgentRunCoordinator:
 
             worker_result: object | None = None
             worker_error: BaseException | None = None
+            initialization_reason = None
             host.mark_worker_execution_started()
             try:
                 if self._live_control_slot is not None:
@@ -328,10 +329,24 @@ class SequentialAgentRunCoordinator:
                     self._live_control_slot._publish_from_owner(control)
                     if self._http_hooks is not None:
                         self._http_hooks.ready(control, computer.approval_presenter)
+                def require_initial_disclosure():
+                    nonlocal initialization_reason
+                    with storage.read("sequential.worker_initialization") as phase:
+                        initial = prepared.currentness.inspect_lifecycle_currentness(
+                            phase=SequentialExecutionLifecycleCurrentnessPhase.INITIALIZATION,
+                            job=job, run=run, delegation=delegation, storage_phase=phase,
+                        )
+                    if initial.state is not SequentialExecutionCurrentnessState.READY:
+                        initialization_reason = (
+                            "binding_or_authority_changed"
+                            if initial.state is SequentialExecutionCurrentnessState.DENIED
+                            else "outcome_unknown"
+                        )
+                        raise AgentRunSequentialWorkerUnavailableError
                 worker_execute = prepared.worker.execute
                 worker_result = worker_execute(
                     semantic_input=prepared.semantic_input,
-                    host_callbacks=host,
+                    host_callbacks=host, before_disclosure=require_initial_disclosure,
                 )
             except BaseException as error:
                 worker_error = error
@@ -423,7 +438,7 @@ class SequentialAgentRunCoordinator:
                     destination=result_destination,
                 )
             except AgentRunSequentialWorkerUnavailableError:
-                currentness_reason = _currentness_precedence(
+                currentness_reason = initialization_reason or _currentness_precedence(
                     prepared,
                     storage=storage,
                 )

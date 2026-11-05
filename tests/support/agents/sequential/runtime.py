@@ -45,6 +45,7 @@ from branespace.app.services.models.inference.bindings import (
     plan_model_inference_provider_bindings,
 )
 from branespace.app.services.models.inference.bound_invocations import (
+    _preseal_model_inference_child,
     _PresealedModelInferenceChild,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
@@ -377,6 +378,13 @@ def sequential_runtime_fixture(
     memory_owners: SequentialBoundMemoryRuntimeOwners | None = None
     computer_process_gates = ComputerExecutionProcessGates()
     try:
+        child = _preseal_model_inference_child(
+            caller_activation=child.caller_activation, provider=child.provider,
+            provider_activation=child.provider_activation, provider_contract=child.provider_contract,
+            authority_scope=child.authority_scope, loading_result=runtime,
+            app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=mounted, storage_provider=runtime._publication_metadata.storage_provider,
+        )
         records = mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=(),
         )

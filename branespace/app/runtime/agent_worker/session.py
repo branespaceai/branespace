@@ -258,9 +258,12 @@ class AgentRunSequentialWorkerBootstrapSession:
         *,
         semantic_input: AgentRunSequentialWorkerSemanticInput,
         host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
+        before_disclosure=None,
     ) -> AgentRunProviderResult:
         """Invoke the exact child handler once and pump its ordered callbacks."""
 
+        if before_disclosure is not None and not callable(before_disclosure):
+            raise TypeError("Worker disclosure admission must be callable.")
         if type(semantic_input) is not AgentRunSequentialWorkerSemanticInput:
             raise TypeError("sequential agent worker semantic input is invalid.")
         with self._lock:
@@ -275,6 +278,10 @@ class AgentRunSequentialWorkerBootstrapSession:
             "branespace.conversation_context.v2" in semantic_input.request.get("metadata", {})
         )
         try:
+            # Local affinity precedes admission, so even a denied zero-effect
+            # start retains exact process cleanup evidence. No IPC precedes it.
+            if before_disclosure is not None and before_disclosure() is not None:
+                raise AgentRunSequentialWorkerUnavailableError
             deadline = time.monotonic_ns() + _HANDSHAKE_MAX_WAIT_NS
             _send_semantic_start(
                 self._control,
