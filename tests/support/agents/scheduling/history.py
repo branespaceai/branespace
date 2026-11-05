@@ -68,7 +68,9 @@ def historical_chunks_are_complete(case):
     provider = case.service.execution.provider
     history = _publish_fixture_history(provider)
     provider = replace(provider, expected_history=history)
-    case.service.execution = replace(case.service.execution, provider=provider)
+    case.service.execution = replace(
+        case.service.execution, provider=provider, expected_history=history
+    )
     case.schedule = str(uuid4())
     case.save()
     case.now += timedelta(hours=1)

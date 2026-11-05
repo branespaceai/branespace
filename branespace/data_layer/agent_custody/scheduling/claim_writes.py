@@ -5,7 +5,6 @@ from branespace.data_layer.transactions.phase import _ClosedWriterExit
 from branespace.kernel.domain.agents.scheduling.claims import ScheduleClaimPlan, plan_claim
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 def apply_claim(store, facts, plan, *, scope, engine):
@@ -37,12 +36,7 @@ def apply_claim(store, facts, plan, *, scope, engine):
         phase.accept_owned_writes(scope)
         session = phase.session
         record_resource_ownership(
-            registry=BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ),
+            registry=session.brane_commands,
             ownership=session.ownership,
             transaction_scope=scope,
             principal_scope=facts.request.principal,
