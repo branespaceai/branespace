@@ -599,9 +599,10 @@ class _PublishedCurrentness:
                 # into a cached positive decision.
                 raise ValueError("mounted_runtime_currentness_unavailable") from None
             if storage_session is not None:
-                from .observations import require_provisional_namespace_changes
+                from .observations import require_observed_namespace_changes
 
-                require_provisional_namespace_changes(self, selected, strict=strict, changes=changes)
+                require_observed_namespace_changes(self, selected, strict=strict,
+                                                   before=self.cursor, changes=changes)
                 return
             self._apply_changes(changes)
             self._require_participant_state(selected, strict=strict)
@@ -637,16 +638,16 @@ class _PublishedCurrentness:
                 raise _MountedRuntimeParticipantChanged("mounted_runtime_participant_changed")
 
     def require_observed_current(self, selected, *, strict, before, changes):
-        from .observations import require_unchanged_publication_changes
+        from .observations import require_observed_namespace_changes
 
         with self.lock:
             self._require_namespace_inputs()
             if before != self.publication.cursor:
                 raise ValueError("runtime_observation_owner_changed")
-            require_unchanged_publication_changes(before, changes)
             # Keep sticky invalidations and any newer concurrent frontier.
             # This immediate consumer does not advance the shared reader.
-            self._require_participant_state(selected, strict=strict)
+            require_observed_namespace_changes(self, selected, strict=strict,
+                                               before=before, changes=changes)
 
 
 def _require_published_currentness(

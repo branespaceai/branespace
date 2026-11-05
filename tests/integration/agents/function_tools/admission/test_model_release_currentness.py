@@ -131,9 +131,15 @@ class ModelReleaseCurrentnessTests(unittest.TestCase):
 
 
 class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
-    def check_runtime_handoff(self, *, revoke):
+    def check_runtime_handoff(self, *, revoke, change_namespace=False):
         from branespace.app.runtime.agent_worker.session import (
             AgentRunSequentialWorkerUnavailableError,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.currentness import computer
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activate_plugin,
+            enable_plugin,
+            install_plugin,
         )
         from branespace.app.services.extensions.runtime.mounted.observations import (
             _RuntimeNamespaceObservation,
@@ -141,22 +147,32 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
+        from tests.support.extensions.runtime_loading import write_manifest
 
         self.arrange()
         invoke, seen = self.bound.invoke_in_move, []
         catalog = self.outer._computer._catalog
         prepare, consume = catalog.prepare_resource, _RuntimeNamespaceObservation.consume
+        load, reloads = computer.load_plugin_runtime_providers, []
+
+        def reload_runtime(**values):
+            self.assertIsNone(self.storage._phase)
+            self.assertFalse(self.storage._observing)
+            result = load(**values)
+            reloads.append(result)
+            return result
 
         def consume_runtime(observation, **values):
             self.assertIsNone(self.storage._phase)
             self.assertFalse(self.storage._observing)
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
             with meter.enabled(), meter.measure("runtime"):
-                result = consume(observation, **values)
-            self.assertTrue(meter.report()["valid"])
-            self.assertEqual(meter.report()["calls"], [])
-            seen.append("runtime")
-            return result
+                try:
+                    return consume(observation, **values)
+                finally:
+                    self.assertTrue(meter.report()["valid"])
+                    self.assertEqual(meter.report()["calls"], [])
+                    seen.append("runtime")
 
         def prepare_resource(owner, **values):
             self.assertIs(owner, catalog)
@@ -170,12 +186,23 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
             return result
 
         def probe(**values):
+            if change_namespace:
+                plugin_id = "fixture.unrelated.publication"
+                write_manifest(self.root / plugin_id / "plugin.json",
+                               plugin_id=plugin_id, entrypoint=None)
+                arguments = dict(home=self.home, plugin_id=plugin_id,
+                                 command_origin="local.cli", storage_provider=self.provider)
+                install_plugin(plugin_source_roots=(self.root,), **arguments)
+                enable_plugin(**arguments)
+                result = activate_plugin(plugin_source_roots=(self.root,), **arguments)
+                self.assertTrue(result.activated)
             with self.storage.read("fixture_runtime_handoff") as phase:
                 moves = tuple(phase.session.runtime.list_moves_for_run(self.claim.run.id))
                 parents = self.moves._parents(phase)
             with (
                 patch.object(_RuntimeNamespaceObservation, "consume", consume_runtime),
                 patch.object(type(catalog), "prepare_resource", prepare_resource),
+                patch.object(computer, "load_plugin_runtime_providers", reload_runtime),
             ):
                 def require():
                     self.outer.require_closed_model_currentness(
@@ -200,12 +227,19 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
                 self.execute()
         self.assertEqual(seen, ["runtime", "prepare", "denied"] if revoke else ["runtime", "prepare"])
         self.assertEqual(len(self.requests()), 0 if revoke else 1)
+        self.assertEqual(len(reloads), int(change_namespace))
 
     def test_runtime_facts_are_consumed_before_the_actual_computer_callback(self):
         self.check_runtime_handoff(revoke=False)
 
     def test_computer_callback_revocation_still_blocks_the_model(self):
         self.check_runtime_handoff(revoke=True)
+
+    def test_unrelated_plugin_activation_reloads_namespace_outside_storage(self):
+        self.check_runtime_handoff(revoke=False, change_namespace=True)
+
+    def test_resolver_revocation_blocks_model_after_unrelated_plugin_activation(self):
+        self.check_runtime_handoff(revoke=True, change_namespace=True)
 
 
 class SQLiteRuntimeHandoffTests(_RuntimeHandoffContract, unittest.TestCase):

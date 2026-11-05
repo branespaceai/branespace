@@ -78,10 +78,6 @@ from branespace.kernel.services.branes.identity_facts import (
 from .persistence import RunStorage
 
 
-class _ClosedCurrentnessNeedsGeneric(ValueError):
-    """An unchanged-namespace proof is unavailable; retain ordinary reinspection."""
-
-
 class SelectedFunctionToolCurrentness:
     def __init__(self, *, storage, history, profile, authority_scope, computer, remote_context):
         publication = profile.agent.generation._publication_metadata
@@ -545,10 +541,6 @@ class SelectedFunctionToolCurrentness:
             or facts.runtime_changes.cursor.sequence < runtime.cursor.sequence
         ):
             raise ValueError("function_tool_runtime_observation_changed")
-        if facts.runtime_changes.invalidate_all or any(
-            kind == "plugin_runtime" for kind, _ in facts.runtime_changes.changed_keys
-        ):
-            raise _ClosedCurrentnessNeedsGeneric("function_tool_runtime_observation_changed")
         return facts
 
     def observe_move_currentness(

@@ -438,10 +438,6 @@ class _BoundFunctionToolModel:
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
         )
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            _ClosedCurrentnessNeedsGeneric,
-        )
-
         profile = self._configured_profile
         if (
             profile is None or profile._configuration is None
@@ -460,20 +456,13 @@ class _BoundFunctionToolModel:
                     )
                 except RunArtifactCustodyUnavailable:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
-        try:
-            if context_request is not None:
-                return require_closed_current(
-                    context_request=context_request, provider_entry=provider_entry,
-                ).context
-            if read_steering_inputs:
-                return require_closed_current(read_steering_inputs=True)
-            require_closed_current()
-        except _ClosedCurrentnessNeedsGeneric:
-            return self._require_generic_current_boundary(
-                move=move, require_move=require_move, require_closed_current=require_closed_current,
-                artifacts=artifacts,
-                read_steering_inputs=read_steering_inputs,
-            )
+        if context_request is not None:
+            return require_closed_current(
+                context_request=context_request, provider_entry=provider_entry,
+            ).context
+        if read_steering_inputs:
+            return require_closed_current(read_steering_inputs=True)
+        require_closed_current()
 
     @property
     def history_text(self):

@@ -357,9 +357,30 @@ class PublishedCurrentnessTests(unittest.TestCase):
                 self.consume_runtime(observed)
         with (
             self.borrow_observed(include_source_inputs=False) as borrowed,
-            self.assertRaisesRegex(ValueError, "observation_unavailable"),
+            borrowed.namespace_observation(self.runtime_changes()) as observed,
+            self.assertRaises(currentness._MountedRuntimeNamespaceChanged),
         ):
-            borrowed.namespace_observation(self.runtime_changes())
+            self.consume_runtime(observed)
+
+    def test_changed_runtime_facts_use_existing_dependency_and_namespace_rules(self):
+        self.disable(_OTHER)
+        facts = self.runtime_changes()
+        state = self.mounted._published_currentness
+        original = state.cursor
+        with self.borrow_observed() as borrowed:
+            with (borrowed.namespace_observation(facts) as observed,
+                  patch.object(type(state.reader), "read", side_effect=AssertionError("extra SQL"))):
+                self.assertIs(self.consume_runtime(
+                    observed, require_unchanged_activation_namespace=False,
+                ), self.loading)
+            with (borrowed.namespace_observation(facts) as observed,
+                  self.assertRaises(currentness._MountedRuntimeNamespaceChanged)):
+                self.consume_runtime(observed)
+            self.disable(_SELECTED)
+            with (borrowed.namespace_observation(self.runtime_changes()) as observed,
+                  self.assertRaises(currentness._MountedRuntimeParticipantChanged)):
+                self.consume_runtime(observed, require_unchanged_activation_namespace=False)
+        self.assertEqual(state.cursor, original)
 
     def test_runtime_facts_preserve_strict_incomplete_namespace_fallback(self):
         narrowed = load_plugin_runtime_providers(
@@ -765,38 +786,36 @@ class PublishedCurrentnessTests(unittest.TestCase):
             )
         self.require_proof(proof)
 
-    def test_one_connection_fresh_transactions_across_threads(self):
-        with patch.object(
-            changes, "connect_readonly_database", wraps=changes.connect_readonly_database
-        ) as opened:
-            self.inspect()
-            state = self.mounted._published_currentness
-            connection = state.reader._connection
-            statements = []
-            connection.set_trace_callback(statements.append)
-            try:
-                with ThreadPoolExecutor(max_workers=4) as pool:
-                    results = tuple(pool.map(lambda _: self.inspect(), range(20)))
-            finally:
-                connection.set_trace_callback(None)
-            self.assertTrue(all(value is self.loading for value in results))
-            self.assertEqual(opened.call_count, 1)
-            self.assertEqual(statements.count("BEGIN"), 20)
-            self.assertEqual(statements.count("ROLLBACK"), 20)
-            self.assertFalse(connection.in_transaction)
-            self.assertEqual(connection.total_changes, 0)
-        # Independent prepared proof capture keeps its existing one-shot owner.
+    def test_pooled_reader_acquires_fresh_observations_across_threads(self):
+        from branespace.data_layer.sqlite.transactions import fixed_reads
+
+        self.inspect()
+        state = self.mounted._published_currentness
+        owner = state.reader._connection_owner
+        before = owner.state()
+        with (
+            patch.object(type(owner), "_open", side_effect=AssertionError("new transport")),
+            patch.object(fixed_reads, "observe_preparation_current",
+                         wraps=fixed_reads.observe_preparation_current) as observe,
+            ThreadPoolExecutor(max_workers=4) as pool,
+        ):
+            results = tuple(pool.map(lambda _: self.inspect(), range(20)))
+        self.assertTrue(all(value is self.loading for value in results))
+        self.assertEqual(observe.call_count, 20)
+        self.assertEqual(owner.state(), before)
+        self.assertEqual(before.active, 0)
         self.assertIsNone(self.capture()._state.reader)
+
+    def require_reader_closed(self, state):
+        self.assertTrue(state.closed)
+        with self.assertRaises(changes.ProfilePreparationChangesUnavailable):
+            state.reader.read(cursor=state.cursor, runtime_only=True)
 
     def test_stop_closes_reader_and_blocks_reopening(self):
         self.inspect()
         state = self.mounted._published_currentness
-        connection = state.reader._connection
         asyncio.run(self.mounted.stop())
-        self.assertTrue(state.closed)
-        self.assertIsNone(state.reader._connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connection.execute("SELECT 1")
+        self.require_reader_closed(state)
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
             self.inspect()
         with self.assertRaises(ValueError):
@@ -807,13 +826,11 @@ class PublishedCurrentnessTests(unittest.TestCase):
         state = self.mounted._published_currentness
         binding = self.mounted._open_stop_binding()
         asyncio.run(self.mounted._stop_with_evidence(binding=binding))
-        self.assertTrue(state.closed)
-        self.assertIsNone(state.reader._connection)
+        self.require_reader_closed(state)
 
     def test_generation_replacement_retires_prior_reader(self):
         self.inspect()
         prior = self.mounted._published_currentness
-        connection = prior.reader._connection
         replacement = self.load()
         self.assertTrue(
             self.mounted._publish_bounded_onboarding_expansion(
@@ -823,11 +840,8 @@ class PublishedCurrentnessTests(unittest.TestCase):
         self.assertIs(self.inspect(), replacement)
         current = self.mounted._published_currentness
         self.assertIsNot(current, prior)
-        self.assertTrue(prior.closed)
-        self.assertIsNone(prior.reader._connection)
-        self.assertIsNotNone(current.reader._connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connection.execute("SELECT 1")
+        self.require_reader_closed(prior)
+        self.assertFalse(current.reader._closed)
         with self.assertRaises(ValueError):
             prior.require_current(("fixture.selected",), strict=False)
 
@@ -844,28 +858,32 @@ class PublishedCurrentnessTests(unittest.TestCase):
         path.rename(old)
         replacement.rename(path)
         try:
-            with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
+            with self.assertRaisesRegex(ValueError, "currentness_unavailable"):
                 self.inspect()
         finally:
             path.unlink()
             old.rename(path)
-        with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
+        with self.assertRaisesRegex(ValueError, "currentness_unavailable"):
             self.inspect()
 
     def test_read_failure_discards_connection_then_recovers(self):
+        from branespace.data_layer.transactions import admission_rows
+
         self.inspect()
         state = self.mounted._published_currentness
-        connection = state.reader._connection
+        owner, frontier = state.reader._connection_owner, state.cursor
+        before = owner.state()
         with (
-            patch.object(changes, "_snapshot", side_effect=sqlite3.OperationalError),
+            patch.object(admission_rows, "read_current_preparation_frontier",
+                         side_effect=sqlite3.OperationalError),
             self.assertRaises(ValueError),
         ):
             self.inspect()
-        self.assertIsNone(state.reader._connection)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connection.execute("SELECT 1")
+        self.assertEqual(state.cursor, frontier)
+        self.assertEqual(owner.state().owned, before.owned - 1)
+        self.assertEqual(owner.state().active, 0)
         self.assertIs(self.inspect(), self.loading)
-        self.assertIsNot(state.reader._connection, connection)
+        self.assertEqual(owner.state(), before)
 
     def test_profile_close_failure_still_closes_publication_reader(self):
         self.inspect()
@@ -876,8 +894,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
             self.assertRaises(RuntimeError),
         ):
             self.mounted._close_profile_preparations()
-        self.assertTrue(state.closed)
-        self.assertIsNone(state.reader._connection)
+        self.require_reader_closed(state)
 
     def publication(self, plugin_id=_SELECTED, *, runtime=None, mounted=None):
         return currentness._capture_published_runtime_participant(

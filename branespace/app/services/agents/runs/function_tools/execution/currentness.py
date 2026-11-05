@@ -533,8 +533,6 @@ class FunctionToolRunCurrentness:
         self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
     ):
         """Own fresh facts on both sides of participant callbacks, outside a lease."""
-        from .selected_currentness import _ClosedCurrentnessNeedsGeneric
-
         try:
             self._affinity(run_id, binding_digest, worker_generation_id)
             self._require_native_role(role)
@@ -549,8 +547,7 @@ class FunctionToolRunCurrentness:
             finally:
                 self._closed_observing = False
             return None
-        except (FunctionToolSessionUnavailable, FunctionToolProfileConfigurationChanged,
-                _ClosedCurrentnessNeedsGeneric):
+        except (FunctionToolSessionUnavailable, FunctionToolProfileConfigurationChanged):
             return "binding_changed"
         except Exception:
             return "outcome_unknown"

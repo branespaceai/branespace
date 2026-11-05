@@ -45,21 +45,14 @@ def _require_publication_changes(before, changes):
         raise ValueError("runtime_observation_unavailable")
 
 
-def require_unchanged_publication_changes(before, changes):
-    """Check the exact empty suffix; changed suffixes use the full reader."""
-    _require_publication_changes(before, changes)
-    if changes.invalidate_all or changes.changed_keys or changes.reason is not None:
-        raise ValueError("runtime_observation_unavailable")
-
-
-def require_provisional_namespace_changes(state, selected, *, strict, changes):
-    """Consume a writer's facts without publishing its provisional frontier."""
+def require_observed_namespace_changes(state, selected, *, strict, before, changes):
+    """Apply namespace rules without advancing the owner's publication frontier."""
     from .mounted_currentness import (
         _MountedRuntimeNamespaceChanged,
         _MountedRuntimeParticipantChanged,
     )
 
-    _require_publication_changes(state.cursor, changes)
+    _require_publication_changes(before, changes)
     state._require_participant_state(selected, strict=strict)
     changed = {value for kind, value in changes.changed_keys if kind == "plugin_runtime"}
     if strict and (changes.invalidate_all or changed):
@@ -222,7 +215,7 @@ class _RuntimeNamespaceObservation:
         if type(borrowed) is not _ObservedRuntimeSources:
             raise ValueError("runtime_observation_unavailable")
         borrowed.require_current()
-        require_unchanged_publication_changes(borrowed.cursor, changes)
+        _require_publication_changes(borrowed.cursor, changes)
         self._borrowed, self._changes = borrowed, changes
         self._thread, self._closed, self._used = get_ident(), False, False
 
