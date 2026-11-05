@@ -6,7 +6,10 @@ from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
-from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SequentialMoveEffect,
@@ -81,37 +84,29 @@ class SequentialMemoryRecallFactLedgerAdapter:
     def __init__(
         self,
         *,
-        transactions: object,
-        events: object,
-        relation_writer: object,
-        relation_store: object,
-        storage_phase=None,
+        storage_phase: RunStoragePhase,
     ) -> None:
-        required = (
-            (transactions, "require_active"),
-            (events, "append"),
-            (events, "get_event"),
-            (events, "list_events_by_type"),
-            (relation_writer, "create_relation_in_current_transaction"),
-            (relation_store, "get_relation"),
-        )
-        if any(not callable(getattr(owner, method, None)) for owner, method in required):
-            raise TypeError("Memory Recall fact ledger ports are unavailable.")
-        self._transactions = transactions
-        self._events = events
-        self._relation_writer = relation_writer
-        self._relation_store = relation_store
+        if type(storage_phase) is not RunStoragePhase:
+            raise TypeError("Memory Recall facts require an active Run storage phase.")
+        session = storage_phase.session
+        self._transactions = session.transactions
+        self._events = session.events
+        self._relation_writer = session.brane_commands
+        self._relation_store = session.relations
         self._phase = storage_phase
+        self._require_live()
 
-    def _append_event(self, *, scope, **fields):
-        if self._phase is None:
-            return self._events.append(**fields)
-        self._phase.require(scope=scope)
+    def _require_live(self):
+        self._phase.require()
         session = self._phase.session
         if (self._events is not session.events or self._transactions is not session.transactions
                 or self._relation_store is not session.relations
                 or self._relation_writer is not session.brane_commands):
             raise ValueError("Memory fact ledger differs from its storage phase.")
+
+    def _append_event(self, *, scope, **fields):
+        self._require_live()
+        self._phase.require(scope=scope)
         return self._events.append_in_current_transaction(scope=scope, **fields)
 
     def append_intent_in_current_transaction(
@@ -169,6 +164,7 @@ class SequentialMemoryRecallFactLedgerAdapter:
         participants: tuple[RelationParticipant, ...],
         actor_id: str,
     ) -> Relation:
+        self._require_live()
         self._transactions.require_active(scope)
         return self._relation_writer.create_relation_in_current_transaction(
             scope=scope,
@@ -178,12 +174,15 @@ class SequentialMemoryRecallFactLedgerAdapter:
         )
 
     def get_event(self, event_id: str) -> Event | None:
+        self._require_live()
         return self._events.get_event(event_id)
 
     def get_relation(self, relation_id: str) -> Relation | None:
+        self._require_live()
         return self._relation_store.get_relation(relation_id)
 
     def _operation_facts(self, operation_id: str) -> tuple[tuple[Event, ...], tuple[Event, ...]]:
+        self._require_live()
         facts = self._events.list_events_by_type(
             event_types=(
                 MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
@@ -216,7 +215,6 @@ class SequentialMemoryRecallFacts:
         "_draft",
         "_identity",
         "_intent_event",
-        "_ledger",
         "_lock",
         "_operation_id",
         "_owner",
@@ -231,19 +229,15 @@ class SequentialMemoryRecallFacts:
         *,
         identity: SequentialMemoryRecallIdentity,
         owner: SequentialBoundMemoryRecallOwner,
-        ledger: SequentialMemoryRecallFactLedger | None = None,
-        storage: RunStorage | None = None,
+        storage: RunStorage,
     ) -> None:
         if type(identity) is not SequentialMemoryRecallIdentity:
             raise TypeError("identity must be a SequentialMemoryRecallIdentity.")
-        if owner is None or (storage is None and ledger is None):
-            raise TypeError("bound Recall facts require owner and ledger.")
-        if storage is not None and (type(storage) is not RunStorage or ledger is not None):
+        if owner is None or type(storage) is not RunStorage:
             raise TypeError("bound Recall facts require one logical storage owner.")
         self._storage = storage
         self._identity = identity
         self._owner = owner
-        self._ledger = ledger
         self._operation_id: str | None = None
         self._owner_thread_id = get_ident()
         self._draft: SequentialMemoryRecallIntentDraft | None = None
@@ -253,22 +247,11 @@ class SequentialMemoryRecallFacts:
         self._lock = RLock()
 
     def _phase_ledger(self, storage_phase, *, scope=None):
-        if self._storage is None:
-            if storage_phase is not None:
-                raise ValueError("Legacy Memory facts cannot receive a Run storage phase.")
-            return self._ledger
         if scope is None:
             self._storage.require_phase(storage_phase)
         else:
             self._storage.require_phase(storage_phase, scope=scope)
-        session = storage_phase.session
-        return SequentialMemoryRecallFactLedgerAdapter(
-            transactions=session.transactions,
-            events=session.events,
-            relation_writer=session.brane_commands,
-            storage_phase=storage_phase,
-            relation_store=session.relations,
-        )
+        return SequentialMemoryRecallFactLedgerAdapter(storage_phase=storage_phase)
 
     @property
     def operation_id(self) -> str:
@@ -298,8 +281,7 @@ class SequentialMemoryRecallFacts:
     def acknowledge_intent_commit(self, *, move, intent):
         """Hand the exact validated intent to its owner after the writer closes."""
         self._require_thread()
-        if self._storage is not None:
-            self._storage._require_available("memory.intent.acknowledge")
+        self._storage._require_available("memory.intent.acknowledge")
         _require_running_memory_move(move, self._identity, move.sequence)
         with self._lock:
             event, _draft = self._required_intent()
@@ -314,7 +296,7 @@ class SequentialMemoryRecallFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveIntentEvidence:
         ledger = self._phase_ledger(storage_phase, scope=scope)
         self._require_thread()
@@ -351,7 +333,7 @@ class SequentialMemoryRecallFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         ledger = self._phase_ledger(storage_phase)
         self._require_thread()
@@ -380,7 +362,7 @@ class SequentialMemoryRecallFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveTerminalEvidence:
         ledger = self._phase_ledger(storage_phase, scope=scope)
         self._require_thread()
@@ -444,7 +426,7 @@ class SequentialMemoryRecallFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         ledger = self._phase_ledger(storage_phase)
         self._require_thread()

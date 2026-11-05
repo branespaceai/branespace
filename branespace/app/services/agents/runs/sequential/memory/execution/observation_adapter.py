@@ -9,9 +9,6 @@ from threading import RLock, get_ident
 from typing import Any
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
@@ -65,7 +62,6 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
-    TransactionScope,
 )
 
 from .observation import (
@@ -398,64 +394,27 @@ class SequentialADR121MemoryObserveOwner:
 
 
 class SequentialMemoryObservationLedger:
-    """Terminal-Run facts in explicit phases, or the retained legacy session."""
+    """Terminal-Run facts owned by short, explicit Run storage phases."""
 
-    __slots__ = ("_storage", "_history", "_participants", "_claim", "_state", "_thread",
+    __slots__ = ("_storage", "_history", "_claim", "_state", "_thread",
                  "_owner", "_memory_intent", "_memory_participant")
 
-    def __init__(self, *, storage, expected_history, owner=None):
-        if type(expected_history) is not CoreHistoryAdmission:
-            raise TypeError("observation ledger requires captured Core history.")
+    def __init__(self, *, storage: RunStorage, expected_history, owner=None):
+        if type(storage) is not RunStorage or type(expected_history) is not CoreHistoryAdmission:
+            raise TypeError("observation ledger requires its Run storage owner and Core history.")
+        if storage.history != expected_history:
+            raise ValueError("observation ledger history changed.")
         if owner is not None and type(owner) is not SequentialADR121MemoryObserveOwner:
             raise TypeError("Observation requires its exact transferred Memory owner.")
         self._storage, self._history = storage, expected_history
         self._owner, self._memory_intent = owner, None
         self._memory_participant = None
         self._claim, self._state, self._thread = None, "ready", get_ident()
-        if type(storage) is RunStorage:
-            if storage.history != expected_history:
-                raise ValueError("observation ledger history changed.")
-            self._participants = None
-            return
-        self._participants = (
-            storage.transactions,
-            storage.history,
-            storage.runtime,
-            storage.events,
-        )
-        with self._snapshot("memory_observation_prepare"):
-            pass
-
-    def _require_storage(self, scope=None):
-        storage = self._storage
-        current = (storage.transactions, storage.history, storage.runtime, storage.events)
-        if any(a is not b for a, b in zip(current, self._participants, strict=True)):
-            raise ValueError("observation ledger participants changed.")
-        if scope is not None:
-            storage.require_participants(scope)
-        storage.history.require_current(self._history, scope=scope)
 
     @contextmanager
     def _transaction(self, operation):
-        if type(self._storage) is RunStorage:
-            with self._storage.write(operation) as phase:
-                yield phase, phase.scope, phase.session
-            return
-        with runtime_currentness_transaction(self._storage) as scope:
-            self._require_storage(scope)
-            yield None, scope, self._storage
-            self._require_storage(scope)
-
-    @contextmanager
-    def _snapshot(self, operation):
-        if type(self._storage) is RunStorage:
-            with self._storage.read(operation) as phase:
-                yield phase.session
-            return
-        with self._storage.read_snapshot():
-            self._require_storage()
-            yield self._storage
-            self._require_storage()
+        with self._storage.write(operation) as phase:
+            yield phase, phase.scope, phase.session
 
     def append_claim_and_readback(
         self,
@@ -477,7 +436,6 @@ class SequentialMemoryObservationLedger:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
         phase = None
-        scope: TransactionScope | None = None
         try:
             with self._transaction("memory_observation_claim") as (phase, scope, session):
                 checkpoint = session.transactions.phase_checkpoint(scope)
@@ -517,12 +475,12 @@ class SequentialMemoryObservationLedger:
         except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
-            return self._rollback_write(phase, scope)
+            return self._rollback_write(phase)
         if self._owner is not None:
             try:
                 self._owner.accept_intent(
                     intent, history=self._history,
-                    provider=self._storage.provider if type(self._storage) is RunStorage else None,
+                    provider=self._storage.provider,
                 )
             except Exception:
                 return SequentialMemoryObservationWrite(state="outcome_unknown")
@@ -548,14 +506,8 @@ class SequentialMemoryObservationLedger:
                     or claim_event is not event or storage is not self._storage
                     or history != self._history):
                 return "unavailable"
-            if type(storage) is RunStorage:
-                storage._require_available("memory_observation_custody")
-                if storage.history != history:
-                    return "unavailable"
-            elif any(current is not captured for current, captured in zip(
-                (storage.transactions, storage.history, storage.runtime, storage.events),
-                self._participants, strict=True,
-            )):
+            storage._require_available("memory_observation_custody")
+            if storage.history != history:
                 return "unavailable"
             return None
         except Exception:
@@ -590,7 +542,6 @@ class SequentialMemoryObservationLedger:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
         phase = None
-        scope: TransactionScope | None = None
         try:
             with self._transaction("memory_observation_terminal") as (phase, scope, session):
                 checkpoint = session.transactions.phase_checkpoint(scope)
@@ -640,7 +591,7 @@ class SequentialMemoryObservationLedger:
         except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
-            return self._rollback_write(phase, scope)
+            return self._rollback_write(phase)
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
 
     def _require_terminal(
@@ -696,16 +647,11 @@ class SequentialMemoryObservationLedger:
             target.append(fact)
         return tuple(claims), tuple(terminals)
 
-    def _rollback_write(
-        self, phase, scope: TransactionScope | None
-    ) -> SequentialMemoryObservationWrite:
+    def _rollback_write(self, phase) -> SequentialMemoryObservationWrite:
         try:
-            if type(self._storage) is RunStorage:
-                if phase is None:
-                    raise ValueError("Memory observation rollback proof is unavailable.")
-                phase.require_rolled_back()
-            else:
-                self._storage.require_rolled_back(scope)
+            if phase is None:
+                raise ValueError("Memory observation rollback proof is unavailable.")
+            phase.require_rolled_back()
             return SequentialMemoryObservationWrite(state="unavailable")
         except Exception:
             return SequentialMemoryObservationWrite(state="outcome_unknown")

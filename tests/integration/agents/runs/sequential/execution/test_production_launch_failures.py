@@ -12,6 +12,7 @@ import branespace.app.runtime.agent_worker.session as worker_module
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.coordinator import (
     production_preparation as production,
 )
@@ -30,6 +31,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservationWrite,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
+    SequentialADR121MemoryObserveOwner,
     SequentialMemoryObservationLedger,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
@@ -58,7 +60,6 @@ from tests.integration.agents.runs.sequential.admission.test_initial_live_custod
     _arranged_live_bound,
     _present,
 )
-from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.agents.sequential.selected_runtime import SelectedStandardAgentFixture
 from tests.support.agents.storage_inspection.runs import (
@@ -84,10 +85,11 @@ class SequentialAgentProductionLaunchFailureTests(unittest.TestCase):
             _consumed_launch(Path(temporary)) as launch,
         ):
             failure = _proven_launch_failure(launch.arranged)
-            with patch.object(
-                production,
-                "launch_agent_run_sequential_worker",
-                side_effect=failure,
+            with (
+                _observe_without_held_phase(self),
+                patch.object(
+                    production, "launch_agent_run_sequential_worker", side_effect=failure,
+                ),
             ):
                 result = _launch_once(launch)
 
@@ -341,6 +343,27 @@ def _proven_launch_failure(arranged: object) -> AgentRunSequentialWorkerLaunchFa
 
 
 @contextmanager
+def _observe_without_held_phase(case):
+    invoke = SequentialADR121MemoryObserveOwner.invoke_once
+    owners = []
+
+    def require_released(owner, **arguments):
+        storage = arguments["revalidate"]._ledger._storage
+        case.assertIs(type(storage), RunStorage)
+        case.assertIsNone(storage._phase)
+        physical = getattr(storage.provider, "connection_owner", None)
+        if physical is not None:
+            case.assertEqual(physical.state().active, 0)
+        owners.append(storage)
+        return invoke(owner, **arguments)
+
+    with patch.object(SequentialADR121MemoryObserveOwner, "invoke_once", require_released):
+        yield
+    case.assertEqual(len(owners), 1)
+    case.assertTrue(owners[0]._closed)
+
+
+@contextmanager
 def _report_observation_write_unknown_after_confirmed(method_name: str):
     actual_write = getattr(SequentialMemoryObservationLedger, method_name)
 
@@ -384,7 +407,8 @@ class SelectedLaunchFailureContract(SelectedStandardAgentFixture):
         return result, model
 
     def test_launch_seal_failure_closes_run_observes_memory_and_records_failed_turn(self):
-        result, model = self.execute_known_launch_failure()
+        with _observe_without_held_phase(self):
+            result, model = self.execute_known_launch_failure()
         self.assertEqual(result.state, "failed", result)
         self.assertEqual(result.reason_code, "worker_launch_failed")
         self.assertFalse(result.outcome_unknown)
@@ -457,15 +481,15 @@ class SelectedLaunchFailureContract(SelectedStandardAgentFixture):
 
 class SQLiteSelectedLaunchFailureTests(SelectedLaunchFailureContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLSelectedLaunchFailureTests(SelectedLaunchFailureContract, unittest.TestCase):
-    setUp = native.PostgreSQLConversationStorageTests.setUp
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
 
 
 if __name__ == "__main__":

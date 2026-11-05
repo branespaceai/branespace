@@ -11,6 +11,7 @@ from threading import Thread
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
@@ -25,7 +26,6 @@ from branespace.app.services.agents.runs.sequential.memory.execution.callback im
     SequentialADR121MemoryRecallOwner,
     SequentialMemoryRecallCallback,
     SequentialMemoryRecallEffectResult,
-    SequentialMemoryRecallFactLedgerAdapter,
     SequentialMemoryRecallFacts,
     SequentialMemoryRecallFailed,
     SequentialMemoryRecallIdentity,
@@ -69,6 +69,8 @@ from tests.support.memory.profiles.profile_fanout import (
     _marker,
     _seed_corpus_item,
 )
+
+from .callback_storage_fixture import MemoryCallbackStorageFixture
 
 _INVOCATION_ID = "00000000-0000-4000-8000-000000000001"
 _RUN_ID = "00000000-0000-4000-8000-000000000002"
@@ -506,28 +508,26 @@ class _Lifecycle:
         move_metadata = facts.bind_admission_revision(self.revision)
         self.move_metadata = move_metadata
         running = _move(MoveState.RUNNING, payload=move_metadata)
-        scope = TransactionScope()
-        intent = facts.append_memory_recall_intent_in_current_transaction(
-            scope=scope,
-            move=running,
-            callback_ordinal=1,
-        )
-        facts.require_memory_recall_intent_readback(move=running, evidence=intent)
+        with self.storage.write("fixture.recall.intent") as phase:
+            intent = facts.append_memory_recall_intent_in_current_transaction(
+                scope=phase.scope, storage_phase=phase,
+                move=running, callback_ordinal=1,
+            )
+            facts.require_memory_recall_intent_readback(
+                move=running, evidence=intent, storage_phase=phase,
+            )
         facts.acknowledge_intent_commit(move=running, intent=intent)
         effect = execute_effect(move=running, intent=intent)
-        terminal = facts.append_memory_recall_terminal_in_current_transaction(
-            scope=scope,
-            move=running,
-            intent=intent,
-            effect=effect,
-        )
         closed = replace(running, state=effect.terminal_state)
-        facts.require_memory_recall_terminal_readback(
-            move=closed,
-            intent=intent,
-            effect=effect,
-            terminal=terminal,
-        )
+        with self.storage.write("fixture.recall.terminal") as phase:
+            terminal = facts.append_memory_recall_terminal_in_current_transaction(
+                scope=phase.scope, storage_phase=phase,
+                move=running, intent=intent, effect=effect,
+            )
+            facts.require_memory_recall_terminal_readback(
+                move=closed, intent=intent, effect=effect, terminal=terminal,
+                storage_phase=phase,
+            )
         return SequentialMoveCallbackResult(
             callback_ordinal=1,
             role=SequentialMoveRole.MEMORY_RECALL,
@@ -725,6 +725,10 @@ class _Ledger:
     def require_active(self, scope: TransactionScope) -> None:
         self._require_scope(scope)
 
+    def append_in_current_transaction(self, *, scope, **fields):
+        self._require_scope(scope)
+        return self.append(**fields)
+
     def append(
         self,
         *,
@@ -815,6 +819,8 @@ def _bound_callback(
     delegation_revision: int = 1,
 ) -> SequentialMemoryRecallCallback:
     lifecycle.revision = delegation_revision
+    provider = MemoryCallbackStorageFixture(ledger)
+    lifecycle.storage = RunStorage(provider, provider.history)
     identity = SequentialMemoryRecallIdentity(
         invocation_id=_INVOCATION_ID,
         run_id=_RUN_ID,
@@ -834,12 +840,7 @@ def _bound_callback(
     facts = SequentialMemoryRecallFacts(
         identity=identity,
         owner=owner,
-        ledger=SequentialMemoryRecallFactLedgerAdapter(
-            transactions=ledger,
-            events=ledger,
-            relation_writer=ledger,
-            relation_store=ledger,
-        ),
+        storage=lifecycle.storage,
     )
     return SequentialMemoryRecallCallback(
         memory_mode="bound",

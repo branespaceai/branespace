@@ -24,6 +24,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
     SequentialMemoryRecallCallback,
     SequentialMemoryRecallEffectResult,
+    SequentialMemoryRecallFactLedgerAdapter,
     SequentialMemoryRecallFacts,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
@@ -155,14 +156,30 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
 
     def recall_parts(self):
         owner = recall_fixture._Owner(state="empty", items=())
-        legacy = recall_fixture._bound_callback(
+        fixture_callback = recall_fixture._bound_callback(
             owner=owner,
             ledger=recall_fixture._Ledger(),
             lifecycle=recall_fixture._Lifecycle(),
         )
-        identity = replace(legacy._identity, run_id=self.run.id)
+        identity = replace(fixture_callback._identity, run_id=self.run.id)
         facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, storage=self.storage)
         return owner, identity, facts
+
+    def test_memory_ledgers_reject_raw_sessions_and_retired_phases(self):
+        with self.storage.read("fixture.memory.capture") as phase:
+            with self.assertRaises(TypeError):
+                SequentialMemoryRecallFactLedgerAdapter(storage_phase=phase.session)
+            with self.assertRaises(TypeError):
+                SequentialMemoryObservationLedger(
+                    storage=phase.session, expected_history=self.storage.history,
+                )
+            ledger = SequentialMemoryRecallFactLedgerAdapter(storage_phase=phase)
+        with self.storage.read("fixture.memory.reborrow"):
+            with self.assertRaises(TransactionScopeError):
+                ledger.get_event("retired")
+            with self.assertRaises(TransactionScopeError):
+                SequentialMemoryRecallFactLedgerAdapter(storage_phase=phase)
+        self.assertEqual(self.counter.active, 0)
 
     def test_recall_t1_effect_t2_uses_distinct_phases_and_no_dispatch_session(self):
         owner, identity, facts = self.recall_parts()
@@ -212,7 +229,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(self.counter.opened - before, 2, "Only claim and settlement acquire storage")
         self.assertEqual(result.state, "empty")
         self.assertEqual(len(effects), 1)
-        self.assertIsNone(facts._ledger)
+        self.assertFalse(hasattr(facts, "_ledger"))
         self.assertIs(callback.terminal_move.state, MoveState.COMPLETED)
         self.assertEqual(self.counter.active, 0)
         self.assertEqual(self.counter.opened, self.counter.closed)
@@ -441,7 +458,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(len(effects), 1)
         self.assertEqual(self.counter.active, 0)
         self.assertEqual(self.counter.opened, self.counter.closed)
-        self.assertIsNone(ledger._participants)
+        self.assertFalse(hasattr(ledger, "_participants"))
 
     def test_fact_methods_reject_expired_foreign_and_wrong_scope_phases(self):
         _, _, facts = self.recall_parts()

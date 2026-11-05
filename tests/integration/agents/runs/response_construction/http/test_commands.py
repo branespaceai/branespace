@@ -62,7 +62,9 @@ from tests.integration.agents.runs.response_construction.preparation.test_app_pe
     _persist,
 )
 from tests.integration.agents.runs.sequential.admission.test_http_preparation import _proof
-from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.agents.runs.sequential.execution.test_production_launch_failures import (
+    _observe_without_held_phase,
+)
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.agents.sequential.selected_runtime import SelectedStandardAgentFixture
 from tests.support.agents.storage_inspection.construction import (
@@ -536,8 +538,9 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
 
     def test_selected_known_launch_failure_records_memory_once_without_disclosure(self):
         client, payload, model, headers, packet = self.approve_response()
-        with patch.object(
-            worker_module, "_seal_launch", side_effect=ValueError("synthetic failure")
+        with (
+            _observe_without_held_phase(self),
+            patch.object(worker_module, "_seal_launch", side_effect=ValueError("synthetic failure")),
         ):
             response = self.start_response(client, payload, headers)
         self.assertEqual(response.status_code, 200)
@@ -593,7 +596,7 @@ class SQLiteSelectedResponseConstructionTests(
     SelectedResponseConstructionContract, unittest.TestCase
 ):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
@@ -602,8 +605,8 @@ class SQLiteSelectedResponseConstructionTests(
 class PostgreSQLSelectedResponseConstructionTests(
     SelectedResponseConstructionContract, unittest.TestCase
 ):
-    setUp = native.PostgreSQLConversationStorageTests.setUp
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
 
 
 if __name__ == "__main__":

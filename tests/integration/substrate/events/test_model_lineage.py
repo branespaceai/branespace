@@ -13,6 +13,7 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.ledger impor
     SequentialAgentModelFactLedgerAdapter,
 )
 from tests.integration.agents.function_tools.storage import test_journal as fixture
+from tests.support.substrate.database import capture_connection_statements
 
 TYPES = ("fixture.model.started", "fixture.model.completed")
 CORRELATIONS = (
@@ -45,38 +46,8 @@ class ModelLineageContract:
     def append(self, payload, kind=TYPES[0]):
         return self.ledger.append(event_type=kind, source="fixture", actor_id=None, payload=payload)
 
-    @contextmanager
     def capture_statements(self):
-        connection = self.storage._connection
-        statements = []
-        native_access = getattr(type(connection), "__getattr__", None)
-
-        if native_access is None:
-            # The direct native PostgreSQL contract has no lease facade.
-            native_execute = type(connection).execute
-
-            def observe_native(owner, statement, parameters=None, **options):
-                if owner is connection:
-                    statements.append((statement, parameters))
-                return native_execute(owner, statement, parameters, **options)
-
-            with patch.object(type(connection), "execute", observe_native):
-                yield statements
-            return
-
-        def observe(owner, name):
-            method = native_access(owner, name)
-            if owner is not connection or name != "execute":
-                return method
-
-            def execute(statement, parameters=None):
-                statements.append((statement, parameters))
-                return method(statement) if parameters is None else method(statement, parameters)
-
-            return execute
-
-        with patch.object(type(connection), "__getattr__", observe):
-            yield statements
+        return capture_connection_statements(self.storage._connection)
 
     def test_real_model_fact_seam_never_requests_type_wide_inventory(self):
         self.arrange()

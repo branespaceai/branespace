@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from unittest.mock import patch
+
 from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
 )
@@ -18,6 +21,38 @@ def seed_event(connection) -> str:
 
 def expected_migration_versions() -> list[str]:
     return [migration.version for migration in load_migrations()]
+
+
+@contextmanager
+def capture_connection_statements(connection):
+    """Observe native queries without changing a guarded connection's profile."""
+    statements = []
+    native_access = getattr(type(connection), "__getattr__", None)
+    if native_access is None:
+        native_execute = type(connection).execute
+
+        def observe_native(owner, statement, parameters=None, **options):
+            if owner is connection:
+                statements.append((statement, parameters))
+            return native_execute(owner, statement, parameters, **options)
+
+        with patch.object(type(connection), "execute", observe_native):
+            yield statements
+        return
+
+    def observe(owner, name):
+        method = native_access(owner, name)
+        if owner is not connection or name != "execute":
+            return method
+
+        def execute(statement, parameters=None):
+            statements.append((statement, parameters))
+            return method(statement) if parameters is None else method(statement, parameters)
+
+        return execute
+
+    with patch.object(type(connection), "__getattr__", observe):
+        yield statements
 
 
 def bind_preparation_test_store(test, home, connection):

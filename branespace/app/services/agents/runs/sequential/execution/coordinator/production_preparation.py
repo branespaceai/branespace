@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import RLock, get_ident
@@ -21,6 +21,7 @@ from branespace.app.runtime.agent_worker.session import (
     _launch_agent_run_sequential_worker_into_response_construction_handoff,
     launch_agent_run_sequential_worker,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryRunCustody,
 )
@@ -736,9 +737,7 @@ def _observe_known_launch_failure(
         with suppress(BaseException):
             recall.revoke()
     try:
-        with session._storage_provider.session() as storage:
-            with storage.read_snapshot():
-                history = storage.history.require_current(session._history)
+        with closing(RunStorage(session._storage_provider, session._history)) as storage:
             observation = SequentialMemoryObservation(
                 memory_mode=composition.binding.payload["memory_mode"],
                 identity=(
@@ -750,7 +749,8 @@ def _observe_known_launch_failure(
                     None
                     if memory_runtime is None
                     else SequentialMemoryObservationLedger(
-                        storage=storage, expected_history=history, owner=memory_runtime.observe_owner,
+                        storage=storage, expected_history=session._history,
+                        owner=memory_runtime.observe_owner,
                     )
                 ),
                 clock=_now,

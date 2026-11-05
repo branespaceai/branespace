@@ -4,9 +4,11 @@ import asyncio
 import tempfile
 import unittest
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_AGENT_EVENT_SOURCE,
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -349,11 +351,10 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     original_input=original_input,
                     identity=identity,
                 )
-                from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-                    SQLiteConversationSession,
-                )
-
-                storage = SQLiteConversationSession(connection, transactions=transactions)
+                publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
+                storage = self.enterContext(closing(RunStorage(
+                    publication.storage_provider, publication.history,
+                )))
                 observation = SequentialMemoryObservation(
                     memory_mode="bound",
                     identity=identity,
@@ -361,7 +362,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     owner=owner,
                     ledger=SequentialMemoryObservationLedger(
                         storage=storage,
-                        expected_history=storage.history.current(), owner=owner,
+                        expected_history=storage.history, owner=owner,
                     ),
                     clock=lambda: _NOW,
                 )

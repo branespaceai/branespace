@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.construction.memory.runtime_transfer import (
     _SequentialResponseConstructionBoundMemoryRuntimeTransfer,
 )
@@ -43,8 +46,7 @@ def _observe_known_response_construction_launch_failure(
             ):
                 raise TypeError
             memory_runtime._retire_recall_before_known_terminal_observation()
-        with session._storage_provider.session() as storage:
-            storage.history.require_current(session._history)
+        with closing(RunStorage(session._storage_provider, session._history)) as storage:
             observation = SequentialMemoryObservation(
                 memory_mode=launch.binding.payload["memory_mode"],
                 identity=(
