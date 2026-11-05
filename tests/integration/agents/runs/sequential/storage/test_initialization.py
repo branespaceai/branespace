@@ -45,7 +45,6 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     scoped_authority_scope_digest,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengeCompareAndSetError,
 )
@@ -392,6 +391,10 @@ class SelectedInitializationContract:
         self.assert_no_lifecycle()
 
     def test_launch_custody_rejects_a_foreign_sqlite_worker_lane(self):
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+
         result = self.consume(self.seal())
         self.assertEqual(result.state, "initialized")
         claim = result.custody.claim_for_worker_launch()
@@ -401,11 +404,12 @@ class SelectedInitializationContract:
             def session_is_current_in_current_transaction(self, **kwargs):
                 return True
 
-        with foreign.session() as session, self.assertRaises(CoreStorageUnavailable):
-            claim.bind_move_session_predicate(
-                currentness=Current(),
-                storage=session,
-            )
+        with foreign.session() as session, self.assertRaisesRegex(TypeError, "storage owner"):
+            claim.bind_move_session_predicate(currentness=Current(), storage=session)
+        storage = RunStorage(foreign, claim._history)
+        self.addCleanup(storage.close)
+        with self.assertRaisesRegex(TypeError, "storage owner"):
+            claim.bind_move_session_predicate(currentness=Current(), storage=storage)
 
     def test_correlated_event_query_is_complete_ordered_and_does_not_coerce_json(self):
         with self.provider.session() as session, session.transaction():

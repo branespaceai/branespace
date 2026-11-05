@@ -18,6 +18,7 @@ from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
     SequentialRunComputerResourcePreparation,
@@ -135,7 +136,6 @@ from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _retention_dependency,
 )
-from tests.support.substrate.home import sqlite_session
 
 _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 _WORKER_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
@@ -157,21 +157,18 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "nonserializable"):
                 pickle.dumps(harness.custody)
 
-            with closing(connect_existing_database(database_path(harness.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                store = SQLiteRuntimeStore(connection)
-                runtime = RuntimeService(
-                    runtime=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
-                )
+            with closing(RunStorage(
+                harness.claim._storage_provider, harness.claim._history,
+            )) as storage:
                 predicate = harness.claim.bind_move_session_predicate(
                     currentness=harness.custody,
-                    storage=sqlite_session(connection, transactions),
+                    storage=storage,
                 )
-                with transactions.transaction() as scope:
+                with storage.write("fixture.move") as phase:
+                    scope = phase.scope
+                    runtime = phase.session.runtime_commands
                     revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=scope, storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=1,
                     )
@@ -189,7 +186,9 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                         actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
                     )
                 self.assertEqual(revision, 1)
-                with transactions.transaction() as scope:
+                with storage.write("fixture.move") as phase:
+                    scope = phase.scope
+                    runtime = phase.session.runtime_commands
                     move = runtime.transition_move_in_current_transaction(
                         scope=scope,
                         move_id=move.id,
@@ -220,20 +219,18 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
 
     def test_model_effect_revalidates_running_move_and_exact_worker_generation(self) -> None:
         with _currentness_harness() as harness:
-            with closing(connect_existing_database(database_path(harness.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                runtime = RuntimeService(
-                    runtime=SQLiteRuntimeStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
-                )
+            with closing(RunStorage(
+                harness.claim._storage_provider, harness.claim._history,
+            )) as storage:
                 predicate = harness.claim.bind_move_session_predicate(
                     currentness=harness.custody,
-                    storage=sqlite_session(connection, transactions),
+                    storage=storage,
                 )
-                with transactions.transaction() as scope:
+                with storage.write("fixture.move") as phase:
+                    scope = phase.scope
+                    runtime = phase.session.runtime_commands
                     predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=scope, storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=1,
                     )

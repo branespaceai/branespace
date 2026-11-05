@@ -7,9 +7,6 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -24,7 +21,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
-    ScopedTransactionManager,
     TransactionScope,
     TransactionScopeError,
 )
@@ -41,7 +37,6 @@ class InitializedSequentialAgentSessionPredicate:
         "_active_callback",
         "_authority_scope",
         "_binding",
-        "_connection",
         "_storage",
         "_currentness",
         "_delegation",
@@ -57,24 +52,21 @@ class InitializedSequentialAgentSessionPredicate:
         self,
         *,
         _guard: object,
-        connection: Any,
-        transactions: ScopedTransactionManager,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
         currentness: SequentialAgentSessionCurrentness,
-        expected_history: CoreHistoryAdmission | None = None,
-        storage,
+        expected_history: CoreHistoryAdmission,
+        storage: RunStorage,
     ) -> None:
         if _guard is not _SESSION_PREDICATE_GUARD:
             raise TypeError("initialized sequential agent session predicate is not mintable.")
+        if type(storage) is not RunStorage or storage.history != expected_history:
+            raise TypeError("sequential session requires its captured Run storage owner.")
         self._thread_id = get_ident()
-        self._connection = connection
         self._storage = storage
-        if connection is not None or transactions is not None:
-            raise TypeError("sequential session participants are invalid.")
         self._job = job
         self._run = run
         self._delegation = delegation
@@ -85,7 +77,7 @@ class InitializedSequentialAgentSessionPredicate:
         self._last_move = None
         self._active_callback: tuple[SequentialMoveRole, int] | None = None
         self._frozen = False
-        with self._snapshot(initial=True) as (_, session, _):
+        with self._snapshot() as (_, session, _):
             self._require_canonical_session_readback(session)
             prefix = session.sequential_delegations.get_move_prefix(self._run.id)
             if (
@@ -103,12 +95,10 @@ class InitializedSequentialAgentSessionPredicate:
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        storage_phase=None,
+        storage_phase,
     ) -> int:
         self._require_thread()
         storage = self._phase_storage(storage_phase, scope)
-        if type(self._storage) is not RunStorage:
-            storage.history.require_current(self._history, scope=scope)
         if (
             self._frozen
             or self._active_callback is not None
@@ -162,11 +152,10 @@ class InitializedSequentialAgentSessionPredicate:
     ) -> bool:
         """Keep exact acknowledged host facts; destination admission remains fresh."""
         self._require_thread()
-        if type(self._storage) is RunStorage:
-            self._storage._require_available("callback.settlement.accept")
-            if self._storage.history != self._history:
-                self._frozen = True
-                return False
+        self._storage._require_available("callback.settlement.accept")
+        if self._storage.history != self._history:
+            self._frozen = True
+            return False
         current = (
             not self._frozen
             and isinstance(role, SequentialMoveRole)
@@ -212,7 +201,6 @@ class InitializedSequentialAgentSessionPredicate:
             return False
         try:
             with self._snapshot(storage_phase) as (scope, storage, storage_phase):
-                self._require_history(storage)
                 job = storage.runtime.get_job(self._job.id)
                 run = storage.runtime.get_run(self._run.id)
                 delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
@@ -274,12 +262,7 @@ class InitializedSequentialAgentSessionPredicate:
         del protocol
         raise TypeError("initialized sequential agent session predicate is nonserializable.")
 
-    def _require_history(self, storage) -> None:
-        if type(self._storage) is not RunStorage:
-            storage.history.require_current(self._history)
-
     def _require_canonical_session_readback(self, storage) -> None:
-        self._require_history(storage)
         job = storage.runtime.get_job(self._job.id)
         run = storage.runtime.get_run(self._run.id)
         delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
@@ -321,7 +304,7 @@ class InitializedSequentialAgentSessionPredicate:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         if not self._external_currentness(
             scope=scope,
@@ -337,13 +320,13 @@ class InitializedSequentialAgentSessionPredicate:
     def _external_currentness(
         self,
         *,
-        scope: TransactionScope,
+        scope: TransactionScope | None,
         phase: SequentialAgentSessionCurrentnessPhase,
         delegation: SequentialRunDelegation,
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
-        storage_phase=None,
+        storage_phase,
     ) -> bool:
         current = self._currentness.session_is_current_in_current_transaction(
             scope=scope,
@@ -356,45 +339,30 @@ class InitializedSequentialAgentSessionPredicate:
             role=role,
             callback_ordinal=callback_ordinal,
             move_id=move_id,
-            **({"storage_phase": storage_phase} if type(self._storage) is RunStorage else {}),
+            storage_phase=storage_phase,
         )
         if type(current) is not bool:
             raise RuntimeError("sequential agent currentness result is invalid.")
         return current
 
     def _phase_storage(self, storage_phase, scope):
-        if type(self._storage) is RunStorage:
-            if not isinstance(scope, TransactionScope):
-                raise TransactionScopeError("Sequential admission requires an active writer.")
-            self._storage.require_phase(storage_phase, scope=scope)
-            if self._storage.history != self._history:
-                raise RuntimeError("Sequential predicate history changed.")
-            return storage_phase.session
-        if storage_phase is not None:
-            raise TypeError("Legacy sequential predicate cannot accept a logical phase.")
-        self._storage.require_participants(scope)
-        return self._storage
+        if not isinstance(scope, TransactionScope):
+            raise TransactionScopeError("Sequential admission requires an active writer.")
+        self._storage.require_phase(storage_phase, scope=scope)
+        if self._storage.history != self._history:
+            raise RuntimeError("Sequential predicate history changed.")
+        return storage_phase.session
 
     @contextmanager
-    def _snapshot(self, storage_phase=None, *, initial=False):
-        if type(self._storage) is RunStorage:
-            if self._storage.history != self._history:
-                raise RuntimeError("Sequential predicate history changed.")
-            if storage_phase is not None:
-                self._storage.require_phase(storage_phase)
-                yield storage_phase.scope, storage_phase.session, storage_phase
-            else:
-                with self._storage.read("sequential.predicate") as phase:
-                    yield phase.scope, phase.session, phase
+    def _snapshot(self, storage_phase=None):
+        if self._storage.history != self._history:
+            raise RuntimeError("Sequential predicate history changed.")
+        if storage_phase is not None:
+            self._storage.require_phase(storage_phase)
+            yield storage_phase.scope, storage_phase.session, storage_phase
         else:
-            if storage_phase is not None:
-                raise TypeError("Legacy sequential predicate cannot accept a logical phase.")
-            if initial:
-                with self._storage.read_snapshot():
-                    yield None, self._storage, None
-            else:
-                with runtime_currentness_transaction(self._storage) as scope:
-                    yield scope, self._storage, None
+            with self._storage.read("sequential.predicate") as phase:
+                yield phase.scope, phase.session, phase
 
     def _require_thread(self) -> None:
         if get_ident() != self._thread_id:

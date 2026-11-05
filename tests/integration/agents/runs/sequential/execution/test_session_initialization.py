@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -85,8 +86,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.substrate.home import sqlite_session
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 _DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
@@ -100,6 +100,31 @@ _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 
 
 class SequentialAgentSessionInitializationTests(unittest.TestCase):
+    def test_callback_admission_requires_the_exact_run_phase_owner(self):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
+            claim = initialized.custody.claim_for_worker_launch()
+            owner = RunStorage(provider, claim._history)
+            foreign = RunStorage(provider, claim._history)
+            resources.callback(owner.close)
+            resources.callback(foreign.close)
+            predicate = claim.bind_move_session_predicate(
+                currentness=_ExactCurrentness(claim), storage=owner,
+            )
+            with (foreign.write("fixture.foreign_phase") as phase,
+                  self.assertRaisesRegex(TransactionScopeError, "another owner")):
+                predicate.require_callback_admission_in_current_transaction(
+                    scope=phase.scope, storage_phase=phase,
+                    role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1,
+                )
+            with owner.write("fixture.owned_phase") as phase:
+                self.assertEqual(predicate.require_callback_admission_in_current_transaction(
+                    scope=phase.scope, storage_phase=phase,
+                    role=SequentialMoveRole.MODEL_INFERENCE, callback_ordinal=1,
+                ), 1)
+
     def test_fixture_claim_uses_callers_provider_until_owner_closes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
@@ -293,8 +318,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                     authority_scope=claim.authority_scope,
                     currentness=object(),
                     storage=object(),
-                    connection=None,
-                    transactions=None,
+                    expected_history=claim._history,
                 )
 
     def test_invalid_prevalidated_lineage_rolls_back_without_lifecycle(self) -> None:
@@ -433,21 +457,20 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             claim = initialized.custody.claim_for_worker_launch()
+            storage = RunStorage(provider, claim._history)
+            resources.callback(storage.close)
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
                 store = SQLiteRuntimeStore(connection)
-                runtime = RuntimeService(
-                    runtime=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
-                )
                 currentness = _ExactCurrentness(claim)
                 predicate = claim.bind_move_session_predicate(
-                    currentness=currentness, storage=sqlite_session(connection, transactions)
+                    currentness=currentness, storage=storage
                 )
-                with transactions.transaction() as scope:
+                with storage.write("fixture.move") as phase:
+                    scope = phase.scope
+                    runtime = phase.session.runtime_commands
                     revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=phase.scope, storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=1,
                     )
@@ -465,7 +488,9 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                         state=MoveState.RUNNING,
                         actor_id=claim.job.payload["agent_provider_plugin_id"],
                     )
-                with transactions.transaction() as scope:
+                with storage.write("fixture.move") as phase:
+                    scope = phase.scope
+                    runtime = phase.session.runtime_commands
                     move = runtime.transition_move_in_current_transaction(
                         scope=scope,
                         move_id=move.id,
@@ -495,11 +520,11 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
                 currentness.current = False
                 with (
-                    transactions.transaction() as scope,
+                    storage.write("fixture.admission") as phase,
                     self.assertRaisesRegex(RuntimeError, "binding or authority"),
                 ):
                     predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=phase.scope, storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=2,
                     )
@@ -521,11 +546,11 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                         replacement=revoked,
                     )
                 with (
-                    transactions.transaction() as scope,
+                    storage.write("fixture.admission") as phase,
                     self.assertRaisesRegex(RuntimeError, "not live"),
                 ):
                     predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=phase.scope, storage_phase=phase,
                         role=SequentialMoveRole.MODEL_INFERENCE,
                         callback_ordinal=2,
                     )
@@ -543,15 +568,14 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             claim = initialized.custody.claim_for_worker_launch()
-            with closing(connect_existing_database(database_path(app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
+            with closing(RunStorage(provider, claim._history)) as storage:
                 predicate = claim.bind_move_session_predicate(
                     currentness=_ExactCurrentness(claim),
-                    storage=sqlite_session(connection, transactions),
+                    storage=storage,
                 )
-                with transactions.transaction() as scope:
+                with storage.write("fixture.admission") as phase:
                     revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
+                        scope=phase.scope, storage_phase=phase,
                         role=SequentialMoveRole.COMPUTER_EXECUTION,
                         callback_ordinal=1,
                     )
@@ -803,6 +827,9 @@ class _ExactCurrentness:
         self.current = True
 
     def session_is_current_in_current_transaction(self, **values: object) -> bool:
+        phase = values["storage_phase"]
+        phase.owner.require_phase(phase, scope=values["scope"])
+        assert phase.owner.provider is self._claim._storage_provider
         assert values["job"] == self._claim.job
         assert values["run"] == self._claim.run
         assert values["binding"] is self._claim.binding

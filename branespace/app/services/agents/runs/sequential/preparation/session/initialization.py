@@ -53,7 +53,6 @@ from branespace.kernel.domain.governance.agent_run_policy import (
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import (
-    ScopedTransactionManager,
     TransactionOutcomeUnknownError,
 )
 
@@ -158,9 +157,7 @@ class InitializedSequentialAgentSessionClaim:
     def bind_move_session_predicate(
         self,
         *,
-        connection: Any = None,
-        transactions: ScopedTransactionManager | None = None,
-        storage,
+        storage: RunStorage,
         currentness: SequentialAgentSessionCurrentness,
     ) -> InitializedSequentialAgentSessionPredicate:
         """Bind the canonical claim to one exact provider callback transaction lane."""
@@ -168,9 +165,7 @@ class InitializedSequentialAgentSessionClaim:
         self._require_thread()
         if self._predicate_bound:
             raise RuntimeError("initialized sequential agent session predicate was already bound.")
-        if connection is not None or transactions is not None:
-            raise TypeError("sequential agent session predicate participants are invalid.")
-        if type(storage) is RunStorage and (
+        if type(storage) is not RunStorage or (
             storage.provider is not self._storage_provider or storage.history != self._history
         ):
             raise TypeError("sequential agent session predicate storage owner is invalid.")
@@ -179,8 +174,6 @@ class InitializedSequentialAgentSessionClaim:
         predicate = InitializedSequentialAgentSessionPredicate(
             _guard=_SESSION_PREDICATE_GUARD,
             storage=storage,
-            connection=connection,
-            transactions=transactions,
             job=self._job,
             run=self._run,
             delegation=self._delegation,

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -49,7 +50,7 @@ class SequentialAgentSessionCurrentness(Protocol):
     def session_is_current_in_current_transaction(
         self,
         *,
-        scope: TransactionScope,
+        scope: TransactionScope | None,
         phase: SequentialAgentSessionCurrentnessPhase,
         job: Job,
         run: Run,
@@ -59,7 +60,7 @@ class SequentialAgentSessionCurrentness(Protocol):
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
-        storage_phase=None,
+        storage_phase: RunStoragePhase,
     ) -> bool: ...
 
 
