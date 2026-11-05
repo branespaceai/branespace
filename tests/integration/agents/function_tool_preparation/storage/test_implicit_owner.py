@@ -100,7 +100,10 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
                 requirement = self.revoke(role)
                 self.assert_no_start(owner)
                 self.assertEqual(self.read(), initial)
-                with self.reopen().session(readonly=True) as session:
+                with (
+                    self.reopen().phase_session(readonly=True) as read_owner,
+                    read_owner.admitted_read() as (session, _),
+                ):
                     grant, _ = session.scoped_permissions.get_current_with_event_revision(
                         **asdict(requirement.grant)
                     )
