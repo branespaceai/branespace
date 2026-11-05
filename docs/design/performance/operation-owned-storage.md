@@ -44,10 +44,10 @@ checked on SQLite, Oracle and SQL Server. These are focused R&D checks.
 Consolidation remains open. The native pre-claim delegation read is now removed
 by the 2026-11-05 checkpoint below. Uncached Profile metadata now uses the same owned
 observation path. Model compatibility branches and the older sequential
-currentness composition still need closure before claiming one implementation. Both production Agent
-coordinators already use RunStorage; the lifecycle's raw-participant constructor
-path remains in test fixtures. SQL density inside the surviving writers is a
-separate, unfinished performance task.
+currentness composition still need closure before claiming one implementation.
+The later `de361d1a7` checkpoint removes the lifecycle and Computer composition's
+raw-participant paths; its [review record](review-2026-11-05.md) lists verification
+and remaining ownership work. SQL density inside surviving writers remains open.
 
 ## Native claim and reporting checkpoint, 2026-11-05
 
