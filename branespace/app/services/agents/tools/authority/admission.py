@@ -616,16 +616,16 @@ class FunctionToolRunAdmission:
                 raise FunctionToolAdmissionError("tool_remote_storage_mismatch")
             if result_release:
                 prepared._require_result_release_with_observations(
-                    remote_observations, _storage_session=phase.session
+                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
                 )
             elif self._requirements is not None:
                 prepared._require_admitted_run_current_with_observations(
-                    remote_observations, _storage_session=phase.session
+                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
                 )
             else:
                 # Only successful fresh initial admission establishes the Run path.
                 prepared._require_current_with_observations(
-                    remote_observations, _storage_session=phase.session
+                    remote_observations, _storage_session=phase.session, _transaction_scope=phase.scope
                 )
         return self._require_leaf_metadata(evidence, binding, leaf)
 

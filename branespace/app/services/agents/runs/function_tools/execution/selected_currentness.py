@@ -271,12 +271,12 @@ class SelectedFunctionToolCurrentness:
                 if result_release:
                     remote._require_result_release_with_observations(
                         remote_observations,
-                        _storage_session=phase.session,
+                        _storage_session=phase.session, _transaction_scope=phase.scope,
                     )
                 else:
                     remote._require_admitted_run_current_with_observations(
                         remote_observations,
-                        _storage_session=phase.session,
+                        _storage_session=phase.session, _transaction_scope=phase.scope,
                     )
                 active_plugins.add(remote.binding.payload["provider_plugin_id"])
         live._require_model_grants(phase=phase, connection=connection, persistence=persistence)

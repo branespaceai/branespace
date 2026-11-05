@@ -3,6 +3,7 @@
 import asyncio
 import os
 import unittest
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -11,6 +12,7 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
+from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
@@ -98,6 +100,36 @@ class AuthorityContract(fixture.ProfileFixture):
         with self.reopen().session(readonly=True) as session:
             self.assertEqual(session.runtime.list_jobs(), ())
 
+    def test_review_and_writer_own_their_phases_without_nested_sessions(self):
+        owner = self.authority()
+        phases = []
+        provider_type = type(self.provider)
+        original = provider_type.phase_session
+
+        @contextmanager
+        def acquire(provider, **values):
+            self.assertIs(provider, self.provider)
+            phases.append(values.get("readonly", False))
+            with original(provider, **values) as phase:
+                yield phase
+
+        with (
+            patch.object(provider_type, "session", side_effect=AssertionError("Unowned session")),
+            patch.object(provider_type, "phase_session", acquire),
+        ):
+            review = owner.inspect()
+            self.assertEqual(phases, [True])
+            phases.clear()
+            result = owner.authorize_all(**self.command(review))
+            self.assertEqual(phases, [True, False])
+            self.assertFalse(result.duplicate)
+            self.assertEqual(len(result.grant_states), len(review.requirements))
+            active = owner.inspect()
+            phases.clear()
+            owner.revoke(**self.revoke_command(active))
+            self.assertEqual(phases, [False])
+        self.assertEqual(self.states(active)[0][0].status.value, "revoked")
+
     def test_receipt_failure_rolls_back_all_grants_and_same_command_can_be_retried(self):
         owner = self.authority()
         review = owner.inspect()
@@ -107,6 +139,30 @@ class AuthorityContract(fixture.ProfileFixture):
             receipts = type(session.idempotency)
         with (
             patch.object(receipts, "complete", side_effect=ValueError("injected")),
+            self.assertRaises(FunctionToolAuthorityUnavailable),
+        ):
+            owner.authorize_all(**command)
+        self.assertEqual(self.events(), before)
+        self.assertTrue(all(record is None for record, _ in self.states(review)))
+        self.assertFalse(owner.authorize_all(**command).duplicate)
+
+    def test_currentness_validation_cannot_add_events_to_the_grant_writer(self):
+        owner = self.authority()
+        review = owner.inspect()
+        command = self.command(review)
+        before = self.events()
+        original = owner._require_current
+
+        def mutate(session, scope=None):
+            original(session, scope)
+            if scope is not None:
+                session.events.append(
+                    event_type="test.profile_grant.unowned", actor_id=None,
+                    source="test", payload={"schema_version": 1},
+                )
+
+        with (
+            patch.object(owner, "_require_current", mutate),
             self.assertRaises(FunctionToolAuthorityUnavailable),
         ):
             owner.authorize_all(**command)
@@ -184,8 +240,17 @@ class AuthorityContract(fixture.ProfileFixture):
         owner = self.authority()
         review = owner.inspect()
         command = self.command(review)
+        cleanup = function_tool_grant_storage._require_cleanup
+        calls = []
+
+        def lose_cleanup(session):
+            cleanup(session)
+            calls.append(session)
+            if len(calls) == 2:
+                raise ValueError("injected post-commit cleanup failure")
+
         with (
-            patch.object(owner, "_completed", side_effect=(False, ValueError("injected"))),
+            patch.object(function_tool_grant_storage, "_require_cleanup", lose_cleanup),
             self.assertRaises(FunctionToolAuthorityOutcomeUnknown),
         ):
             owner.authorize_all(**command)

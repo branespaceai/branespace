@@ -501,21 +501,12 @@ class RemoteFunctionToolExecutor:
                         report_unknown_tool,
                     )
 
-                    try:
-                        with self._admission._storage.write("tool_unknown_report") as phase:
-                            report_unknown_tool(
-                                home=report_home,
-                                invocation_id=invocation_id,
-                                storage=phase.session,
-                                expected_history=self._admission._history,
-                                phase=phase,
-                            )
-                    except Exception:
-                        from branespace.app.services.operational_failures.commands import (
-                            mark_reporting_unavailable,
-                        )
-
-                        mark_reporting_unavailable(report_home)
+                    report_unknown_tool(
+                        home=report_home,
+                        invocation_id=invocation_id,
+                        storage_provider=self._admission._storage.provider,
+                        expected_history=self._admission._history,
+                    )
             raise
         except BaseException as error:
             report(error)

@@ -816,7 +816,7 @@ class RemoteCatalogDiscovery:
         *,
         maintenance=False,
         readiness_revision=None,
-        _storage_session=None,
+        _storage_session=None, _transaction_scope=None,
         _source_inputs=None,
     ):
         """Require current readiness without recovering discovery contents."""
@@ -827,13 +827,13 @@ class RemoteCatalogDiscovery:
             maintenance=maintenance,
             readiness_revision=readiness_revision,
             require_readiness=True,
-            storage_session=_storage_session,
+            storage_session=_storage_session, transaction_scope=_transaction_scope,
             source_inputs=_source_inputs,
         )
 
     def _saved_run_source_observation_at(
         self, revision, snapshot_id, *, readiness_revision, maintenance=False,
-        _storage_session=None, _source_inputs=None,
+        _storage_session=None, _transaction_scope=None, _source_inputs=None,
     ):
         """Read an admitted Run's exact lineage; never renew its original lease."""
         return saved_binding_observation(
@@ -843,12 +843,13 @@ class RemoteCatalogDiscovery:
             maintenance=maintenance,
             readiness_revision=readiness_revision,
             require_readiness=False,
-            storage_session=_storage_session,
+            storage_session=_storage_session, transaction_scope=_transaction_scope,
             source_inputs=_source_inputs,
         )
 
     def _saved_result_source_observation_at(
-        self, revision, snapshot_id, *, readiness_revision, _storage_session=None, _source_inputs=None
+        self, revision, snapshot_id, *, readiness_revision,
+        _storage_session=None, _transaction_scope=None, _source_inputs=None,
     ):
         """Revalidate a completed result's pinned lineage, never invocation readiness.
 
@@ -857,7 +858,7 @@ class RemoteCatalogDiscovery:
         """
         return self._saved_run_source_observation_at(
             revision, snapshot_id, readiness_revision=readiness_revision, maintenance=True,
-            _storage_session=_storage_session, _source_inputs=_source_inputs,
+            _storage_session=_storage_session, _transaction_scope=_transaction_scope, _source_inputs=_source_inputs,
         )
 
     def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):

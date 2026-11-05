@@ -180,7 +180,7 @@ Internal host handoffs use acknowledged settlements locally, never provisional f
 Revocation after settlement still blocks disclosure; later admission belongs to actual delivery.
 Memory fanout claiming and sealed lane collection are local custody operations; supplied runtime
 facts may be validated in place, while provider, corpus and disclosure owners retain admission.
-Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
+Host metadata validation inside an existing owned transaction uses that same selected history and scope. ADR-159 Profile grant inspection and mutation share their owned phase with prepared child, service and channel validators; exact grant revisions and command receipts are validated inside the writer and released after commit and confirmed cleanup. Independent completed-command reconciliation never renews grants. Provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
 Under ADR-095, compaction constructors use captured Context Profile metadata without storage;
 first preparation or retention selects settings and exact authority. Later effects admit current facts.
 Context begin and publication acquire their exact owner/runtime/grant facts within that writer; policy runs before the fixed write, and native guards reject intervening callback mutations. No separate pre-write or post-write authority read is required. Commit and cleanup precede result release; model/provider disclosure remains independently admitted outside the lease.

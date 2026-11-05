@@ -8,6 +8,8 @@ Accepted
 Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
 The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.
 
+Clarified 2026-11-05 with ADR-175: Profile grant inspection and mutation each own their selected storage phase. Prepared Profile, child, tool-service and channel validators consume that phase's facts; plugin metadata callbacks finish before the writer. The writer validates exact grant revisions and its command receipt before commit; acknowledged commit and confirmed cleanup release that receipt without a normal post-commit reread. Completed-command reconciliation remains independent and cannot renew revoked grants.
+
 Amended in place, owner-approved 2026-10-25: Profile-bound shared compaction under ADR-095/071 changes settled result retention below. The pre-public cutover replaces current model-package and context-selection identities and their fresh-binding vectors. Existing facts and grants are never rewritten or transferred; testing starts with fresh instances. Earlier frozen-package statements do not freeze these new selections to the old context policy.
 
 Current amendment metadata (owner-approved unless identified as a clarification):

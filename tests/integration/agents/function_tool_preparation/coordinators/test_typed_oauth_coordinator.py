@@ -32,14 +32,18 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as authority,
 )
+from tests.integration.agents.function_tools.profiles import test_tool_options
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.authorization.discovery import test_typed_source as oauth
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as contributions,
 )
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 
 
@@ -56,12 +60,16 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
             cls.template.setUpClass()
 
     def setUp(self):
-        with patch.object(
-            authority.RemoteFunctionToolAuthorityTests,
-            "setUp",
-            lambda owner: self.setup_authority(owner),
+        with (
+            patch.object(authority.RemoteFunctionToolAuthorityTests, "setUp",
+                         lambda owner: self.setup_authority(owner)),
+            patch.object(profiles.FunctionToolProfilePreparationTests, "harness",
+                         with_context_profile(profiles.FunctionToolProfilePreparationTests.harness)),
+            patch.object(test_tool_options, "_install", with_context_install(
+                test_tool_options._install, expand_tool_result=False,
+            )),
         ):
-            coordinator.FunctionToolCoordinatorTests.setUp(self)
+            coordinator.FunctionToolCoordinatorTests.setUp(self, public_submission=True)
         self.responses[0]["proposal"]["arguments_json"] = (
             '{"document_id":"approved-oauth-document"}'
         )
@@ -88,9 +96,10 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
         base = self.oauth = self.template()
         self.addCleanup(base.doCleanups)
         base.home, base.roots, base.runtime = h.home, (h.root,), runtime
+        base.storage_provider = runtime._publication_metadata.storage_provider
         base.connection = base.new_connection()
         base.commands = CustomRemoteSourceCommands(
-            storage_provider=sqlite_storage_provider(h.home),
+            storage_provider=base.storage_provider,
             home=h.home,
             plugin_source_roots=(h.root,),
             mounted_runtime=h.mounted,

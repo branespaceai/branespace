@@ -238,12 +238,31 @@ class PreparedFunctionToolProfile:
                 "function_tool_profile_binding_unavailable"
             ) from None
 
-    def require_binding_current(self, binding, *, computer, memory=None):
+    def require_binding_current(
+        self, binding, *, computer, memory=None, storage_session=None, transaction_scope=None,
+    ):
         """Recheck live inputs against existing facts without reconstructing the binding."""
         if type(binding) is not SequentialAgentRunBinding:
             raise FunctionToolProfileUnavailable("function_tool_profile_binding_unavailable")
         with self.mounted_runtime.open_operation_scope() as operation:
-            operation._run_while_active(lambda: self._binding(computer, memory, expected=binding))
+            def require():
+                if storage_session is None:
+                    return self._binding(computer, memory, expected=binding)
+                with self._configuration_in_storage(storage_session, scope=transaction_scope):
+                    _require_typed_authorizations(
+                        self, storage_session=storage_session, transaction_scope=transaction_scope,
+                    )
+                    observations = {}
+                    for tool in self.remote_tools:
+                        tool._require_current_with_observations(
+                            observations, _storage_session=storage_session, _transaction_scope=transaction_scope,
+                        )
+                    self._require_captured_binding(binding, computer=computer, memory=memory)
+                    _require_computer_source(
+                        self, computer, storage_session=storage_session,
+                        transaction_scope=transaction_scope,
+                    )
+            operation._run_while_active(require)
 
     def _binding(self, computer, memory, *, expected=None):
         self.require_current()
@@ -639,7 +658,9 @@ def _configuration_dependencies(
     return dependencies, tuple(manifests)
 
 
-def _require_typed_authorizations(profile, *, selected=None):
+def _require_typed_authorizations(
+    profile, *, selected=None, storage_session=None, transaction_scope=None,
+):
     from branespace.app.services.agents.tools.preparation.services import (
         require_profile_tool_services,
     )
@@ -647,7 +668,10 @@ def _require_typed_authorizations(profile, *, selected=None):
         resolve_oauth_typed_binding_authorization,
     )
 
-    require_profile_tool_services(profile, selected=selected)
+    require_profile_tool_services(
+        profile, selected=selected, storage_session=storage_session,
+        transaction_scope=transaction_scope,
+    )
     for binding in profile.record.document.function_tool_bindings.bindings:
         if (
             binding.payload["source_class"] == "typed_capability"
@@ -661,6 +685,8 @@ def _require_typed_authorizations(profile, *, selected=None):
                 binding=binding,
                 maintenance=True,
                 storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
 
 
@@ -791,7 +817,7 @@ def _require_computer_custody(profile, computer):
     return resource
 
 
-def _require_computer_source(profile, computer):
+def _require_computer_source(profile, computer, *, storage_session=None, transaction_scope=None):
     """Use the retained computer preparation's exact catalog and current source."""
     resource = _require_computer_custody(profile, computer)
     runtime = profile.agent.generation
@@ -803,6 +829,8 @@ def _require_computer_source(profile, computer):
         mounted_runtime=profile.mounted_runtime,
         selected_plugin_ids=(computer.binding["provider_plugin_id"],),
         _source_discovery=discovery,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
     )
     if fresh is not runtime:
         raise ValueError

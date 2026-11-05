@@ -4,7 +4,6 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures import uncertainty
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
@@ -25,10 +24,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
     def setUp(self):
         self.fixture = journal_fixture.ToolInvocationJournalTests()
         self.addCleanup(self.fixture.doCleanups)
-        with patch.object(
-            journal_fixture.store_fixture, "initialize_database", initialize_selected_core
-        ):
-            self.fixture.setUp()
+        self.fixture.setUp()
         self.fixture.journal.close()
         remote = remote_binding_payload()
         with patch.object(journal_fixture, "typed_binding_payload", return_value=remote):
@@ -106,15 +102,12 @@ class ToolOperationalRestartTests(unittest.TestCase):
         fixture = self.fixture
         seal = fixture.reserve()
         record = fixture.journal.mark_dispatch_started(seal)
-        with sqlite_storage_provider(fixture.home).session() as storage:
-            with storage.read_snapshot():
-                history = storage.history.current()
-            failure = uncertainty.report_unknown_tool(
-                home=fixture.home,
-                storage=storage,
-                expected_history=history,
-                invocation_id=record.reservation.payload["invocation_id"],
-            )
+        failure = uncertainty.report_unknown_tool(
+            home=fixture.home,
+            storage_provider=fixture.provider,
+            expected_history=fixture.history,
+            invocation_id=record.reservation.payload["invocation_id"],
+        )
         fixture.journal.settle(seal, observation=fixture.observation(success=True, confirmed=True))
         fixture.journal.close()
         before = fixture.events.list_events()
@@ -170,12 +163,17 @@ class ToolOperationalRestartTests(unittest.TestCase):
         seal = fixture.reserve()
         record = fixture.journal.mark_dispatch_started(seal)
         fixture.journal.close()
-        fixture.events.append(
-            event_type=TOOL_INVOCATION_SETTLED_EVENT,
-            source="kernel.agent_tools",
-            actor_id="local.node.operator",
-            payload={"invocation_id": record.reservation.payload["invocation_id"]},
-        )
+        # Corrupt history beyond the normal append-time projection guard.
+        with (
+            patch("branespace.data_layer.sqlite.substrate.events.store.project_resource_event"),
+            fixture.transactions.transaction(),
+        ):
+            fixture.events.append(
+                event_type=TOOL_INVOCATION_SETTLED_EVENT,
+                source="kernel.agent_tools",
+                actor_id="local.node.operator",
+                payload={"invocation_id": record.reservation.payload["invocation_id"]},
+            )
         with self.assertRaises(OperationalStatusUnavailable):
             AppOperationalEndpoint(
                 storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home

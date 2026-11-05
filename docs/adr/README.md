@@ -569,6 +569,10 @@ The 2026-11-05 ADR-159/175 clarification applies that same operation ownership t
 uncached Profile consumers. Generation cache limits affect retention only; cold
 preparation captures consumer-local inert metadata before storage, and operation
 participants compare it without re-entering provider preparation.
+That clarification also joins Profile grant inspection/mutation to their selected
+phase: prepared child, service and channel checks share its facts; exact grant
+revisions and receipts are validated before commit, then released after confirmed
+cleanup. Independent duplicate reconciliation cannot renew withdrawn authority.
 The coordinated ADR-121/175 handle clarification keeps construction and local lifetime
 checks free of storage acquisitions. Captured release metadata conveys no authority;
 actual callbacks still acquire fresh authority after waiting and retain their guards.

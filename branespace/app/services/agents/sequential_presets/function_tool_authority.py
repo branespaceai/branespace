@@ -20,9 +20,6 @@ from threading import Event, current_thread
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
     PreparedFunctionToolRunRoles,
@@ -76,6 +73,7 @@ from .function_tool_dependencies import (
     FunctionToolLeafDependents,
     read_function_tool_leaf_dependents,
 )
+from .function_tool_grant_storage import grant_read, grant_validation, grant_writer, require_receipt
 
 _PREFIX = "kernel.agent_tools.profile_grants."
 _POLICY = CommandPolicy(
@@ -243,8 +241,7 @@ class FunctionToolProfileAuthority:
         ):
             raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
         provider = runtime_storage_provider(profile.home, profile.agent.generation)
-        with profile_read_session(profile.home, profile.agent.generation) as session:
-            history = session.history.current()
+        history = profile.agent.generation._publication_metadata.history
         self._initialize_metadata(
             profile.home,
             profile.record.preset_id,
@@ -346,8 +343,8 @@ class FunctionToolProfileAuthority:
         self._expire()
         if len(self._snapshots) >= _MAX_SNAPSHOTS:
             raise FunctionToolAuthorityUnavailable("tool_profile_requirement_capacity")
-        self._require_current()
         with self._read_session() as session:
+            self._require_current(session)
             states = self._read_states(session.scoped_permissions, self._requirements)
         snapshot = _Snapshot(
             str(uuid.uuid4()),
@@ -486,81 +483,81 @@ class FunctionToolProfileAuthority:
         }
         duplicate = False
         grant_states = ()
-        with self._storage_provider.session() as session:
+        with grant_writer(self._storage_provider, self._history) as (session, scope):
             grants = session.scoped_permissions
             service = ScopedPermissionGrantService(
                 grants=grants, events=session.events, transactions=session
             )
             idempotency = session.idempotency
-            with runtime_currentness_transaction(session) as scope:
-                session.require_participants(scope)
-                session.history.require_current(self._history, scope=scope)
-                reservation = idempotency.reserve(
+            session.require_participants(scope)
+            session.history.require_current(self._history, scope=scope)
+            reservation = idempotency.reserve(
+                scope=idempotency_scope,
+                idempotency_key=key,
+                request_digest=digest,
+                selected_provider_id=None,
+                invocation_id=None,
+                **timestamps,
+            )
+            if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                duplicate = True
+            elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                raise FunctionToolAuthorityConflict("tool_profile_idempotency_conflict")
+            else:
+                snapshot, requirements = self._select(action, payload)
+                before = self._read_states(grants, requirements)
+                self._require_revisions(action, payload, requirements, before)
+                if require_review_current is not None:
+                    with grant_validation(session, scope):
+                        require_review_current()
+                if action == "authorize_all":
+                    with grant_validation(session, scope):
+                        self._require_current(session, scope)
+                    service.grant_many_in_current_transaction(
+                        scope=scope,
+                        requests=tuple(item.request for item in requirements),
+                        actor_id="local.node.operator",
+                    )
+                    with grant_validation(session, scope):
+                        self._require_current(session, scope)
+                else:
+                    service.revoke_in_current_transaction(
+                        scope=scope,
+                        **asdict(requirements[0].request.grant),
+                        actor_id="local.node.operator",
+                    )
+                after = self._read_states(grants, requirements)
+                if any(
+                    (record is None or record.status.value != "active")
+                    if action == "authorize_all"
+                    else (record is not None and record.status.value != "revoked")
+                    for record, _ in after
+                ):
+                    raise FunctionToolAuthorityUnavailable(
+                        "tool_profile_grant_state_unconfirmed"
+                    )
+                grant_states = tuple(
+                    (item.request.grant, record, revision)
+                    for item, (record, revision) in zip(requirements, after, strict=True)
+                )
+                self._require_deadline(snapshot)
+                if require_review_current is not None:
+                    with grant_validation(session, scope):
+                        require_review_current()
+                receipt = idempotency.complete(
+                    expected_reservation=reservation.record,
                     scope=idempotency_scope,
                     idempotency_key=key,
-                    request_digest=digest,
                     selected_provider_id=None,
                     invocation_id=None,
-                    **timestamps,
+                    trace_event_id=None,
+                    trace_event_sequence=None,
+                    now=timestamps["now"],
                 )
-                if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
-                    duplicate = True
-                elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
-                    raise FunctionToolAuthorityConflict("tool_profile_idempotency_conflict")
-                else:
-                    snapshot, requirements = self._select(action, payload)
-                    before = self._read_states(grants, requirements)
-                    self._require_revisions(action, payload, requirements, before)
-                    if require_review_current is not None:
-                        require_review_current()
-                    if action == "authorize_all":
-                        self._require_current()
-                        service.grant_many_in_current_transaction(
-                            scope=scope,
-                            requests=tuple(item.request for item in requirements),
-                            actor_id="local.node.operator",
-                        )
-                        self._require_current()
-                    else:
-                        service.revoke_in_current_transaction(
-                            scope=scope,
-                            **asdict(requirements[0].request.grant),
-                            actor_id="local.node.operator",
-                        )
-                    after = self._read_states(grants, requirements)
-                    if any(
-                        (record is None or record.status.value != "active")
-                        if action == "authorize_all"
-                        else (record is not None and record.status.value != "revoked")
-                        for record, _ in after
-                    ):
-                        raise FunctionToolAuthorityUnavailable(
-                            "tool_profile_grant_state_unconfirmed"
-                        )
-                    grant_states = tuple(
-                        (item.request.grant, record, revision)
-                        for item, (record, revision) in zip(requirements, after, strict=True)
-                    )
-                    self._require_deadline(snapshot)
-                    if require_review_current is not None:
-                        require_review_current()
-                    idempotency.complete(
-                        expected_reservation=reservation.record,
-                        scope=idempotency_scope,
-                        idempotency_key=key,
-                        selected_provider_id=None,
-                        invocation_id=None,
-                        trace_event_id=None,
-                        trace_event_sequence=None,
-                        now=timestamps["now"],
-                    )
-        try:
-            if not self._completed(action, origin, key, payload):
-                raise ValueError
-        except Exception:
-            raise FunctionToolAuthorityOutcomeUnknown(
-                "tool_profile_grant_acknowledgement_unavailable"
-            ) from None
+            if duplicate:
+                receipt = reservation.record
+            with grant_validation(session, scope):
+                require_receipt(receipt, scope=idempotency_scope, key=key, digest=digest)
         return self._result(action, payload["expected_preset_revision"], duplicate, grant_states)
 
     def _completed(self, action, origin, key, payload):
@@ -858,29 +855,38 @@ class FunctionToolProfileAuthority:
             },
         )
 
-    def _read_compaction(self):
+    def _read_compaction(self, session=None):
         profile = self._profile
         if profile.record.document.compaction_provider_id is None:
             return None
+        if session is not None:
+            return read_compaction_selection(
+                session=session, runtime=profile.agent.generation, record=profile.record,
+            )
         with profile_read_session(profile.home, profile.agent.generation) as session:
             return read_compaction_selection(
                 session=session, runtime=profile.agent.generation, record=profile.record
             )
 
-    def _require_current(self):
+    def _require_current(self, session, scope=None):
         if self._closed.is_set() or self._profile is None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
         if self._computer._channel_grant_review is not None:
             # Grant-only channel preparation carries the exact local review,
             # including its live route and Shell presenter, not execution custody.
-            self._computer._channel_grant_review.require_current()
+            self._computer._channel_grant_review.require_current(
+                storage_session=session, transaction_scope=scope,
+            )
         self._profile.require_binding_current(
-            self._binding, computer=self._computer, memory=self._memory
+            self._binding, computer=self._computer, memory=self._memory,
+            storage_session=session, transaction_scope=scope,
         )
-        if self._read_compaction() != self._compaction_selection:
+        if self._read_compaction(session) != self._compaction_selection:
             raise FunctionToolAuthorityUnavailable("tool_profile_compaction_changed")
         if self._memory_child_currentness is not None:
-            self._memory_child_currentness.require_current(self._memory_children)
+            self._memory_child_currentness.require_current(
+                self._memory_children, storage_session=session, transaction_scope=scope,
+            )
             self._require_memory_disclosure_requirements()
         elif self._memory_children is not None or self._memory is not None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
@@ -913,8 +919,7 @@ class FunctionToolProfileAuthority:
 
     @contextmanager
     def _read_session(self):
-        with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
-            session.history.require_current(self._history)
+        with grant_read(self._storage_provider, self._history) as session:
             yield session
 
     def _now(self):

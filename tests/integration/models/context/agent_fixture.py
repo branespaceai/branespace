@@ -16,7 +16,7 @@ from tests.integration.models.context.test_basic_runtime import COMPACTOR, write
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 
-def with_context_install(install, *, expand_tool_result=True):
+def with_context_install(install, *, expand_tool_result=True, context_limit=4000):
     def staged(root, home, plugin_id, manifest, source, **kwargs):
         if plugin_id == options.PROVIDER_PLUGIN and expand_tool_result:
             source = source.replace(repr(PRIVATE_TOOL_RESULT), repr("T" * 2500))
@@ -48,7 +48,7 @@ def prepare(request, context):
         facts=ModelContextFacts('fixture', 4000), input_tokens=len(native_request_bytes(request.payload)),
         kind='measured', method='fixture-native-request',
     )
-"""
+""".replace("ModelContextFacts('fixture', 4000)", f"ModelContextFacts('fixture', {context_limit})")
         if plugin_id == AGENT_PLUGIN:
             # The same registered compactor as Basic, with a larger fixture model.
             with tempfile.TemporaryDirectory() as temporary:
@@ -57,7 +57,7 @@ def prepare(request, context):
                 for name in ("context_fixture", "core.context_assembly"):
                     shutil.copytree(fixtures / name, root / name)
             compact = root / "context_fixture/context_fixture_runtime.py"
-            compact.write_text(compact.read_text().replace("1000, 10", "4000, 10"))
+            compact.write_text(compact.read_text().replace("1000, 10", f"{context_limit}, 10"))
             install_enable_activate_plugin(home, COMPACTOR, root)
             manifest = json.loads(json.dumps(manifest))
             manifest["capabilities"]["requires"].append("context.compact")
@@ -89,7 +89,7 @@ def with_context_profile(harness):
     return staged
 
 
-def setup_context_worker(owner, setup, *, expand_tool_result=True):
+def setup_context_worker(owner, setup, *, expand_tool_result=True, context_limit=4000):
     """Compose the public worker's canonical history and actual Context providers."""
     from tests.integration.agents.function_tool_approval.worker import test_remote_worker
     from tests.integration.agents.function_tool_preparation.profiles.test_preparation import (
@@ -101,7 +101,7 @@ def setup_context_worker(owner, setup, *, expand_tool_result=True):
     with (
         patch.object(test_model_moves, "WORKER_SOURCE", test_remote_worker.WORKER_SOURCE),
         patch.object(options, "_install", with_context_install(
-            options._install, expand_tool_result=expand_tool_result)),
+            options._install, expand_tool_result=expand_tool_result, context_limit=context_limit)),
         patch.object(case, "harness", with_context_profile(case.harness)),
     ):
         return setup(owner)

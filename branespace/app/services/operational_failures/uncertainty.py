@@ -41,42 +41,30 @@ def _evidence(record):
     )
 
 
-def report_unknown_tool(*, home, invocation_id, storage, expected_history, phase=None):
-    """Report exact metadata; a supplied phase owns rollback and failure reporting."""
+def report_unknown_tool(*, home, invocation_id, storage_provider, expected_history):
+    """Own one atomic report; publication failure cannot settle the remote effect."""
+    from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
     from branespace.app.services.operational_failures import commands
 
     try:
         if expected_history is None:
             raise ValueError("operational_tool_storage_invalid")
-        if phase is not None:
-            from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-                RunStoragePhase,
+        with (
+            plugin_runtime_callback_gate(),
+            storage_provider.phase_session(expected_history=expected_history) as owner,
+            owner.transaction() as (storage, scope),
+        ):
+            service, transactions, _ = commands.service_for_session(
+                storage, expected_history=expected_history
             )
-
-            if (
-                type(phase) is not RunStoragePhase
-                or phase.session is not storage
-                or phase.owner.history != expected_history
-                or phase.scope is None
-            ):
-                raise ValueError("operational_tool_storage_invalid")
-            phase.require(scope=phase.scope)
-        service, transactions, _ = commands.service_for_session(
-            storage, expected_history=expected_history
-        )
-        if phase is not None:
-            scope = phase.scope
             transactions.require_active(scope)
             record = _record(invocation_id, journal=storage.tool_invocations)
-            return service.observe_failure(_observation(record), scope=scope)
-        with transactions.transaction() as scope:
-            record = _record(invocation_id, journal=storage.tool_invocations)
-            return service.observe_failure(_observation(record), scope=scope)
+            result = service.observe_failure(_observation(record), scope=scope)
+        cleanup = getattr(storage, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise ValueError("operational_tool_cleanup_unconfirmed")
+        return result
     except Exception:
-        if phase is not None:
-            # Propagate through the callback owner so it cannot commit a partial
-            # reporting write. Its caller marks failure after the boundary exits.
-            raise
         commands.mark_reporting_unavailable(home)
         return None
 

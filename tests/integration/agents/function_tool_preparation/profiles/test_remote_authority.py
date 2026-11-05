@@ -15,6 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.services.agents.sessions.runtime.function_tool_preparation as roles_module
+from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
@@ -866,23 +867,21 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
 
     def test_lost_commit_acknowledgement_is_inspectable_and_same_key_never_rewrites_grants(self):
         inspected = self.grants.inspect()
-        original = self.grants._completed
+        original = function_tool_grant_storage._require_cleanup
         calls = []
 
-        def lose_ack(*arguments):
-            calls.append(arguments)
-            result = original(*arguments)
+        def lose_ack(session):
+            original(session)
+            calls.append(session)
             if len(calls) == 2:
-                self.assertTrue(result)
-                raise OSError("private readback failure")
-            return result
+                raise OSError("private cleanup failure")
 
         key = str(uuid4())
         with (
-            patch.object(self.grants, "_completed", lose_ack),
+            patch.object(function_tool_grant_storage, "_require_cleanup", lose_ack),
             self.assertRaisesRegex(
                 FunctionToolAuthorityOutcomeUnknown,
-                "tool_profile_grant_acknowledgement_unavailable",
+                "tool_profile_grant_outcome_unknown",
             ),
         ):
             self.authorize(inspected, idempotency_key=key)

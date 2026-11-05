@@ -84,11 +84,10 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertIn((RelationTargetType.MOVE, record.move.id), references)
         self.assertNotIn("private-error", repr(self.h.events.list_events()))
 
-        with self.storage.write("fixture_operational_report") as phase:
-            again = report_unknown_tool(
-                home=self.h.home, storage=phase.session, phase=phase,
-                expected_history=self.history, invocation_id=invocation_id,
-            )
+        again = report_unknown_tool(
+            home=self.h.home, storage_provider=self.storage.provider,
+            expected_history=self.history, invocation_id=invocation_id,
+        )
         self.assertEqual(again, failure)
         before = self.h.events.list_events()
         with (
@@ -224,9 +223,11 @@ class ToolOperationalFailureTests(unittest.TestCase):
             action_id=failure.actions[0].action_id,
             request_id=str(uuid4()),
         )
-        with self.storage.write("fixture_operational_request") as phase:
-            service, _, _ = service_for_session(phase.session, expected_history=self.history)
-            scope = phase.scope
+        with (
+            self.storage.provider.phase_session(expected_history=self.history) as owner,
+            owner.transaction() as (session, scope),
+        ):
+            service, _, _ = service_for_session(session, expected_history=self.history)
             service.request_recovery(
                 **values, operation_id=failure.actions[0].target_id, scope=scope
             )
@@ -271,8 +272,11 @@ class ToolOperationalFailureTests(unittest.TestCase):
         result = self._check_retained(failure, self._retained_request(failure, unknown=True))
         self.assertTrue(result.resolved)
         self.assertFalse(result.failure.active)
-        with self.storage.write("fixture_operational_rebuild") as phase:
-            phase.session.operational_failures.rebuild()
+        with (
+            self.storage.provider.phase_session(expected_history=self.history) as owner,
+            owner.transaction() as (session, _),
+        ):
+            session.operational_failures.rebuild()
         with self.storage.read("fixture_operational_rebuilt") as phase:
             self.assertEqual(
                 phase.session.operational_failures.get(failure.failure_id), result.failure

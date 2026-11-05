@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.memory.preparation import child_authority
+from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
@@ -163,39 +164,46 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
         self.fixture.assert_released(self.harness, memory=True)
 
     def test_grant_proof_retains_transaction_revision_before_concurrent_reauthorization(self):
-        completed = FunctionToolProfileAuthority._completed
-        changed = []
+        original = function_tool_grant_storage.grant_writer
+        changed, owners = [], []
 
-        def acknowledge(authority, *args):
-            result = completed(authority, *args)
-            if result and not changed:
-                request = authority._requirements[0].request
-                with (
-                    authority._storage_provider.session() as session,
-                    session.transaction() as scope,
-                ):
-                    service = ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
+        @contextmanager
+        def acknowledge(*args):
+            with original(*args) as phase:
+                yield phase
+            authority = owners[0]
+            request = authority._requirements[0].request
+            with (
+                authority._storage_provider.session() as session,
+                session.transaction() as scope,
+            ):
+                service = ScopedPermissionGrantService(
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session,
+                )
+                service.revoke_in_current_transaction(
+                    scope=scope, **asdict(request.grant), actor_id="local.node.operator"
+                )
+                service.grant_many_in_current_transaction(
+                    scope=scope, requests=(request,), actor_id="local.node.operator"
+                )
+                changed.append(
+                    (
+                        request.grant,
+                        *session.scoped_permissions.get_current_with_event_revision(
+                            **asdict(request.grant)
+                        ),
                     )
-                    service.revoke_in_current_transaction(
-                        scope=scope, **asdict(request.grant), actor_id="local.node.operator"
-                    )
-                    service.grant_many_in_current_transaction(
-                        scope=scope, requests=(request,), actor_id="local.node.operator"
-                    )
-                    changed.append(
-                        (
-                            request.grant,
-                            *session.scoped_permissions.get_current_with_event_revision(
-                                **asdict(request.grant)
-                            ),
-                        )
-                    )
-            return result
+                )
 
-        with patch.object(FunctionToolProfileAuthority, "_completed", acknowledge):
+        with (
+            self.after_capture(lambda authority: owners.append(authority)),
+            patch(
+                "branespace.app.services.agents.sequential_presets.function_tool_authority.grant_writer",
+                acknowledge,
+            ),
+        ):
             result = self.service.authorize_all(**self.command())
         self.assertFalse(result.duplicate)
         self.assertEqual(len(result.grant_states), len(self.review.inspection.requirements))

@@ -230,7 +230,7 @@ class PreparedDomainRecordService:
                     return True
         return False
 
-    def _capture(self) -> _Source:
+    def _capture(self, *, storage_session=None, transaction_scope=None) -> _Source:
         borrowed = nullcontext(None)
         if self._runtime is not None:
             runtime = self._runtime.loading_result_for_host(
@@ -241,8 +241,13 @@ class PreparedDomainRecordService:
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._runtime,
                 runtime=runtime,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
         with borrowed as inputs:
+            if storage_session is not None:
+                self._storage.require_current(storage_session, transaction_scope)
+                return self._capture_snapshot(inputs, storage_session)
             return self._capture_with_sources(inputs)
 
     def _capture_with_sources(self, inputs) -> _Source:
@@ -292,6 +297,8 @@ class PreparedDomainRecordService:
                 authority_mode_id=selected.mode.id,
                 settings_revision=selected.settings_revision,
                 vault=self._vault,
+                storage_session=session,
+                _record_storage=self._storage,
             )
             if not inspected.ready or inspected.scope is None or inspected._preseal is None:
                 raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
@@ -335,9 +342,11 @@ class PreparedDomainRecordService:
             }
         )
 
-    def require_current(self) -> None:
+    def require_current(self, *, storage_session=None, transaction_scope=None) -> None:
         try:
-            current = self._capture()
+            current = self._capture(
+                storage_session=storage_session, transaction_scope=transaction_scope,
+            )
             if (
                 current is not self._source
                 and self._descriptor(current) != self.authority_descriptor

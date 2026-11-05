@@ -31,6 +31,7 @@ from tests.integration.agents.function_tools.profiles import test_business_plugi
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.plugin_views.tool_result_fixture import ToolResultFixture
+from tests.integration.models.context.agent_fixture import setup_context_worker
 
 
 def setup_selected_native_records(test, native_fixture):
@@ -46,6 +47,11 @@ def setup_selected_native_records(test, native_fixture):
 
 
 class SelectedRecordToolFixture(ToolResultFixture):
+    # These tests execute public conversation turns, including their exact history source.
+    def setup_worker(self, setup):
+        # CRM schemas and several DML results must fit; this is not a compaction-budget test.
+        return setup_context_worker(self, setup, expand_tool_result=False, context_limit=32768)
+
     def setup_records(self, setup):
         for name in ("crm.simple", "erp.simple"):
             self.assertTrue((business.SIBLINGS / name / "plugin.json").is_file())

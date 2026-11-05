@@ -29,6 +29,7 @@ def saved_binding_observation(
     readiness_revision,
     require_readiness,
     storage_session=None,
+    transaction_scope=None,
     source_inputs=None,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
@@ -51,7 +52,7 @@ def saved_binding_observation(
         )
         with (
             owner._mounted.open_operation_scope() as scope,
-            _saved_source_reader(owner, generation, source_inputs, storage_session)
+            _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope)
             as (storage_session, published_inputs, namespace_observation),
         ):
 
@@ -242,10 +243,10 @@ def _original_source_pipeline(owner):
 
 
 @contextmanager
-def _saved_source_reader(owner, generation, source_inputs, storage_session):
+def _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope):
     """Own one fresh metadata cut, including its runtime publication frontier."""
     original = _original_source_pipeline(owner)
-    closed = (original and storage_session is None and source_inputs is None
+    closed = (original and source_inputs is None
               and generation._publication_metadata is not None)
     if closed:
         state = _mounted_publication_state(owner._authority._home, owner._mounted, generation)
@@ -270,7 +271,9 @@ def _saved_source_reader(owner, generation, source_inputs, storage_session):
             storage_session, _ = lifetime.enter_context(custody.admitted_read())
         namespace = None
         if closed:
-            changes = storage_session.preparation_changes.read(cursor=inputs.cursor, runtime_only=True)
+            changes = storage_session.preparation_changes.read(
+                cursor=inputs.cursor, runtime_only=True, scope=transaction_scope,
+            )
             namespace = lifetime.enter_context(inputs.namespace_observation(changes))
         yield storage_session, published_inputs, namespace
 

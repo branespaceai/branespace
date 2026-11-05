@@ -10,7 +10,6 @@ no permission decision and invokes no plugin callback.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +51,8 @@ from ..loading.dtos import (
 from ..loading.health import runtime_admission_unavailable_reason
 from ..loading.queries import PluginRuntimeLoadingResult
 from .mount import MountedPluginRuntime
+from .observations import _borrow_published_runtime_sources as _borrow_published_runtime_sources
+from .observations import _ObservedRuntimeSources
 from .publication_metadata import RuntimePublicationMetadata
 
 
@@ -741,7 +742,7 @@ def _prepared_publication_dependencies(runtime, selected):
 
 
 @contextmanager
-def _borrow_published_runtime_sources(*, home, plugin_source_roots, mounted_runtime, runtime):
+def _borrow_independent_runtime_sources(*, home, plugin_source_roots, mounted_runtime, runtime):
     """Lend private parsed release inputs to closed host metadata joins only.
 
     No caller/plugin payload, binding, current record or authority result is
@@ -804,30 +805,6 @@ def _borrow_published_runtime_sources(*, home, plugin_source_roots, mounted_runt
             retained is not None and (retained[0] is not final[0] or retained[1] is not final[1])
         ):
             raise ValueError("mounted_runtime_currentness_unavailable")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _ObservedRuntimeSources:
-    """Publication coordinates and requested declarations, never database authority."""
-
-    source_inputs: tuple | None
-    plugin_ids: tuple[str, ...]
-    cursor: ProfilePreparationChangeCursor
-    history: CoreHistoryAdmission
-    _require_local: Callable[[], None]
-    _home: Path
-    _roots: tuple[Path, ...]
-    _mounted: MountedPluginRuntime
-    _runtime: PluginRuntimeLoadingResult
-
-    def require_current(self):
-        """Check only the live local generation; the phase owns the SQL fence."""
-        self._require_local()
-
-    def namespace_observation(self, changes):
-        from .observations import _RuntimeNamespaceObservation
-
-        return _RuntimeNamespaceObservation(self, changes)
 
 
 @contextmanager

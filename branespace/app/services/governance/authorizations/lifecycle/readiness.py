@@ -1,6 +1,7 @@
 """Current OAuth resource metadata; inspecting readiness never opens the vault or a network."""
 
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.loading.queries import (
@@ -194,7 +195,8 @@ def ready_oauth_typed_authorizations(
 
 
 def resolve_oauth_typed_binding_authorization(
-    *, home, plugin_source_roots, mounted_runtime, binding, maintenance=False, storage_provider
+    *, home, plugin_source_roots, mounted_runtime, binding, maintenance=False, storage_provider,
+    storage_session=None, transaction_scope=None,
 ):
     """Resolve a saved digest through canonical publication; never guess its connection."""
     if type(binding) is not SavedToolBinding or (
@@ -203,7 +205,10 @@ def resolve_oauth_typed_binding_authorization(
     ):
         raise ValueError("oauth_typed_binding_unavailable")
     provider = connection_storage(storage_provider)
-    with provider.session(readonly=True) as storage, storage.read_snapshot():
+    with (
+        nullcontext(storage_session) if storage_session is not None
+        else provider.session(readonly=True)
+    ) as storage, (nullcontext() if storage_session is not None else storage.read_snapshot()):
         snapshot = _journal(storage).get_for_binding_digest(
             binding.payload["authorization_binding_digest"]
         )
@@ -217,6 +222,8 @@ def resolve_oauth_typed_binding_authorization(
         connection_id=snapshot.binding["connection_id"],
         maintenance=maintenance,
         storage_provider=provider,
+        storage_session=storage_session,
+        transaction_scope=transaction_scope,
     )
     authorization.require_typed_binding(binding)
     return authorization
@@ -232,6 +239,7 @@ def resolve_oauth_typed_authorization(
     admission=True,
     maintenance=False,
     storage_provider,
+    storage_session=None, transaction_scope=None,
 ):
     """Read exact typed readiness; neither a token nor a resource invocation grant."""
     provider = connection_storage(storage_provider)
@@ -247,9 +255,12 @@ def resolve_oauth_typed_authorization(
                     plugin_source_roots=plugin_source_roots,
                     mounted_runtime=mounted_runtime,
                     runtime=runtime,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 ) as source_inputs,
-                provider.session(readonly=True) as storage,
-                storage.read_snapshot(),
+                (nullcontext(storage_session) if storage_session is not None
+                 else provider.session(readonly=True)) as storage,
+                nullcontext() if storage_session is not None else storage.read_snapshot(),
             ):
                 origin = resolve_oauth_source_origin(
                     storage_session=storage,

@@ -19,6 +19,9 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
 )
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDocumentEmbeddingDependency,
     MemoryQueryEmbeddingDependency,
@@ -402,42 +405,68 @@ class _PreparedMemoryChildCurrentness:
     dependencies: frozenset
     closed: bool = False
 
-    def require_current(self, authority):
+    def require_current(self, authority, *, storage_session=None, transaction_scope=None):
         try:
             if self.closed or authority is not self.authority:
                 raise ValueError
-            if self.tracker.changes_since(self.cursor).affects(self.dependencies):
+            if storage_session is None:
+                publication = self.runtime._publication_metadata
+                with (
+                    publication.storage_provider.phase_session(
+                        readonly=True, expected_history=publication.history,
+                    ) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    self.require_current(authority, storage_session=session)
+                cleanup = getattr(session, "_fact_cleanup_receipt", None)
+                if cleanup is None or cleanup.confirmed is not True:
+                    raise ValueError
+                return
+            if storage_session.preparation_changes.read(
+                cursor=self.cursor, scope=transaction_scope,
+            ).affects(self.dependencies):
                 raise ValueError
-            for route in self.routes:
-                _revalidate_memory_provider_runtime_currentness(
-                    runtime_snapshot=self.runtime, currentness=route
-                )
-            _require_retention_references(
-                self.runtime, self.retention.provider.provider_id, self.retention_references
+            publications = (
+                *(route._published[0] for route in self.routes),
+                self.embedding_currentness._route._publication,
             )
-            _revalidate_memory_retention_inference_currentness(
-                runtime_snapshot=self.runtime,
-                provider_currentness=self.routes[1],
-                owner_activation=self.activation,
-                dependency=self.retention,
-                currentness=self.retention_currentness,
-            )
-            _revalidate_profile_scoped_model_embedding_operation_binding(
-                plugin_source_roots=self.roots,
-                runtime_snapshot=self.runtime,
-                seal=self.embedding_currentness,
-            )
-            if authority != PreparedSequentialMemoryChildAuthority(
-                self.activation.plugin_id,
-                (_retention_requirement(self.retention), _embedding_requirement(self.embedding)),
-            ):
-                raise ValueError
-            if self.tracker.changes_since(self.cursor).affects(self.dependencies):
-                raise ValueError
+            with observe_runtime_publications(
+                publications, storage_session=storage_session, transaction_scope=transaction_scope,
+            ) as observation:
+                self._require_routes(authority, observation)
         except Exception:
             raise SequentialMemoryChildAuthorityUnavailable(
                 "sequential bound-Memory child authority is unavailable."
             ) from None
+
+    def _require_routes(self, authority, observation):
+        for route in self.routes:
+            _revalidate_memory_provider_runtime_currentness(
+                runtime_snapshot=self.runtime, currentness=route,
+                runtime_observation=observation,
+            )
+        _require_retention_references(
+            self.runtime, self.retention.provider.provider_id, self.retention_references
+        )
+        _revalidate_memory_retention_inference_currentness(
+            runtime_snapshot=self.runtime,
+            provider_currentness=self.routes[1],
+            owner_activation=self.activation,
+            dependency=self.retention,
+            currentness=self.retention_currentness,
+            runtime_observation=observation,
+        )
+        _revalidate_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime,
+            seal=self.embedding_currentness,
+            runtime_observation=observation,
+        )
+        if authority != PreparedSequentialMemoryChildAuthority(
+            self.activation.plugin_id,
+            (_retention_requirement(self.retention), _embedding_requirement(self.embedding)),
+        ):
+            raise ValueError
 
     def close(self):
         if not self.closed:

@@ -45,9 +45,11 @@ class PreparedToolServices:
             dependency for _, service in self.services for dependency in service.dependencies
         )
 
-    def require_current(self) -> None:
+    def require_current(self, *, storage_session=None, transaction_scope=None) -> None:
         for _, service in self.services:
-            service.require_current()
+            service.require_current(
+                storage_session=storage_session, transaction_scope=transaction_scope,
+            )
 
 
 def prepare_tool_services(
@@ -148,7 +150,9 @@ def prepare_profile_tool_services(profile) -> tuple:
     )
 
 
-def require_profile_tool_services(profile, *, selected=None) -> None:
+def require_profile_tool_services(
+    profile, *, selected=None, storage_session=None, transaction_scope=None,
+) -> None:
     """Recheck live service authority without rebuilding immutable record schemas."""
     expected = {
         binding.digest
@@ -178,4 +182,6 @@ def require_profile_tool_services(profile, *, selected=None) -> None:
             or prepared.bindings != tuple(binding.payload["host_service_bindings"])
         ):
             raise ValueError("tool_host_service_binding_changed")
-        prepared.require_current()
+        prepared.require_current(
+            storage_session=storage_session, transaction_scope=transaction_scope,
+        )

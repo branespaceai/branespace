@@ -19,6 +19,7 @@ from branespace.app.services.agents.runs.sequential.callbacks.native.preparation
 from branespace.app.services.agents.sequential_presets import (
     function_tool_grant_reviews as reviews_module,
 )
+from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
@@ -429,16 +430,16 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         harness, service, request, _ = self.setup_review(memory=True)
         review = service.inspect(**request)
         command = self.authorize_command(request, review)
-        completed = FunctionToolProfileAuthority._completed
+        original = function_tool_grant_storage.grant_writer
 
-        def lose_ack(authority, *values):
-            result = completed(authority, *values)
-            if result:
-                raise OSError("Synthetic acknowledgement failure")
-            return result
+        @contextmanager
+        def lose_ack(*args):
+            with original(*args) as phase:
+                yield phase
+            raise FunctionToolAuthorityOutcomeUnknown("tool_profile_grant_outcome_unknown")
 
         with (
-            patch.object(FunctionToolProfileAuthority, "_completed", lose_ack),
+            patch("branespace.app.services.agents.sequential_presets.function_tool_authority.grant_writer", lose_ack),
             self.assertRaises(FunctionToolAuthorityOutcomeUnknown),
         ):
             service.authorize_all(**command)

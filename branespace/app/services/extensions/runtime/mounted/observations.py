@@ -1,12 +1,80 @@
 """One fresh publication observation shared by immediate, pure host validators."""
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from threading import get_ident
+from typing import TYPE_CHECKING
 
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChanges,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+
+if TYPE_CHECKING:
+    from ..loading.queries import PluginRuntimeLoadingResult
+    from .mount import MountedPluginRuntime
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ObservedRuntimeSources:
+    """Publication coordinates and requested declarations, never database authority."""
+
+    source_inputs: tuple | None
+    plugin_ids: tuple[str, ...]
+    cursor: ProfilePreparationChangeCursor
+    history: CoreHistoryAdmission
+    _require_local: Callable[[], None]
+    _home: Path
+    _roots: tuple[Path, ...]
+    _mounted: MountedPluginRuntime
+    _runtime: PluginRuntimeLoadingResult
+
+    def require_current(self):
+        """Check only the live local generation; the phase owns the SQL fence."""
+        self._require_local()
+
+    def namespace_observation(self, changes):
+        return _RuntimeNamespaceObservation(self, changes)
+
+
+@contextmanager
+def _borrow_published_runtime_sources(
+    *, home, plugin_source_roots, mounted_runtime, runtime, storage_session=None,
+    transaction_scope=None,
+):
+    """Validate inert sources in the caller's cut, without publishing its frontier."""
+    from .mounted_currentness import (
+        _borrow_independent_runtime_sources,
+        _borrow_observed_runtime_sources,
+    )
+
+    if storage_session is None:
+        if transaction_scope is not None:
+            raise ValueError("mounted_runtime_storage_scope_unavailable")
+        with _borrow_independent_runtime_sources(
+            home=home, plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime, runtime=runtime,
+        ) as inputs:
+            yield inputs
+        return
+    with _borrow_observed_runtime_sources(
+        home=home, plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime, runtime=runtime,
+    ) as observed:
+        if storage_session.admitted_history != observed.history:
+            raise ValueError("mounted_runtime_history_changed")
+        changes = storage_session.preparation_changes.read(
+            cursor=observed.cursor, runtime_only=True, scope=transaction_scope,
+        )
+        _require_publication_changes(observed.cursor, changes)
+        if changes.invalidate_all or changes.changed_keys:
+            raise ValueError("mounted_runtime_namespace_changed")
+        yield observed.source_inputs
 
 
 def _require_publication_changes(before, changes):

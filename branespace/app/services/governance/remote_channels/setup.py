@@ -1,10 +1,14 @@
 """Local pairing and Profile grant review; never channel-issued authority."""
 
+from contextlib import nullcontext
 from threading import current_thread
 from uuid import uuid4
 
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
     REMOTE_RUN_APPROVAL_METHOD,
     REMOTE_RUN_PRESENTER_ID,
@@ -22,7 +26,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 from .commands import _ChannelProviderCalls
 from .dtos import _GUARD
-from .queries import _channel_provider, _channel_records
+from .queries import _authority_from_session, _channel_provider, _channel_records
 
 
 def channel_provider_calls(*, home, roots, mounted, plugin_id):
@@ -155,7 +159,7 @@ class _ChannelGrantReview:
         ).actor_id
         self.require_current()
 
-    def require_current(self):
+    def require_current(self, *, storage_session=None, transaction_scope=None):
         if current_thread() is not self._thread:
             raise RemoteChannelUnavailable("channel_grant_review_unavailable")
         if self.command_origin == "local.http":
@@ -180,18 +184,24 @@ class _ChannelGrantReview:
             ):
                 raise RemoteChannelUnavailable("channel_grant_review_unavailable")
         config = self.route.configuration
-        self.calls.participant._require_current(
-            runtime_snapshot=self.calls.runtime,
-            home=self.home,
-            plugin_source_roots=self.calls.roots,
-        )
+        with observe_runtime_publications(
+            (self.calls.participant,), storage_session=storage_session,
+            transaction_scope=transaction_scope,
+        ) as observed:
+            self.calls.participant._require_current(
+                runtime_snapshot=self.calls.runtime, home=self.home,
+                plugin_source_roots=self.calls.roots, runtime_observation=observed,
+            )
         provider = _channel_provider(
             self.calls.runtime,
             self.calls.plugin_id,
             CHANNEL_RECEIVE_CAPABILITY,
             runtime_revision=config.runtime_revision,
         )
-        with _channel_records(self.calls._storage_provider) as (authority, _):
+        with (
+            nullcontext((_authority_from_session(storage_session), storage_session))
+            if storage_session is not None else _channel_records(self.calls._storage_provider)
+        ) as (authority, _):
             if (
                 authority.route(config.route_id) != self.route
                 or self.route.state == "revoked"

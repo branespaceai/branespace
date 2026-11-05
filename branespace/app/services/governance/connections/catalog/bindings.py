@@ -249,30 +249,33 @@ class PreparedRemoteFunctionTool:
     def require_current(self) -> None:
         self._require_current_with_observations({})
 
-    def _require_current_with_observations(self, observations, *, _storage_session=None) -> None:
+    def _require_current_with_observations(
+        self, observations, *, _storage_session=None, _transaction_scope=None,
+    ) -> None:
         """Share exact witness reads within one caller-owned checkpoint only."""
         self._require_source_current(
-            observations, result_release=False, _storage_session=_storage_session
+            observations, result_release=False, _storage_session=_storage_session, _transaction_scope=_transaction_scope
         )
 
     def _require_admitted_run_current_with_observations(
-        self, observations, *, _storage_session=None
+        self, observations, *, _storage_session=None, _transaction_scope=None
     ) -> None:
         """Recheck frozen lineage; the admitted Run owner enforces its original lease."""
         self._require_source_current(
-            observations, result_release=False, admitted_run=True, _storage_session=_storage_session
+            observations, result_release=False, admitted_run=True,
+            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
         )
 
     def _require_result_release_with_observations(
-        self, observations, *, _storage_session=None
+        self, observations, *, _storage_session=None, _transaction_scope=None
     ) -> None:
         """Recheck a completed result's authority, without renewing invocation."""
         self._require_source_current(
-            observations, result_release=True, _storage_session=_storage_session
+            observations, result_release=True, _storage_session=_storage_session, _transaction_scope=_transaction_scope
         )
 
     def _require_source_current(
-        self, observations, *, result_release, admitted_run=False, _storage_session=None
+        self, observations, *, result_release, admitted_run=False, _storage_session=None, _transaction_scope=None
     ):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
@@ -297,7 +300,7 @@ class PreparedRemoteFunctionTool:
                             maintenance=True,
                             result_release=result_release,
                             admitted_run=admitted_run,
-                            _storage_session=_storage_session,
+                            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                             **({} if sources is None else {"_source_inputs": sources}),
                         )
                     self._require_binding_observation_current(
@@ -311,7 +314,7 @@ class PreparedRemoteFunctionTool:
 
     def _binding_observation(
         self, *, maintenance=False, result_release=False, admitted_run=False,
-        _storage_session=None, _source_inputs=None,
+        _storage_session=None, _transaction_scope=None, _source_inputs=None,
     ):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
@@ -319,7 +322,7 @@ class PreparedRemoteFunctionTool:
             item = self._catalog._saved_result_source_observation_at(
                 *arguments,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session,
+                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         elif admitted_run:
@@ -327,7 +330,7 @@ class PreparedRemoteFunctionTool:
                 *arguments,
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session,
+                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         else:
@@ -335,7 +338,7 @@ class PreparedRemoteFunctionTool:
                 *arguments,
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
-                _storage_session=_storage_session,
+                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         self._require_binding_observation_current(

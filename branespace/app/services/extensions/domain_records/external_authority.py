@@ -83,6 +83,8 @@ def inspect_external_domain_record_route(
     vault: SecretVault,
     settings_revision: str | None = None,
     scope_resolver: ExternalDomainRecordScopeResolver = (resolve_external_domain_record_scope),
+    storage_session=None,
+    _record_storage=None,
 ) -> ExternalDomainRecordRouteInspection:
     """Inspect one candidate mode without invoking a provider or reading a secret."""
 
@@ -110,6 +112,8 @@ def inspect_external_domain_record_route(
                 vault=vault,
                 settings_revision=settings_revision,
                 scope_resolver=scope_resolver,
+                storage_session=storage_session,
+                record_storage=_record_storage,
             )
         )
     except _RouteInspectionFailure as exc:
@@ -196,13 +200,18 @@ def _inspect_external_domain_record_route(
     vault: SecretVault,
     settings_revision: str | None,
     scope_resolver: ExternalDomainRecordScopeResolver,
+    storage_session=None,
+    record_storage=None,
 ) -> ExternalDomainRecordRouteInspection:
-    storage = _external_record_storage(
+    storage = record_storage if record_storage is not None else _external_record_storage(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
     )
-    with nullcontext(None) if storage is None else storage.snapshot() as session:
+    with (
+        nullcontext(storage_session) if storage_session is not None
+        else nullcontext(None) if storage is None else storage.snapshot()
+    ) as session:
         preseal = _preseal_external_domain_record_route(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
