@@ -589,10 +589,10 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
         """Read database UTC in seconds after this exact writer is admitted."""
         ...
 
-    def sequential_initialization_runtime(
+    def sequential_initialization_commands(
         self, *, scope: TransactionScope, job_id: str, run_id: str
-    ) -> RuntimeStore:
-        """One-use preallocated lifecycle IDs on this exact writer."""
+    ) -> RuntimeCommands:
+        """Canonical commands with one-use preallocated IDs on this writer."""
         ...
 
     def require_participants(self, scope: TransactionScope) -> None:

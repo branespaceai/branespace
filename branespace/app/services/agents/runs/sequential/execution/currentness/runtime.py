@@ -83,6 +83,7 @@ def _inspect_sequential_agent_runtime_currentness(
     binding: SequentialAgentRunBinding,
     recipe: AgentRunSequentialWorkerLaunchRecipe,
     model_child: _PresealedModelInferenceChild,
+    storage_session=None, transaction_scope=None,
 ) -> SequentialExecutionCurrentnessResult:
     """Revalidate one mounted worker facet and its pinned executable bytes."""
 
@@ -116,6 +117,8 @@ def _inspect_sequential_agent_runtime_currentness(
     try:
         with ExitStack() as owned:
             if mounted_loading_result._publication_metadata is None:
+                if storage_session is not None:
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
                 # Legacy snapshots lack publication evidence and retain their full
                 # observation. Published generations must not re-register a new,
                 # unmounted source-catalog snapshot during preflight or execution.
@@ -131,6 +134,7 @@ def _inspect_sequential_agent_runtime_currentness(
                     plugin_source_roots=source_roots,
                     mounted_runtime=mounted_runtime,
                     selected_plugin_ids=(recipe.provider_plugin_id,),
+                    storage_session=storage_session, transaction_scope=transaction_scope,
                 )
                 if fresh is not mounted_loading_result:
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
@@ -236,6 +240,7 @@ def _inspect_sequential_model_runtime_currentness(
     source_roots: tuple[Path, ...],
     binding: SequentialAgentRunBinding,
     child: _PresealedModelInferenceChild,
+    storage_session=None, transaction_scope=None,
 ) -> SequentialExecutionCurrentnessResult:
     """Use the bound-model leaf's production route, sidecar, grant, and artifact proof."""
 
@@ -297,6 +302,7 @@ def _inspect_sequential_model_runtime_currentness(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 child=child,
+                storage_session=storage_session, transaction_scope=transaction_scope,
                 _own_runtime=lambda runtime: owned.enter_context(
                     runtime_result_scope(runtime, owned=True)
                 ),

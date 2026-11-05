@@ -3,13 +3,16 @@
 import os
 import sqlite3
 import unittest
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
 from psycopg.errors import RaiseException
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.preparation.session.lifecycle import (
     _create_zero_move_lifecycle_in_current_transaction,
 )
@@ -38,6 +41,9 @@ from tests.integration.agents.runs.sequential.execution import (
     test_session_initialization as fixture,
 )
 from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class SelectedLifecycleContract:
@@ -94,6 +100,71 @@ class SelectedLifecycleContract:
             events[0].payload["payload"]["delegation_scope_digest"], delegation.scope.digest
         )
 
+    def test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation(self):
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            history = reader.history.current()
+        with closing(RunStorage(self.provider, history)) as owner:
+            with (
+                self.assertRaisesRegex(LookupError, "creation interrupted"),
+                owner.write("fixture.interrupted_initialize") as phase,
+            ):
+                self.initialize(phase.session, phase.scope)
+                raise LookupError("creation interrupted")
+            with owner.write("fixture.initialize") as phase:
+                job, run, delegation = self.initialize(phase.session, phase.scope)
+            with owner.read("fixture.readback") as phase:
+                self.assertEqual(phase.session.runtime.list_jobs(), (job,))
+                self.assertEqual(phase.session.runtime.get_run(run.id), run)
+                self.assertEqual(
+                    phase.session.sequential_delegations.get(delegation.delegation_id), delegation,
+                )
+                self.assertEqual(len(phase.session.events.list_events_by_type(
+                    event_types=("kernel.run.created",),
+                )), 1)
+
+    def test_delegation_input_callback_cannot_smuggle_a_write_into_the_command(self):
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            history = reader.history.current()
+        callbacks = []
+        with closing(RunStorage(self.provider, history)) as owner:
+            with self.assertRaises(TransactionScopeError), owner.write("fixture.input") as phase:
+                store = phase.session.sequential_delegations
+                create = store.create
+
+                class CallbackMapping(Mapping):
+                    def __init__(self, values):
+                        self.values = values
+
+                    def __iter__(self):
+                        if not callbacks:
+                            callbacks.append(True)
+                            phase.session.events.append(
+                                event_type="fixture.unowned.input", actor_id="fixture",
+                                source="fixture", payload={},
+                            )
+                        return iter(self.values)
+
+                    def __len__(self):
+                        return len(self.values)
+
+                    def __getitem__(self, key):
+                        return self.values[key]
+
+                def callback_input(*, scope, delegation):
+                    object.__setattr__(
+                        delegation.scope, "payload", CallbackMapping(delegation.scope.payload),
+                    )
+                    return create(scope=scope, delegation=delegation)
+
+                with patch.object(store, "create", side_effect=callback_input):
+                    self.initialize(phase.session, phase.scope)
+            self.assertEqual(callbacks, [True])
+            with owner.read("fixture.readback") as phase:
+                self.assertEqual(phase.session.runtime.list_jobs(), ())
+                self.assertEqual(phase.session.events.list_events_by_type(
+                    event_types=("fixture.unowned.input", "kernel.run.created"),
+                ), ())
+
     def test_delegation_write_failure_rolls_back_whole_application_lifecycle(self):
         with (
             self.provider.session() as session,
@@ -135,14 +206,20 @@ class SelectedLifecycleContract:
     def test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity(self):
         with self.provider.session() as session:
             with session.transaction() as scope:
-                runtime = session.sequential_initialization_runtime(
+                runtime = session.sequential_initialization_commands(
                     scope=scope, job_id=str(uuid4()), run_id=str(uuid4())
                 )
-                runtime.create_job(job_type="fixture", payload={})
+                job = runtime.create_job_in_current_transaction(
+                    scope=scope, job_type="fixture", payload={}, actor_id="fixture.operator",
+                )
                 with self.assertRaises(RuntimeValidationError):
-                    runtime.create_job(job_type="fixture", payload={})
+                    runtime.create_job_in_current_transaction(
+                        scope=scope, job_type="fixture", payload={}, actor_id="fixture.operator",
+                    )
             with session.transaction(), self.assertRaises(TransactionScopeError):
-                runtime.create_run(job_id=runtime._pinned_job_id)
+                runtime.create_run_in_current_transaction(
+                    scope=scope, job_id=job.id, actor_id="fixture.operator",
+                )
 
     def test_concurrent_revocation_has_one_winner_and_no_silent_retry(self):
         _, _, delegation = self.create()
@@ -322,3 +399,34 @@ class PostgreSQLSelectedLifecycleTests(SelectedLifecycleContract, unittest.TestC
     engine = "postgresql"
     setUp = native.PostgreSQLConversationStorageTests.setUp
     reopen = native.PostgreSQLConversationStorageTests.reopen
+
+
+class _OwnedLifecycleNativeContract:
+    initialize = SelectedLifecycleContract.initialize
+    test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation = (
+        SelectedLifecycleContract.test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation
+    )
+    test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity = (
+        SelectedLifecycleContract.test_factory_cannot_escape_its_exact_writer_or_reuse_job_identity
+    )
+    test_delegation_input_callback_cannot_smuggle_a_write_into_the_command = (
+        SelectedLifecycleContract.test_delegation_input_callback_cannot_smuggle_a_write_into_the_command
+    )
+
+    def setUp(self):
+        fixture = self.fixture_type()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.provider = fixture.provider()
+
+
+class MySQLOwnedLifecycleTests(_OwnedLifecycleNativeContract, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleOwnedLifecycleTests(_OwnedLifecycleNativeContract, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerOwnedLifecycleTests(_OwnedLifecycleNativeContract, SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture

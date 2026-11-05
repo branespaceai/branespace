@@ -258,6 +258,7 @@ class SequentialFixtureComputerCurrentnessProof:
         run_policy: SequentialRunComputerPolicy,
         run_limits: SequentialRunComputerLimits,
         host_generation_id: str,
+        storage_phase=None,
     ) -> SequentialExecutionCurrentnessResult:
         """Inspect the exact mounted resource before any lifecycle exists."""
 
@@ -272,9 +273,23 @@ class SequentialFixtureComputerCurrentnessProof:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with plugin_runtime_callback_gate(), self._lock:
             try:
-                inspect_computer_delegation_policy(
-                    storage_provider=self._run_resource._storage_provider
-                ).policy.require_permits(
+                if storage_phase is None:
+                    policy = inspect_computer_delegation_policy(
+                        storage_provider=self._run_resource._storage_provider,
+                    )
+                else:
+                    storage_phase.require()
+                    resource = self._run_resource
+                    if (storage_phase.owner.provider is not resource._storage_provider
+                            or storage_phase.owner.history != resource._storage_history):
+                        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+                    session = storage_phase.session
+                    policy = session.computer_delegation_policy.inspect()
+                    if self._direct_binding.physical_resource_lock_id in (
+                        session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                    ):
+                        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                policy.policy.require_permits(
                     computer_allowance=self._run_policy.payload["computer_allowance"],
                     delegation_lifetime_seconds=(
                         self._run_policy.payload["delegation_lifetime_seconds"]
@@ -284,6 +299,14 @@ class SequentialFixtureComputerCurrentnessProof:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            if storage_phase is not None:
+                # The initializer resolves before opening its writer. Recheck
+                # durable and local identity here without calling the plugin.
+                return self._inspect_mounted_resource(
+                    enforce_shared_quarantine=False, resolve_resource=False,
+                    storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                    inspect_namespace=False,
+                )
             return self._inspect_mounted_resource(enforce_shared_quarantine=True)
 
     def prepare_computer_operation(
@@ -351,6 +374,7 @@ class SequentialFixtureComputerCurrentnessProof:
         runtime_observation=None,
         storage_session=None, transaction_scope=None,
         resolve_resource=True,
+        inspect_namespace=True,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
         preparation_quarantine_ids = None
@@ -380,7 +404,7 @@ class SequentialFixtureComputerCurrentnessProof:
                             plugin_source_roots=self._source_roots,
                             mounted_runtime=self._mounted_runtime,
                             selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
-                            require_unchanged_activation_namespace=True,
+                            require_unchanged_activation_namespace=inspect_namespace,
                             **({} if runtime_observation is None else {
                                 "runtime_observation": runtime_observation,
                             }),
@@ -394,6 +418,8 @@ class SequentialFixtureComputerCurrentnessProof:
                             )
                     # No storage phase may span the resource resolver below.
                 except _MountedRuntimeNamespaceChanged:
+                    if storage_session is not None:
+                        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
                     # A changed namespace can introduce provider collisions;
                     # retain the original complete observation and diagnostics.
                     fresh_runtime = load_plugin_runtime_providers(

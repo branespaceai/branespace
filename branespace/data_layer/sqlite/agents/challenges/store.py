@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.computer_executions.store import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
@@ -271,10 +272,11 @@ class SQLiteSequentialRunChallengeStore:
         exact_expected = revalidate_challenge(expected)
         exact_replacement = revalidate_challenge(replacement)
         self._require_exact_transition(exact_expected, exact_replacement)
-        return self._replace(
-            expected=exact_expected,
-            replacement=exact_replacement,
-        )
+        with repository_write(self, scope):
+            return self._replace(
+                expected=exact_expected,
+                replacement=exact_replacement,
+            )
 
     def _expire_stale_challenges(
         self,

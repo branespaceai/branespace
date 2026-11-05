@@ -606,14 +606,17 @@ class SQLServerConversationSession:
             "SELECT CONVERT(nvarchar(19),SYSUTCDATETIME(),126)+N'Z' AS value ",
         )["value"]
 
-    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+    def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
-        return SQLServerSequentialInitializationRuntimeStore(
+        runtime = SQLServerSequentialInitializationRuntimeStore(
             self._connection,
             transactions=self.transactions,
             scope=scope,
             job_id=job_id,
             run_id=run_id,
+        )
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions,
         )
 
     def require_active(self, scope):

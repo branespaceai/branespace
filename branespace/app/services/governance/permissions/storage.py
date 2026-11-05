@@ -1,6 +1,6 @@
 """Selected, pinned persistence for the existing personal permission owner."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from branespace.app.runtime.storage.selection import (
     conversation_storage_scope,
@@ -189,26 +189,35 @@ def runtime_authority_transaction(
 
 @contextmanager
 def runtime_authority_snapshot(
-    *, home, runtime_loading_result, storage_provider: ConversationStorageProvider
+    *, home, runtime_loading_result, storage_provider: ConversationStorageProvider,
+    storage_session=None, transaction_scope=None,
 ):
     """Read exact authority from a coherent snapshot of the admitted runtime history."""
     publication = _require_authority_publication(
         home=home, runtime_loading_result=runtime_loading_result, storage_provider=storage_provider
     )
-    with (
-        storage_provider.phase_session(
-            readonly=True, expected_history=publication.history
-        ) as owner,
-        owner.admitted_read() as (session, _),
-    ):
-        session.require_coherent_read()
+    with ExitStack() as owned:
+        session = storage_session
+        if session is None:
+            if transaction_scope is not None:
+                raise ScopedPermissionGrantReadError("Exact authority owner is unavailable.")
+            owner = owned.enter_context(storage_provider.phase_session(
+                readonly=True, expected_history=publication.history,
+            ))
+            session, _ = owned.enter_context(owner.admitted_read())
+        if transaction_scope is None:
+            session.require_coherent_read()
+        else:
+            session.require_participants(transaction_scope)
         session.require_observed_history(publication.history)
-        changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+        changes = session.preparation_changes.read(
+            cursor=publication.cursor, runtime_only=True, scope=transaction_scope,
+        )
         if changes.invalidate_all or changes.changed_keys:
             raise ScopedPermissionGrantReadError("Exact authority runtime changed.")
         yield session
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
-    if cleanup is not None and cleanup.confirmed is not True:
+    if storage_session is None and cleanup is not None and cleanup.confirmed is not True:
         raise ScopedPermissionGrantReadError("Exact authority read cleanup is unconfirmed.")
 
 

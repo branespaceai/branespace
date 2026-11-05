@@ -66,6 +66,7 @@ class MySQLSequentialRunDelegationStore:
     ) -> SequentialRunDelegation:
         self._require_write_scope(scope)
         exact = _revalidate_delegation(delegation)
+        exact = SequentialRunDelegation.from_payload(exact.to_payload())
         if (
             exact.state is not SequentialRunDelegationState.ACTIVE
             or exact.revision != 1
@@ -80,41 +81,42 @@ class MySQLSequentialRunDelegationStore:
                 "new delegation must be the exact active initial record."
             )
         values = _record_values(exact)
-        try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                (
-                    "INSERT INTO agent_run_sequential_delegations (schema_id, schema_version, "
-                    "delegation_id, challenge_id, invocation_id, job_id, run_id, "
-                    "delegation_scope_json, delegation_scope_digest, state, revision, "
-                    "allowance_reserved, next_allowance_ordinal, active_operation_id, "
-                    "state_changed_at, terminal_at, terminal_reason) VALUES (%(1)s, %(2)s, "
-                    "%(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, %(12)s, "
-                    "%(13)s, %(14)s, %(15)s, %(16)s, %(17)s)"
-                ),
-                values,
-                select=(
-                    "SELECT schema_id, schema_version, delegation_id, challenge_id, "
-                    "invocation_id, job_id, run_id, delegation_scope_json, "
-                    "delegation_scope_digest, state, revision, allowance_reserved, "
-                    "next_allowance_ordinal, active_operation_id, state_changed_at, "
-                    "terminal_at, terminal_reason FROM agent_run_sequential_delegations "
-                    "WHERE delegation_id=%(3)s"
-                ),
-                select_bindings=("3",),
-                deleting=False,
-            )
-        except Error as exc:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation could not be persisted exactly."
-            ) from exc
-        persisted = _record_from_required_row(row)
-        if persisted != exact:
-            raise SequentialRunDelegationPersistenceError(
-                "sequential Run delegation readback did not match the write."
-            )
-        return persisted
+        with repository_write(self, scope):
+            try:
+                row = mutate_returning(
+                    self._connection,
+                    self._transactions,
+                    (
+                        "INSERT INTO agent_run_sequential_delegations (schema_id, schema_version, "
+                        "delegation_id, challenge_id, invocation_id, job_id, run_id, "
+                        "delegation_scope_json, delegation_scope_digest, state, revision, "
+                        "allowance_reserved, next_allowance_ordinal, active_operation_id, "
+                        "state_changed_at, terminal_at, terminal_reason) VALUES (%(1)s, %(2)s, "
+                        "%(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, %(12)s, "
+                        "%(13)s, %(14)s, %(15)s, %(16)s, %(17)s)"
+                    ),
+                    values,
+                    select=(
+                        "SELECT schema_id, schema_version, delegation_id, challenge_id, "
+                        "invocation_id, job_id, run_id, delegation_scope_json, "
+                        "delegation_scope_digest, state, revision, allowance_reserved, "
+                        "next_allowance_ordinal, active_operation_id, state_changed_at, "
+                        "terminal_at, terminal_reason FROM agent_run_sequential_delegations "
+                        "WHERE delegation_id=%(3)s"
+                    ),
+                    select_bindings=("3",),
+                    deleting=False,
+                )
+            except Error as exc:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation could not be persisted exactly."
+                ) from exc
+            persisted = _record_from_required_row(row)
+            if persisted != exact:
+                raise SequentialRunDelegationPersistenceError(
+                    "sequential Run delegation readback did not match the write."
+                )
+            return persisted
 
     def get(self, delegation_id: str) -> SequentialRunDelegation | None:
         exact_id = _require_uuid("delegation_id", delegation_id)

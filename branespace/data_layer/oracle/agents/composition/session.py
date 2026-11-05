@@ -549,14 +549,17 @@ class OracleConversationSession:
             'SELECT TO_CHAR(SYS_EXTRACT_UTC(SYSTIMESTAMP), \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS value FROM dual',
         )["value"]
 
-    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+    def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
-        return OracleSequentialInitializationRuntimeStore(
+        runtime = OracleSequentialInitializationRuntimeStore(
             self._connection,
             transactions=self.transactions,
             scope=scope,
             job_id=job_id,
             run_id=run_id,
+        )
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions,
         )
 
     def require_active(self, scope):

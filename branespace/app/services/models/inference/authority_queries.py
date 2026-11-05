@@ -128,6 +128,7 @@ def read_exact_model_inference_grant(
     expected: ScopedPermissionGrant,
     storage_provider: PluginRuntimeStorageProvider,
     runtime_loading_result: PluginRuntimeLoadingResult,
+    storage_session=None, transaction_scope=None,
 ):
     """Read the exact canonical grant in the supplied runtime's coherent history."""
     if not isinstance(runtime_loading_result, PluginRuntimeLoadingResult):
@@ -136,6 +137,7 @@ def read_exact_model_inference_grant(
         home=app_home,
         storage_provider=storage_provider,
         runtime_loading_result=runtime_loading_result,
+        storage_session=storage_session, transaction_scope=transaction_scope,
     ) as session:
         record, _revision = session.scoped_permissions.get_current_with_event_revision(
             caller_plugin_id=expected.caller_plugin_id,

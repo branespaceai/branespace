@@ -20,7 +20,6 @@ from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .contracts import SequentialRunDelegationScopeSeed
 
@@ -43,12 +42,10 @@ def _create_zero_move_lifecycle_in_current_transaction(
     if connection is not None or transactions is not None:
         raise TypeError("Selected sequential lifecycle cannot mix storage participants.")
     storage.require_participants(scope)
-    runtime_store = storage.sequential_initialization_runtime(
+    runtime = storage.sequential_initialization_commands(
         scope=scope, job_id=job_id, run_id=run_id
     )
-    transactions, events = storage.transactions, storage.events
     delegation_store = storage.sequential_delegations
-    runtime = RuntimeService(runtime=runtime_store, events=events, transactions=transactions)
     exact_scope = seed.materialize(
         delegation_id=delegation_id,
         job_id=job_id,

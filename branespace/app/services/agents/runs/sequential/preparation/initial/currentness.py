@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import RLock, get_ident
@@ -237,6 +238,7 @@ class _SequentialAgentSettingsCurrentnessCustody:
         *,
         binding: SequentialAgentRunBinding,
         worker_settings: AgentRunSequentialWorkerSettings,
+        storage_session=None, transaction_scope=None,
     ) -> SequentialExecutionCurrentnessState:
         if (
             get_ident() != self._owner_thread_id
@@ -252,8 +254,20 @@ class _SequentialAgentSettingsCurrentnessCustody:
         ):
             return SequentialExecutionCurrentnessState.DENIED
         try:
-            with self._provider.session(readonly=True) as session, session.read_snapshot():
-                session.history.require_current(self._history)
+            with ExitStack() as owned:
+                session = storage_session
+                if session is None:
+                    if transaction_scope is not None:
+                        return SequentialExecutionCurrentnessState.UNAVAILABLE
+                    owner = owned.enter_context(self._provider.phase_session(
+                        readonly=True, expected_history=self._history,
+                    ))
+                    session, _ = owned.enter_context(owner.admitted_read())
+                if transaction_scope is None:
+                    session.require_coherent_read()
+                else:
+                    session.require_participants(transaction_scope)
+                session.history.require_current(self._history, scope=transaction_scope)
                 current = session.settings.get(plugin_id=expected["plugin_id"])
         except Exception:
             return SequentialExecutionCurrentnessState.UNAVAILABLE

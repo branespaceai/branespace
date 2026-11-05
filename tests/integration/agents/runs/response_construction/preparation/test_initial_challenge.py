@@ -67,6 +67,9 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.models.inference.bound_invocations import (
+    _preseal_model_inference_child,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -446,6 +449,18 @@ def _arranged(root: Path):
         currentness = None
         prepared = None
         try:
+            child = _preseal_model_inference_child(
+                caller_activation=base.model_child.caller_activation,
+                provider=base.model_child.provider,
+                provider_activation=base.model_child.provider_activation,
+                provider_contract=base.model_child.provider_contract,
+                authority_scope=base.model_child.authority_scope,
+                loading_result=runtime,
+                app_home=base.app_home,
+                plugin_source_roots=(base.source_root,),
+                mounted_runtime=mounted,
+                storage_provider=runtime_storage_provider(base.app_home, runtime),
+            )
             computer = _computer(mounted, app_home=base.app_home)
             facet = next(
                 value
@@ -454,7 +469,7 @@ def _arranged(root: Path):
             )
             binding = _binding(
                 runtime=runtime,
-                child=base.model_child,
+                child=child,
                 computer_binding=computer.binding,
                 requirement_digest=facet.runtime_requirement.digest,
                 recipe=facet.worker_launch_recipe,
@@ -504,7 +519,7 @@ def _arranged(root: Path):
             model = SequentialBoundModelEffectCustody(
                 app_home=base.app_home,
                 plugin_source_roots=(base.source_root,),
-                child=base.model_child,
+                child=child,
                 vault=RecordingReadWriteVault(),
             )
             currentness = _capture_sequential_run_response_construction_initial_currentness_custody(

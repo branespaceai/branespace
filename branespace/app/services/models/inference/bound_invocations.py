@@ -570,6 +570,7 @@ def _inspect_current_inference_child(
     child: _PresealedModelInferenceChild,
     _previous: _CurrentInferenceChild | None = None,
     _own_runtime,
+    storage_session=None, transaction_scope=None,
 ) -> _CurrentInferenceChild:
     try:
         _validate_child(child)
@@ -577,7 +578,7 @@ def _inspect_current_inference_child(
             raise ValueError
         publication = child._publication if _previous is None else _previous._publication
         if publication is None:
-            if child._storage_provider is not None:
+            if child._storage_provider is not None or storage_session is not None:
                 raise ValueError
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
@@ -738,6 +739,7 @@ def _inspect_current_inference_child(
     grant_state = _exact_grant_state(
         app_home=app_home, child=child, runtime_snapshot=runtime,
         publication=publication, plugin_source_roots=plugin_source_roots,
+        storage_session=storage_session, transaction_scope=transaction_scope,
     )
     if grant_state is not _CurrentInferenceChildState.READY:
         return _CurrentInferenceChild(grant_state)
@@ -773,6 +775,7 @@ def _exact_grant_state(
     runtime_snapshot: PluginRuntimeLoadingResult,
     publication: _PublishedRuntimeParticipant | None = None,
     plugin_source_roots: tuple[Path, ...] = (),
+    storage_session=None, transaction_scope=None,
 ) -> _CurrentInferenceChildState:
     try:
         expected = ScopedPermissionGrant(
@@ -787,6 +790,7 @@ def _exact_grant_state(
             expected=expected,
             storage_provider=runtime_snapshot._publication_metadata.storage_provider,
             runtime_loading_result=runtime_snapshot,
+            storage_session=storage_session, transaction_scope=transaction_scope,
         )
         if publication is not None:
             publication._require_local_identity(

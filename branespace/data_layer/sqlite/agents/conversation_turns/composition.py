@@ -564,14 +564,17 @@ class SQLiteConversationSession:
         self.require_active(scope)
         return sqlite_transaction_utc_timestamp(self._connection)
 
-    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+    def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
-        return SQLiteSequentialInitializationRuntimeStore(
+        runtime = SQLiteSequentialInitializationRuntimeStore(
             self._connection,
             job_id=job_id,
             run_id=run_id,
             transactions=self.transactions,
             scope=scope,
+        )
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions,
         )
 
     def require_active(self, scope):

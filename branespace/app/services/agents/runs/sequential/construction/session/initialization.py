@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
 )
@@ -25,9 +26,6 @@ from branespace.app.services.agents.runs.sequential.construction.initial.memory_
     SequentialResponseConstructionBoundMemoryInitialOwner,
     SequentialResponseConstructionBoundMemoryRunCustody,
     _require_sequential_response_construction_initial_memory_owner_mode,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _scope_seed_matches_computer_profile,
@@ -86,6 +84,7 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -261,12 +260,23 @@ def _initialize_approved_sequential_response_construction_agent_session(
                 authority_scope=authority_scope,
             )
 
-        with storage_inputs["storage_provider"].session() as storage:
-            challenge_store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(storage_inputs["expected_history"], scope=scope)
+        # Resolve plugin-owned resources before opening the consumption writer.
+        # Its fresh phase repeats the authority checks without plugin callbacks.
+        with closing(RunStorage(
+            storage_inputs["storage_provider"], storage_inputs["expected_history"],
+        )) as owner:
+            with owner.read("response_construction.resolve_inputs") as phase:
+                resolver_cursor = phase.session.preparation_changes.read().cursor
+            inspection = currentness.inspect_before_consumption(challenge=approved_challenge)
+            with owner.write("response_construction.initialize") as phase:
+                storage, scope = phase.session, phase.scope
+                challenge_store = storage.sequential_challenges
                 transaction_now = storage.transaction_utc_timestamp(scope)
-                inspection = currentness.inspect_before_consumption(challenge=approved_challenge)
+                if inspection is CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
+                    inspection = currentness.inspect_before_consumption(
+                        challenge=approved_challenge, storage_phase=phase,
+                        resolver_cursor=resolver_cursor,
+                    )
                 if inspection.state == "drift":
                     if inspection.invalidation_code is None:
                         raise RuntimeError(_INITIALIZATION_UNAVAILABLE)
@@ -366,7 +376,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
             if invalidated is None:
                 handoff._mark_lifecycle_committed()
                 committed = True
-    except TransactionOutcomeUnknownError:
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         failure_state = "outcome_unknown"
     except Exception:
         failure_state = "outcome_unknown" if committed else "unavailable"

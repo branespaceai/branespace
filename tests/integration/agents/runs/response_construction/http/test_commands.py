@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
 from typing import Any, cast
@@ -16,6 +17,9 @@ from branespace.app.server.features.agents.agent_runs.sequential_composition imp
 )
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
+)
+from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
+    SequentialRunResponseConstructionInitialCurrentnessCustody,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
@@ -41,6 +45,9 @@ from branespace.app.services.agents.runs.sequential.http.construction.transport_
     _SequentialHttpResponseConstructionResponseDestination,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.facets.computer_facets import (
+    ComputerResourceResolverReference,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     parse_sequential_run_response_construction_prepare_result,
 )
@@ -54,6 +61,8 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.extensions.runtime import RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.runs.response_construction.http.test_metadata_projection import (
     _BEFORE_EXPIRY,
     _http_fixture,
@@ -512,6 +521,78 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
             json=payload["challenge_packet"],
         )
 
+    def test_initial_resolver_revocation_blocks_lifecycle_and_model_dispatch(self):
+        client, payload, model, headers, packet = self.approve_response()
+        calls = tuple(model.server.calls)
+
+        def revoke(custody, provider):
+            child = custody._composition.model.child
+            with provider.session() as writer:
+                result = ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                ).revoke(
+                    caller_plugin_id=child.caller_activation.plugin_id,
+                    capability_name="model.infer", risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id=child.authority_scope.schema_id,
+                    authority_scope_digest=child.authority_scope.digest,
+                    actor_id="fixture.operator",
+                )
+            self.assertTrue(result.grant_found)
+            self.assertFalse(result.already_revoked)
+
+        with _initial_resolver_callback(self, revoke):
+            response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["state"], "approval_denied")
+        self.assertEqual(tuple(model.server.calls), calls)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            challenge = storage.sequential_challenges.get(packet.challenge_id)
+            self.assertIs(challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED)
+            self.assertEqual(storage.runtime.list_jobs(), ())
+            self.assertEqual(
+                storage.events.list_events_by_type(event_types=("kernel.run.created",)), (),
+            )
+
+    def test_unrelated_durable_write_during_initial_resolver_does_not_reject_run(self):
+        client, payload, _, headers, _ = self.approve_response()
+
+        def write_unrelated(_custody, provider):
+            with provider.session() as writer, writer.transaction() as scope:
+                writer.runtime_commands.create_job_in_current_transaction(
+                    scope=scope, job_type="fixture.unrelated", payload={},
+                    actor_id="fixture.operator",
+                )
+
+        with _initial_resolver_callback(self, write_unrelated):
+            response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "succeeded")
+
+    def test_runtime_change_during_initial_resolver_invalidates_before_lifecycle(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+
+        client, payload, model, headers, packet = self.approve_response()
+        calls = tuple(model.server.calls)
+
+        def disable_resource(custody, provider):
+            composition = custody._composition
+            disable_plugin(
+                home=composition.app_home, storage_provider=provider,
+                plugin_source_roots=composition.source_roots,
+                plugin_id=composition.binding.computer_binding["provider_plugin_id"],
+                command_origin="local.cli", actor_id="fixture.operator",
+            )
+
+        with _initial_resolver_callback(self, disable_resource):
+            response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(tuple(model.server.calls), calls)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            challenge = storage.sequential_challenges.get(packet.challenge_id)
+            self.assertIs(challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED)
+            self.assertEqual(challenge.invalidation_code.value, "generation_changed")
+            self.assertEqual(storage.runtime.list_jobs(), ())
+
     def test_selected_operator_transforms_only_the_one_time_disclosure(self):
         client, payload, model, headers, _ = self.approve_response(response_operator=True)
         model.server.response_text = "Inspect https://response.invalid/private-canary carefully."
@@ -590,6 +671,42 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
         self.assertEqual(model.server.retention_calls, 1)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             self.assertEqual(storage.events.list_events(), before)
+
+
+@contextmanager
+def _initial_resolver_callback(case, callback):
+    inspect = SequentialRunResponseConstructionInitialCurrentnessCustody.inspect_before_consumption
+    resolve = ComputerResourceResolverReference.resolve
+    invoked = []
+
+    def inspect_boundary(custody, **arguments):
+        if arguments.get("storage_phase") is not None:
+            with patch.object(
+                ComputerResourceResolverReference, "resolve",
+                side_effect=AssertionError("Resource resolver entered an initialization writer"),
+            ):
+                return inspect(custody, **arguments)
+        provider = custody._storage_inputs(custody._composition.app_home)["storage_provider"]
+
+        def resolved(resolver):
+            physical = getattr(provider, "connection_owner", None)
+            if physical is not None:
+                case.assertEqual(physical.state().active, 0)
+            result = resolve(resolver)
+            if not invoked:
+                callback(custody, provider)
+                invoked.append(True)
+            return result
+
+        with patch.object(ComputerResourceResolverReference, "resolve", resolved):
+            return inspect(custody, **arguments)
+
+    with patch.object(
+        SequentialRunResponseConstructionInitialCurrentnessCustody,
+        "inspect_before_consumption", inspect_boundary,
+    ):
+        yield
+    case.assertEqual(invoked, [True])
 
 
 class SQLiteSelectedResponseConstructionTests(

@@ -542,14 +542,17 @@ class MySQLConversationSession:
             "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(0) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual",
         )["value"]
 
-    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+    def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
-        return MySQLSequentialInitializationRuntimeStore(
+        runtime = MySQLSequentialInitializationRuntimeStore(
             self._connection,
             transactions=self.transactions,
             scope=scope,
             job_id=job_id,
             run_id=run_id,
+        )
+        return ObservedRuntimeCommands(
+            runtime=runtime, events=self.events, transactions=self.transactions,
         )
 
     def require_active(self, scope):

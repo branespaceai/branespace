@@ -9,6 +9,7 @@ from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     sequential_run_computer_resource_matches_profile,
@@ -250,11 +251,15 @@ class SequentialRunResponseConstructionInitialCurrentnessCustody:
         self,
         *,
         challenge: SequentialRunResponseConstructionSupervisedChallenge,
+        storage_phase: RunStoragePhase | None = None,
+        resolver_cursor=None,
     ) -> SequentialRunResponseConstructionInitialCurrentnessResult:
         return _inspect_attempt(
             self,
             challenge=challenge,
             expected_state=SequentialRunSupervisedChallengeState.APPROVED,
+            storage_phase=storage_phase,
+            resolver_cursor=resolver_cursor,
         )
 
     def _transfer_after_consumed_readback(self, **values: object):
@@ -476,6 +481,8 @@ def _inspect_attempt(
     *,
     challenge: object,
     expected_state: SequentialRunSupervisedChallengeState,
+    storage_phase=None,
+    resolver_cursor=None,
 ) -> SequentialRunResponseConstructionInitialCurrentnessResult:
     if (
         type(custody) is not SequentialRunResponseConstructionInitialCurrentnessCustody
@@ -489,6 +496,32 @@ def _inspect_attempt(
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
             )
         try:
+            if storage_phase is not None:
+                if type(storage_phase) is not RunStoragePhase:
+                    return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
+                storage_phase.require()
+                inputs = custody._storage_inputs(custody._composition.app_home)
+                if (storage_phase.owner.provider is not inputs["storage_provider"]
+                        or storage_phase.owner.history != inputs["expected_history"]):
+                    return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
+                if resolver_cursor is None:
+                    return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
+                changes = storage_phase.session.preparation_changes.read(
+                    cursor=resolver_cursor, scope=storage_phase.scope,
+                )
+                # Full namespace resolution happened outside this writer. A
+                # publication during that callback must not escape its fence.
+                if changes.invalidate_all or any(
+                    kind == "plugin_runtime" for kind, _ in changes.changed_keys
+                ):
+                    return _drift(
+                        SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
+                    )
+                computer_plugin = custody._composition.binding.computer_binding["provider_plugin_id"]
+                if changes.affects((("plugin", computer_plugin),)):
+                    return _drift(
+                        SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
+                    )
             if challenge.state is not expected_state:
                 return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
             validate_sequential_run_response_construction_challenge_prepare_result(
@@ -497,15 +530,19 @@ def _inspect_attempt(
             )
         except Exception:
             return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
-        return _inspect_composition(custody, challenge=challenge)
+        return _inspect_composition(custody, challenge=challenge, storage_phase=storage_phase)
 
 
 def _inspect_composition(
     custody: SequentialRunResponseConstructionInitialCurrentnessCustody,
     *,
     challenge: SequentialRunResponseConstructionSupervisedChallenge | None,
+    storage_phase=None,
 ) -> SequentialRunResponseConstructionInitialCurrentnessResult:
     composition = custody._composition
+    storage_inputs = {} if storage_phase is None else {
+        "storage_session": storage_phase.session, "transaction_scope": storage_phase.scope,
+    }
     construction = _inspect_construction(composition, challenge=challenge)
     if construction is not CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN:
         return construction
@@ -532,6 +569,7 @@ def _inspect_composition(
             binding=composition.binding,
             recipe=composition.worker_recipe,
             model_child=composition.model.child,
+            **storage_inputs,
         )
         classified = _classify_external(
             agent,
@@ -542,6 +580,7 @@ def _inspect_composition(
         settings = composition.settings_currentness.inspect(
             binding=composition.binding,
             worker_settings=composition.worker_settings,
+            **storage_inputs,
         )
         if settings is SequentialExecutionCurrentnessState.DENIED:
             return _drift(
@@ -554,6 +593,7 @@ def _inspect_composition(
             source_roots=composition.source_roots,
             binding=composition.binding,
             child=composition.model.child,
+            **storage_inputs,
         )
         classified = _classify_external(
             model,
@@ -567,6 +607,7 @@ def _inspect_composition(
             run_policy=composition.computer_policy,
             run_limits=composition.computer_limits,
             host_generation_id=composition.binding.payload["host_generation_id"],
+            storage_phase=storage_phase,
         )
         return _classify_external(
             computer,
