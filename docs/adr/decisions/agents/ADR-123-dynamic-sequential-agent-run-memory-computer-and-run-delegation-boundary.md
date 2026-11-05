@@ -6,6 +6,14 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-05 with ADR-175: initial challenge preparation, expiry,
+approval and invalidation each own one admitted writer. Their native commands
+return exact validated receipts; acknowledged commit and confirmed cleanup
+replace routine post-commit challenge lookup. A winning decision remains that
+writer's result even if a later owner advances the challenge. Receipts grant no
+later consumption or effect authority; live custody and the consumption CAS
+retain their independent owner. Standalone inspection owns one fresh snapshot.
+
 Clarified 2026-11-04: a known callback or delivery authority denial retains
 `binding_or_authority_changed` through settlement and failure closure. Later
 reapproval cannot erase that fatal attempt. The original owner may close its

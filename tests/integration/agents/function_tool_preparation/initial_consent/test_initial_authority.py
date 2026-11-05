@@ -41,6 +41,7 @@ from branespace.app.services.agents.sessions.context.function_tool_context impor
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.agents.sessions.context.selection import record_context_selection
 from branespace.app.services.agents.sessions.context.turn_context import (
     conversation_context,
     operation_workspace,
@@ -59,8 +60,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     sequential_agent_run_authority_scope,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-    AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnSelection,
 )
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -148,9 +147,8 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             # The production materializer and its grants are tested separately.
             source = AgentRunConversationHistorySource((), False)
             with self.owner.harness.transactions.transaction():
-                self.owner.harness.events.append(
-                    event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-                    source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                record_context_selection(
+                    self.owner.harness.events,
                     actor_id="local.node.operator",
                     payload=_selection_payload(self.turn, source, []),
                 )
@@ -159,7 +157,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             )
             request["request"]["metadata"].update(
                 {
-                    "branespace.conversation_context.v1": conversation_context(source),
+                    "branespace.conversation_context.v2": conversation_context(source),
                     "branespace.operation_workspace.v1": operation_workspace(workspace),
                 }
             )

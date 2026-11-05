@@ -250,7 +250,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             assert durable is not None
             self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
 
-    def test_approval_strict_readback_failure_is_outcome_unknown(self) -> None:
+    def test_approval_uses_its_writer_receipt_without_another_readback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
@@ -270,11 +270,8 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
                         persistence.SequentialRunInitialChallengePersistenceUnavailableError
                     ),
                 ),
-                self.assertRaises(
-                    persistence.SequentialRunInitialChallengePersistenceOutcomeUnknownError
-                ),
             ):
-                persistence.apply_cli_sequential_run_challenge_decision(
+                approved = persistence.apply_cli_sequential_run_challenge_decision(
                     app_home=fixture.app_home,
                     expected=challenge,
                     prepare_result=custody.prepare_result,
@@ -290,6 +287,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             )
             assert durable is not None
             self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
+            self.assertEqual(durable, approved)
 
 
 class _CloseFailureAfterExit:

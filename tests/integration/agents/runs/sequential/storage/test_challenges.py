@@ -6,7 +6,7 @@ import os
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,7 +43,10 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState as Preparation,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from tests.integration.agents.runs.sequential.admission import test_initial_challenge as fixture
 from tests.integration.substrate.persistence import test_conversation_storage as native
 
@@ -52,6 +55,9 @@ CONSUMED_AT = "2026-08-01T12:00:03Z"
 
 class SelectedChallengeContract:
     def initialize_case(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.provider = replace(self.provider, expected_history=history)
         self.consent = fixture._prepared_fixture(
             Path(self.temp.name) / "consent", resources=self.enterContext(ExitStack())
         )
@@ -83,7 +89,7 @@ class SelectedChallengeContract:
     def read(self):
         return app.read_durable_sequential_run_challenge(
             app_home=self.app_home,
-            storage_provider=self.reopen(),
+            storage_provider=replace(self.reopen(), expected_history=self.provider.expected_history),
             challenge_id=self.challenge.challenge_id,
         )
 
@@ -210,10 +216,26 @@ class SelectedChallengeContract:
         self.assertIs(receipt.challenge.state, State.EXPIRED)
         self.assertEqual(self.read(), receipt.challenge)
 
-    def test_failed_fresh_readback_is_unknown_without_retrying_approval(self):
+    def test_lost_commit_acknowledgement_is_unknown_without_retrying_approval(self):
         self.prepare()
+        phase = type(self.provider).phase_session
+
+        @contextmanager
+        def lose_commit(provider, **options):
+            with phase(provider, **options) as owner:
+                transaction = type(owner).admitted_transaction
+
+                @contextmanager
+                def unacknowledged(owner, **values):
+                    with transaction(owner, **values) as result:
+                        yield result
+                    raise TransactionCommitOutcomeUnknownError("synthetic commit acknowledgement")
+
+                with patch.object(type(owner), "admitted_transaction", new=unacknowledged):
+                    yield owner
+
         with (
-            patch.object(app, "read_durable_sequential_run_challenge", side_effect=OSError),
+            patch.object(type(self.provider), "phase_session", new=lose_commit),
             self.assertRaises(app.SequentialRunInitialChallengePersistenceOutcomeUnknownError),
         ):
             self.approve()
@@ -226,9 +248,9 @@ class SelectedChallengeContract:
 
         class FailingCleanup:
             @contextmanager
-            def session(inner, *, readonly=False):
-                with provider.session(readonly=readonly) as session:
-                    yield session
+            def phase_session(inner, **options):
+                with provider.phase_session(**options) as owner:
+                    yield owner
                 raise OSError("synthetic cleanup failure")
 
         self.provider = FailingCleanup()
@@ -363,31 +385,46 @@ class SelectedChallengeContract:
     def test_shared_identity_reader_rejects_ambiguous_cross_profile_tuple(self):
         self.prepare()
         direct = fixture._direct_candidate(self.challenge, value=7004, issued_at=fixture._ISSUED)
-        with self.provider.session() as session, session.transaction():
-            native = not isinstance(session._connection, sqlite3.Connection)
+        with self.corruption_connection() as connection:
+            native = not isinstance(connection, sqlite3.Connection)
             # Both admissions reject this overlap. Restore the exact insert
             # guard after corrupting only this disposable database for readback.
             if native:
-                session._connection.execute(
+                connection.execute(
                     "ALTER TABLE computer_supervised_challenges DISABLE TRIGGER direct_challenge_insert_guard"
                 )
             else:
-                trigger = session._connection.execute(
+                trigger = connection.execute(
                     "SELECT sql FROM sqlite_schema WHERE type = 'trigger' "
                     "AND name = 'computer_supervised_challenges_cross_profile_insert'"
                 ).fetchone()["sql"]
-                session._connection.execute(
+                connection.execute(
                     "DROP TRIGGER computer_supervised_challenges_cross_profile_insert"
                 )
-            self.raw_direct(session._connection, direct)
+            self.raw_direct(connection, direct)
             if native:
-                session._connection.execute(
+                connection.execute(
                     "ALTER TABLE computer_supervised_challenges ENABLE TRIGGER direct_challenge_insert_guard"
                 )
             else:
-                session._connection.execute(trigger)
+                connection.execute(trigger)
         with self.assertRaises(SequentialRunChallengePersistenceError):
             self.active_identity()
+
+    @contextmanager
+    def corruption_connection(self):
+        # Corrupt only this disposable fixture through its maintenance credentials;
+        # ordinary runtime owners correctly prohibit dropping their own guards.
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.sqlite.database.manager import connect_existing_database
+
+        if hasattr(self, "path"):
+            with closing(connect_existing_database(self.path)) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                yield connection
+        else:
+            with open_connection(self.destination) as connection, connection.transaction():
+                yield connection
 
     def test_preparing_new_challenge_expires_stale_direct_tuple(self):
         direct = fixture._direct_candidate(
@@ -565,7 +602,7 @@ class SelectedChallengeContract:
 
 
 class SQLiteSelectedChallengeTests(SelectedChallengeContract, unittest.TestCase):
-    def test_standalone_approval_retains_owner_through_readback_and_preserves_receipt_on_close_failure(
+    def test_standalone_approval_retains_owner_through_receipt_and_preserves_it_on_close_failure(
         self,
     ):
         from branespace.app.runtime.storage.selection import select_core_storage
@@ -582,14 +619,19 @@ class SQLiteSelectedChallengeTests(SelectedChallengeContract, unittest.TestCase)
         owned = replace(selected, _services=replace(selected._services, close=close))
         read = app.read_durable_sequential_run_challenge
 
-        def confirm(**arguments):
+        phase = type(selected.conversation_storage()).phase_session
+        phases = []
+
+        def confirm(provider, **arguments):
             self.assertEqual(closed, [])
-            self.assertIs(arguments["storage_provider"], selected.conversation_storage())
-            return read(**arguments)
+            self.assertIs(provider, selected.conversation_storage())
+            phases.append(provider)
+            return phase(provider, **arguments)
 
         with (
             patch.object(app, "select_core_storage", return_value=owned) as choose,
-            patch.object(app, "read_durable_sequential_run_challenge", side_effect=confirm),
+            patch.object(type(selected.conversation_storage()), "phase_session", new=confirm),
+            patch.object(app, "read_durable_sequential_run_challenge", side_effect=AssertionError),
             patch.object(app, "_transaction_utc_timestamp", return_value=fixture._AFTER_APPROVAL),
             self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
         ):
@@ -605,6 +647,7 @@ class SQLiteSelectedChallengeTests(SelectedChallengeContract, unittest.TestCase)
         self.assertTrue(receipt.applied)
         self.assertIs(receipt.challenge.state, State.APPROVED)
         choose.assert_called_once_with(self.app_home.resolve())
+        self.assertEqual(len(phases), 1)
         self.assertEqual(closed, [True])
         self.assertNotIn("private native", " ".join(logs.output))
         self.assertEqual(

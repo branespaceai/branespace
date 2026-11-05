@@ -118,6 +118,11 @@ class SQLiteSequentialRunChallengeStore:
                 "new initial Run challenge is not active at preparation."
             )
 
+        with repository_write(self, scope):
+            return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
+
+    def _prepare_current(self, *, scope, exact, now, now_value):
+
         try:
             mixed_active_challenge_count(
                 self._connection,

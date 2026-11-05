@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.runtime.storage.selection import (
     close_selected_storage,
     report_storage_cleanup_failure,
     select_core_storage,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -54,12 +53,12 @@ class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
 
 
 class SequentialRunInitialChallengePersistenceOutcomeUnknownError(RuntimeError):
-    """A challenge write or its strict readback may have committed."""
+    """A challenge commit or its cleanup could not be acknowledged."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunCliChallengeDecisionReceipt:
-    """Strictly read-backed proof of whether this exact CLI CAS won."""
+    """Acknowledged native proof of whether this exact CLI CAS won."""
 
     challenge: SequentialRunSupervisedChallenge
     applied: bool
@@ -80,7 +79,7 @@ class SequentialRunCliChallengeDecisionReceipt:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunWebChallengeDecisionReceipt:
-    """Strictly read-backed proof of whether this exact verified-Web CAS won."""
+    """Acknowledged native proof of whether this exact verified-Web CAS won."""
 
     challenge: SequentialRunSupervisedChallenge
     applied: bool
@@ -101,7 +100,7 @@ class SequentialRunWebChallengeDecisionReceipt:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunImplicitChallengeDecisionReceipt:
-    """Read-backed proof that effect authority was not delegated by outer approval."""
+    """Acknowledged native proof that effect authority was not delegated by outer approval."""
 
     challenge: SequentialRunSupervisedChallenge
     applied: bool
@@ -128,7 +127,7 @@ def prepare_durable_sequential_run_challenge(
     challenge: SequentialRunSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult:
-    """Persist one content-free prepared challenge and strictly read it back."""
+    """Persist one content-free challenge and acknowledge its exact native receipt."""
 
     if storage_provider is None:
         return _run_owned_challenge_operation(
@@ -139,52 +138,30 @@ def prepare_durable_sequential_run_challenge(
             now=now,
         )
 
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         provider = storage_provider
         _require_canonical_timestamp(now)
         exact = revalidate_sequential_run_supervised_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("challenge preparation requires prepared state.")
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                result = store.prepare(
-                    scope=scope,
-                    challenge=exact,
-                    now=_transaction_utc_timestamp(session, scope),
-                )
-                session.require_participants(scope)
-            committed = True
+            result = store.prepare(
+                scope=scope,
+                challenge=exact,
+                now=_transaction_utc_timestamp(session, scope),
+            )
+            if result.state is SequentialRunChallengePreparationState.PREPARED:
+                if result.challenge != exact:
+                    raise ValueError("prepared challenge receipt is inexact.")
+            elif result.challenge is not None or store.get(exact.challenge_id) is not None:
+                raise ValueError("refused challenge unexpectedly became durable.")
+        return result
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-    try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=exact.challenge_id,
-        )
-        if result.state is SequentialRunChallengePreparationState.PREPARED:
-            if result.challenge != exact or readback != exact:
-                raise ValueError("prepared challenge readback is inexact.")
-            return SequentialRunChallengePreparationResult(
-                state=result.state,
-                challenge=readback,
-            )
-        if result.challenge is not None or readback is not None:
-            raise ValueError("refused challenge unexpectedly became durable.")
-        return result
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
 def read_durable_sequential_run_challenge(
@@ -194,7 +171,7 @@ def read_durable_sequential_run_challenge(
     expected_history: CoreHistoryAdmission | None = None,
     challenge_id: str,
 ) -> SequentialRunSupervisedChallenge | None:
-    """Read and revalidate one content-free challenge from a fresh connection."""
+    """Read and revalidate one content-free challenge in a fresh owned snapshot."""
 
     if storage_provider is None:
         return _run_owned_challenge_operation(
@@ -208,10 +185,12 @@ def read_durable_sequential_run_challenge(
     try:
         _app_home(app_home)
         provider = storage_provider
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            if expected_history is not None:
-                session.history.require_current(expected_history)
+        with (
+            provider.phase_session(readonly=True, expected_history=expected_history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             challenge = session.sequential_challenges.get(challenge_id)
+        _require_challenge_cleanup(session)
         if challenge is not None:
             revalidate_sequential_run_supervised_challenge(challenge)
         return challenge
@@ -227,7 +206,7 @@ def access_durable_sequential_run_challenge(
     challenge_id: str,
     now: str,
 ) -> SequentialRunSupervisedChallenge | None:
-    """Apply exact expiry-on-access and strictly confirm the resulting row."""
+    """Apply exact expiry-on-access in its acknowledged writer."""
 
     if storage_provider is None:
         return _run_owned_challenge_operation(
@@ -238,42 +217,22 @@ def access_durable_sequential_run_challenge(
             now=now,
         )
 
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         provider = storage_provider
         _require_canonical_timestamp(now)
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=challenge_id,
-                    now=_transaction_utc_timestamp(session, scope),
-                )
-                session.require_participants(scope)
-            committed = True
+            accessed = store.access(
+                scope=scope,
+                challenge_id=challenge_id,
+                now=_transaction_utc_timestamp(session, scope),
+            )
+        return accessed
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-    try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=challenge_id,
-        )
-        if readback != accessed:
-            raise ValueError("challenge access readback is inexact.")
-        return readback
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
 def apply_cli_sequential_run_challenge_decision(
@@ -286,7 +245,7 @@ def apply_cli_sequential_run_challenge_decision(
     approval_phrase: str | None,
     transitioned_at: str,
 ) -> SequentialRunSupervisedChallenge:
-    """Apply one verified CLI phrase result with CAS and strict readback."""
+    """Apply one verified CLI phrase result with CAS and an acknowledged receipt."""
 
     return apply_cli_sequential_run_challenge_decision_with_receipt(
         app_home=app_home,
@@ -322,9 +281,8 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
             transitioned_at=transitioned_at,
         )
 
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         provider = storage_provider
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
@@ -343,62 +301,43 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
             challenge_packet=prepare_result.challenge_packet,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
         )
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                transaction_now = _transaction_utc_timestamp(session, scope)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            transaction_now = _transaction_utc_timestamp(session, scope)
+            accessed = store.access(
+                scope=scope,
+                challenge_id=exact.challenge_id,
+                now=transaction_now,
+            )
+            if accessed is None:
+                raise ValueError("initial Run challenge disappeared.")
+            if accessed == exact:
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                replacement = decide_sequential_run_challenge_cli(
+                    exact,
+                    prepare_result=prepare_result,
+                    decision=decision,
+                    approval_phrase=approval_phrase,
+                    transitioned_at=transaction_now,
                 )
-                if accessed is None:
-                    raise ValueError("initial Run challenge disappeared.")
-                if accessed == exact:
-                    replacement = decide_sequential_run_challenge_cli(
-                        exact,
-                        prepare_result=prepare_result,
-                        decision=decision,
-                        approval_phrase=approval_phrase,
-                        transitioned_at=transaction_now,
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("CLI challenge decision write is inexact.")
-                    applied = True
-                else:
-                    written = accessed
-                    applied = False
-                session.require_participants(scope)
-            committed = True
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope,
+                    expected=exact,
+                    replacement=replacement,
+                )
+                if written != replacement:
+                    raise ValueError("CLI challenge decision write is inexact.")
+                applied = True
+            else:
+                written = accessed
+                applied = False
+            receipt = SequentialRunCliChallengeDecisionReceipt(challenge=written, applied=applied)
+        return receipt
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-    try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=exact.challenge_id,
-        )
-        if readback != written:
-            raise ValueError("CLI challenge decision readback is inexact.")
-        return SequentialRunCliChallengeDecisionReceipt(
-            challenge=written,
-            applied=applied,
-        )
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
 def apply_verified_web_sequential_run_challenge_decision_with_receipt(
@@ -424,9 +363,8 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
             transitioned_at=transitioned_at,
         )
 
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         provider = storage_provider
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
@@ -438,61 +376,42 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
         )
         if type(decision) is not SequentialRunApprovalDecisionValue:
             raise ValueError("Web decision is inexact.")
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                transaction_now = _transaction_utc_timestamp(session, scope)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            transaction_now = _transaction_utc_timestamp(session, scope)
+            accessed = store.access(
+                scope=scope,
+                challenge_id=exact.challenge_id,
+                now=transaction_now,
+            )
+            if accessed is None:
+                raise ValueError("initial Run challenge disappeared.")
+            if accessed == exact:
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                replacement = decide_sequential_run_challenge_verified_web(
+                    exact,
+                    prepare_result=prepare_result,
+                    decision=decision,
+                    transitioned_at=transaction_now,
                 )
-                if accessed is None:
-                    raise ValueError("initial Run challenge disappeared.")
-                if accessed == exact:
-                    replacement = decide_sequential_run_challenge_verified_web(
-                        exact,
-                        prepare_result=prepare_result,
-                        decision=decision,
-                        transitioned_at=transaction_now,
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("Web challenge decision write is inexact.")
-                    applied = True
-                else:
-                    written = accessed
-                    applied = False
-                session.require_participants(scope)
-            committed = True
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope,
+                    expected=exact,
+                    replacement=replacement,
+                )
+                if written != replacement:
+                    raise ValueError("Web challenge decision write is inexact.")
+                applied = True
+            else:
+                written = accessed
+                applied = False
+            receipt = SequentialRunWebChallengeDecisionReceipt(challenge=written, applied=applied)
+        return receipt
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-    try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=exact.challenge_id,
-        )
-        if readback != written:
-            raise ValueError("Web challenge decision readback is inexact.")
-        return SequentialRunWebChallengeDecisionReceipt(
-            challenge=written,
-            applied=applied,
-        )
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
 def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
@@ -521,7 +440,6 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
             _remote_turn=_remote_turn,
         )
 
-    committed = False
     try:
         home = _app_home(app_home)
         provider = storage_provider
@@ -550,68 +468,53 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 raise ValueError("remote initial authority is unavailable.")
         elif _remote_turn is not None:
             raise ValueError("local initial authority cannot be remote.")
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                if remote:
-                    _remote_turn.require_in_session(session)
-                storage_authority_revalidator(session, scope)
-                transaction_now = _transaction_utc_timestamp(session, scope)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            if remote:
+                _remote_turn.require_in_session(session)
+            storage_authority_revalidator(session, scope)
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            transaction_now = _transaction_utc_timestamp(session, scope)
+            accessed = store.access(
+                scope=scope,
+                challenge_id=exact.challenge_id,
+                now=transaction_now,
+            )
+            if accessed is None:
+                raise ValueError("initial Run challenge disappeared.")
+            if accessed == exact:
+                approve = (
+                    approve_remote_run_challenge_without_effect_delegation
+                    if remote
+                    else approve_sequential_run_challenge_without_effect_delegation
                 )
-                if accessed is None:
-                    raise ValueError("initial Run challenge disappeared.")
-                if accessed == exact:
-                    approve = (
-                        approve_remote_run_challenge_without_effect_delegation
-                        if remote
-                        else approve_sequential_run_challenge_without_effect_delegation
-                    )
-                    replacement = approve(
-                        exact,
-                        prepare_result=prepare_result,
-                        transitioned_at=transaction_now,
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("implicit challenge decision write is inexact.")
-                    applied = True
-                else:
-                    written = accessed
-                    applied = False
-                session.require_participants(scope)
-            committed = True
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                replacement = approve(
+                    exact,
+                    prepare_result=prepare_result,
+                    transitioned_at=transaction_now,
+                )
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope,
+                    expected=exact,
+                    replacement=replacement,
+                )
+                if written != replacement:
+                    raise ValueError("implicit challenge decision write is inexact.")
+                applied = True
+            else:
+                written = accessed
+                applied = False
+            receipt = SequentialRunImplicitChallengeDecisionReceipt(
+                challenge=written, applied=applied
+            )
+        return receipt
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-    try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=exact.challenge_id,
-        )
-        if readback != written:
-            raise ValueError("implicit challenge decision readback is inexact.")
-        return SequentialRunImplicitChallengeDecisionReceipt(
-            challenge=written,
-            applied=applied,
-        )
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
 def invalidate_durable_sequential_run_challenge(
@@ -635,9 +538,8 @@ def invalidate_durable_sequential_run_challenge(
             transitioned_at=transitioned_at,
         )
 
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         provider = storage_provider
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state not in {
@@ -652,51 +554,58 @@ def invalidate_durable_sequential_run_challenge(
             invalidation_code=invalidation_code,
             transitioned_at=transitioned_at,
         )
-        with provider.session() as session:
+        with _challenge_writer(provider, expected_history) as (session, scope):
             store = session.sequential_challenges
-            with runtime_currentness_transaction(session) as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                current = store.get(exact.challenge_id)
-                if current == exact:
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                elif current is None:
-                    raise ValueError("initial Run challenge disappeared.")
-                else:
-                    written = current
-                session.require_participants(scope)
-            committed = True
+            current = store.get(exact.challenge_id)
+            if current == exact:
+                written = store.compare_and_set(
+                    scope=scope,
+                    expected=exact,
+                    replacement=replacement,
+                )
+            elif current is None:
+                raise ValueError("initial Run challenge disappeared.")
+            else:
+                written = current
+        return written
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
-        if committed:
-            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
 
+
+@contextmanager
+def _challenge_writer(provider, expected_history):
+    """Own admission, canonical writes, acknowledgement and scope cleanup."""
+    committed = False
     try:
-        readback = read_durable_sequential_run_challenge(
-            app_home=home,
-            storage_provider=provider,
-            expected_history=expected_history,
-            challenge_id=exact.challenge_id,
-        )
-        if readback != written:
-            raise ValueError("challenge invalidation readback is inexact.")
-        return written
-    except Exception:
-        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        with (
+            plugin_runtime_callback_gate(),
+            provider.phase_session(expected_history=expected_history) as owner,
+        ):
+            with owner.admitted_transaction() as (session, scope, _):
+                yield session, scope
+            committed = True
+        _require_challenge_cleanup(session)
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception as error:
+        if committed:
+            raise TransactionOutcomeUnknownError("Challenge cleanup is unconfirmed.") from error
+        raise
+
+
+def _require_challenge_cleanup(session):
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is None or cleanup.confirmed is not True:
+        raise TransactionOutcomeUnknownError("Challenge cleanup is unconfirmed.")
 
 
 def _run_owned_challenge_operation(operation, *, app_home, readonly=False, **arguments):
-    """Own the entire challenge transaction and its strict confirmation readback.
+    """Own selected services until the challenge operation is acknowledged.
 
-    Each write caller returns only a settled, exactly read-backed challenge
-    result. Cleanup cannot turn that proof into a request to replay the write.
-    This helper is private to those closed challenge operations.
+    Closing the services owner cannot turn its already acknowledged operation
+    into a request to replay the write.
     """
     try:
         selected = select_core_storage(_app_home(app_home))

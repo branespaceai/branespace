@@ -29,6 +29,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     SequentialAgentSessionInitializationResult,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,
@@ -194,6 +195,9 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             )
             register_direct_live_computer_challenge_owner(
                 app_home=arranged.base.app_home,
+                storage_provider=runtime_storage_provider(
+                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
+                ),
                 authority_scope=direct.authority_scope,
                 physical_resource_lock_id=direct.physical_resource_lock_id,
                 challenge_id=direct.challenge_id,
@@ -365,11 +369,17 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             assert isinstance(direct.prepare_result, ComputerExecutionPrepareResult)
             direct_challenge = read_durable_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=runtime_storage_provider(
+                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
+                ),
                 challenge_id=direct.prepare_result.plan.challenge_id,
             )
             assert direct_challenge is not None
             direct_decision = apply_presenter_decision(
                 app_home=arranged.base.app_home,
+                storage_provider=runtime_storage_provider(
+                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
+                ),
                 expected=direct_challenge,
                 presenter_approved=True,
                 transitioned_at=arranged.consumed_at,
@@ -605,6 +615,9 @@ def _fixed_utc_clock(timestamp: str) -> Callable[[], datetime]:
 def _direct_service(arranged: object) -> DirectSupervisedComputerExecutionService:
     return DirectSupervisedComputerExecutionService(
         app_home=arranged.base.app_home,
+        storage_provider=runtime_storage_provider(
+            arranged.base.app_home, arranged.base.mounted_runtime.loading_result
+        ),
         catalog=arranged.base.mounted_runtime.computer_resources,
         process_gates=arranged.base.computer_process_gates,
         utc_clock=lambda: datetime.strptime(

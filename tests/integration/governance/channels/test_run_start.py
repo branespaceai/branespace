@@ -34,8 +34,8 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.integration.agents.function_tool_preparation.storage import (
     test_profile,
 )
-from tests.integration.agents.function_tools.execution import test_model_moves as model_fixture
 from tests.integration.governance.channels import test_submission as fixture
+from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as values
 
 
@@ -43,8 +43,7 @@ class RemoteRunStartTests(unittest.TestCase):
     def fixture(self):
         f = fixture.RemoteSubmissionTests()
         self.addCleanup(f.doCleanups)
-        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            f.setUp()
+        setup_context_worker(f, type(f).setUp, expand_tool_result=False)
         _, turn = f.submit()
         controls = _ChannelRouteControls(f.transport)
         self.addCleanup(controls.close)
@@ -552,8 +551,7 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
 
 class SQLiteSelectedRemoteTurnTests(SelectedRemoteTurnContract, unittest.TestCase):
     def setUp(self):
-        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            test_profile.SQLiteProfileTests.setUp(self)
+        setup_context_worker(self, test_profile.SQLiteProfileTests.setUp, expand_tool_result=False)
 
     reopen = test_profile.SQLiteProfileTests.reopen
 
@@ -563,7 +561,6 @@ class SQLiteSelectedRemoteTurnTests(SelectedRemoteTurnContract, unittest.TestCas
 )
 class PostgreSQLSelectedRemoteTurnTests(SelectedRemoteTurnContract, unittest.TestCase):
     def setUp(self):
-        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            test_profile.PostgreSQLProfileTests.setUp(self)
+        setup_context_worker(self, test_profile.PostgreSQLProfileTests.setUp, expand_tool_result=False)
 
     reopen = test_profile.PostgreSQLProfileTests.reopen

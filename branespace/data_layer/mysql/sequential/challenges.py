@@ -138,6 +138,11 @@ class MySQLSequentialRunChallengeStore:
             raise SequentialRunChallengePersistenceError(
                 "new initial Run challenge is not active at preparation."
             )
+
+        with repository_write(self, scope):
+            return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
+
+    def _prepare_current(self, *, scope, exact, now, now_value):
         self._active_count()
         self._expire_stale_challenges(scope=scope, now=now, now_value=now_value)
         direct = MySQLDirectChallengeParticipant(self._connection, transactions=self._transactions)
@@ -355,7 +360,6 @@ class MySQLSequentialRunChallengeStore:
             (authority_scope, physical_resource_lock_id),
         )
         if len(rows) > 1:
-            rows.clear()
             del rows
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge tuple is ambiguous."
@@ -363,7 +367,6 @@ class MySQLSequentialRunChallengeStore:
         if not rows:
             return None
         challenge = _challenge_from_row_or_none(rows[0])
-        rows.clear()
         del rows
         if challenge is None:
             raise SequentialRunChallengePersistenceError(
