@@ -175,7 +175,6 @@ def _publish_sequential_response_construction_memory_runtime_attempt(
     source: object,
     *,
     session: object,
-    event_reader: object,
     vault: object | None,
     destination: object,
 ) -> bool:
@@ -197,8 +196,6 @@ def _publish_sequential_response_construction_memory_runtime_attempt(
             type(source) is not SequentialResponseConstructionBoundMemoryRunCustody
             or type(destination) is not _SequentialResponseConstructionMemoryRuntimeHandoff
             or type(session) is not InitializedSequentialAgentSessionClaim
-            or not callable(getattr(event_reader, "get_event", None))
-            or not callable(getattr(event_reader, "list_events_by_type", None))
         ):
             return False
         source._require_thread()
@@ -276,7 +273,6 @@ def _publish_sequential_response_construction_memory_runtime_attempt(
                 authority_scope=authority,
                 envelope=envelope,
                 session=session,
-                event_reader=event_reader,
                 vault=vault,
                 invocation_id=invocation_id,
                 command_origin=command_origin,

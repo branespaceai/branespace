@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any, NoReturn, Protocol
@@ -12,8 +12,9 @@ from branespace.app.runtime.agent_worker.session import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
@@ -42,11 +43,8 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Move, Run, RunState
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
-    SequentialRunDelegationStore,
 )
-from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.transactions import (
-    RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -221,48 +219,16 @@ class SequentialAgentRunCancellationCoordinator:
     def __init__(
         self,
         *,
-        runtime_store: RuntimeStore | None = None,
-        delegations: SequentialRunDelegationStore | None = None,
-        transactions: RollbackVerifyingTransactionManager | None = None,
-        fence: SequentialCancellationFence | None = None,
-        storage=None,
-        fence_for_phase=None,
+        storage: RunStorage,
+        fence_for_phase,
         terminalizer: SequentialAgentRunTerminalizer | None,
     ) -> None:
-        self._runtime_store = runtime_store
-        self._delegations = delegations
-        self._transactions = transactions
-        self._fence = fence
+        if (type(storage) is not RunStorage or not callable(fence_for_phase)
+                or terminalizer is not None
+                and not callable(getattr(terminalizer, "terminalize_cancellation", None))):
+            raise TypeError("sequential cancellation collaborators are incomplete.")
         self._terminalizer = terminalizer
         self._storage, self._fence_for_phase = storage, fence_for_phase
-        required = (
-            getattr(runtime_store, "get_job", None),
-            getattr(runtime_store, "get_run", None),
-            getattr(runtime_store, "list_moves_for_run", None),
-            getattr(delegations, "get", None),
-            getattr(delegations, "compare_and_set", None),
-            getattr(fence, "require_cancellation_current_in_transaction", None),
-            getattr(fence, "invalidate_pending_computer_approval_in_transaction", None),
-        )
-        if storage is not None:
-            if (
-                any(
-                    value is not None for value in (runtime_store, delegations, transactions, fence)
-                )
-                or not callable(fence_for_phase)
-                or not all(
-                    callable(getattr(storage, name, None))
-                    for name in ("read", "write", "require_phase")
-                )
-                or terminalizer is not None
-                and not callable(getattr(terminalizer, "terminalize_cancellation", None))
-            ):
-                raise TypeError("sequential cancellation collaborators are incomplete.")
-        elif (
-            terminalizer is not None
-            and not isinstance(terminalizer, SequentialAgentRunTerminalizer)
-        ) or not all(callable(item) for item in required):
-            raise TypeError("sequential cancellation collaborators are incomplete.")
 
     def cancel(
         self,
@@ -328,14 +294,10 @@ class SequentialAgentRunCancellationCoordinator:
             # This is the same short linearizer used by the pump's final
             # callback-delivery window.  No provider effect runs under it.
             with plugin_runtime_callback_gate(), window:
-                with self._write_storage() as (storage_phase, active_scope):
-                    scope = active_scope
+                with self._storage.write("cancellation.revoke") as storage_phase:
+                    scope = storage_phase.scope
                     _, delegations = self._stores(storage_phase)
-                    fence = (
-                        self._fence
-                        if storage_phase is None
-                        else self._fence_for_phase(storage_phase)
-                    )
+                    fence = self._fence_for_phase(storage_phase)
                     job, run, delegation, next_callback_ordinal = self._require_cancellable_root(
                         job_id=job_id,
                         run_id=run_id,
@@ -345,14 +307,14 @@ class SequentialAgentRunCancellationCoordinator:
                         storage_phase=storage_phase,
                     )
                     fence.require_cancellation_current_in_transaction(
-                        scope=active_scope,
+                        scope=scope,
                         job=job,
                         run=run,
                         delegation=delegation,
                         reason_code=reason_code,
                     )
                     fence.invalidate_pending_computer_approval_in_transaction(
-                        scope=active_scope,
+                        scope=scope,
                         job=job,
                         run=run,
                         delegation=delegation,
@@ -366,12 +328,12 @@ class SequentialAgentRunCancellationCoordinator:
                         transitioned_at=revoked_at,
                     )
                     revoked = delegations.compare_and_set(
-                        scope=active_scope,
+                        scope=scope,
                         expected_revision=expected_delegation_revision,
                         expected_state=delegation.state,
                         replacement=revoked,
                     )
-                with self._read_storage("cancellation.readback") as read_phase:
+                with self._storage.read("cancellation.readback") as read_phase:
                     _, delegations = self._stores(read_phase)
                     if revoked is None or delegations.get(delegation_id) != revoked:
                         return _outcome_unknown()
@@ -390,7 +352,7 @@ class SequentialAgentRunCancellationCoordinator:
             if scope is None:
                 return _outcome_unknown()
             try:
-                self._require_rolled_back(scope, storage_phase)
+                storage_phase.require_rolled_back()
             except Exception:
                 return _outcome_unknown()
             return _outcome_unknown()
@@ -412,7 +374,7 @@ class SequentialAgentRunCancellationCoordinator:
             if scope is None:
                 return _unavailable()
             try:
-                self._require_rolled_back(scope, storage_phase)
+                storage_phase.require_rolled_back()
             except Exception:
                 return _outcome_unknown()
             return _unavailable()
@@ -496,7 +458,7 @@ class SequentialAgentRunCancellationCoordinator:
         except Exception:
             return _outcome_unknown()
         try:
-            with self._read_storage("cancellation.finish") as storage_phase:
+            with self._storage.read("cancellation.finish") as storage_phase:
                 _, delegations = self._stores(storage_phase)
                 delegation = delegations.get(delegation_id)
         except Exception:
@@ -558,39 +520,10 @@ class SequentialAgentRunCancellationCoordinator:
             terminalization=terminal,
         )
 
-    @contextmanager
-    def _read_storage(self, operation):
-        if self._storage is None:
-            yield None
-        else:
-            with self._storage.read(operation) as storage_phase:
-                yield storage_phase
-
-    @contextmanager
-    def _write_storage(self):
-        if self._storage is None:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                yield None, scope
-        else:
-            with self._storage.write("cancellation.revoke") as storage_phase:
-                yield storage_phase, storage_phase.scope
-
     def _stores(self, storage_phase):
-        if self._storage is None:
-            if storage_phase is not None:
-                raise _CancellationStructuralInvalid
-            return self._runtime_store, self._delegations
         self._storage.require_phase(storage_phase)
         session = storage_phase.session
         return session.runtime, session.sequential_delegations
-
-    def _require_rolled_back(self, scope, storage_phase):
-        if self._storage is None:
-            self._transactions.require_rolled_back(scope)
-        elif storage_phase is None:
-            raise TransactionOutcomeUnknownError("Cancellation rollback is unproven.")
-        else:
-            storage_phase.require_rolled_back()
 
     def _require_cancellable_root(
         self,
@@ -600,7 +533,7 @@ class SequentialAgentRunCancellationCoordinator:
         delegation_id: str,
         expected_revision: int,
         owner: SequentialCancellationOwner,
-        storage_phase=None,
+        storage_phase: RunStoragePhase,
     ) -> tuple[Job, Run, SequentialRunDelegation, int]:
         runtime_store, delegations = self._stores(storage_phase)
         job = runtime_store.get_job(job_id)
@@ -656,7 +589,7 @@ class SequentialAgentRunCancellationCoordinator:
         owner: SequentialCancellationOwner,
     ) -> SequentialCancellationResult:
         try:
-            with self._read_storage("cancellation.classify") as storage_phase:
+            with self._storage.read("cancellation.classify") as storage_phase:
                 runtime_store, delegations = self._stores(storage_phase)
                 job = runtime_store.get_job(job_id)
                 run = runtime_store.get_run(run_id)

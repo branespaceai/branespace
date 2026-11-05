@@ -209,7 +209,6 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
         self,
         *,
         session: InitializedSequentialAgentSessionClaim,
-        event_reader: object,
         vault: object | None,
         destination: object,
     ) -> None:
@@ -222,11 +221,10 @@ class SequentialResponseConstructionBoundMemoryRunCustody(_SelectedV2MemoryNontr
         published = _publish_sequential_response_construction_memory_runtime_attempt(
             self,
             session=session,
-            event_reader=event_reader,
             vault=vault,
             destination=destination,
         )
-        del self, session, event_reader, vault, destination
+        del self, session, vault, destination
         if not published:
             raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE) from None
 

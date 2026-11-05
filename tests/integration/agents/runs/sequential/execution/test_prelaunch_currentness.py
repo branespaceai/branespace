@@ -15,6 +15,7 @@ from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness import (
     prelaunch as prelaunch_module,
 )
@@ -39,7 +40,15 @@ from branespace.app.services.agents.runs.sequential.preparation.session.fixture_
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
+from branespace.app.services.extensions.runtime.loading import runtime_loading
+from branespace.app.services.models.inference.bound_invocations import (
+    _CurrentInferenceChild,
+    _CurrentInferenceChildState,
+)
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -72,9 +81,6 @@ from tests.support.agents.sequential.runtime import (
 
 class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
     def test_composition_borrows_one_phase_and_constructor_acquires_nothing(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
         from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
             capture_sequential_agent_execution_currentness_custody,
         )
@@ -152,22 +158,28 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 ),
             ) as fixture,
             patch.object(
-                runtime_currentness_module,
+                runtime_loading,
                 "load_plugin_runtime_providers",
                 side_effect=AssertionError("Published agent currentness reloaded plugin code"),
             ) as reloaded,
         ):
 
             def inspect():
-                return runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                    app_home=fixture.app_home,
-                    source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    mounted_loading_result=fixture.mounted_runtime.loading_result,
-                    binding=fixture.binding,
-                    recipe=fixture.worker_recipe,
-                    model_child=fixture.model_child,
-                )
+                claim = fixture.custody._prepared.session
+                with (
+                    closing(RunStorage(claim._storage_provider, claim._history)) as storage,
+                    storage.read("fixture.runtime") as phase,
+                ):
+                    return runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
+                        app_home=fixture.app_home,
+                        source_roots=(fixture.source_root,),
+                        mounted_runtime=fixture.mounted_runtime,
+                        mounted_loading_result=fixture.mounted_runtime.loading_result,
+                        binding=fixture.binding,
+                        recipe=fixture.worker_recipe,
+                        model_child=fixture.model_child,
+                        storage_session=phase.session, transaction_scope=phase.scope,
+                    )
 
             self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENT)
             with patch.object(
@@ -209,9 +221,111 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
             reloaded.assert_not_called()
 
+    def test_agent_runtime_helper_revalidates_exact_facet_sidecar_and_artifact(self) -> None:
+        with (
+            _currentness_harness() as harness,
+            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
+            storage.read("fixture.runtime") as phase,
+        ):
+            loading = _agent_runtime_loading(
+                binding=harness.claim.binding,
+                recipe=harness.worker_recipe,
+            )
+            mounted = mount_plugin_runtime(
+                home=harness.app_home,
+                loading_result=loading,
+                source_roots=(harness.source_root,),
+            )
+            stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
+            with (
+                patch.object(
+                    runtime_currentness_module,
+                    "_require_mounted_runtime_current",
+                    return_value=loading,
+                ),
+                patch.object(
+                    runtime_currentness_module,
+                    "verify_plugin_runtime_artifact_stage",
+                    return_value=stage,
+                ),
+            ):
+                result = runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
+                    app_home=harness.app_home,
+                    source_roots=(harness.source_root.resolve(),),
+                    mounted_runtime=mounted,
+                    mounted_loading_result=loading,
+                    binding=harness.claim.binding,
+                    recipe=harness.worker_recipe,
+                    model_child=harness.model_child,
+                    storage_session=phase.session, transaction_scope=phase.scope,
+                )
+                self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
+
+                wrong_stage = SimpleNamespace(artifacts=(SimpleNamespace(path="replacement.py"),))
+                with patch.object(
+                    runtime_currentness_module,
+                    "verify_plugin_runtime_artifact_stage",
+                    return_value=wrong_stage,
+                ):
+                    drift = (
+                        runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
+                            app_home=harness.app_home,
+                            source_roots=(harness.source_root.resolve(),),
+                            mounted_runtime=mounted,
+                            mounted_loading_result=loading,
+                            binding=harness.claim.binding,
+                            recipe=harness.worker_recipe,
+                            model_child=harness.model_child,
+                            storage_session=phase.session, transaction_scope=phase.scope,
+                        )
+                    )
+                self.assertIs(drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            asyncio.run(mounted.stop())
+
+    def test_model_runtime_helper_classifies_child_and_grant_drift(self) -> None:
+        with (
+            _currentness_harness() as harness,
+            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
+            storage.read("fixture.runtime") as phase,
+        ):
+            ready_child = _CurrentInferenceChild(
+                _CurrentInferenceChildState.READY,
+                runtime=PluginRuntimeLoadingResult.empty(),
+            )
+            with patch.object(
+                runtime_currentness_module,
+                "_inspect_current_inference_child",
+                return_value=ready_child,
+            ):
+                result = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
+                    app_home=harness.app_home,
+                    source_roots=(harness.source_root.resolve(),),
+                    binding=harness.claim.binding,
+                    child=harness.model_child,
+                    storage_session=phase.session, transaction_scope=phase.scope,
+                )
+            self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
+
+            denied_child = _CurrentInferenceChild(_CurrentInferenceChildState.DENIED)
+            with patch.object(
+                runtime_currentness_module,
+                "_inspect_current_inference_child",
+                return_value=denied_child,
+            ):
+                denied = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
+                    app_home=harness.app_home,
+                    source_roots=(harness.source_root.resolve(),),
+                    binding=harness.claim.binding,
+                    child=harness.model_child,
+                    storage_session=phase.session, transaction_scope=phase.scope,
+                )
+            self.assertIs(denied, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+
     def test_model_currentness_rejects_non_nominal_inspection_result(self) -> None:
         with (
             _currentness_harness() as harness,
+            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
+            storage.read("fixture.runtime") as phase,
             patch.object(
                 runtime_currentness_module,
                 "_inspect_current_inference_child",
@@ -223,11 +337,16 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 source_roots=(harness.source_root.resolve(),),
                 binding=harness.claim.binding,
                 child=harness.model_child,
+                storage_session=phase.session, transaction_scope=phase.scope,
             )
         self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
 
     def test_healthy_runtime_sidecar_and_provider_substitution_are_denied(self) -> None:
-        with _currentness_harness() as harness:
+        with (
+            _currentness_harness() as harness,
+            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
+            storage.read("fixture.runtime") as phase,
+        ):
             loading = _agent_runtime_loading(
                 binding=harness.claim.binding,
                 recipe=harness.worker_recipe,
@@ -253,7 +372,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                         self.subTest(fresh=fresh),
                         patch.object(
                             runtime_currentness_module,
-                            "load_plugin_runtime_providers",
+                            "_require_mounted_runtime_current",
                             return_value=fresh,
                         ),
                         patch.object(
@@ -270,6 +389,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                             binding=harness.claim.binding,
                             recipe=harness.worker_recipe,
                             model_child=harness.model_child,
+                            storage_session=phase.session, transaction_scope=phase.scope,
                         )
                     self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
@@ -286,7 +406,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 with (
                     patch.object(
                         runtime_currentness_module,
-                        "load_plugin_runtime_providers",
+                        "_require_mounted_runtime_current",
                         return_value=loading,
                     ),
                     patch.object(
@@ -304,6 +424,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                             binding=harness.claim.binding,
                             recipe=substituted_recipe,
                             model_child=harness.model_child,
+                            storage_session=phase.session, transaction_scope=phase.scope,
                         )
                     )
                 self.assertIs(recipe_drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)

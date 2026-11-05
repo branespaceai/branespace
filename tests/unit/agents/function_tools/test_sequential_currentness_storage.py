@@ -24,7 +24,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
 )
@@ -68,11 +67,7 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
         )
 
     def runtime(self, phase):
-        return RuntimeService(
-            runtime=phase.session.runtime,
-            events=phase.session.events,
-            transactions=phase.session.transactions,
-        )
+        return phase.session.runtime_commands
 
     def running_move(self, phase):
         runtime = self.runtime(phase)
@@ -155,7 +150,10 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
     def test_effect_read_observes_revocation_and_does_not_retain_its_session(self):
         with self.storage.write("fixture.running") as phase:
             move = self.running_move(phase)
-        self.assertIsNone(self.h.custody.model_effect_currentness(**self.effect_arguments(move)))
+        with self.storage.read("fixture.effect") as phase:
+            self.assertIsNone(self.h.custody.model_effect_currentness(
+                **self.effect_arguments(move), storage_phase=phase,
+            ))
         self.assertEqual((self.opened, self.active), (2, 0))
         with self.storage.write("fixture.revocation") as phase:
             original = self.h.claim.delegation
@@ -167,9 +165,10 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
                     original, transitioned_at="2026-08-01T12:00:03Z"
                 ),
             )
-        self.assertEqual(
-            self.h.custody.model_effect_currentness(**self.effect_arguments(move)), "cancelled"
-        )
+        with self.storage.read("fixture.revoked_effect") as phase:
+            self.assertEqual(self.h.custody.model_effect_currentness(
+                **self.effect_arguments(move), storage_phase=phase,
+            ), "cancelled")
         self.assertEqual((self.opened, self.active), (4, 0))
 
     def test_predicate_rejects_foreign_expired_and_wrong_scope_phases(self):

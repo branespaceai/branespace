@@ -158,14 +158,6 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     delegations=delegations,
                     admission_revision_drift=admission_revision_drift,
                 )
-                fence = SequentialAgentRunCancellationIntegrityFence(
-                    transactions=transactions,
-                    currentness=harness.custody,
-                    approvals=SQLiteSequentialComputerOperationApprovalStore(
-                        connection,
-                        transactions=transactions,
-                    ),
-                )
 
                 if admission_revision_drift:
                     with (
@@ -238,14 +230,6 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 connection,
                 transactions=transactions,
             )
-            fence = SequentialAgentRunCancellationIntegrityFence(
-                transactions=transactions,
-                currentness=harness.custody,
-                approvals=SQLiteSequentialComputerOperationApprovalStore(
-                    connection,
-                    transactions=transactions,
-                ),
-            )
 
             before = delegations.get(harness.claim.delegation.delegation_id)
             with _owned_cancellation_fence(harness) as (owned_fence, scope):
@@ -280,7 +264,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 "inspect_lifecycle_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             ):
-                with transactions.transaction() as scope:
+                with _owned_cancellation_fence(harness) as (fence, scope):
                     fence.require_cancellation_current_in_transaction(
                         scope=scope,
                         job=harness.claim.job,
@@ -290,7 +274,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     )
                 with (
                     self.assertRaises(SequentialCancellationIntegrityError),
-                    transactions.transaction() as scope,
+                    _owned_cancellation_fence(harness) as (fence, scope),
                 ):
                     fence.require_cancellation_current_in_transaction(
                         scope=scope,
@@ -307,7 +291,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
                 ),
                 self.assertRaises(SequentialCancellationCurrentnessUnavailable),
-                transactions.transaction() as scope,
+                _owned_cancellation_fence(harness) as (fence, scope),
             ):
                 fence.require_cancellation_current_in_transaction(
                     scope=scope,
@@ -332,7 +316,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 operation_id="20000000-0000-4000-8000-000000000001",
                 transitioned_at="2026-08-01T12:00:03Z",
             )
-            with transactions.transaction() as scope:
+            with _owned_cancellation_fence(harness) as (fence, scope):
                 fence.invalidate_pending_computer_approval_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
@@ -362,11 +346,6 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
             with transactions.transaction() as scope:
                 approvals.create_prepared(scope=scope, approval=prepared)
 
-            fence = SequentialAgentRunCancellationIntegrityFence(
-                transactions=transactions,
-                currentness=harness.custody,
-                approvals=approvals,
-            )
             expired = expire_sequential_run_delegation_at_access(
                 harness.claim.delegation,
                 expected_revision=harness.claim.delegation.revision,
@@ -393,7 +372,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 with (
                     self.subTest(lineage=lineage),
                     self.assertRaises(SequentialCancellationIntegrityError),
-                    transactions.transaction() as scope,
+                    _owned_cancellation_fence(harness) as (fence, scope),
                 ):
                     fence.invalidate_pending_computer_approval_in_transaction(
                         scope=scope,
@@ -405,7 +384,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     )
                 self.assertEqual(approvals.get_by_id(prepared.approval_id), prepared)
 
-            with transactions.transaction() as scope:
+            with _owned_cancellation_fence(harness) as (fence, scope):
                 fence.invalidate_pending_computer_approval_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
@@ -482,6 +461,7 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
         with (
             _currentness_harness() as harness,
             closing(connect_existing_database(database_path(harness.app_home))) as connection,
+            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
         ):
             transactions = SQLiteUnitOfWork(connection)
             delegations = SQLiteSequentialRunDelegationStore(
@@ -496,18 +476,10 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     "AgentRunSequentialWorkerBootstrapSession",
                     _WorkerSession,
                 ),
-                patch.object(
-                    cancellation_module,
-                    "SequentialAgentRunTerminalizer",
-                    _Terminalizer,
-                ),
             ):
                 coordinator = SequentialAgentRunCancellationCoordinator(
-                    runtime_store=SQLiteRuntimeStore(connection),
-                    delegations=delegations,
-                    transactions=transactions,
-                    fence=fence,
-                    terminalizer=_Terminalizer(),  # type: ignore[arg-type]
+                    storage=storage, fence_for_phase=lambda phase: fence,
+                    terminalizer=None,
                 )
                 result = coordinator.begin_cancellation(
                     job_id=harness.claim.job.id,
@@ -532,10 +504,6 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
 
 class _WorkerSession:
     worker_generation_id = _WORKER_GENERATION_ID
-
-
-class _Terminalizer:
-    pass
 
 
 class _UnavailableFence:

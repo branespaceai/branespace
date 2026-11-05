@@ -285,7 +285,6 @@ class SequentialBoundMemoryRunCustody:
         self,
         *,
         session: InitializedSequentialAgentSessionClaim,
-        event_reader: object = None,
         storage: RunStorage | None = None,
         vault: object | None,
     ) -> _SequentialBoundMemoryRuntimeTransfer:
@@ -297,14 +296,7 @@ class SequentialBoundMemoryRunCustody:
                 or self._claimed
                 or self._revoked
                 or type(session) is not InitializedSequentialAgentSessionClaim
-                or (
-                    (
-                        not callable(getattr(event_reader, "get_event", None))
-                        or not callable(getattr(event_reader, "list_events_by_type", None))
-                    )
-                    if storage is None
-                    else type(storage) is not RunStorage or event_reader is not None
-                )
+                or storage is not None and type(storage) is not RunStorage
             ):
                 raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE)
             challenge = self._consumed_claim.challenge

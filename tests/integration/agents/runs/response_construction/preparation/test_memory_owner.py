@@ -8,7 +8,7 @@ import types
 import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -31,11 +31,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.fixture_
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionConsumedChallengeClaim,
 )
@@ -341,46 +336,39 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
             runtime = None
             destination = _open_sequential_response_construction_memory_runtime_handoff()
             try:
-                with closing(
-                    connect_existing_database(database_path(arranged.base.app_home))
-                ) as connection:
-                    event_reader = SQLiteEventStore(connection)
-                    with ThreadPoolExecutor(max_workers=1) as executor:
-                        wrong_thread_runtime = executor.submit(
-                            custody._build_runtime_owners,  # noqa: SLF001
-                            session=session,
-                            event_reader=event_reader,
-                            vault=RecordingReadWriteVault(),
-                            destination=destination,
-                        )
-                    with self.assertRaises(RuntimeError):
-                        wrong_thread_runtime.result()
-                    custody._build_runtime_owners(  # noqa: SLF001
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    wrong_thread_runtime = executor.submit(
+                        custody._build_runtime_owners,  # noqa: SLF001
                         session=session,
-                        event_reader=event_reader,
                         vault=RecordingReadWriteVault(),
                         destination=destination,
                     )
-                    runtime = destination._claim()  # noqa: SLF001
-                    self.assertIs(destination._claim(), runtime)  # noqa: SLF001
-                    destination._acknowledge(runtime=runtime)  # noqa: SLF001
-                    self.assertIs(
-                        runtime.observe_owner._envelope,  # noqa: SLF001
-                        retained_envelope,
+                with self.assertRaises(RuntimeError):
+                    wrong_thread_runtime.result()
+                custody._build_runtime_owners(  # noqa: SLF001
+                    session=session,
+                    vault=RecordingReadWriteVault(),
+                    destination=destination,
+                )
+                runtime = destination._claim()  # noqa: SLF001
+                self.assertIs(destination._claim(), runtime)  # noqa: SLF001
+                destination._acknowledge(runtime=runtime)  # noqa: SLF001
+                self.assertIs(
+                    runtime.observe_owner._envelope,  # noqa: SLF001
+                    retained_envelope,
+                )
+                self.assertIsNone(arranged.owner._envelope)  # noqa: SLF001
+                frame = repr(
+                    to_json_compatible(runtime.observe_owner._envelope.request.payload)  # noqa: SLF001
+                )
+                self.assertNotIn(_TOKEN, frame)
+                self.assertNotIn("response_construction", frame)
+                with self.assertRaises(RuntimeError):
+                    custody._build_runtime_owners(  # noqa: SLF001
+                        session=session,
+                        vault=RecordingReadWriteVault(),
+                        destination=destination,
                     )
-                    self.assertIsNone(arranged.owner._envelope)  # noqa: SLF001
-                    frame = repr(
-                        to_json_compatible(runtime.observe_owner._envelope.request.payload)  # noqa: SLF001
-                    )
-                    self.assertNotIn(_TOKEN, frame)
-                    self.assertNotIn("response_construction", frame)
-                    with self.assertRaises(RuntimeError):
-                        custody._build_runtime_owners(  # noqa: SLF001
-                            session=session,
-                            event_reader=SQLiteEventStore(connection),
-                            vault=RecordingReadWriteVault(),
-                            destination=destination,
-                        )
             finally:
                 if runtime is not None:
                     runtime._revoke_before_execution_custody()  # noqa: SLF001

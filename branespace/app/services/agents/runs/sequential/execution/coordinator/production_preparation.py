@@ -325,7 +325,6 @@ def _launch_and_prepare_claimed_sequential_run(
                 raise ValueError
             memory_runtime = memory._build_runtime_owners(
                 session=session,
-                event_reader=event_reader,
                 vault=composition.model.vault,
             )
         prelaunch = capture_sequential_agent_prelaunch_failure_currentness_custody(
@@ -463,7 +462,6 @@ def _launch_and_prepare_sequential_response_construction_execution(
             memory_handoff = destination._memory_runtime_handoff()
             memory._build_runtime_owners(
                 session=session,
-                event_reader=event_reader,
                 vault=launch.model.vault,
                 destination=memory_handoff,
             )

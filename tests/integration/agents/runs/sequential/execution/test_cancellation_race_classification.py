@@ -17,12 +17,12 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancella
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation_integrity import (
     SequentialAgentRunCancellationIntegrityFence,
 )
+from branespace.data_layer.sqlite.agents.delegations.store import SQLiteSequentialRunDelegationStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationTerminalReason,
     clear_sequential_run_delegation_active_operation,
@@ -75,7 +75,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             with _coordinator(
                 runtime=SQLiteRuntimeStore(connection),
                 delegations=delegations,
-                connection=connection,
+                claim=harness.claim,
             ) as coordinator:
                 for current, known_state in (
                     (active, "revision_conflict"),
@@ -112,10 +112,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
                             self.assertEqual(owner.signal_count, 0)
 
     def test_live_and_terminal_classification_reject_metadata_drift(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(connect_existing_database(database_path(harness.app_home))) as connection,
-        ):
+        with _currentness_harness() as harness:
             active = harness.claim.delegation
             revoked = revoke_sequential_run_delegation(
                 active,
@@ -136,7 +133,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             with _coordinator(
                 runtime=runtime,
                 delegations=delegations,
-                connection=connection,
+                claim=harness.claim,
             ) as coordinator:
                 for delegation, job, run in (
                     (active, harness.claim.job, harness.claim.run),
@@ -171,10 +168,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
                             self.assertEqual(owner.signal_count, 0)
 
     def test_noncanonical_root_state_is_unavailable_without_signal(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(connect_existing_database(database_path(harness.app_home))) as connection,
-        ):
+        with _currentness_harness() as harness:
             active = harness.claim.delegation
             closed = close_sequential_run_delegation(
                 revoke_sequential_run_delegation(
@@ -195,7 +189,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             with _coordinator(
                 runtime=runtime,
                 delegations=delegations,
-                connection=connection,
+                claim=harness.claim,
             ) as coordinator:
                 for delegation, job, run in (
                     (
@@ -222,10 +216,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
                         self.assertEqual(owner.signal_count, 0)
 
     def test_fresh_read_failure_is_unavailable_without_signal(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(connect_existing_database(database_path(harness.app_home))) as connection,
-        ):
+        with _currentness_harness() as harness:
             runtime = _SecondReadFailureRuntime(
                 job=harness.claim.job,
                 run=harness.claim.run,
@@ -236,7 +227,7 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             with _coordinator(
                 runtime=runtime,
                 delegations=_DelegationLookup(harness.claim.delegation),
-                connection=connection,
+                claim=harness.claim,
             ) as coordinator:
                 result = _begin(
                     coordinator,
@@ -373,25 +364,23 @@ class LogicalCancellationStorageTests(unittest.TestCase):
 
 
 @contextmanager
-def _coordinator(*, runtime, delegations, connection):
+def _coordinator(*, runtime, delegations, claim):
     with (
+        closing(RunStorage(claim._storage_provider, claim._history)) as storage,
         patch.object(
             cancellation_module,
             "AgentRunSequentialWorkerBootstrapSession",
             _WorkerSession,
         ),
-        patch.object(
-            cancellation_module,
-            "SequentialAgentRunTerminalizer",
-            _Terminalizer,
-        ),
+        patch.object(SQLiteRuntimeStore, "get_job", side_effect=runtime.get_job),
+        patch.object(SQLiteRuntimeStore, "get_run", side_effect=runtime.get_run),
+        patch.object(SQLiteRuntimeStore, "list_moves_for_run", side_effect=runtime.list_moves_for_run),
+        patch.object(SQLiteSequentialRunDelegationStore, "get", side_effect=delegations.get),
+        patch.object(SQLiteSequentialRunDelegationStore, "compare_and_set", side_effect=delegations.compare_and_set),
     ):
         yield SequentialAgentRunCancellationCoordinator(
-            runtime_store=runtime,
-            delegations=delegations,
-            transactions=SQLiteUnitOfWork(connection),
-            fence=_NoMutationFence(),
-            terminalizer=_Terminalizer(),
+            storage=storage, fence_for_phase=lambda phase: _NoMutationFence(),
+            terminalizer=None,
         )
 
 
@@ -441,10 +430,6 @@ def _job_with_metadata_drift(job, *, metadata_field: str):
 
 class _WorkerSession:
     worker_generation_id = _WORKER_GENERATION_ID
-
-
-class _Terminalizer:
-    pass
 
 
 class _DelegationLookup:

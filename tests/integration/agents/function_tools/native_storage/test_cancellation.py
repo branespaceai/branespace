@@ -17,6 +17,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
     SelectedFunctionToolCurrentness,
 )
@@ -298,35 +299,32 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.assertEqual(inspected, [True])
 
     def test_revocation_rollback_sends_no_signal_and_allows_a_fresh_attempt(self):
-        compose = live_cancellation._compose_sequential_agent_run_cancellation
         rolled_back = []
 
         def attempt(control, turn):
             self.request_turn_cancellation(turn)
 
-            def rollback(**values):
-                cancellation = compose(**values)
-                original = cancellation._write_storage
+            original = RunStorage.write
 
-                @contextmanager
-                def failed_writer():
-                    with original() as (phase, scope):
-                        store = phase.session.sequential_delegations
-                        compare = store.compare_and_set
+            @contextmanager
+            def failed_writer(storage, operation):
+                with original(storage, operation) as phase:
+                    if operation != "cancellation.revoke":
+                        yield phase
+                        return
+                    store = phase.session.sequential_delegations
+                    compare = store.compare_and_set
 
-                        def changed(**arguments):
-                            compare(**arguments)
-                            rolled_back.append(True)
-                            raise RuntimeError("synthetic cancellation rollback")
+                    def changed(**arguments):
+                        compare(**arguments)
+                        rolled_back.append(True)
+                        raise RuntimeError("synthetic cancellation rollback")
 
-                        with patch.object(store, "compare_and_set", changed):
-                            yield phase, scope
-
-                cancellation._write_storage = failed_writer
-                return cancellation
+                    with patch.object(store, "compare_and_set", changed):
+                        yield phase
 
             with patch.object(
-                live_cancellation, "_compose_sequential_agent_run_cancellation", rollback
+                RunStorage, "write", failed_writer
             ):
                 refused = control.cancel(reason_code="operator_cancelled")
             self.assertEqual(refused.state, "unavailable", refused.reason_code)
@@ -337,30 +335,25 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.assertEqual(rolled_back, [True])
 
     def test_lost_revocation_acknowledgement_does_not_signal_or_revoke_again(self):
-        compose = live_cancellation._compose_sequential_agent_run_cancellation
         lost = []
 
         def attempt(control, turn):
             self.request_turn_cancellation(turn)
 
-            def uncertain(**values):
-                cancellation = compose(**values)
-                original = cancellation._write_storage
+            original = RunStorage.write
 
-                @contextmanager
-                def lost_commit():
-                    with original() as scope:
-                        yield scope
+            @contextmanager
+            def lost_commit(storage, operation):
+                with original(storage, operation) as phase:
+                    yield phase
+                if operation == "cancellation.revoke":
                     lost.append(True)
                     raise TransactionCommitOutcomeUnknownError(
                         "synthetic lost revocation acknowledgement"
                     )
 
-                cancellation._write_storage = lost_commit
-                return cancellation
-
             with patch.object(
-                live_cancellation, "_compose_sequential_agent_run_cancellation", uncertain
+                RunStorage, "write", lost_commit
             ):
                 result = control.cancel(reason_code="operator_cancelled")
             self.assertEqual(result.state, "outcome_unknown")

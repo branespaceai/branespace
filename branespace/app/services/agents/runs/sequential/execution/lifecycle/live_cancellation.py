@@ -10,6 +10,7 @@ from threading import Condition, Event, Lock, current_thread, get_ident
 from time import monotonic
 from typing import TYPE_CHECKING, NoReturn
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
@@ -22,19 +23,12 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.curren
 from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
-    SequentialAgentRunTerminalIntegrityFence,
-)
-from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
-    SequentialAgentRunTerminalizer,
-)
 from branespace.app.services.extensions.runtime import PluginRuntimeOperationScopeUnavailable
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
@@ -386,17 +380,10 @@ class _SequentialAgentRunLiveCancellationControl:
         begin_dispatched = False
         try:
             with _live_cancellation_session(self._currentness) as storage:
-                from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-                    RunStorage,
-                )
-
-                if type(storage) is RunStorage:
-                    with storage.read("cancellation.inspect") as storage_phase:
-                        latest = storage_phase.session.sequential_delegations.get(
-                            self._delegation.delegation_id
-                        )
-                else:
-                    latest = storage.sequential_delegations.get(self._delegation.delegation_id)
+                with storage.read("cancellation.inspect") as storage_phase:
+                    latest = storage_phase.session.sequential_delegations.get(
+                        self._delegation.delegation_id
+                    )
                 if (
                     type(latest) is not SequentialRunDelegation
                     or latest.scope != self._delegation.scope
@@ -476,8 +463,6 @@ def _live_cancellation_session(currentness):
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
-    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-
     if type(currentness) is SequentialAgentExecutionCurrentnessCustody:
         provider, history = currentness._storage_provider, currentness._history
     elif type(currentness) is FunctionToolRunCurrentness:
@@ -636,7 +621,7 @@ def _create_sequential_agent_live_cancellation_control_slot() -> (
 def _compose_sequential_agent_run_cancellation(
     *,
     currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
-    storage,
+    storage: RunStorage,
     terminalizer=None,
 ) -> SequentialAgentRunCancellationCoordinator:
     """Compose revocation and (only for the Run owner) terminal publication."""
@@ -645,7 +630,7 @@ def _compose_sequential_agent_run_cancellation(
         FunctionToolRunCurrentness,
     )
 
-    if type(currentness) not in {
+    if type(storage) is not RunStorage or type(currentness) not in {
         SequentialAgentExecutionCurrentnessCustody,
         FunctionToolRunCurrentness,
         _FunctionToolLiveCancellationCurrentness,
@@ -659,77 +644,19 @@ def _compose_sequential_agent_run_cancellation(
     if selected is not None:
         if storage is not selected.storage:
             raise TypeError("cancellation storage owner changed.")
-        return SequentialAgentRunCancellationCoordinator(
-            storage=storage,
-            fence_for_phase=lambda phase: SequentialAgentRunCancellationIntegrityFence(
-                transactions=phase.session.transactions,
-                currentness=currentness,
-                approvals=phase.session.sequential_computer_approvals,
-                storage_phase=phase,
-            ),
-            terminalizer=terminalizer,
-        )
-    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-
-    if type(storage) is RunStorage:
+    else:
         if (
             storage.provider is not currentness._storage_provider
             or storage.history != currentness._history
         ):
             raise TypeError("cancellation storage selection changed.")
-        return SequentialAgentRunCancellationCoordinator(
-            storage=storage,
-            fence_for_phase=lambda phase: SequentialAgentRunCancellationIntegrityFence(
-                transactions=phase.session.transactions,
-                currentness=currentness,
-                approvals=phase.session.sequential_computer_approvals,
-                storage_phase=phase,
-            ),
-            terminalizer=terminalizer,
-        )
-    if terminalizer is not None:
-        raise TypeError("legacy cancellation owns its terminal composition.")
-    transactions = storage
-    with storage.read_snapshot():
-        storage.history.require_current(currentness._history)
-    runtime_store, events, relations = storage.runtime, storage.events, storage.relations
-    delegations, approvals, operations = (
-        storage.sequential_delegations,
-        storage.sequential_computer_approvals,
-        storage.sequential_computer_operations,
-    )
-    runtime = RuntimeService(
-        runtime=runtime_store,
-        events=events,
-        transactions=transactions,
-    )
-    terminalizer = (
-        None
-        if type(currentness) is _FunctionToolLiveCancellationCurrentness
-        else SequentialAgentRunTerminalizer(
-            runtime_store=runtime_store,
-            runtime=runtime,
-            events=events,
-            delegations=delegations,
-            transactions=transactions,
-            fence=SequentialAgentRunTerminalIntegrityFence(
-                transactions=transactions,
-                events=events,
-                relations=relations,
-                computer_operations=operations,
-                computer_approvals=approvals,
-                currentness=currentness,
-            ),
-        )
-    )
     return SequentialAgentRunCancellationCoordinator(
-        runtime_store=runtime_store,
-        delegations=delegations,
-        transactions=transactions,
-        fence=SequentialAgentRunCancellationIntegrityFence(
-            transactions=transactions,
+        storage=storage,
+        fence_for_phase=lambda phase: SequentialAgentRunCancellationIntegrityFence(
+            transactions=phase.session.transactions,
             currentness=currentness,
-            approvals=approvals,
+            approvals=phase.session.sequential_computer_approvals,
+            storage_phase=phase,
         ),
         terminalizer=terminalizer,
     )

@@ -403,7 +403,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             | SequentialAgentPrelaunchFailureCurrentnessCustody
             | FunctionToolRunCurrentness
         ),
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
@@ -434,6 +434,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             FunctionToolRunCurrentness,
         } or any(not callable(getattr(owner, name, None)) for owner, name in required):
             raise TypeError("sequential terminal integrity collaborators are incomplete.")
+        storage_phase.require()
         self._transactions = transactions
         self._events = events
         self._relations = relations
@@ -468,8 +469,7 @@ class SequentialAgentRunTerminalIntegrityFence:
     ) -> None:
         self._transactions.require_active(scope)
         self._validated_prefix = None
-        if self._storage_phase is not None:
-            self._storage_phase.require(scope=scope)
+        self._storage_phase.require(scope=scope)
         if (terminal_kind != "cancelled" and self._function_tools is not None
                 and self._currentness._turn_cancellation_requested(storage_phase=self._storage_phase)):
             raise SequentialTerminalCancellationRequested
@@ -498,10 +498,9 @@ class SequentialAgentRunTerminalIntegrityFence:
                 metadata, delegation, moves, lifecycle
             ),
         )
-        if self._storage_phase is not None:
-            self._validated_prefix = scope, detached_value(
-                (metadata, moves, lifecycle, terminal_kind, reason_code)
-            )
+        self._validated_prefix = scope, detached_value(
+            (metadata, moves, lifecycle, terminal_kind, reason_code)
+        )
 
     def require_terminal_readback(
         self,
@@ -522,35 +521,14 @@ class SequentialAgentRunTerminalIntegrityFence:
         authority here would duplicate the same transaction's admission.
         """
         self._transactions.require_active(scope)
-        if self._storage_phase is not None:
-            self._storage_phase.require(scope=scope)
+        self._storage_phase.require(scope=scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=False)
-        if self._storage_phase is not None:
-            proof, self._validated_prefix = self._validated_prefix, None
-            if (proof is None or proof[0] is not scope or type(terminal_event) is not Event
-                    or proof[1] != (metadata, moves, lifecycle, terminal_kind, reason_code)):
-                raise SequentialTerminalIntegrityError("terminal receipt lost its validated prefix.")
-            # The fixed command changes only terminal roots. Its native results
-            # are exact; this writer's already proven Move history is unchanged.
-            return
-        if (
-            type(terminal_event) is not Event
-            or self._events.get_event(terminal_event.id) != terminal_event
-        ):
-            raise SequentialTerminalIntegrityError("terminal event readback changed.")
-        _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
-        _require_lifecycle_facts(
-            events=self._events,
-            relations=self._relations,
-            computer_operations=self._computer_operations,
-            metadata=metadata,
-            delegation=delegation,
-            moves=moves,
-            lifecycle=lifecycle,
-            verified_tool_move_ids=self._require_function_tools(
-                metadata, delegation, moves, lifecycle
-            ),
-        )
+        proof, self._validated_prefix = self._validated_prefix, None
+        if (proof is None or proof[0] is not scope or type(terminal_event) is not Event
+                or proof[1] != (metadata, moves, lifecycle, terminal_kind, reason_code)):
+            raise SequentialTerminalIntegrityError("terminal receipt lost its validated prefix.")
+        # The fixed command changes only terminal roots. Its native results
+        # are exact; this writer's already proven Move history is unchanged.
 
     def _require_function_tools(self, metadata, delegation, moves, lifecycle):
         if self._function_tools is None:
@@ -592,7 +570,7 @@ def _require_currentness(
     delegation: SequentialRunDelegation,
     terminal_kind: str,
     reason_code: str,
-    storage_phase=None,
+    storage_phase,
 ) -> None:
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
@@ -624,15 +602,7 @@ def _require_currentness(
             job=job,
             run=run,
             delegation=delegation,
-            **(
-                {"transaction_scope": scope, "storage_phase": storage_phase}
-                if storage_phase is not None
-                or (
-                    type(currentness) is FunctionToolRunCurrentness
-                    and currentness._selected is not None
-                )
-                else {}
-            ),
+            transaction_scope=scope, storage_phase=storage_phase,
         )
     if type(result) is not SequentialExecutionCurrentnessResult:
         raise SequentialTerminalIntegrityError("terminal currentness result is malformed.")

@@ -11,8 +11,14 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.ports.agents.sequential_run_delegations import (
+    SequentialRunDelegationCompareAndSetError,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
@@ -25,6 +31,32 @@ from tests.support.agents.sequential.terminalization import _Lifecycle, _NoopTer
 
 
 class TerminalStorageTests(unittest.TestCase):
+    def test_cas_loss_classification_reads_without_reentering_the_terminal_writer(self):
+        writes, reads = [], []
+        write, read = RunStorage.write, RunStorage.read
+
+        def observed_write(owner, operation):
+            writes.append(operation)
+            return write(owner, operation)
+
+        def observed_read(owner, operation):
+            reads.append(operation)
+            return read(owner, operation)
+
+        with (
+            patch.object(RunStorage, "write", observed_write),
+            patch.object(RunStorage, "read", observed_read),
+            patch.object(SQLiteConversationSession, "apply_sequential_terminal",
+                         side_effect=SequentialRunDelegationCompareAndSetError("lost CAS")),
+        ):
+            result = self.terminalizer.terminalize_success(**self.values)
+        self.assertEqual((result.state, result.reason_code), ("unavailable", "delegation_revision_changed"))
+        self.assertEqual(writes, ["run_terminal_commit"])
+        self.assertEqual(reads, ["run_terminal_cas_readback"])
+        self.assertEqual(len(self.phases), 1)
+        self.assert_released()
+        self.assertIs(self.job_state(), JobState.RUNNING)
+
     def test_fixed_terminal_reuses_prepared_roots_before_native_updates(self):
         from branespace.data_layer.agent_custody.terminal import command as native
         from branespace.data_layer.agent_custody.terminal import facts as preparation

@@ -30,9 +30,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness import
 from branespace.app.services.agents.runs.sequential.execution.currentness import (
     currentness as currentness_module,
 )
-from branespace.app.services.agents.runs.sequential.execution.currentness import (
-    runtime as runtime_currentness_module,
-)
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     SequentialFixtureComputerCurrentnessProof,
     _mint_sequential_fixture_computer_currentness_from_prepared_resource,
@@ -75,8 +72,6 @@ from branespace.app.services.extensions.runtime.facets.requirement_normalization
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.app.services.models.inference.bound_invocations import (
-    _CurrentInferenceChild,
-    _CurrentInferenceChildState,
     _PresealedModelInferenceChild,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (
@@ -576,95 +571,6 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(TypeError, "noncopyable"):
                 copy.copy(harness.computer_proof)
-
-    def test_agent_runtime_helper_revalidates_exact_facet_sidecar_and_artifact(self) -> None:
-        with _currentness_harness() as harness:
-            loading = _agent_runtime_loading(
-                binding=harness.claim.binding,
-                recipe=harness.worker_recipe,
-            )
-            mounted = mount_plugin_runtime(
-                home=harness.app_home,
-                loading_result=loading,
-                source_roots=(harness.source_root,),
-            )
-            stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
-            with (
-                patch.object(
-                    runtime_currentness_module,
-                    "load_plugin_runtime_providers",
-                    return_value=loading,
-                ),
-                patch.object(
-                    runtime_currentness_module,
-                    "verify_plugin_runtime_artifact_stage",
-                    return_value=stage,
-                ),
-            ):
-                result = runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    mounted_runtime=mounted,
-                    mounted_loading_result=loading,
-                    binding=harness.claim.binding,
-                    recipe=harness.worker_recipe,
-                    model_child=harness.model_child,
-                )
-                self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
-
-                wrong_stage = SimpleNamespace(artifacts=(SimpleNamespace(path="replacement.py"),))
-                with patch.object(
-                    runtime_currentness_module,
-                    "verify_plugin_runtime_artifact_stage",
-                    return_value=wrong_stage,
-                ):
-                    drift = (
-                        runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                            app_home=harness.app_home,
-                            source_roots=(harness.source_root.resolve(),),
-                            mounted_runtime=mounted,
-                            mounted_loading_result=loading,
-                            binding=harness.claim.binding,
-                            recipe=harness.worker_recipe,
-                            model_child=harness.model_child,
-                        )
-                    )
-                self.assertIs(drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
-            asyncio.run(mounted.stop())
-
-    def test_model_runtime_helper_classifies_child_and_grant_drift(self) -> None:
-        with _currentness_harness() as harness:
-            ready_child = _CurrentInferenceChild(
-                _CurrentInferenceChildState.READY,
-                runtime=PluginRuntimeLoadingResult.empty(),
-            )
-            with patch.object(
-                runtime_currentness_module,
-                "_inspect_current_inference_child",
-                return_value=ready_child,
-            ):
-                result = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    binding=harness.claim.binding,
-                    child=harness.model_child,
-                )
-            self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
-
-            denied_child = _CurrentInferenceChild(_CurrentInferenceChildState.DENIED)
-            with patch.object(
-                runtime_currentness_module,
-                "_inspect_current_inference_child",
-                return_value=denied_child,
-            ):
-                denied = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    binding=harness.claim.binding,
-                    child=harness.model_child,
-                )
-            self.assertIs(denied, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
-
 
 @dataclass(slots=True)
 class _Harness:

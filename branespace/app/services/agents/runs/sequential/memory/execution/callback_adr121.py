@@ -143,21 +143,20 @@ class SequentialADR121MemoryRecallOwner:
         self,
         *,
         parent_operation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMemoryRecallIntentDraft:
         self._require_state("ready")
         _require_uuid("parent_operation_id", parent_operation_id)
         try:
-            if self._storage is not None:
-                self._storage.require_phase(storage_phase)
-                if storage_phase.scope is None:
-                    raise ValueError
-            elif storage_phase is not None:
+            if self._storage is None:
+                raise ValueError
+            self._storage.require_phase(storage_phase)
+            if storage_phase.scope is None:
                 raise ValueError
             with observe_runtime_publications(
                 self._prepared_owner._runtime_publications(),
-                storage_session=None if storage_phase is None else storage_phase.session,
-                transaction_scope=None if storage_phase is None else storage_phase.scope,
+                storage_session=storage_phase.session,
+                transaction_scope=storage_phase.scope,
             ) as observed:
                 if self._pair_currentness is not None:
                     self._pair_currentness._claim_recall_owner(
@@ -222,8 +221,7 @@ class SequentialADR121MemoryRecallOwner:
         """Accept the claim owner's exact event after acknowledged commit and cleanup."""
         self._require_state("intent_prepared")
         _require_uuid("move_id", move_id)
-        if self._storage is not None:
-            self._storage._require_available("memory.intent.acknowledge")
+        self._storage._require_available("memory.intent.acknowledge")
         with self._lock:
             if self._intent_receipt is not None or self._intent_draft is None:
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)

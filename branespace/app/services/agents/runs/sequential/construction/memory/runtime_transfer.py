@@ -616,7 +616,6 @@ def _build_sequential_response_construction_memory_runtime_owners(
     authority_scope: SequentialAgentRunAuthorityScope,
     envelope: _SealedMemoryObserveEnvelope,
     session: InitializedSequentialAgentSessionClaim,
-    event_reader: object,
     vault: object | None,
     invocation_id: str,
     command_origin: str,
@@ -627,8 +626,6 @@ def _build_sequential_response_construction_memory_runtime_owners(
 
     if (
         type(session) is not InitializedSequentialAgentSessionClaim
-        or not callable(getattr(event_reader, "get_event", None))
-        or not callable(getattr(event_reader, "list_events_by_type", None))
         or command_origin not in {"local.cli", "local.http"}
         or type(generation_fence) is not MemoryActiveGenerationFenceCustody
     ):

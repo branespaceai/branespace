@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from inspect import getsource
 from pathlib import Path
 from unittest.mock import patch
@@ -30,11 +29,6 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.bound_pre
 from branespace.data_layer.memory_corpus.coordination import (
     acquire_memory_active_generation_shared_scope_fence,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.runs.response_construction.preparation.test_memory_owner import (
     _arranged_bound,
     _run_custody,
@@ -132,9 +126,6 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             custody, session = _run_custody(arranged)
             destination = _open_sequential_response_construction_memory_runtime_handoff()
             with (
-                closing(
-                    connect_existing_database(database_path(arranged.base.app_home))
-                ) as connection,
                 patch.object(
                     type(custody),
                     "_clear_transferred_fields",
@@ -144,7 +135,6 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             ):
                 custody._build_runtime_owners(  # noqa: SLF001
                     session=session,
-                    event_reader=SQLiteEventStore(connection),
                     vault=RecordingReadWriteVault(),
                     destination=destination,
                 )
@@ -190,15 +180,11 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
         ):
             custody, session = _run_custody(arranged)
             destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                custody._build_runtime_owners(  # noqa: SLF001
-                    session=session,
-                    event_reader=SQLiteEventStore(connection),
-                    vault=RecordingReadWriteVault(),
-                    destination=destination,
-                )
+            custody._build_runtime_owners(  # noqa: SLF001
+                session=session,
+                vault=RecordingReadWriteVault(),
+                destination=destination,
+            )
             runtime = destination._claim()  # noqa: SLF001
             destination._acknowledge(runtime=runtime)  # noqa: SLF001
             recall = runtime._recall_owner  # noqa: SLF001
@@ -261,15 +247,11 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
         ):
             custody, session = _run_custody(arranged)
             destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                custody._build_runtime_owners(  # noqa: SLF001
-                    session=session,
-                    event_reader=SQLiteEventStore(connection),
-                    vault=RecordingReadWriteVault(),
-                    destination=destination,
-                )
+            custody._build_runtime_owners(  # noqa: SLF001
+                session=session,
+                vault=RecordingReadWriteVault(),
+                destination=destination,
+            )
             runtime = destination._claim()  # noqa: SLF001
             clear = type(custody)._clear_transferred_fields  # noqa: SLF001
 
@@ -301,15 +283,11 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
         ):
             custody, session = _run_custody(arranged)
             runtime_destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                custody._build_runtime_owners(  # noqa: SLF001
-                    session=session,
-                    event_reader=SQLiteEventStore(connection),
-                    vault=RecordingReadWriteVault(),
-                    destination=runtime_destination,
-                )
+            custody._build_runtime_owners(  # noqa: SLF001
+                session=session,
+                vault=RecordingReadWriteVault(),
+                destination=runtime_destination,
+            )
             runtime = runtime_destination._claim()  # noqa: SLF001
             runtime_destination._acknowledge(runtime=runtime)  # noqa: SLF001
             currentness = runtime.currentness
@@ -390,15 +368,11 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
         ):
             custody, session = _run_custody(arranged)
             runtime_destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                custody._build_runtime_owners(  # noqa: SLF001
-                    session=session,
-                    event_reader=SQLiteEventStore(connection),
-                    vault=RecordingReadWriteVault(),
-                    destination=runtime_destination,
-                )
+            custody._build_runtime_owners(  # noqa: SLF001
+                session=session,
+                vault=RecordingReadWriteVault(),
+                destination=runtime_destination,
+            )
             runtime = runtime_destination._claim()  # noqa: SLF001
             runtime_destination._acknowledge(runtime=runtime)  # noqa: SLF001
             currentness = runtime.currentness
@@ -532,86 +506,82 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
         ):
             custody, session = _run_custody(arranged)
             destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                values = {
-                    "session": session,
-                    "event_reader": SQLiteEventStore(connection),
-                    "vault": RecordingReadWriteVault(),
-                    "destination": destination,
-                }
-                deposit = type(destination)._deposit  # noqa: SLF001
+            values = {
+                "session": session,
+                "vault": RecordingReadWriteVault(),
+                "destination": destination,
+            }
+            deposit = type(destination)._deposit  # noqa: SLF001
 
-                def deposit_then_interrupt(owner: object, **inputs: object) -> None:
-                    deposit(owner, **inputs)
-                    raise KeyboardInterrupt
+            def deposit_then_interrupt(owner: object, **inputs: object) -> None:
+                deposit(owner, **inputs)
+                raise KeyboardInterrupt
 
-                with (
-                    patch.object(
-                        type(destination),
-                        "_deposit",
-                        new=deposit_then_interrupt,
-                    ),
-                    self.assertRaises(RuntimeError),
-                ):
-                    custody._build_runtime_owners(**values)  # noqa: SLF001
-                self.assertEqual(custody._state, "runtime_retained")  # noqa: SLF001
-                clear = type(custody)._clear_transferred_fields  # noqa: SLF001
-
-                def clear_then_interrupt(owner: object) -> None:
-                    clear(owner)
-                    raise KeyboardInterrupt
-
-                with (
-                    patch.object(
-                        type(custody),
-                        "_clear_transferred_fields",
-                        new=clear_then_interrupt,
-                    ),
-                    self.assertRaises(RuntimeError),
-                ):
-                    custody._build_runtime_owners(**values)  # noqa: SLF001
-                publish = type(destination)._publish  # noqa: SLF001
-
-                def publish_then_interrupt(owner: object, **inputs: object) -> None:
-                    publish(owner, **inputs)
-                    raise KeyboardInterrupt
-
-                with (
-                    patch.object(
-                        type(destination),
-                        "_publish",
-                        new=publish_then_interrupt,
-                    ),
-                    self.assertRaises(RuntimeError),
-                ):
-                    custody._build_runtime_owners(**values)  # noqa: SLF001
-                self.assertEqual(
-                    (custody._state, destination._state),  # noqa: SLF001
-                    ("runtime_deposited", "published"),
-                )
-                attempt = (
-                    handoff_service._publish_sequential_response_construction_memory_runtime_attempt
-                )
-
-                def return_then_interrupt(*args: object, **inputs: object) -> bool:
-                    self.assertTrue(
-                        attempt(*args, **inputs),
-                        (custody._state, destination._state),  # noqa: SLF001
-                    )
-                    raise KeyboardInterrupt
-
-                with (
-                    patch.object(
-                        handoff_service,
-                        "_publish_sequential_response_construction_memory_runtime_attempt",
-                        side_effect=return_then_interrupt,
-                    ),
-                    self.assertRaises(KeyboardInterrupt),
-                ):
-                    custody._build_runtime_owners(**values)  # noqa: SLF001
+            with (
+                patch.object(
+                    type(destination),
+                    "_deposit",
+                    new=deposit_then_interrupt,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
                 custody._build_runtime_owners(**values)  # noqa: SLF001
+            self.assertEqual(custody._state, "runtime_retained")  # noqa: SLF001
+            clear = type(custody)._clear_transferred_fields  # noqa: SLF001
+
+            def clear_then_interrupt(owner: object) -> None:
+                clear(owner)
+                raise KeyboardInterrupt
+
+            with (
+                patch.object(
+                    type(custody),
+                    "_clear_transferred_fields",
+                    new=clear_then_interrupt,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                custody._build_runtime_owners(**values)  # noqa: SLF001
+            publish = type(destination)._publish  # noqa: SLF001
+
+            def publish_then_interrupt(owner: object, **inputs: object) -> None:
+                publish(owner, **inputs)
+                raise KeyboardInterrupt
+
+            with (
+                patch.object(
+                    type(destination),
+                    "_publish",
+                    new=publish_then_interrupt,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                custody._build_runtime_owners(**values)  # noqa: SLF001
+            self.assertEqual(
+                (custody._state, destination._state),  # noqa: SLF001
+                ("runtime_deposited", "published"),
+            )
+            attempt = (
+                handoff_service._publish_sequential_response_construction_memory_runtime_attempt
+            )
+
+            def return_then_interrupt(*args: object, **inputs: object) -> bool:
+                self.assertTrue(
+                    attempt(*args, **inputs),
+                    (custody._state, destination._state),  # noqa: SLF001
+                )
+                raise KeyboardInterrupt
+
+            with (
+                patch.object(
+                    handoff_service,
+                    "_publish_sequential_response_construction_memory_runtime_attempt",
+                    side_effect=return_then_interrupt,
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                custody._build_runtime_owners(**values)  # noqa: SLF001
+            custody._build_runtime_owners(**values)  # noqa: SLF001
             destination._claim()  # noqa: SLF001
             runtime = destination._claim()  # noqa: SLF001
             acknowledge = type(custody)._acknowledge_memory_runtime_handoff  # noqa: SLF001

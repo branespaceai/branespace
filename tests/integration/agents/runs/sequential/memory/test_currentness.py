@@ -30,6 +30,24 @@ from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
+    def test_unbound_recall_cannot_open_an_authority_observation(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary), memory_mode="bound",
+                handler_source="def handle(request, context):\n    return {'schema_version': 1, 'output': []}\n",
+            ) as arranged,
+            patch(
+                "branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121.observe_runtime_publications",
+                side_effect=AssertionError("unbound owner opened authority"),
+            ) as observe,
+        ):
+            with self.assertRaises(SequentialMemoryRecallUnavailable):
+                arranged.memory_owners.recall_owner.prepare_intent(
+                    parent_operation_id=str(uuid4()), storage_phase=None,
+                )
+            observe.assert_not_called()
+
     def test_recall_binds_execution_storage_once_before_intent_without_opening_it(self):
         with (
             tempfile.TemporaryDirectory() as temporary,
