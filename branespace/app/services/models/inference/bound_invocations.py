@@ -6,7 +6,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from uuid import UUID, uuid4
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -24,15 +23,8 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
     _retain_published_runtime_participant,
-)
-from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
-    CapabilityInvocationEnvelopePreparationResult,
-)
-from branespace.app.services.governance.capabilities.invocation_preflights import (
-    CAPABILITY_INVOCATION_COMMAND,
 )
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
@@ -40,10 +32,8 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_typed_model_inference_provider,
 )
+from branespace.app.services.governance.permissions.storage import permission_read_session
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_default,
 )
@@ -55,17 +45,12 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
-    ModelInferenceRequest,
     ModelInferenceResponse,
-    ModelInferenceStructuredRequest,
     ModelInferenceStructuredResponse,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
-)
-from branespace.kernel.domain.models.model_inference_contextual import (
-    ContextualModelInferenceRequest,
 )
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
@@ -99,8 +84,12 @@ from ._bound_contracts import (
 from ._bound_contracts import (
     _BOUND_INFERENCE_UNAVAILABLE_REASON,
     _BOUND_RESULT_REASONS,
+    _BoundInferenceRejected,
     _BoundModelInferenceInvocationResult,
+    _child_invocation_id,
+    _event_context,
     _host_authored_request,
+    _prepared_child_invocation,
     _request_schema_id,
     _terminal_metadata,
     _validate_child_evidence,
@@ -113,7 +102,6 @@ from .bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
 )
-from .invocation_events import ModelInvocationEventContext
 
 __all__: tuple[str, ...] = ()
 
@@ -378,94 +366,90 @@ def _invoke_current_model_inference(
     except Exception:
         return _bound_result("unavailable")
 
-    current = _inspect_current_inference_child(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        child=child,
-        _own_runtime=_own_runtime,
-    )
-    if current.state is not _CurrentInferenceChildState.READY:
-        return _bound_result(
-            "authority_denied"
-            if current.state is _CurrentInferenceChildState.DENIED
-            else "unavailable"
-        )
-
     try:
-        request = _host_authored_request(
-            child=child,
-            text_inputs=text_inputs,
-            artifact_inputs=artifact_inputs,
-            max_output_tokens=max_output_tokens,
-            structured_result=structured_result,
-        )
-    except Exception:
-        return _bound_result("request_invalid")
-
-    try:
-        prepared = _prepared_child_invocation(
-            app_home=resolved_home,
-            plugin_source_roots=source_roots,
-            runtime=current.runtime,
-            child=child,
-            request=request,
-            command_origin=command_origin,
-            vault=vault,
-            invocation_id=invocation_id,
-        )
-        event_context = _event_context(
-            request_envelope=prepared.request_envelope,
-            child=child,
-        )
+        runtime = child._runtime_snapshot
+        if runtime is None:
+            runtime = load_plugin_runtime_providers(
+                home=resolved_home, plugin_source_roots=source_roots,
+            )
+            _own_runtime(runtime)
+        provider = runtime._publication_metadata.storage_provider
     except Exception:
         return _bound_result("unavailable")
 
-    native, journal, validate_connection = None, None, None
+    def admit(session, scope=None):
+        current = _inspect_current_inference_child(
+            app_home=resolved_home, plugin_source_roots=source_roots, child=child,
+            _own_runtime=_own_runtime, _runtime=runtime,
+            storage_session=session, transaction_scope=scope,
+        )
+        if current.state is not _CurrentInferenceChildState.READY:
+            raise _BoundInferenceRejected(
+                "authority_denied" if current.state is _CurrentInferenceChildState.DENIED
+                else "unavailable"
+            )
+        return current
+
+    def prepare(request=None):
+        if request is None:
+            try:
+                request = _host_authored_request(
+                    child=child, text_inputs=text_inputs, artifact_inputs=artifact_inputs,
+                    max_output_tokens=max_output_tokens, structured_result=structured_result,
+                )
+            except Exception:
+                raise _BoundInferenceRejected("request_invalid") from None
+        prepared = _prepared_child_invocation(
+            app_home=resolved_home, plugin_source_roots=source_roots, runtime=runtime,
+            child=child, request=request, command_origin=command_origin,
+            vault=vault, invocation_id=invocation_id,
+        )
+        return request, prepared, _event_context(request_envelope=prepared.request_envelope, child=child)
+
+    native, journal, validate_connection, prepared = None, None, None, None
     if prepare_context is not None:
         from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
 
         try:
+            # Context construction may invoke a compactor. Admit it before content
+            # validation, then close storage before any caller/provider callback.
+            with permission_read_session(
+                resolved_home, provider, runtime_loading_result=runtime,
+            ) as session:
+                admit(session)
+                request, prepared, event_context = prepare()
             native, journal, validate_connection = prepare_context(prepared)
-            request = type(request)(native.payload)
-            prepared = _prepared_child_invocation(
-                app_home=resolved_home,
-                plugin_source_roots=source_roots,
-                runtime=current.runtime,
-                child=child,
-                request=request,
-                command_origin=command_origin,
-                vault=vault,
-                invocation_id=invocation_id,
-            )
+            request, prepared, event_context = prepare(type(request)(native.payload))
+        except _BoundInferenceRejected as exc:
+            return _bound_result(exc.state)
         except CompactionOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             return _bound_result("outcome_unknown")
         except Exception:
             return _bound_result("unavailable")
 
     try:
-        model_invocation_events.record_model_invocation_started_event(
-            app_home=resolved_home,
-            context=event_context,
-            runtime_snapshot=prepared.runtime_loading_result,
-        )
+        with model_invocation_events._model_fact_transaction(runtime) as (session, scope):
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            current = admit(session, scope)
+            if prepared is None:
+                request, prepared, event_context = prepare()
+            report_failure = model_invocation_events.capture_operational_failure(
+                prepared, event_context, storage_session=session,
+            )
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            started = model_invocation_events.record_model_invocation_started_event_in_current_transaction(
+                events=session.events, scope=scope, context=event_context,
+            )
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            if session.events.get_event(started.id) != started:
+                raise ValueError("model started receipt is invalid")
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+    except _BoundInferenceRejected as exc:
+        return _bound_result(exc.state)
     except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return _bound_result("outcome_unknown")
     except Exception:
         return _bound_result("unavailable")
-
-    current = _inspect_current_inference_child(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        child=child,
-        _previous=current,
-        _own_runtime=_own_runtime,
-    )
-    if current.state is not _CurrentInferenceChildState.READY:
-        return _bound_result(
-            "authority_denied"
-            if current.state is _CurrentInferenceChildState.DENIED
-            else "unavailable"
-        )
 
     outer_state = _inspect_outer_revalidation(pre_provider_revalidation)
     if outer_state is not _CurrentInferenceChildState.READY:
@@ -488,8 +472,6 @@ def _invoke_current_model_inference(
             if current.state is _CurrentInferenceChildState.DENIED
             else "unavailable"
         )
-
-    report_failure = model_invocation_events.capture_operational_failure(prepared, event_context)
 
     def native_current():
         if pre_provider_revalidation() is not None:
@@ -526,17 +508,17 @@ def _invoke_current_model_inference(
     if result_state == "unavailable":
         return _bound_result("unavailable")
     try:
-        terminal = model_invocation_events.record_model_invocation_terminal_event(
-            app_home=resolved_home,
-            context=event_context,
-            runtime_snapshot=prepared.runtime_loading_result,
-            **_terminal_metadata(
-                result_state,
-                provider_failure_code=provider_failure_code,
-            ),
-        )
-        if native is not None:
-            journal.record_model_use(native, terminal)
+        with model_invocation_events._model_fact_transaction(runtime) as (session, scope):
+            terminal = model_invocation_events.record_model_invocation_terminal_event_in_current_transaction(
+                events=session.events, scope=scope, context=event_context,
+                **_terminal_metadata(result_state, provider_failure_code=provider_failure_code),
+            )
+            if native is not None:
+                journal.record_model_use_in_session(native, terminal, session=session, scope=scope)
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            if session.events.get_event(terminal.id) != terminal:
+                raise ValueError("model terminal receipt is invalid")
+            session.transactions.require_phase_unchanged(scope, checkpoint)
     except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
@@ -570,7 +552,7 @@ def _inspect_current_inference_child(
     child: _PresealedModelInferenceChild,
     _previous: _CurrentInferenceChild | None = None,
     _own_runtime,
-    storage_session=None, transaction_scope=None,
+    storage_session=None, transaction_scope=None, _runtime=None,
 ) -> _CurrentInferenceChild:
     try:
         _validate_child(child)
@@ -578,14 +560,19 @@ def _inspect_current_inference_child(
             raise ValueError
         publication = child._publication if _previous is None else _previous._publication
         if publication is None:
-            if child._storage_provider is not None or storage_session is not None:
+            if child._storage_provider is not None:
                 raise ValueError
-            runtime = load_plugin_runtime_providers(
-                home=app_home, plugin_source_roots=plugin_source_roots
-            )
-            _own_runtime(runtime)
+            runtime = _runtime
+            if runtime is None:
+                if storage_session is not None:
+                    raise ValueError
+                runtime = load_plugin_runtime_providers(
+                    home=app_home, plugin_source_roots=plugin_source_roots
+                )
+                _own_runtime(runtime)
         else:
             runtime = child._runtime_snapshot if _previous is None else _previous.runtime
+        if publication is not None:
             publication._require_local_identity(
                 runtime_snapshot=runtime, home=app_home, plugin_source_roots=plugin_source_roots
             )
@@ -736,6 +723,17 @@ def _inspect_current_inference_child(
         or current_binding != child.binding_context
     ):
         return _CurrentInferenceChild(_CurrentInferenceChildState.DENIED)
+    if publication is None:
+        try:
+            publication = _retain_published_runtime_participant(
+                home=app_home, plugin_source_roots=plugin_source_roots,
+                runtime_snapshot=runtime,
+                selected_plugin_ids=(child.caller_activation.plugin_id, child.provider.provider_plugin_id),
+            )
+            if publication is None:
+                raise ValueError
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return _CurrentInferenceChild(_CurrentInferenceChildState.UNAVAILABLE)
     grant_state = _exact_grant_state(
         app_home=app_home, child=child, runtime_snapshot=runtime,
         publication=publication, plugin_source_roots=plugin_source_roots,
@@ -743,23 +741,6 @@ def _inspect_current_inference_child(
     )
     if grant_state is not _CurrentInferenceChildState.READY:
         return _CurrentInferenceChild(grant_state)
-    if publication is None:
-        selected = (child.caller_activation.plugin_id, child.provider.provider_plugin_id)
-        loaded = {
-            item.plugin_id
-            for item in runtime.plugin_results
-            if item.state is PluginRuntimeLoadState.LOADED
-        }
-        if set(selected).issubset(loaded):
-            try:
-                publication = _capture_published_runtime_participant(
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    runtime_snapshot=runtime,
-                    selected_plugin_ids=selected,
-                )
-            except OSError, RuntimeError, TypeError, ValueError:
-                return _CurrentInferenceChild(_CurrentInferenceChildState.UNAVAILABLE)
     return _CurrentInferenceChild(
         _CurrentInferenceChildState.READY,
         runtime=runtime,
@@ -821,103 +802,12 @@ def _exact_grant_state(
     return _CurrentInferenceChildState.READY
 
 
-def _prepared_child_invocation(
-    *,
-    app_home: Path,
-    plugin_source_roots: tuple[Path, ...],
-    runtime: PluginRuntimeLoadingResult | None,
-    child: _PresealedModelInferenceChild,
-    request: ModelInferenceRequest
-    | ContextualModelInferenceRequest
-    | ModelInferenceStructuredRequest,
-    command_origin: str,
-    vault: SecretVault | None,
-    invocation_id: str | None = None,
-) -> PreparedCapabilityProviderInvocation:
-    request_envelope = CapabilityInvocationRequestEnvelope(
-        invocation_id=_child_invocation_id(invocation_id),
-        command_name=CAPABILITY_INVOCATION_COMMAND,
-        command_origin=command_origin,
-        caller_plugin_id=child.caller_activation.plugin_id,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        requested_provider_id=child.provider.provider_id,
-        selected_provider_id=child.provider.provider_id,
-        selected_provider_plugin_id=child.provider.provider_plugin_id,
-        selected_capability_name=MODEL_INFER_CAPABILITY_NAME,
-        selected_risk_class=RiskClass.HIGH.value,
-        payload=request.payload,
-    )
-    preparation = CapabilityInvocationEnvelopePreparationResult(
-        app_home=app_home,
-        command_name=CAPABILITY_INVOCATION_COMMAND,
-        command_origin=command_origin,
-        command_allowed=True,
-        command_reason="bound child model inference parent authority retained",
-        caller_plugin_id=child.caller_activation.plugin_id,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        requested_provider_id=child.provider.provider_id,
-        preparation_state="ready",
-        preparation_reason="exact bound model inference authority matched",
-        payload_error=None,
-        preflight=None,
-        request_envelope=request_envelope,
-    )
-    return PreparedCapabilityProviderInvocation(
-        preparation=preparation,
-        request_envelope=request_envelope,
-        response_envelope=None,
-        plugin_source_roots=plugin_source_roots,
-        vault=vault,
-        operation_binding_context=child.binding_context,
-        runtime_loading_result=runtime,
-        _storage_provider=runtime._publication_metadata.storage_provider,
-        _native_stats_repository=runtime._publication_metadata.native_stats_repository,
-    )
-
-
-def _child_invocation_id(value: str | None) -> str:
-    if value is None:
-        return str(uuid4())
-    try:
-        if type(value) is not str or str(UUID(value)) != value:
-            raise ValueError
-    except ValueError:
-        raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON) from None
-    return value
-
-
 def _replace_runtime(
     prepared: PreparedCapabilityProviderInvocation,
     *,
     runtime: PluginRuntimeLoadingResult | None,
 ) -> PreparedCapabilityProviderInvocation:
     return replace(prepared, runtime_loading_result=runtime)
-
-
-def _event_context(
-    *,
-    request_envelope: CapabilityInvocationRequestEnvelope | None,
-    child: _PresealedModelInferenceChild,
-) -> ModelInvocationEventContext:
-    if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
-        raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)
-    scope = child.authority_scope.payload
-    return ModelInvocationEventContext(
-        invocation_id=request_envelope.invocation_id,
-        command_name=request_envelope.command_name,
-        command_origin=request_envelope.command_origin,
-        caller_plugin_id=request_envelope.caller_plugin_id,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        selected_provider_id=child.provider.provider_id,
-        selected_provider_plugin_id=child.provider.provider_plugin_id,
-        selected_model_id=scope["model"]["model_id"],
-        request_schema_id=_request_schema_id(child),
-        provider_class=scope["provider"]["provider_class"],
-        data_egress_class=scope["data_egress"]["class"],
-        connection_type_id=scope["connection"]["connection_type_id"],
-        authority_scope_schema_id=child.authority_scope.schema_id,
-        authority_scope_digest=child.authority_scope.digest,
-    )
 
 
 def _inspect_outer_revalidation(

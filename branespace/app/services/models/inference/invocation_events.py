@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,7 +75,10 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.events import CanonicalEventAppend, EventAppender
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 _TERMINAL_EVENT_TYPES = {
     "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -143,11 +147,12 @@ def _request_contains_artifact(payload: object) -> bool:
 def capture_operational_failure(
     prepared: PreparedCapabilityProviderInvocation,
     context: ModelInvocationEventContext | None,
+    *, storage_session=None,
 ) -> Callable[[str, str | None], None]:
     """A validated response proves only this admitted model profile is usable."""
     try:
         if context is None:
-            return capture_bound_invocation(prepared)
+            return capture_bound_invocation(prepared, storage_session=storage_session)
         binding = prepared.operation_binding_context
         participants = {context.caller_plugin_id} | {
             item.provider_plugin_id for item in binding.bindings
@@ -160,7 +165,7 @@ def capture_operational_failure(
             )
         )
         if len(activations) != len(participants):
-            return capture_bound_invocation(prepared)
+            return capture_bound_invocation(prepared, storage_session=storage_session)
         metadata = (
             context.request_schema_id,
             context.authority_scope_schema_id,
@@ -170,9 +175,10 @@ def capture_operational_failure(
         )
         digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode()).hexdigest()
     except Exception:
-        return capture_bound_invocation(prepared)
+        return capture_bound_invocation(prepared, storage_session=storage_session)
     return capture_bound_invocation(
         prepared,
+        storage_session=storage_session,
         operation_scope_digest=f"sha256:{digest}",
         resolvable_diagnostics=frozenset(
             {
@@ -247,6 +253,29 @@ def model_invocation_context_from_prepared(
         authority_scope_schema_id=scope.schema_id,
         authority_scope_digest=scope.digest,
     )
+
+
+@contextmanager
+def _model_fact_transaction(runtime):
+    """Release a bound model's facts only after its selected writer closes."""
+    publication = runtime._publication_metadata
+    committed = False
+    try:
+        with publication.storage_provider.phase_session(
+            expected_history=publication.history
+        ) as owner:
+            with owner.admitted_transaction() as (session, scope, _):
+                yield session, scope
+            committed = True
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("model fact cleanup is unconfirmed.")
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+        raise
+    except Exception as exc:
+        if committed:
+            raise TransactionOutcomeUnknownError("model fact cleanup is unconfirmed.") from exc
+        raise
 
 
 def record_model_invocation_started_event(

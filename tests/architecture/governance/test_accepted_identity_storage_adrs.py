@@ -687,7 +687,7 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
         )
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn(
-            "selected persistence preserves ADR-010/121/122 authority and uncertainty",
+            "selected persistence preserves ADR-010/116/121/122 authority and uncertainty",
             records["175"],
         )
         for clause in (

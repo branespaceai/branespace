@@ -55,6 +55,11 @@ query disclosure authority, inference authority, or a data connection.
 
 Amended by ADR-159 on 2026-09-06: additive model-tools scopes, context-egress v3 and exact Agent-use/leaf scopes commit separate arguments and result disclosure; existing authority_scope.v1 and every old context/model scope remain exact.
 
+Clarified 2026-11-05 with ADR-071/175: bound-child exact grant/runtime admission,
+typed validation, prior recovery facts and started belong to one claim writer. Settlement joins the
+terminal and Context-use facts. Authority after a reentrant outer callback and
+the existing optional generic-trace semantics remain unchanged.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad

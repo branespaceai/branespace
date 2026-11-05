@@ -8,6 +8,13 @@ Accepted
 
 Accepted on 2026-07-10.
 
+Clarified 2026-11-05 with ADR-175 under the approved operation-owned storage
+plan: delegation intent and parent settlement each own one admitted writer.
+Canonical validation shares that writer; acknowledged commit and confirmed
+cleanup release its receipt without a normal post-commit read. Uncertain commit
+or cleanup never permits a replacement terminal. A failed settlement may record
+the existing failure variant only after rollback is confirmed by its live owner.
+
 Builds on ADR-071 and ADR-097. ADR-116 governs durable agent execution,
 ADR-117 governs capability contract packages, and ADR-118 governs activated
 runtime artifact identity and provider contract sidecars.

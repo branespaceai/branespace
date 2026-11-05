@@ -54,6 +54,11 @@ Later native request/credential release owns a fresh model/Context authority rea
 without repeating Computer resolution. Required source and remote-destination
 callbacks retain their own currentness checks; no prior read grants later release.
 
+Clarified 2026-11-05 with ADR-071/079/175: bound inference records actual Context
+generation use in its terminal writer, releasing neither acknowledgement until
+commit and cleanup succeed. Context construction before that child's claim may
+invoke compaction and therefore retains its separate authority observation.
+
 ## Context
 
 ADR-088 provides durable conversation, message, content, bounded-window, and

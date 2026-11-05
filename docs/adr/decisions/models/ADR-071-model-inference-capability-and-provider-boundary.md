@@ -84,6 +84,14 @@ Text inference remains unchanged and Web search remains v1.
 
 Amended by ADR-159 on 2026-09-06: two additive model tools contracts carry bounded definition and exchange arrays as ordinary closed fields with inner canonical JSON strings; model.infer.v1 and all prior inference contracts remain immutable.
 
+Clarified 2026-11-05 with ADR-079/095/175 under the approved operation-owned
+storage plan: a bound child admits its exact runtime and grant, validates the
+typed request and appends started in one claim writer. Prior recovery facts share that writer. Context construction that
+can invoke a compactor retains its earlier authority observation; no provider
+callback spans a writer. Settlement records terminal and Context use together.
+Fresh admission after the outer callback remains required. Optional generic
+tracing retains its independent best-effort contract.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,

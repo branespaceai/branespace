@@ -25,6 +25,10 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
+from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.models.inference_invocations import (
     assert_delegation_relation_participants,
 )
@@ -392,7 +396,8 @@ class SelectedCompositeDelegationContract:
         )
         from tests.support.models import inference_provider as fixture
 
-        self.provider = select_core_storage(self.home).conversation_storage()
+        if not hasattr(self, "provider"):
+            self.provider = select_core_storage(self.home).conversation_storage()
         self.plugins = self.root / "composite-plugins"
         self.primary_calls = self.root / "primary-calls"
         self.child_calls = self.root / "child-calls"
@@ -507,7 +512,22 @@ class SelectedCompositeDelegationContract:
 
     def test_selected_composite_commits_parent_child_provenance(self):
         self.configure()
-        traced = self.invoke()
+        from branespace.app.services.models.inference import delegation_runtime
+        original, scopes = delegation_runtime._delegation_write, []
+
+        @contextmanager
+        def owned(controller):
+            with (
+                patch.object(type(self.provider), "session", side_effect=AssertionError("helper opened raw storage")),
+                original(controller) as values,
+            ):
+                scopes.append(values[1])
+                yield values
+
+        with patch.object(delegation_runtime, "_delegation_write", owned):
+            traced = self.invoke()
+        self.assertEqual(len(scopes), 2)
+        self.assertIsNot(scopes[0], scopes[1])
         self.assertEqual(traced.invocation_result.invocation_state, "succeeded", traced)
         self.assertEqual(traced.trace_state, "recorded")
         terminal, relations, events = self.evidence(traced)
@@ -704,8 +724,8 @@ class SelectedCompositeDelegationContract:
         self.assertEqual(self.child_calls.read_text(), "called\n")
 
     def faulted_delegation(self, *, target, fault):
+        from branespace.app.services.models.inference import commands, delegation_runtime
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-        from branespace.kernel.ports.substrate.events import EventReadError
         from branespace.kernel.ports.substrate.transactions import (
             TransactionCommitOutcomeUnknownError,
             TransactionRollbackOutcomeUnknownError,
@@ -715,68 +735,56 @@ class SelectedCompositeDelegationContract:
         provider = self.provider
         intercepted = []
 
+        active = False
+        method = "record_delegation_intent_event" if target == "intent" else "finalize_composite_model_delegation"
+        original_operation = getattr(delegation_runtime, method)
+
+        def operation(**values):
+            nonlocal active
+            active = True
+            try:
+                return original_operation(**values)
+            finally:
+                active = False
+
         class InterruptedProvider:
             def __getattr__(self, name):
                 return getattr(provider, name)
 
             @contextmanager
-            def session(self, **options):
-                with provider.session(**options) as session:
-                    original_transaction, original_append = (
-                        session.transaction,
-                        session.events.append,
-                    )
-                    original_read = session.events.get_event
-                    matched = False
-                    committed = False
+            def phase_session(self, **options):
+                selected = active and not intercepted
+                try:
+                    with provider.phase_session(**options) as owner:
+                        class Phase:
+                            def __getattr__(self, name):
+                                return getattr(owner, name)
 
-                    def append(**values):
-                        nonlocal matched
-                        is_intent = (
-                            values["event_type"]
-                            == "kernel.model.inference.delegation.intent_recorded"
-                        )
-                        is_settlement = (
-                            values["payload"].get("relation_type")
-                            == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
-                        )
-                        matched = matched or (is_intent if target == "intent" else is_settlement)
-                        return original_append(**values)
-
-                    def read(event_id):
-                        if matched and committed and fault == "readback":
-                            raise EventReadError("private read diagnostic")
-                        return original_read(event_id)
-
-                    @contextmanager
-                    def transaction():
-                        nonlocal matched, committed
-                        matched = committed = False
-                        try:
-                            with original_transaction() as scope:
-                                yield scope
-                                if matched:
-                                    intercepted.append(target)
-                                    if fault in ("rollback", "rollback_ack"):
-                                        raise ConversationStorageError(
+                            @contextmanager
+                            def admitted_transaction(self, **kwargs):
+                                try:
+                                    with owner.admitted_transaction(**kwargs) as values:
+                                        yield values
+                                        if selected:
+                                            intercepted.append(target)
+                                            if fault in ("rollback", "rollback_ack", "rollback_cleanup"):
+                                                raise ConversationStorageError("private rollback diagnostic")
+                                except ConversationStorageError:
+                                    if selected and fault == "rollback_ack":
+                                        raise TransactionRollbackOutcomeUnknownError(
                                             "private rollback diagnostic"
-                                        )
-                        except ConversationStorageError:
-                            if fault == "rollback_ack" and matched:
-                                raise TransactionRollbackOutcomeUnknownError(
-                                    "private rollback diagnostic"
-                                ) from None
-                            raise
-                        committed = True
-                        if matched and fault == "commit_ack":
-                            raise TransactionCommitOutcomeUnknownError("private commit diagnostic")
+                                        ) from None
+                                    raise
+                                if selected and fault == "commit_ack":
+                                    raise TransactionCommitOutcomeUnknownError("private commit diagnostic")
+                        yield Phase()
+                finally:
+                    if selected and fault in ("cleanup", "rollback_cleanup"):
+                        raise RuntimeError("private cleanup diagnostic")
 
-                    session.transaction = transaction
-                    session.events.append = append
-                    session.events.get_event = read
-                    yield session
-
-        traced = self.invoke(provider=InterruptedProvider())
+        boundary = delegation_runtime if target == "intent" else commands
+        with patch.object(boundary, method, operation):
+            traced = self.invoke(provider=InterruptedProvider())
         self.assertEqual(intercepted, [target])
         self.assertEqual(self.primary_calls.read_text(), "called\n")
         self.assertIsNone(traced.invocation_result.response_envelope)
@@ -803,7 +811,7 @@ class SelectedCompositeDelegationContract:
                 self.assertEqual(traced.invocation_result.invocation_state, "outcome_unknown")
                 self.assertEqual(traced.trace_state, "failed")
                 self.assertIn("unconfirmed", traced.invocation_result.invocation_reason)
-                expected = 0 if fault == "rollback_ack" else 1
+                expected = 0 if fault in ("rollback_ack", "rollback_cleanup") else 1
                 self.assertEqual(len(terminal), expected)
                 self.assertEqual(len(relations), expected)
                 if terminal:
@@ -823,8 +831,8 @@ class SelectedCompositeDelegationContract:
     def test_unacknowledged_intent_commit_prevents_child_dispatch(self):
         self.faulted_delegation(target="intent", fault="commit_ack")
 
-    def test_unreadable_intent_commit_prevents_child_dispatch(self):
-        self.faulted_delegation(target="intent", fault="readback")
+    def test_unconfirmed_intent_cleanup_prevents_child_dispatch(self):
+        self.faulted_delegation(target="intent", fault="cleanup")
 
     def test_settlement_rollback_records_one_failed_parent(self):
         self.faulted_delegation(target="settlement", fault="rollback")
@@ -832,8 +840,11 @@ class SelectedCompositeDelegationContract:
     def test_unacknowledged_settlement_preserves_unknown_without_second_terminal(self):
         self.faulted_delegation(target="settlement", fault="commit_ack")
 
-    def test_unreadable_settlement_preserves_unknown_without_second_terminal(self):
-        self.faulted_delegation(target="settlement", fault="readback")
+    def test_unconfirmed_settlement_cleanup_preserves_unknown_without_second_terminal(self):
+        self.faulted_delegation(target="settlement", fault="cleanup")
+
+    def test_failed_rollback_cleanup_does_not_start_a_replacement_terminal(self):
+        self.faulted_delegation(target="settlement", fault="rollback_cleanup")
 
     def test_unacknowledged_rollback_does_not_invent_failed_terminal(self):
         self.faulted_delegation(target="settlement", fault="rollback_ack")
@@ -871,6 +882,48 @@ class PostgreSQLSelectedCompositeDelegationTests(
         )
 
     run_cli = cli_fixture.PostgreSQLSelectedConversationCliTests.run_cli
+
+
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+class PostgreSQLOwnedCompositeTests(SelectedCompositeDelegationContract, unittest.TestCase):
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
+
+    def setUp(self):
+        runtime_fixture.PostgreSQLRuntimeStorageTests.setUp(self)
+        self.root = self.home
+
+
+class _NativeCompositeFixture:
+    def setUp(self):
+        from branespace.bootstrap.home.paths import ensure_home
+        from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+        fixture = self.fixture_type()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.root = self.home
+        self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
+        provider = fixture.provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.provider = replace(provider, expected_history=history)
+
+
+class MySQLOwnedCompositeTests(SelectedCompositeDelegationContract, _NativeCompositeFixture, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleOwnedCompositeTests(SelectedCompositeDelegationContract, _NativeCompositeFixture, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerOwnedCompositeTests(
+    SelectedCompositeDelegationContract, _NativeCompositeFixture, SQLServerRestoreFixture,
+):
+    fixture_type = SQLServerRestoreFixture
 
 
 if __name__ == "__main__":

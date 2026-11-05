@@ -738,9 +738,9 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = _build_fixture(Path(tmpdir))
                 target = (
-                    "record_model_invocation_started_event"
+                    "record_model_invocation_started_event_in_current_transaction"
                     if name.startswith("started")
-                    else "record_model_invocation_terminal_event"
+                    else "record_model_invocation_terminal_event_in_current_transaction"
                 )
                 with patch.object(
                     bound_invocations.model_invocation_events,

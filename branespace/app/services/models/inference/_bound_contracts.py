@@ -2,14 +2,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
 )
+from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
+    CapabilityInvocationEnvelopePreparationResult,
+)
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CAPABILITY_INVOCATION_COMMAND,
+)
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -57,6 +66,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_RESULT_PROVIDER_STOPPED_REASON,
     MODEL_RESULT_REFUSED_REASON,
 )
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 
 from .bindings import (
@@ -65,6 +75,7 @@ from .bindings import (
     ModelInferenceProviderBindingContextBinding,
     model_inference_binding_context_digest,
 )
+from .invocation_events import ModelInvocationEventContext
 
 if TYPE_CHECKING:
     from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
@@ -402,3 +413,100 @@ class _BoundModelInferenceInvocationResult:
             or (self.invocation_state != "succeeded" and self.response is not None)
         ):
             raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)
+
+
+def _prepared_child_invocation(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    runtime: PluginRuntimeLoadingResult | None,
+    child: _PresealedModelInferenceChild,
+    request: ModelInferenceRequest
+    | ContextualModelInferenceRequest
+    | ModelInferenceStructuredRequest,
+    command_origin: str,
+    vault: SecretVault | None,
+    invocation_id: str | None = None,
+) -> PreparedCapabilityProviderInvocation:
+    request_envelope = CapabilityInvocationRequestEnvelope(
+        invocation_id=_child_invocation_id(invocation_id),
+        command_name=CAPABILITY_INVOCATION_COMMAND,
+        command_origin=command_origin,
+        caller_plugin_id=child.caller_activation.plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        requested_provider_id=child.provider.provider_id,
+        selected_provider_id=child.provider.provider_id,
+        selected_provider_plugin_id=child.provider.provider_plugin_id,
+        selected_capability_name=MODEL_INFER_CAPABILITY_NAME,
+        selected_risk_class=RiskClass.HIGH.value,
+        payload=request.payload,
+    )
+    preparation = CapabilityInvocationEnvelopePreparationResult(
+        app_home=app_home,
+        command_name=CAPABILITY_INVOCATION_COMMAND,
+        command_origin=command_origin,
+        command_allowed=True,
+        command_reason="bound child model inference parent authority retained",
+        caller_plugin_id=child.caller_activation.plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        requested_provider_id=child.provider.provider_id,
+        preparation_state="ready",
+        preparation_reason="exact bound model inference authority matched",
+        payload_error=None,
+        preflight=None,
+        request_envelope=request_envelope,
+    )
+    return PreparedCapabilityProviderInvocation(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        response_envelope=None,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        operation_binding_context=child.binding_context,
+        runtime_loading_result=runtime,
+        _storage_provider=runtime._publication_metadata.storage_provider,
+        _native_stats_repository=runtime._publication_metadata.native_stats_repository,
+    )
+
+
+def _child_invocation_id(value: str | None) -> str:
+    if value is None:
+        return str(uuid4())
+    try:
+        if type(value) is not str or str(UUID(value)) != value:
+            raise ValueError
+    except ValueError:
+        raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON) from None
+    return value
+
+
+def _event_context(
+    *,
+    request_envelope: CapabilityInvocationRequestEnvelope | None,
+    child: _PresealedModelInferenceChild,
+) -> ModelInvocationEventContext:
+    if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
+        raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)
+    scope = child.authority_scope.payload
+    return ModelInvocationEventContext(
+        invocation_id=request_envelope.invocation_id,
+        command_name=request_envelope.command_name,
+        command_origin=request_envelope.command_origin,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        selected_provider_id=child.provider.provider_id,
+        selected_provider_plugin_id=child.provider.provider_plugin_id,
+        selected_model_id=scope["model"]["model_id"],
+        request_schema_id=_request_schema_id(child),
+        provider_class=scope["provider"]["provider_class"],
+        data_egress_class=scope["data_egress"]["class"],
+        connection_type_id=scope["connection"]["connection_type_id"],
+        authority_scope_schema_id=child.authority_scope.schema_id,
+        authority_scope_digest=child.authority_scope.digest,
+    )
+
+
+class _BoundInferenceRejected(Exception):
+    def __init__(self, state):
+        self.state = state
+        super().__init__(state)

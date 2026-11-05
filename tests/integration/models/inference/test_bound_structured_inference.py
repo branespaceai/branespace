@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -340,6 +341,135 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(called, [])
             self.assertEqual(_model_events(fixture), ())
 
+    def test_claim_and_settlement_own_two_writers_without_raw_helper_sessions(self):
+        from branespace.app.services.operational_failures import fallback
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(self, Path(directory))
+            runtime = _runtime_with_model_handler(runtime, lambda request: _complete())
+            provider = runtime._publication_metadata.storage_provider
+            original, scopes = bound.model_invocation_events._model_fact_transaction, []
+
+            @contextmanager
+            def owned(current):
+                with (
+                    patch.object(type(provider), "session", side_effect=AssertionError("raw helper")),
+                    original(current) as values,
+                ):
+                    scopes.append(values[1])
+                    yield values
+
+            with (
+                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                patch.object(bound.model_invocation_events, "_model_fact_transaction", owned),
+                patch.object(fallback, "_capture_prior_in_history", wraps=fallback._capture_prior_in_history) as prior,
+            ):
+                result = _invoke(fixture)
+            prior.assert_not_called()
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertEqual(len(scopes), 2)
+            self.assertIsNot(scopes[0], scopes[1])
+            self.assertEqual(len(_model_events(fixture)), 2)
+
+    def test_scoped_write_from_request_validation_rolls_back_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(self, Path(directory))
+            handler = Mock(return_value=_complete())
+            runtime = _runtime_with_model_handler(runtime, handler)
+            provider = runtime._publication_metadata.storage_provider
+            original = bound.model_invocation_events._model_fact_transaction
+            build, active = bound._host_authored_request, []
+
+            @contextmanager
+            def owner(runtime):
+                with original(runtime) as values:
+                    active.append(values)
+                    yield values
+
+            def altered(**kwargs):
+                request = build(**kwargs)
+                session, scope = active[-1]
+                session.events.append_in_current_transaction(
+                    scope=scope, event_type="fixture.validator.mutation", actor_id=None,
+                    source="fixture", payload={},
+                )
+                return request
+
+            with (
+                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                patch.object(bound.model_invocation_events, "_model_fact_transaction", owner),
+                patch.object(bound, "_host_authored_request", altered),
+            ):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "unavailable")
+            handler.assert_not_called()
+            self.assertEqual(len(_model_events(fixture)), 0)
+            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                self.assertEqual(session.events.list_events_by_type(
+                    event_types=("fixture.validator.mutation",),
+                ), ())
+
+    def test_actual_commit_or_cleanup_loss_withholds_claim_or_response_without_replay(self):
+        for target, fault in ((stage, fault) for stage in (1, 2) for fault in ("commit", "cleanup")):
+            with self.subTest(target=target, fault=fault):
+                self.assert_actual_storage_loss(target, fault)
+
+    def assert_actual_storage_loss(self, target, fault):
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(self, Path(directory))
+            calls, current = [], [0, False]
+            def handler(request):
+                calls.append(True)
+                return _complete()
+            runtime = _runtime_with_model_handler(runtime, handler)
+            provider = runtime._publication_metadata.storage_provider
+            original = bound.model_invocation_events._model_fact_transaction
+            transaction, phase = DeferredStorageSession.admitted_transaction, type(provider).phase_session
+
+            @contextmanager
+            def owned(runtime):
+                current[0] += 1
+                current[1] = True
+                try:
+                    with original(runtime) as values:
+                        yield values
+                finally:
+                    current[1] = False
+
+            @contextmanager
+            def lost_commit(owner, **kwargs):
+                selected = current == [target, True]
+                with transaction(owner, **kwargs) as values:
+                    yield values
+                if selected and fault == "commit":
+                    raise TransactionCommitOutcomeUnknownError("controlled commit acknowledgement loss")
+
+            @contextmanager
+            def lost_cleanup(selected_provider, **kwargs):
+                selected = current == [target, True]
+                with phase(selected_provider, **kwargs) as owner:
+                    yield owner
+                if selected and fault == "cleanup":
+                    raise RuntimeError("controlled cleanup loss")
+
+            with (
+                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                patch.object(bound.model_invocation_events, "_model_fact_transaction", owned),
+                patch.object(DeferredStorageSession, "admitted_transaction", lost_commit),
+                patch.object(type(provider), "phase_session", lost_cleanup),
+            ):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertIsNone(result.response)
+            self.assertEqual(len(calls), target - 1)
+            self.assertEqual(len(_model_events(fixture)), target)
+
+
     def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture, runtime = _structured_fixture(self, Path(directory))
@@ -354,7 +484,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
                 patch.object(
                     bound.model_invocation_events,
-                    "record_model_invocation_terminal_event",
+                    "record_model_invocation_terminal_event_in_current_transaction",
                     side_effect=TransactionOutcomeUnknownError("uncertain"),
                 ),
             ):

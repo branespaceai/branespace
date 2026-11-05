@@ -290,6 +290,13 @@ No helper terminal lookup or separate Context-use transaction follows. Native
 guards keep receipt validation pure; acknowledgement and release follow confirmed
 commit and cleanup. The existing ADR-123 companion records the order.
 
+ADR-115/175's 2026-11-05 delegation clarification assigns intent and settlement
+validation to their admitted writers; commit and cleanup release receipts, while
+only live-owner rollback proof permits a failure variant.
+ADR-071/079/095/175's 2026-11-05 bound-inference clarification joins exact
+authority, typed validation and started in claim, and Context use in settlement.
+Compaction preparation, post-callback authority and optional tracing retain their
+separate obligations; callbacks never span a writer.
 ADR-116/175's 2026-11-05 single-Move clarification applies owned initialization,
 closure, and strict model claim/settlement. Claim admits current runtime/model authority
 and writes intent/start atomically; settlement writes terminal/trace/Context use

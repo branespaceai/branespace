@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -48,8 +49,10 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationEventStore,
     ConversationStorageProvider,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 from .contracts import CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
 from .dtos import BoundModelInferenceInvocationResult
@@ -153,7 +156,8 @@ def record_delegation_intent_event(*, controller: CompositeModelDelegationContro
     )
     return _record_delegation_event(
         controller=controller,
-        record=lambda events: events.append(
+        record=lambda session, scope: session.events.append_in_current_transaction(
+            scope=scope,
             event_type=MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE,
             actor_id=controller.original_caller_plugin_id,
             source=MODEL_INFERENCE_DELEGATION_EVENT_SOURCE,
@@ -162,23 +166,50 @@ def record_delegation_intent_event(*, controller: CompositeModelDelegationContro
     )
 
 
+@contextmanager
+def _delegation_write(controller):
+    """Own admission, native rollback proof, commit and receipt release."""
+    scope = None
+    rolled_back_failure = None
+    try:
+        with controller.storage_provider.phase_session() as owner:
+            try:
+                with owner.admitted_transaction() as (session, scope, _):
+                    session.history.require_current(controller.history, scope=scope)
+                    yield session, scope
+            except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+                raise
+            except Exception as failure:
+                if scope is None:
+                    raise
+                try:
+                    session.require_rolled_back(scope)
+                except Exception as exc:
+                    raise TransactionOutcomeUnknownError("delegation rollback is unconfirmed.") from exc
+                # Close normally after proven rollback so the provider can confirm
+                # cleanup independently of the operation's original failure.
+                rolled_back_failure = failure
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is None or cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("delegation cleanup is unconfirmed.")
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+        raise
+    except Exception as exc:
+        if scope is not None:
+            raise TransactionOutcomeUnknownError("delegation cleanup is unconfirmed.") from exc
+        raise
+    if rolled_back_failure is not None:
+        raise rolled_back_failure
+
+
 def _record_delegation_event(*, controller, record):
-    with controller.storage_provider.session() as session:
-        with session.transaction() as scope:
-            session.require_participants(scope)
-            session.history.require_current(controller.history, scope=scope)
-            event = record(session.events)
-            session.history.require_current(controller.history, scope=scope)
-        try:
-            with session.read_snapshot():
-                session.history.require_current(controller.history)
-                if session.events.get_event(event.id) != event:
-                    raise ValueError("delegation fact unavailable.")
-        except Exception as exc:
-            raise TransactionOutcomeUnknownError(
-                "delegation fact readback is unconfirmed."
-            ) from exc
-        return event
+    with _delegation_write(controller) as (session, scope):
+        event = record(session, scope)
+        checkpoint = session.transactions.phase_checkpoint(scope)
+        if session.events.get_event(event.id) != event:
+            raise ValueError("delegation fact unavailable.")
+        session.transactions.require_phase_unchanged(scope, checkpoint)
+    return event
 
 
 def finalize_composite_model_delegation(
@@ -204,103 +235,83 @@ def finalize_composite_model_delegation(
             response_error=None,
         )
 
-    scope = None
-    rollback_confirmed = False
     try:
-        with controller.storage_provider.session() as session:
+        with _delegation_write(controller) as (session, scope):
             events, relations = session.events, session.relations
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=relations,
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            _require_unsettled_parent(events, controller.parent_invocation_id)
+            intent = require_delegation_intent_event(
                 events=events,
-                transactions=session.transactions,
+                event_id=controller.intent_event_id,
+                controller=controller,
             )
-            try:
-                with session.transaction() as scope:
-                    session.require_participants(scope)
-                    session.history.require_current(controller.history, scope=scope)
-                    _require_unsettled_parent(events, controller.parent_invocation_id)
-                    intent = require_delegation_intent_event(
-                        events=events,
-                        event_id=controller.intent_event_id,
-                        controller=controller,
-                    )
-                    child_trace = require_child_trace_event(
-                        events=events,
-                        event_id=controller.child_trace_event_id,
-                        controller=controller,
-                    )
-                    if intent.sequence >= child_trace.sequence:
-                        raise ModelInferenceDelegationValidationError(
-                            "delegation intent must precede child trace."
-                        )
-                    metadata = terminal_metadata_from_result(terminal_result)
-                    parent_event = record_model_invocation_terminal_event_in_current_transaction(
-                        events=events,
-                        context=context,
-                        terminal_state=metadata.terminal_state,
-                        terminal_reason=metadata.terminal_reason,
-                        provider_error_type=metadata.provider_error_type,
-                        provider_error_reason=metadata.provider_error_reason,
-                        response_error=metadata.response_error,
-                    )
-                    if parent_event.sequence <= child_trace.sequence:
-                        raise ModelInferenceDelegationValidationError(
-                            "parent terminal event must follow child trace."
-                        )
-                    participants = delegated_model_inference_relation_participants(
-                        parent_model_invocation_event_id=parent_event.id,
-                        child_model_inference_trace_event_id=child_trace.id,
-                        delegation_intent_event_id=intent.id,
-                    )
-                    if (
-                        relations.find_relation_by_type_and_participants(
-                            relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
-                            participants=participants,
-                        )
-                        is not None
-                    ):
-                        raise ModelInferenceDelegationValidationError(
-                            "delegation relation already exists."
-                        )
-                    relation = registry.create_relation_in_current_transaction(
-                        scope=scope,
-                        relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
-                        participants=participants,
-                        actor_id=context.caller_plugin_id,
-                    )
-                    relation_event = events.get_event(relation.source_event_id)
-                    if relation_event is None:
-                        raise ModelInferenceDelegationValidationError(
-                            "delegation relation fact unavailable."
-                        )
-                    session.history.require_current(controller.history, scope=scope)
-            except TransactionOutcomeUnknownError:
-                raise
-            except Exception:
-                if scope is not None:
-                    session.require_rolled_back(scope)
-                rollback_confirmed = True
-                raise
-            with session.read_snapshot():
-                session.history.require_current(controller.history)
-                if (
-                    events.get_event(parent_event.id) != parent_event
-                    or events.get_event(relation_event.id) != relation_event
-                    or relations.get_relation(relation.id) != relation
-                ):
-                    raise TransactionOutcomeUnknownError(
-                        "delegation settlement readback is unconfirmed."
-                    )
-    except TransactionOutcomeUnknownError:
+            child_trace = require_child_trace_event(
+                events=events,
+                event_id=controller.child_trace_event_id,
+                controller=controller,
+            )
+            if intent.sequence >= child_trace.sequence:
+                raise ModelInferenceDelegationValidationError(
+                    "delegation intent must precede child trace."
+                )
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            metadata = terminal_metadata_from_result(terminal_result)
+            parent_event = record_model_invocation_terminal_event_in_current_transaction(
+                events=events,
+                scope=scope,
+                context=context,
+                terminal_state=metadata.terminal_state,
+                terminal_reason=metadata.terminal_reason,
+                provider_error_type=metadata.provider_error_type,
+                provider_error_reason=metadata.provider_error_reason,
+                response_error=metadata.response_error,
+            )
+            if parent_event.sequence <= child_trace.sequence:
+                raise ModelInferenceDelegationValidationError(
+                    "parent terminal event must follow child trace."
+                )
+            participants = delegated_model_inference_relation_participants(
+                parent_model_invocation_event_id=parent_event.id,
+                child_model_inference_trace_event_id=child_trace.id,
+                delegation_intent_event_id=intent.id,
+            )
+            if (
+                relations.find_relation_by_type_and_participants(
+                    relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
+                    participants=participants,
+                )
+                is not None
+            ):
+                raise ModelInferenceDelegationValidationError(
+                    "delegation relation already exists."
+                )
+            relation = session.brane_commands.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
+                participants=participants,
+                actor_id=context.caller_plugin_id,
+            )
+            relation_event = events.get_event(relation.source_event_id)
+            if relation_event is None:
+                raise ModelInferenceDelegationValidationError(
+                    "delegation relation fact unavailable."
+                )
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            if (
+                events.get_event(parent_event.id) != parent_event
+                or events.get_event(relation_event.id) != relation_event
+                or relations.get_relation(relation.id) != relation
+            ):
+                raise ModelInferenceDelegationValidationError(
+                    "delegation settlement receipt is invalid."
+                )
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         return unconfirmed_composite_result(terminal_result)
     except Exception:
-        if scope is not None and not rollback_confirmed:
-            return unconfirmed_composite_result(terminal_result)
+        # The writer confirms rollback before releasing its native owner.
         return fail_composite_model_delegation(
-            controller=controller,
-            context=context,
-            result=terminal_result,
+            controller=controller, context=context, result=terminal_result,
         )
     return terminal_result
 
@@ -325,10 +336,12 @@ def fail_composite_model_delegation(
         terminal_reason=MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
     )
 
-    def record(events):
+    def record(session, scope):
+        events = session.events
         _require_unsettled_parent(events, controller.parent_invocation_id)
         return record_model_invocation_terminal_event_in_current_transaction(
             events=events,
+            scope=scope,
             context=context,
             terminal_state=metadata.terminal_state,
             terminal_reason=metadata.terminal_reason,
@@ -339,7 +352,7 @@ def fail_composite_model_delegation(
 
     try:
         _record_delegation_event(controller=controller, record=record)
-    except TransactionOutcomeUnknownError:
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         return unconfirmed_composite_result(failed)
     except Exception:
         pass  # A confirmed failed delegation must not replay effects to repair its fact.
