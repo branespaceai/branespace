@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from threading import Event, Thread, get_ident
 from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -58,8 +59,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
     def arrange_cancellation(self):
         self.arrange_operations()
-        with self.writer.read_snapshot():
-            self.history = self.writer.history.current()
+        self.history = self.run_storage.history
+        self.run_id = self.claim.run.id
         # Exercise the real snapshot and Move proof without minting a mounted
         # currentness proof or permission to dispatch/cancel a provider effect.
         self.view = SimpleNamespace(
@@ -82,8 +83,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
         return SequentialComputerCurrentnessProof._cancellation_quarantine_snapshot(
             self.view,
             delegation=delegation
-            or self.writer.sequential_delegations.get(self.claim.delegation.delegation_id),
-            run_id=self.claim.run.id,
+            or self.delegation(),
+            run_id=self.run_id,
             operation_id=self.operation_id,
         )
 
@@ -95,8 +96,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
             )
 
     def append_fact(self, event_type, payload, *, source=SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE):
-        with self.writer.transaction():
-            return self.writer.events.append(
+        with self.storage.session() as writer, writer.transaction():
+            return writer.events.append(
                 event_type=event_type,
                 actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
                 source=source,
@@ -105,14 +106,14 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
     def test_application_snapshot_excludes_only_exact_active_operation_without_mutation(self):
         self.reserve()
-        before = self.writer.events.list_events()
+        before = self.events()
         operation, reservation = self.operation(), self.reservation()
         self.assertEqual(self.snapshot(), ())
         self.assertEqual(self.operation(), operation)
         self.assertEqual(self.reservation(), reservation)
-        self.assertEqual(self.writer.events.list_events(), before)
+        self.assertEqual(self.events(), before)
         self.assertEqual(
-            self.writer.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
+            self.quarantine(),
             (self.lock_id,),
         )
 
@@ -165,8 +166,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
     def test_missing_reservation_cannot_be_excluded(self):
         self.reserve()
         operation = self.operation()
-        with self.writer.transaction():
-            self.writer._connection.execute(
+        with self.storage.session() as writer, writer.transaction():
+            writer._connection.execute(
                 "DELETE FROM computer_execution_physical_resource_reservations"
             )
         with self.assertRaisesRegex(ValueError, "reservation"):
@@ -177,8 +178,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
     def test_reservation_timestamp_substitution_cannot_be_excluded(self):
         self.reserve()
         operation = self.operation()
-        with self.writer.transaction():
-            self.writer._connection.execute(
+        with self.storage.session() as writer, writer.transaction():
+            writer._connection.execute(
                 "UPDATE computer_execution_physical_resource_reservations "
                 "SET reserved_at = '2026-08-01T12:01:01Z'"
             )
@@ -190,8 +191,8 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
     def test_missing_operation_projection_cannot_be_excluded(self):
         self.reserve()
         operation = self.operation()
-        with self.writer.transaction():
-            self.writer._connection.execute("DELETE FROM agent_run_sequential_computer_operations")
+        with self.storage.session() as writer, writer.transaction():
+            writer._connection.execute("DELETE FROM agent_run_sequential_computer_operations")
         with self.assertRaisesRegex(ValueError, "projection"):
             self.snapshot()
         with self.assertRaises(ComputerExecutionPersistenceError):
@@ -199,9 +200,9 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
     def test_completed_move_cannot_prove_active_cancellation(self):
         self.reserve()
-        with self.writer.transaction() as scope:
-            self.runtime.transition_move_in_current_transaction(
-                scope=scope,
+        with self.run_storage.write("fixture.move.complete") as phase:
+            phase.session.runtime_commands.transition_move_in_current_transaction(
+                scope=phase.scope,
                 move_id=self.move.id,
                 state=MoveState.COMPLETED,
                 actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
@@ -234,7 +235,7 @@ class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
 
     def test_expired_delegation_retains_only_exact_original_t1_lineage(self):
         self.reserve()
-        current = self.writer.sequential_delegations.get(self.claim.delegation.delegation_id)
+        current = self.delegation()
         expired = expire_sequential_run_delegation_at_access(
             current, expected_revision=current.revision, observed_at=current.scope.expires_at
         )
@@ -255,7 +256,7 @@ class SQLiteSelectedComputerCancellationTests(
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange_cancellation()
 
 
@@ -275,22 +276,44 @@ class PostgreSQLSelectedComputerCancellationTests(
 
     def test_concurrent_settlement_does_not_mix_snapshot_generations(self):
         self.reserve()
-        original = type(self.writer.sequential_computer_operations).get_operation
-        settled = False
+        delegation = self.delegation()
+        with self.run_storage.read("fixture.capture.operation_type") as phase:
+            operations_type = type(phase.session.sequential_computer_operations)
+        original = operations_type.get_operation
+        observed, settled = Event(), Event()
+        results, failures = [], []
 
         def get_operation(reader, operation_id):
-            nonlocal settled
             operation = original(reader, operation_id)
-            if reader._connection is not self.writer._connection and not settled:
-                settled = True
-                self.settle()
+            if get_ident() == snapshot_thread.ident and not observed.is_set():
+                observed.set()
+                if not settled.wait(10):
+                    raise AssertionError("concurrent settlement did not complete")
             return operation
 
-        with patch.object(
-            type(self.writer.sequential_computer_operations), "get_operation", get_operation
-        ):
-            self.assertEqual(self.snapshot(), ())
-        self.assertTrue(settled)
+        def read_snapshot():
+            try:
+                results.append(self.snapshot(delegation=delegation))
+            except BaseException as error:
+                failures.append(error)
+            finally:
+                observed.set()
+
+        snapshot_thread = Thread(target=read_snapshot)
+        with patch.object(operations_type, "get_operation", get_operation):
+            snapshot_thread.start()
+            try:
+                self.assertTrue(observed.wait(10), "snapshot did not observe the operation")
+                if failures:
+                    raise failures[0]
+                self.settle()
+            finally:
+                settled.set()
+                snapshot_thread.join(10)
+        self.assertFalse(snapshot_thread.is_alive())
+        if failures:
+            raise failures[0]
+        self.assertEqual(results, [()])
         self.assertEqual(self.operation().state.value, "terminal_recorded")
         self.assertIsNone(self.reservation())
         with self.assertRaisesRegex(ValueError, "lineage"):
@@ -299,12 +322,14 @@ class PostgreSQLSelectedComputerCancellationTests(
     def test_foreign_transaction_participant_cannot_exclude_operation(self):
         self.reserve()
         operation = self.operation()
-        quarantine = self.writer.computer_quarantine
-        with (
-            self.storage.session(readonly=True) as other,
-            patch.object(quarantine, "_transactions", other.transactions),
-            self.assertRaises(ComputerExecutionPersistenceError),
-        ):
-            quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-                operation=operation
-            )
+        with self.run_storage.read("fixture.capture.foreign_participant") as other:
+            foreign = other.session.transactions
+        with self.run_storage.read("fixture.inspect.quarantine") as phase:
+            quarantine = phase.session.computer_quarantine
+            with (
+                patch.object(quarantine, "_transactions", foreign),
+                self.assertRaises(ComputerExecutionPersistenceError),
+            ):
+                quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+                    operation=operation
+                )

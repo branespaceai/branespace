@@ -12,6 +12,8 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval import (
     web_presenter as web_approval_module,
 )
@@ -52,9 +54,6 @@ from branespace.app.services.agents.runs.sequential.http.owner.production_owner 
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
-)
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
@@ -497,6 +496,11 @@ class _WebLiveFixture:
             Path(temporary).resolve(), resources=self._resources,
         )
         self.app_home = self.arranged.app_home
+        selected = self._resources.enter_context(select_core_storage(self.app_home))
+        provider = selected.conversation_storage()
+        with closing(provider.preparation_reader()) as reader:
+            history = reader.observe_current().history
+        self.run_storage = self._resources.enter_context(closing(RunStorage(provider, history)))
         self.connection = self._resources.enter_context(
             closing(connect_existing_database(database_path(self.app_home))))
         self.transactions = SQLiteUnitOfWork(self.connection)
@@ -562,8 +566,8 @@ class _WebLiveFixture:
         )
         self.utc.set("2026-08-01T12:01:00Z")
         self.presenter = SequentialWebComputerOperationApprovalPresenter(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
-            expected_history=None,
+            storage_provider=self.run_storage.provider,
+            expected_history=self.run_storage.history,
             challenge_id=self.delegation.scope.challenge_id,
             identity=self.identity,
             context=self.context,
@@ -578,9 +582,7 @@ class _WebLiveFixture:
     def approve_operation(self, *, operation_id: str):
         ceremony = SequentialComputerOperationApprovalCeremony(
             identity=self.identity,
-            transactions=self.transactions,
-            delegations=self.delegations,
-            approvals=self.approvals,
+            storage=self.run_storage,
             process_gates=_ProcessGate(),
             presenter=self.presenter,
             timestamp_now=approval_cases._TimestampSequence("2026-08-01T12:01:00Z"),

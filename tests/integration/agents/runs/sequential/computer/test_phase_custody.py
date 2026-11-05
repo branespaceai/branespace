@@ -3,7 +3,6 @@
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCeremony,
@@ -25,19 +24,11 @@ from tests.integration.agents.runs.sequential.computer import (
 class LogicalComputerApprovalPhaseTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixtures.SequentialComputerOperationApprovalCeremonyTests()
-        with patch.object(fixtures, "initialize_database", side_effect=initialize_selected_core):
-            self.fixture.setUp()
+        self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)
-        self.fixture.connection.close()
-        self.selected = self.enterContext(select_core_storage(self.fixture.app_home))
-        self.provider = self.selected.conversation_storage()
-        reader = self.provider.preparation_reader()
-        try:
-            history = reader.observe_current().history
-        finally:
-            reader.close()
-        self.storage = RunStorage(self.provider, history)
-        self.addCleanup(self.storage.close)
+        self.addCleanup(self.fixture.doCleanups)
+        self.storage = self.fixture.run_storage
+        self.provider = self.storage.provider
         self.owner = self.provider.connection_owner
 
     def _ceremony(self):

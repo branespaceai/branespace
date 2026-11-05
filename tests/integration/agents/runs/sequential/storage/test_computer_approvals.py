@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,9 @@ from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    reserve_sequential_run_delegation_operation,
     revoke_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
@@ -46,6 +48,9 @@ class SelectedApprovalContract:
     _records = records.SequentialComputerOperationApprovalSQLiteTests
     _ceremony = _cases._ceremony
     _assert_no_t1_facts = _cases._assert_no_t1_facts
+    _read_approval = _cases._read_approval
+    _read_delegation = _cases._read_delegation
+    parameter_marker = "?"
     test_ceremony_consumes = (
         _cases.test_t0_parks_content_free_then_t1_consumes_with_same_reservation
     )
@@ -56,56 +61,53 @@ class SelectedApprovalContract:
     )
     test_cancellation_during_review = _cases.test_cancellation_wins_while_callback_is_parked
     test_process_quarantine = _cases.test_process_quarantine_rejects_before_t0
-    test_atomic_consumption_rollback = (
-        _records.test_t1_consumption_and_delegation_reservation_share_one_transaction
-    )
 
     def arrange(self):
-        self.writer = self.enterContext(self.storage.session())
-        self.connection, self.transactions = self.writer._connection, self.writer.transactions
-        self.approvals = self.writer.sequential_computer_approvals
-        self.delegations = self.writer.sequential_delegations
-        self.delegation = self.active = records._delegation()
-        self.runtime = RuntimeService(
-            runtime=self.writer.runtime, events=self.writer.events, transactions=self.transactions
-        )
-        payload = {
-            "schema_id": "agent.run.sequential.job_metadata.v1",
-            "invocation_id": self.active.scope.invocation_id,
-            "delegation_id": self.active.delegation_id,
-            "delegation_scope_digest": self.active.delegation_scope_digest,
-            "plan_commitment": records._PLAN_COMMITMENT,
-        }
-        runtime_module = importlib.import_module(type(self.writer.runtime).__module__)
-        with (
-            self.writer.transaction() as scope,
-            patch.object(
-                runtime_module,
-                "uuid",
-                SimpleNamespace(
-                    uuid4=Mock(
-                        side_effect=(UUID(self.active.scope.job_id), UUID(self.active.scope.run_id))
-                    )
+        with self.storage.session() as writer:
+            transactions = writer.transactions
+            delegations = writer.sequential_delegations
+            self.delegation = self.active = records._delegation()
+            runtime = RuntimeService(
+                runtime=writer.runtime, events=writer.events, transactions=transactions
+            )
+            payload = {
+                "schema_id": "agent.run.sequential.job_metadata.v1",
+                "invocation_id": self.active.scope.invocation_id,
+                "delegation_id": self.active.delegation_id,
+                "delegation_scope_digest": self.active.delegation_scope_digest,
+                "plan_commitment": records._PLAN_COMMITMENT,
+            }
+            runtime_module = importlib.import_module(type(writer.runtime).__module__)
+            with (
+                writer.transaction() as scope,
+                patch.object(
+                    runtime_module,
+                    "uuid",
+                    SimpleNamespace(
+                        uuid4=Mock(
+                            side_effect=(UUID(self.active.scope.job_id), UUID(self.active.scope.run_id))
+                        )
+                    ),
                 ),
-            ),
-        ):
-            self.history = self.writer.history.require_current(None, scope=scope)
-            job = self.runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type="agent.run.v1",
-                payload=payload,
-                actor_id="local.node.operator",
-            )
-            self.runtime.transition_job_in_current_transaction(
-                scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
-            )
-            run = self.runtime.create_run_in_current_transaction(
-                scope=scope, job_id=job.id, actor_id="local.node.operator"
-            )
-            self.runtime.transition_run_in_current_transaction(
-                scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
-            )
-            self.delegations.create(scope=scope, delegation=self.active)
+            ):
+                self.history = writer.history.require_current(None, scope=scope)
+                job = runtime.create_job_in_current_transaction(
+                    scope=scope,
+                    job_type="agent.run.v1",
+                    payload=payload,
+                    actor_id="local.node.operator",
+                )
+                runtime.transition_job_in_current_transaction(
+                    scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
+                )
+                run = runtime.create_run_in_current_transaction(
+                    scope=scope, job_id=job.id, actor_id="local.node.operator"
+                )
+                runtime.transition_run_in_current_transaction(
+                    scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
+                )
+                delegations.create(scope=scope, delegation=self.active)
+        self.run_storage = self.enterContext(closing(RunStorage(self.storage, self.history)))
 
     def _count(self, table):
         assert table in {
@@ -114,8 +116,9 @@ class SelectedApprovalContract:
             "computer_execution_physical_resource_reservations",
             "agent_run_sequential_computer_operation_approvals",
         }
-        row = self.connection.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()
-        return row["total"]
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            row = session._connection.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()
+            return row["total"]
 
     def prepared(self, ordinal=1):
         return records._prepared(self.active, ordinal=ordinal)[1]
@@ -129,10 +132,48 @@ class SelectedApprovalContract:
             presenter_nonce=prepared.payload["presenter_nonce"],
             transitioned_at="2026-07-26T12:02:00Z",
         )
-        with self.writer.transaction() as scope:
-            self.approvals.create_prepared(scope=scope, approval=prepared)
-            self.approvals.compare_and_set(scope=scope, expected=prepared, replacement=approved)
+        with self.run_storage.write("fixture.approval.record") as phase:
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
+            phase.session.sequential_computer_approvals.compare_and_set(
+                scope=scope, expected=prepared, replacement=approved,
+            )
         return approved
+
+    def test_atomic_consumption_rollback(self):
+        approved = self.approve()
+        reserved = reserve_sequential_run_delegation_operation(
+            self.active, expected_revision=self.active.revision,
+            operation_id=approved.payload["operation_id"], transitioned_at="2026-07-26T12:03:00Z",
+        )
+
+        def consume(phase):
+            consumed = phase.session.sequential_computer_approvals.consume_in_current_transaction(
+                scope=phase.scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z",
+            )
+            persisted = phase.session.sequential_delegations.compare_and_set(
+                scope=phase.scope, expected_revision=self.active.revision,
+                expected_state=self.active.state, replacement=reserved,
+            )
+            return consumed, persisted
+
+        with (
+            self.assertRaisesRegex(RuntimeError, "prove rollback"),
+            self.run_storage.write("fixture.approval.rollback") as phase,
+        ):
+            consume(phase)
+            raise RuntimeError("prove rollback")
+        self.assertEqual(self._read_approval(approved.approval_id), approved)
+        self.assertEqual(self._read_delegation(), self.active)
+        with self.run_storage.write("fixture.approval.consume") as phase:
+            consumed, persisted = consume(phase)
+            self.assertIsNone(
+                phase.session.sequential_computer_approvals.get_nonterminal_for_run(
+                    self.active.scope.run_id,
+                )
+            )
+        self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
+        self.assertEqual(persisted, reserved)
 
     def test_restart_preserves_content_free_record_without_live_custody(self):
         approved = self.approve()
@@ -149,19 +190,22 @@ class SelectedApprovalContract:
 
     def test_only_one_nonterminal_approval_can_be_prepared(self):
         prepared = self.prepared()
-        with self.writer.transaction() as scope:
-            self.approvals.create_prepared(scope=scope, approval=prepared)
+        with self.run_storage.write("fixture.approval.record") as phase:
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
         with (
             self.assertRaises(SequentialComputerOperationApprovalActiveError),
-            self.writer.transaction() as scope,
+            self.run_storage.write("fixture.approval.record") as phase,
         ):
-            self.approvals.create_prepared(scope=scope, approval=self.prepared(2))
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=self.prepared(2))
         self.assertEqual(self._count("agent_run_sequential_computer_operation_approvals"), 1)
 
     def test_delegation_revision_change_prevents_consumption(self):
         approved = self.approve()
-        with self.writer.transaction() as scope:
-            self.delegations.compare_and_set(
+        with self.run_storage.write("fixture.approval.record") as phase:
+            scope = phase.scope
+            phase.session.sequential_delegations.compare_and_set(
                 scope=scope,
                 expected_revision=self.active.revision,
                 expected_state=self.active.state,
@@ -171,45 +215,49 @@ class SelectedApprovalContract:
             )
         with (
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-            self.writer.transaction() as scope,
+            self.run_storage.write("fixture.approval.record") as phase,
         ):
-            self.approvals.consume_in_current_transaction(
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.consume_in_current_transaction(
                 scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:01Z"
             )
-        self.assertEqual(self.approvals.get_by_id(approved.approval_id), approved)
+        self.assertEqual(self._read_approval(approved.approval_id), approved)
 
     def test_stopped_run_cannot_prepare_or_consume(self):
         prepared = self.prepared()
         approved = self.approve()
-        with self.writer.transaction() as scope:
-            self.runtime.transition_run_in_current_transaction(
+        with self.run_storage.write("fixture.approval.record") as phase:
+            scope = phase.scope
+            phase.session.runtime_commands.transition_run_in_current_transaction(
                 scope=scope,
                 run_id=self.active.scope.run_id,
                 state=RunState.FAILED,
                 actor_id="local.node.operator",
             )
         for action in (
-            lambda scope: self.approvals.create_prepared(scope=scope, approval=prepared),
-            lambda scope: self.approvals.consume_in_current_transaction(
+            lambda scope: phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared),
+            lambda scope: phase.session.sequential_computer_approvals.consume_in_current_transaction(
                 scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
             ),
         ):
             with (
                 self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-                self.writer.transaction() as scope,
+                self.run_storage.write("fixture.approval.record") as phase,
             ):
+                scope = phase.scope
                 action(scope)
-        self.assertEqual(self.approvals.get_by_id(approved.approval_id), approved)
+        self.assertEqual(self._read_approval(approved.approval_id), approved)
 
     def test_foreign_transaction_scope_cannot_consume(self):
         approved = self.approve()
+        with self.run_storage.write("fixture.approval.foreign_scope") as other:
+            foreign_scope = other.scope
         with (
-            self.storage.session() as other,
-            other.transaction() as scope,
+            self.run_storage.write("fixture.approval.local_scope") as phase,
             self.assertRaises(TransactionScopeError),
         ):
-            self.approvals.consume_in_current_transaction(
-                scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
+            phase.session.sequential_computer_approvals.consume_in_current_transaction(
+                scope=foreign_scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
             )
 
     def test_competing_writers_cannot_consume_the_same_approval(self):
@@ -228,13 +276,13 @@ class SelectedApprovalContract:
         with ThreadPoolExecutor(max_workers=2) as workers:
             self.assertEqual(sorted(workers.map(lambda _: consume(), range(2))), [False, True])
         self.assertIs(
-            self.approvals.get_by_id(approved.approval_id).state,
+            self._read_approval(approved.approval_id).state,
             SequentialComputerOperationApprovalState.CONSUMED,
         )
 
     def test_durable_reservation_overrides_stale_process_gate(self):
         with self.storage.session() as other, other.transaction():
-            marker = "?" if isinstance(other._connection, sqlite3.Connection) else "%s"
+            marker = self.parameter_marker
             other._connection.execute(
                 "INSERT INTO computer_execution_physical_resource_reservations "
                 "(physical_resource_lock_id, operation_schema_id, operation_id, reserved_at) "
@@ -256,7 +304,7 @@ class SelectedApprovalContract:
         self.assertEqual(self._count("computer_execution_physical_resource_reservations"), 1)
         self.assertEqual(self._count("agent_run_sequential_computer_operations"), 0)
         self.assertEqual(self._count("moves"), 0)
-        self.assertEqual(self.delegations.get(self.active.delegation_id), self.active)
+        self.assertEqual(self._read_delegation(), self.active)
 
     def test_lost_prepare_commit_acknowledgement_returns_no_custody(self):
         self._lost_commit_acknowledgement(1, SequentialComputerOperationApprovalState.PREPARED)
@@ -265,22 +313,23 @@ class SelectedApprovalContract:
         self._lost_commit_acknowledgement(2, SequentialComputerOperationApprovalState.APPROVED)
 
     def _lost_commit_acknowledgement(self, target, persisted_state):
-        original = self.transactions.transaction
+        original = RunStorage.write
         transactions = 0
 
         @contextmanager
-        def lost_acknowledgement():
+        def lost_acknowledgement(owner, operation):
             nonlocal transactions
-            transactions += 1
-            with original() as scope:
-                yield scope
+            if owner is self.run_storage:
+                transactions += 1
+            with original(owner, operation) as phase:
+                yield phase
             # The actual database commit succeeded; its acknowledgement is lost.
-            if transactions == target:
+            if owner is self.run_storage and transactions == target:
                 raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
         presenter = ceremony._Presenter(True)
         with (
-            patch.object(self.transactions, "transaction", lost_acknowledgement),
+            patch.object(RunStorage, "write", lost_acknowledgement),
             self.assertRaises(ceremony.SequentialComputerOperationApprovalOutcomeUnknown),
         ):
             self._request_approval(presenter)
@@ -314,14 +363,18 @@ class SelectedApprovalContract:
             presenter_nonce=prepared.payload["presenter_nonce"],
             transitioned_at="2026-07-26T12:02:00Z",
         )
-        with self.writer.transaction() as scope:
-            self.approvals.create_prepared(scope=scope, approval=prepared)
+        with self.run_storage.write("fixture.approval.record") as phase:
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.create_prepared(scope=scope, approval=prepared)
         with (
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-            self.writer.transaction() as scope,
+            self.run_storage.write("fixture.approval.record") as phase,
         ):
-            self.approvals.compare_and_set(scope=scope, expected=prepared, replacement=replacement)
-        self.assertEqual(self.approvals.get_by_id(prepared.approval_id), prepared)
+            scope = phase.scope
+            phase.session.sequential_computer_approvals.compare_and_set(
+                scope=scope, expected=prepared, replacement=replacement,
+            )
+        self.assertEqual(self._read_approval(prepared.approval_id), prepared)
         self._assert_no_t1_facts()
 
 
@@ -329,13 +382,15 @@ class SQLiteSelectedComputerApprovalTests(SelectedApprovalContract, unittest.Tes
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange()
 
 
 class PostgreSQLSelectedComputerApprovalTests(
     SelectedApprovalContract, fixture.PostgreSQLRestoreFixture
 ):
+    parameter_marker = "%s"
+
     def setUp(self):
         super().setUp()
         self.storage = self.provider()
@@ -347,29 +402,38 @@ class PostgreSQLSelectedComputerApprovalTests(
 
     def test_foreign_history_cannot_prepare(self):
         identity = replace(self.history.identity, history_id=str(uuid4()))
-        self.approvals._expected_history = replace(
-            self.history, identity=identity, history_id=identity.history_id
-        )
-        with self.assertRaises(CoreStorageUnavailable), self.writer.transaction() as scope:
-            self.approvals.create_prepared(scope=scope, approval=self.prepared())
+        foreign = replace(self.history, identity=identity, history_id=identity.history_id)
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            self.run_storage.write("fixture.approval.foreign_history") as phase,
+            patch.object(phase.session.sequential_computer_approvals, "_expected_history", foreign),
+        ):
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=phase.scope, approval=self.prepared(),
+            )
 
     def test_foreign_delegation_participant_cannot_prepare(self):
+        with self.run_storage.read("fixture.capture.foreign_participant") as other:
+            foreign = other.session.sequential_delegations
         with (
-            self.storage.session() as other,
-            patch.object(self.approvals, "_delegations", other.sequential_delegations),
             self.assertRaises(TransactionScopeError),
-            self.writer.transaction() as scope,
+            self.run_storage.write("fixture.approval.foreign_participant") as phase,
+            patch.object(phase.session.sequential_computer_approvals, "_delegations", foreign),
         ):
-            self.approvals.create_prepared(scope=scope, approval=self.prepared())
+            phase.session.sequential_computer_approvals.create_prepared(
+                scope=phase.scope, approval=self.prepared(),
+            )
 
     def test_foreign_read_participant_preserves_persistence_error_contract(self):
         approved = self.approve()
+        with self.run_storage.read("fixture.capture.foreign_participant") as other:
+            foreign = other.session.transactions
         with (
-            self.storage.session() as other,
-            patch.object(self.approvals, "_transactions", other.transactions),
+            self.run_storage.read("fixture.approval.foreign_participant") as phase,
+            patch.object(phase.session.sequential_computer_approvals, "_transactions", foreign),
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
         ):
-            self.approvals.get_by_id(approved.approval_id)
+            phase.session.sequential_computer_approvals.get_by_id(approved.approval_id)
 
     def test_canonical_intent_blocks_prepare_after_operation_and_reservation_loss(self):
         from psycopg import sql
@@ -408,13 +472,14 @@ class PostgreSQLSelectedComputerApprovalTests(
                     ),
                     tuple(row),
                 )
-        self.assertEqual(
-            self.writer.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
-            (ceremony._DIGEST_1,),
-        )
+        with self.run_storage.read("fixture.inspect.quarantine") as phase:
+            self.assertEqual(
+                phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
+                (ceremony._DIGEST_1,),
+            )
         presenter = ceremony._Presenter(True)
         with self.assertRaises(ceremony.SequentialComputerOperationApprovalUnavailable):
             self._request_approval(presenter, gate=ceremony._ProcessGate(quarantined=False))
         self.assertIsNone(presenter.packet)
-        self.assertIsNone(self.approvals.get_by_id(ceremony._id(200)))
+        self.assertIsNone(self._read_approval(ceremony._id(200)))
         self._assert_no_t1_facts()

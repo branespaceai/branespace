@@ -239,30 +239,6 @@ def revalidate_request(value: object) -> ComputerExecutionRequest:
     return value
 
 
-def require_transactions(value: object) -> None:
-    if any(
-        not callable(getattr(value, name, None)) for name in ("transaction", "require_rolled_back")
-    ):
-        raise TypeError("operation approval transactions are incomplete.")
-
-
-def require_delegation_store(value: object) -> None:
-    if any(not callable(getattr(value, name, None)) for name in ("get", "compare_and_set")):
-        raise TypeError("operation approval delegation store is incomplete.")
-
-
-def require_approval_store(value: object) -> None:
-    required = (
-        "create_prepared",
-        "get_by_id",
-        "access_by_id",
-        "compare_and_set",
-        "consume_in_current_transaction",
-    )
-    if any(not callable(getattr(value, name, None)) for name in required):
-        raise TypeError("operation approval store is incomplete.")
-
-
 def require_uuid(field_name: str, value: object) -> str:
     if type(value) is not str:
         raise ValueError(f"{field_name} must be a canonical RFC 4122 UUID.")

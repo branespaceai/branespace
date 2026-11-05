@@ -3,11 +3,14 @@ from __future__ import annotations
 import pickle
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, Thread
+from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
@@ -27,7 +30,6 @@ from branespace.data_layer.sqlite.agents.delegations import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -111,22 +113,22 @@ class _BoundaryClock:
 @contextmanager
 def _write_lock_boundary(
     *,
-    transactions: SQLiteUnitOfWork,
+    storage: RunStorage,
     database: Path,
-    target_transaction: int,
+    operation: str,
     clock: _BoundaryClock,
     boundary_time: str,
 ):
-    original_transaction = transactions.transaction
-    transaction_count = 0
+    original_write = RunStorage.write
+    boundary_count = 0
     errors: list[BaseException] = []
 
     @contextmanager
-    def boundary_transaction():
-        nonlocal transaction_count
-        transaction_count += 1
+    def boundary_transaction(owner, selected_operation):
+        nonlocal boundary_count
         holder: Thread | None = None
-        if transaction_count == target_transaction:
+        if owner is storage and selected_operation == operation:
+            boundary_count += 1
             held = ThreadEvent()
             attempted = ThreadEvent()
 
@@ -153,8 +155,8 @@ def _write_lock_boundary(
                 raise errors[0]
             attempted.set()
         try:
-            with original_transaction() as scope:
-                yield scope
+            with original_write(owner, selected_operation) as phase:
+                yield phase
         finally:
             if holder is not None:
                 holder.join(10.0)
@@ -163,11 +165,10 @@ def _write_lock_boundary(
                 if errors:
                     raise errors[0]
 
-    transactions.transaction = boundary_transaction  # type: ignore[method-assign]
-    try:
+    with patch.object(RunStorage, "write", boundary_transaction):
         yield
-    finally:
-        transactions.transaction = original_transaction  # type: ignore[method-assign]
+    if boundary_count != 1:
+        raise AssertionError("approval writer boundary was not reached exactly once")
 
 
 class _ProcessGate:
@@ -311,7 +312,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         self._open_database()
         self.delegation = _delegation()
         job_payload = {
@@ -337,6 +338,11 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 (self.delegation.scope.run_id, self.delegation.scope.job_id),
             )
             self.delegations.create(scope=scope, delegation=self.delegation)
+        selected = self.enterContext(select_core_storage(self.app_home))
+        provider = selected.conversation_storage()
+        with closing(provider.preparation_reader()) as reader:
+            history = reader.observe_current().history
+        self.run_storage = self.enterContext(closing(RunStorage(provider, history)))
 
     def tearDown(self) -> None:
         self.connection.close()
@@ -344,7 +350,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
 
     def test_t0_parks_content_free_then_t1_consumes_with_same_reservation(self) -> None:
         def assert_parked(packet: SequentialComputerOperationApprovalPacket) -> None:
-            approval = self.approvals.get_by_id(packet.plan.payload["approval_id"])
+            approval = self._read_approval(packet.plan.payload["approval_id"])
             self.assertIsNotNone(approval)
             assert approval is not None
             self.assertIs(
@@ -352,7 +358,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 SequentialComputerOperationApprovalState.PREPARED,
             )
             self.assertEqual(
-                self.delegations.get(self.delegation.delegation_id),
+                self._read_delegation(),
                 self.delegation,
             )
             self.assertEqual(self._count("moves"), 0)
@@ -378,7 +384,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             predicate_ordinal=1,
         )
 
-        approved = self.approvals.get_by_id(custody.approval_id)
+        approved = self._read_approval(custody.approval_id)
         self.assertIsNotNone(approved)
         assert approved is not None
         self.assertIs(approved.state, SequentialComputerOperationApprovalState.APPROVED)
@@ -395,29 +401,31 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             operation_id=custody.operation_id,
             transitioned_at="2026-07-26T12:03:00Z",
         )
-        with self.transactions.transaction() as scope:
+        with self.run_storage.write("fixture.approval.consume") as phase:
+            scope = phase.scope
             consumed = custody.consume_in_current_transaction(
-                scope=scope,
+                scope=scope, storage_phase=phase,
                 preparation=_Preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),
                 transitioned_at="2026-07-26T12:03:00Z",
             )
-            persisted_delegation = self.delegations.compare_and_set(
+            persisted_delegation = phase.session.sequential_delegations.compare_and_set(
                 scope=scope,
                 expected_revision=self.delegation.revision,
                 expected_state=self.delegation.state,
                 replacement=reserved,
             )
-        custody.require_consumed_readback()
+        with self.run_storage.read("fixture.approval.readback") as phase:
+            custody.require_consumed_readback(storage_phase=phase)
         self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
         self.assertEqual(persisted_delegation, reserved)
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("fixture.approval.reuse") as phase,
             self.assertRaises(SequentialComputerOperationApprovalUnavailable),
         ):
             custody.consume_in_current_transaction(
-                scope=scope,
+                scope=phase.scope, storage_phase=phase,
                 preparation=_Preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),
@@ -444,7 +452,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 callback_ordinal=1,
                 predicate_ordinal=1,
             )
-        denied = self.approvals.get_by_id(_id(201))
+        denied = self._read_approval(_id(201))
         self.assertIsNotNone(denied)
         assert denied is not None
         self.assertIs(denied.state, SequentialComputerOperationApprovalState.INVALIDATED)
@@ -463,7 +471,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 callback_ordinal=2,
                 predicate_ordinal=1,
             )
-        expired = self.approvals.get_by_id(_id(202))
+        expired = self._read_approval(_id(202))
         self.assertIsNotNone(expired)
         assert expired is not None
         self.assertIs(expired.state, SequentialComputerOperationApprovalState.EXPIRED)
@@ -503,7 +511,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 ),
                 transitioned_at="2026-07-26T12:06:00Z",
             )
-        expired = self.approvals.get_by_id(custody.approval_id)
+        expired = self._read_approval(custody.approval_id)
         self.assertIsNotNone(expired)
         assert expired is not None
         self.assertIs(expired.state, SequentialComputerOperationApprovalState.EXPIRED)
@@ -512,8 +520,10 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
 
     def test_cancellation_wins_while_callback_is_parked(self) -> None:
         def cancel(_: SequentialComputerOperationApprovalPacket) -> None:
-            with self.transactions.transaction() as scope:
-                invalidated = self.approvals.invalidate_for_cancellation_in_current_transaction(
+            with self.run_storage.write("fixture.approval.cancel") as phase:
+                scope = phase.scope
+                approvals = phase.session.sequential_computer_approvals
+                invalidated = approvals.invalidate_for_cancellation_in_current_transaction(
                     scope=scope,
                     run_id=self.delegation.scope.run_id,
                     transitioned_at="2026-07-26T12:01:30Z",
@@ -523,7 +533,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                     self.delegation,
                     transitioned_at="2026-07-26T12:01:30Z",
                 )
-                self.delegations.compare_and_set(
+                phase.session.sequential_delegations.compare_and_set(
                     scope=scope,
                     expected_revision=self.delegation.revision,
                     expected_state=self.delegation.state,
@@ -541,12 +551,12 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 callback_ordinal=1,
                 predicate_ordinal=1,
             )
-        approval = self.approvals.get_by_id(_id(200))
+        approval = self._read_approval(_id(200))
         self.assertIsNotNone(approval)
         assert approval is not None
         self.assertEqual(approval.payload["invalidation_code"], "run_cancelled")
         self.assertIs(
-            self.delegations.get(self.delegation.delegation_id).state,
+            self._read_delegation().state,
             SequentialRunDelegationState.REVOKED,
         )
         self._assert_no_t1_facts()
@@ -563,7 +573,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 callback_ordinal=1,
                 predicate_ordinal=1,
             )
-        prepared = self.approvals.get_by_id(_id(200))
+        prepared = self._read_approval(_id(200))
         self.assertIsNotNone(prepared)
         assert prepared is not None
         self.assertIs(prepared.state, SequentialComputerOperationApprovalState.PREPARED)
@@ -571,7 +581,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
 
         self.connection.close()
         self._open_database()
-        restarted = self.approvals.get_by_id(_id(200))
+        restarted = self._read_approval(_id(200))
         self.assertEqual(restarted, prepared)
         self.assertNotIn(_PRIVATE_EXECUTABLE, repr(restarted.payload))
         self.assertNotIn(_PRIVATE_ARGUMENT, repr(restarted.payload))
@@ -596,7 +606,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 predicate_ordinal=1,
             )
         self.assertEqual(gate.inspections, 1)
-        self.assertIsNone(self.approvals.get_by_id(_id(200)))
+        self.assertIsNone(self._read_approval(_id(200)))
         self._assert_no_t1_facts()
 
     def test_durable_shared_reservation_overrides_stale_process_gate_at_t0(
@@ -632,7 +642,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             competitor.close()
 
         self.assertEqual(gate.inspections, 2)
-        self.assertIsNone(self.approvals.get_by_id(_id(200)))
+        self.assertIsNone(self._read_approval(_id(200)))
         self.assertEqual(self._count("moves"), 0)
         self.assertEqual(self._count("agent_run_sequential_computer_operations"), 0)
         self.assertEqual(
@@ -640,7 +650,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             1,
         )
         self.assertEqual(
-            self.delegations.get(self.delegation.delegation_id),
+            self._read_delegation(),
             self.delegation,
         )
 
@@ -648,7 +658,8 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         self,
     ) -> None:
         competitor = connect_existing_database(database_path(self.app_home))
-        self.connection.execute("PRAGMA busy_timeout = 1")
+        with self.run_storage.provider.session() as fixture_session:
+            fixture_session._connection.execute("PRAGMA busy_timeout = 1")
         competitor.execute("BEGIN IMMEDIATE")
         try:
             competitor.execute(
@@ -677,7 +688,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             competitor.execute("ROLLBACK")
             competitor.close()
 
-        self.assertIsNone(self.approvals.get_by_id(_id(200)))
+        self.assertIsNone(self._read_approval(_id(200)))
         self._assert_no_t1_facts()
 
     def test_t0_uses_host_time_after_waiting_for_the_write_slot(self) -> None:
@@ -685,9 +696,9 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         presenter = _Presenter(True)
         with (
             _write_lock_boundary(
-                transactions=self.transactions,
+                storage=self.run_storage,
                 database=database_path(self.app_home),
-                target_transaction=1,
+                operation="computer_approval_prepare",
                 clock=clock,
                 boundary_time="2026-07-26T12:10:02Z",
             ),
@@ -703,8 +714,8 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
 
         self.assertEqual(clock.calls, 1)
         self.assertIsNone(presenter.packet)
-        self.assertIsNone(self.approvals.get_by_id(_id(200)))
-        current = self.delegations.get(self.delegation.delegation_id)
+        self.assertIsNone(self._read_approval(_id(200)))
+        current = self._read_delegation()
         self.assertIsNotNone(current)
         assert current is not None
         self.assertIs(current.state, SequentialRunDelegationState.EXPIRED)
@@ -715,9 +726,9 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         clock = _BoundaryClock("2026-07-26T12:01:00Z")
         with (
             _write_lock_boundary(
-                transactions=self.transactions,
+                storage=self.run_storage,
                 database=database_path(self.app_home),
-                target_transaction=2,
+                operation="computer_approval_decide",
                 clock=clock,
                 boundary_time="2026-07-26T12:06:00Z",
             ),
@@ -735,7 +746,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             )
 
         self.assertEqual(clock.calls, 2)
-        expired = self.approvals.get_by_id(_id(200))
+        expired = self._read_approval(_id(200))
         self.assertIsNotNone(expired)
         assert expired is not None
         self.assertIs(expired.state, SequentialComputerOperationApprovalState.EXPIRED)
@@ -761,9 +772,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 delegation_id=self.delegation.delegation_id,
                 worker_generation_id=_id(13),
             ),
-            transactions=self.transactions,
-            delegations=self.delegations,
-            approvals=self.approvals,
+            storage=self.run_storage,
             process_gates=_ProcessGate() if gate is None else gate,
             presenter=presenter,
             allow_absent_presenter=allow_absent_presenter,
@@ -779,10 +788,18 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self._count("computer_execution_physical_resource_reservations"),
             0,
         )
-        current = self.delegations.get(self.delegation.delegation_id)
+        current = self._read_delegation()
         assert current is not None
         self.assertEqual(current.allowance_reserved, 0)
         self.assertIsNone(current.active_operation_id)
+
+    def _read_approval(self, approval_id):
+        with self.run_storage.read("fixture.inspect.approval") as phase:
+            return phase.session.sequential_computer_approvals.get_by_id(approval_id)
+
+    def _read_delegation(self):
+        with self.run_storage.read("fixture.inspect.delegation") as phase:
+            return phase.session.sequential_delegations.get(self.delegation.delegation_id)
 
     def _count(self, table: str) -> int:
         return self.connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]

@@ -10,6 +10,8 @@ from threading import Lock, RLock, Thread, current_thread
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
@@ -38,9 +40,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterSession,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
@@ -48,7 +47,6 @@ from branespace.data_layer.sqlite.agents.delegations import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -90,7 +88,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         self.connection = connect_existing_database(database_path(self.app_home))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
@@ -103,6 +101,11 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         )
         self.delegation = _delegation()
         self._insert_run_root()
+        selected = self.enterContext(select_core_storage(self.app_home))
+        provider = selected.conversation_storage()
+        with closing(provider.preparation_reader()) as reader:
+            history = reader.observe_current().history
+        self.run_storage = self.enterContext(closing(RunStorage(provider, history)))
         self.utc = _MutableUtc("2026-07-26T12:00:00Z")
         presenter_session_ids = iter((_id(14), _id(15), _id(16)))
         self.registry = InMemoryWebShellPresenterRegistry(
@@ -225,21 +228,23 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             operation_id=custody.operation_id,
             transitioned_at="2026-07-26T12:02:00Z",
         )
-        with self.transactions.transaction() as scope:
+        with self.run_storage.write("fixture.approval.consume") as phase:
+            scope = phase.scope
             consumed = custody.consume_in_current_transaction(
-                scope=scope,
+                scope=scope, storage_phase=phase,
                 preparation=self._preparation(custody.operation_id),
                 delegation=self.delegation,
                 request=_request(),
                 transitioned_at="2026-07-26T12:02:00Z",
             )
-            self.delegations.compare_and_set(
+            phase.session.sequential_delegations.compare_and_set(
                 scope=scope,
                 expected_revision=self.delegation.revision,
                 expected_state=self.delegation.state,
                 replacement=reserved,
             )
-        custody.require_consumed_readback()
+        with self.run_storage.read("fixture.approval.readback") as phase:
+            custody.require_consumed_readback(storage_phase=phase)
         self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
         self.assertEqual(
             self.delegations.get(self.delegation.delegation_id).allowance_reserved,
@@ -375,8 +380,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         preparation = SequentialRunComputerResourcePreparation(
             _guard=computer_resource_profile._PROFILE_PREPARATION_GUARD,
             app_home=self.app_home,
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
-            storage_history=None,
+            storage_provider=self.run_storage.provider,
+            storage_history=self.run_storage.history,
             catalog=object(),  # type: ignore[arg-type]
             prepared_resource=object(),  # type: ignore[arg-type]
             binding={"resource_reference": _id(5)},
@@ -655,15 +660,16 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             operation_id=first.operation_id,
             transitioned_at="2026-07-26T12:02:00Z",
         )
-        with self.transactions.transaction() as scope:
+        with self.run_storage.write("fixture.approval.consume") as phase:
+            scope = phase.scope
             first.consume_in_current_transaction(
-                scope=scope,
+                scope=scope, storage_phase=phase,
                 preparation=self._preparation(first.operation_id),
                 delegation=self.delegation,
                 request=_request(),
                 transitioned_at="2026-07-26T12:02:00Z",
             )
-            self.delegations.compare_and_set(
+            phase.session.sequential_delegations.compare_and_set(
                 scope=scope,
                 expected_revision=self.delegation.revision,
                 expected_state=self.delegation.state,
@@ -842,8 +848,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         presenter_utc=None,
     ) -> SequentialWebComputerOperationApprovalPresenter:
         return SequentialWebComputerOperationApprovalPresenter(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
-            expected_history=None,
+            storage_provider=self.run_storage.provider,
+            expected_history=self.run_storage.history,
             challenge_id=self.delegation.scope.challenge_id,
             identity=_identity(self.delegation),
             context=self.context,
@@ -862,9 +868,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
     ) -> SequentialComputerOperationApprovalCeremony:
         return SequentialComputerOperationApprovalCeremony(
             identity=_identity(self.delegation),
-            transactions=self.transactions,
-            delegations=self.delegations,
-            approvals=self.approvals,
+            storage=self.run_storage,
             process_gates=_ProcessGate(),
             presenter=presenter,
             timestamp_now=(

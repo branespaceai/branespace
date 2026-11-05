@@ -29,13 +29,8 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalActiveError,
     SequentialComputerOperationApprovalCompareAndSetError,
-    SequentialComputerOperationApprovalStore,
-)
-from branespace.kernel.ports.agents.sequential_run_delegations import (
-    SequentialRunDelegationStore,
 )
 from branespace.kernel.ports.substrate.transactions import (
-    RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -78,9 +73,6 @@ from .validation import (
 )
 from .validation import (
     require_bounded_predicate_ordinal as _require_bounded_predicate_ordinal,
-)
-from .validation import (
-    require_delegation_store as _require_delegation_store,
 )
 from .validation import (
     require_positive_ordinal as _require_positive_ordinal,
@@ -204,8 +196,6 @@ class SequentialComputerOperationApprovalCeremony:
     """Prepare T0, park the live callback, and return only approved custody."""
 
     __slots__ = (
-        "_approvals",
-        "_delegations",
         "_identity",
         "_in_flight",
         "_lock",
@@ -215,7 +205,6 @@ class SequentialComputerOperationApprovalCeremony:
         "_presenter",
         "_process_gates",
         "_timestamp_now",
-        "_transactions",
         "_persistence",
     )
 
@@ -223,10 +212,7 @@ class SequentialComputerOperationApprovalCeremony:
         self,
         *,
         identity: SequentialComputerOperationApprovalOwnerIdentity,
-        transactions: RollbackVerifyingTransactionManager | None = None,
-        delegations: SequentialRunDelegationStore | None = None,
-        approvals: SequentialComputerOperationApprovalStore | None = None,
-        storage=None,
+        storage,
         process_gates: SequentialComputerOperationApprovalProcessGate,
         presenter: SequentialComputerOperationApprovalPresenter | None = None,
         allow_absent_presenter: bool = False,
@@ -236,11 +222,7 @@ class SequentialComputerOperationApprovalCeremony:
     ) -> None:
         if type(identity) is not SequentialComputerOperationApprovalOwnerIdentity:
             raise TypeError("operation approval owner identity is not exact.")
-        self._persistence = ApprovalPersistence(
-            storage=storage, transactions=transactions, delegations=delegations, approvals=approvals
-        )
-        if storage is None:
-            _require_delegation_store(delegations)
+        self._persistence = ApprovalPersistence(storage=storage)
         if not callable(getattr(process_gates, "is_physical_resource_quarantined", None)):
             raise TypeError("operation approval process gate is incomplete.")
         if type(allow_absent_presenter) is not bool:
@@ -251,9 +233,6 @@ class SequentialComputerOperationApprovalCeremony:
         if exact_presenter is not None and not callable(getattr(exact_presenter, "present", None)):
             raise TypeError("operation approval presenter is incomplete.")
         self._identity = identity
-        self._transactions = transactions
-        self._delegations = delegations
-        self._approvals = approvals
         self._process_gates = process_gates
         self._presenter = exact_presenter
         self._timestamp_now = _utc_timestamp if timestamp_now is None else timestamp_now
@@ -350,8 +329,6 @@ class SequentialComputerOperationApprovalCeremony:
                     _guard=_CUSTODY_GUARD,
                     packet=packet,
                     approval=decided,
-                    approvals=self._approvals,
-                    transactions=self._transactions,
                     storage=self._persistence.storage,
                 )
             except SequentialComputerOperationApprovalOutcomeUnknown:
@@ -378,8 +355,6 @@ class SequentialComputerOperationApprovalCeremony:
                 _guard=_CUSTODY_GUARD,
                 packet=packet,
                 approval=decided,
-                approvals=self._approvals,
-                transactions=self._transactions,
                 storage=self._persistence.storage,
             )
         finally:

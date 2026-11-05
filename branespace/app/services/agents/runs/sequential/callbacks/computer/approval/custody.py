@@ -19,11 +19,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
-from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalStore,
-)
 from branespace.kernel.ports.substrate.transactions import (
-    RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -70,13 +66,11 @@ class SequentialComputerOperationApprovalCustody:
 
     __slots__ = (
         "_approval",
-        "_approvals",
         "_claimed",
         "_consumed",
         "_lock",
         "_owner_thread_id",
         "_packet",
-        "_transactions",
         "_persistence",
     )
 
@@ -86,9 +80,7 @@ class SequentialComputerOperationApprovalCustody:
         _guard: object,
         packet: SequentialComputerOperationApprovalPacket,
         approval: SequentialComputerOperationApproval,
-        approvals: SequentialComputerOperationApprovalStore | None = None,
-        transactions: RollbackVerifyingTransactionManager | None = None,
-        storage=None,
+        storage,
     ) -> None:
         if _guard is not _CUSTODY_GUARD:
             raise TypeError("operation approval custody must follow exact approval.")
@@ -100,13 +92,9 @@ class SequentialComputerOperationApprovalCustody:
         )
         if exact_approval.state is not SequentialComputerOperationApprovalState.APPROVED:
             raise TypeError("operation approval custody requires approved state.")
-        self._persistence = ApprovalPersistence(
-            storage=storage, transactions=transactions, approvals=approvals
-        )
+        self._persistence = ApprovalPersistence(storage=storage)
         self._packet = exact_packet
         self._approval = exact_approval
-        self._approvals = approvals
-        self._transactions = transactions
         self._owner_thread_id = get_ident()
         self._lock = RLock()
         self._claimed = False
@@ -144,7 +132,7 @@ class SequentialComputerOperationApprovalCustody:
         delegation: SequentialRunDelegation,
         request: ComputerExecutionRequest,
         transitioned_at: str,
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialComputerOperationApproval:
         """Consume approval once inside the transaction that creates T1 facts."""
 
@@ -219,11 +207,11 @@ class SequentialComputerOperationApprovalCustody:
         self._consumed = consumed
         return consumed
 
-    def require_consumed_readback(self, *, storage_phase=None) -> None:
+    def require_consumed_readback(self, *, storage_phase) -> None:
         """Validate exact consumption; the lifecycle acknowledges the T1 commit."""
 
         participants = self._persistence.for_phase(
-            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+            storage_phase, scope=storage_phase.scope,
         )
         with self._lock:
             self._require_owner_thread()
