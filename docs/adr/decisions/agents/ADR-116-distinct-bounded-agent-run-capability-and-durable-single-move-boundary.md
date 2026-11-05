@@ -12,6 +12,9 @@ existing profiles and their text-only result retain their exact meaning.
 
 Accepted on 2026-07-10.
 
+Clarified 2026-11-05 with ADR-175: the single-Move model child uses an owned
+claim and settlement, preserving its canonical facts and effect boundary.
+
 Amended in place on 2026-07-14 to add honest direct local-operator CLI and HTTP
 initiation while preserving the accepted plugin-caller contract.
 
@@ -358,6 +361,15 @@ mandatory outer `agent.run` trace, and transitions Move, Run, and Job to
 `kernel.agent.run.failure_closed` fact and transitions all three to `failed`
 using one of the exact contract-defined closure shapes. Structural corruption
 is not overwritten with replacement facts.
+
+The strict model child admits current runtime and exact model authority in its
+claim writer, then appends intent and started together. Its settlement writer
+appends terminal, trace and any Context-generation use together. A rollback
+preserves neither half of either pair. Acknowledged commit and confirmed cleanup
+replace normal event readbacks; no provisional fact grants dispatch or delivery.
+The provider runs outside both writers; subsequent effect callbacks retain fresh
+authority. Lost commit or cleanup acknowledgement withholds continuation and
+never permits replay.
 
 Commit-dispatch uncertainty or terminal readback uncertainty returns
 `outcome_unknown`. Core performs no compensating transition, retry, provider

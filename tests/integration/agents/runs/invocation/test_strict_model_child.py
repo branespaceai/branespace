@@ -102,34 +102,66 @@ PROVIDER_RESULT_FIELDS = {
 
 
 class AgentRunStrictModelChildTests(unittest.TestCase):
+    def test_child_owns_two_writers_and_one_dispatch_read_without_raw_sessions(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            prepared = prepare_child(fixture)
+            provider = prepared._storage_provider
+            original = type(provider).phase_session
+            phases, active = [], []
+
+            @contextmanager
+            def counted(owner, **kwargs):
+                if owner is not provider:
+                    raise AssertionError("Child opened a different storage owner")
+                phases.append(kwargs.get("readonly", False))
+                active.append(True)
+                try:
+                    with original(owner, **kwargs) as phase:
+                        yield phase
+                finally:
+                    active.pop()
+
+            original_invoke = model_child._invoke_untyped_prepared_capability_provider
+
+            def invoke(*args, **kwargs):
+                self.assertEqual(active, [], "Provider dispatch must follow claim cleanup")
+                return original_invoke(*args, **kwargs)
+
+            with (
+                patch.object(type(provider), "phase_session", counted),
+                patch.object(type(provider), "session", side_effect=AssertionError("Unowned session")),
+                patch.object(model_child, "_invoke_untyped_prepared_capability_provider", invoke),
+            ):
+                attempt = execute_child(prepared)
+            self.assertEqual(attempt.attempt_state, "succeeded")
+            self.assertEqual(phases, [False, True, False])
+            self.assertEqual(provider_call_count(fixture), 1)
+
     def test_postcommit_session_cleanup_failure_preserves_unknown_at_each_child_phase(self):
-        for phase in range(1, 5):
+        for phase in range(1, 3):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = strict_leaf_fixture(Path(tmpdir))
                 prepared = prepare_child(fixture)
-                delegate = prepared._storage_provider
+                provider = prepared._storage_provider
+                original = type(provider).phase_session
+                writes = 0
 
-                class CleanupFailure:
-                    def __init__(self, wrapped, target):
-                        self.wrapped, self.target, self.writes = wrapped, target, 0
+                @contextmanager
+                def cleanup_failure(owner, *, selected=provider, target=phase, original=original, **kwargs):
+                    nonlocal writes
+                    with original(owner, **kwargs) as session:
+                        yield session
+                    if owner is selected and not kwargs.get("readonly", False):
+                        writes += 1
+                        if writes == target:
+                            raise ConversationStorageError("controlled cleanup failure")
 
-                    def __getattr__(self, name):
-                        return getattr(self.wrapped, name)
-
-                    @contextmanager
-                    def session(self, *, readonly=False):
-                        with self.wrapped.session(readonly=readonly) as session:
-                            yield session
-                        if not readonly:
-                            self.writes += 1
-                            if self.writes == self.target:
-                                raise ConversationStorageError("controlled cleanup failure")
-
-                provider = CleanupFailure(delegate, phase)
-                result = execute_child(replace(prepared, _storage_provider=provider))
+                with patch.object(type(provider), "phase_session", cleanup_failure):
+                    result = execute_child(prepared)
                 self.assertEqual(result.attempt_state, "outcome_unknown", result)
-                self.assertEqual(provider.writes, phase)
-                self.assertEqual(provider_call_count(fixture), 0 if phase < 3 else 1)
+                self.assertEqual(writes, phase)
+                self.assertEqual(provider_call_count(fixture), 0 if phase == 1 else 1)
 
     def test_success_commits_intent_and_started_before_one_leaf_side_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -396,36 +428,59 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 ),
             )
 
-    def test_grant_revocation_after_intent_prevents_started_and_provider(self) -> None:
+    def test_grant_revocation_before_claim_leaves_no_model_facts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            prepared = prepare_child(fixture)
+            revoke_model_grant(fixture.app_home)
+            attempt = execute_child(prepared)
+            self.assertEqual(attempt.attempt_state, "authority_denied")
+            self.assertEqual(child_events(fixture, prepared.request_envelope.invocation_id), ())
+            self.assertEqual(provider_call_count(fixture), 0)
+
+    def test_changed_selected_route_cannot_claim_or_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            for changes in (
+                {"command_origin": "fixture.foreign"},
+                {"command_name": "fixture.foreign.command"},
+                {"selected_risk_class": "low"},
+                {"selected_provider_plugin_id": "ai.branespace.fixture.foreign"},
+                {"selected_provider_id": "ai.branespace.fixture.foreign.default"},
+            ):
+                with self.subTest(changes=changes):
+                    prepared = prepare_child(fixture)
+                    changed = replace(prepared, request_envelope=replace(prepared.request_envelope, **changes))
+                    attempt = execute_child(changed)
+                    self.assertEqual(attempt.attempt_state, "unavailable")
+                    self.assertEqual(child_events(fixture, prepared.request_envelope.invocation_id), ())
+                    self.assertEqual(provider_call_count(fixture), 0)
+
+    def test_grant_revocation_after_claim_prevents_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = strict_leaf_fixture(Path(tmpdir))
             prepared = prepare_child(fixture)
             child_invocation_id = prepared.request_envelope.invocation_id
-            original_append = model_child.append_strict_event
+            original = model_child.RunStorage.write
 
-            def append_then_revoke(**kwargs: Any) -> Event:
-                event = original_append(**kwargs)
-                if kwargs["event_type"] == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE:
+            @contextmanager
+            def claim_then_revoke(owner, operation):
+                with original(owner, operation) as phase:
+                    yield phase
+                if operation == "single_model.claim":
                     revoke_model_grant(fixture.app_home)
-                return event
 
-            with patch.object(
-                model_child,
-                "append_strict_event",
-                side_effect=append_then_revoke,
-            ):
+            with patch.object(model_child.RunStorage, "write", claim_then_revoke):
                 attempt = execute_child(prepared)
 
             events = child_events(fixture, child_invocation_id)
             self.assertEqual(attempt.attempt_state, "authority_denied")
             self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
-            self.assertEqual(events, (attempt.intent_event,))
-            self.assertEqual(
-                tuple(event.event_type for event in events),
-                (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
-            )
+            self.assertEqual(events, (attempt.intent_event, attempt.started_event))
+            self.assertEqual(tuple(event.event_type for event in events), (
+                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE,
+            ))
             self.assertEqual(provider_call_count(fixture), 0)
-            self.assertIsNone(attempt.started_event)
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
             self.assert_provider_surface_is_sanitized(attempt)
@@ -594,11 +649,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
     def test_known_rollback_at_each_stage_stops_without_reinvocation(self) -> None:
         expected = {
             "intent": ("unavailable", (), 0),
-            "started": (
-                "provenance_invalid",
-                (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
-                0,
-            ),
+            "started": ("unavailable", (), 0),
             "terminal": (
                 "provenance_invalid",
                 (
@@ -612,7 +663,6 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 (
                     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
                     MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
                 ),
                 1,
             ),
@@ -653,7 +703,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
     ) -> None:
         prior_types = {
             "intent": (),
-            "started": (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
+            "started": (),
             "terminal": (
                 AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
                 MODEL_INVOCATION_STARTED_EVENT_TYPE,
@@ -661,14 +711,13 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             "trace": (
                 AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
                 MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
             ),
         }
-        target_type = {
-            "intent": AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-            "started": MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            "terminal": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-            "trace": CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        committed_types = {
+            "intent": (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE),
+            "started": (AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, MODEL_INVOCATION_STARTED_EVENT_TYPE),
+            "terminal": (MODEL_INVOCATION_COMPLETED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE),
+            "trace": (MODEL_INVOCATION_COMPLETED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE),
         }
         expected_calls = {"intent": 0, "started": 0, "terminal": 1, "trace": 1}
         uncertainty_cases = (
@@ -700,7 +749,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
 
                         expected_types = prior_types[stage]
                         if persist_target:
-                            expected_types += (target_type[stage],)
+                            expected_types += committed_types[stage]
                         events = child_events(fixture, child_invocation_id)
                         self.assertEqual(attempt.attempt_state, "outcome_unknown")
                         self.assertEqual(

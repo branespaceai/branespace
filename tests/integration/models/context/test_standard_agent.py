@@ -82,7 +82,7 @@ class StandardAgentContextTests(SelectedStandardAgentFixture, unittest.TestCase)
         self.assert_uncertain_commit("publish")
 
     def test_uncertain_model_lineage_remains_unknown_at_runner(self):
-        self.assert_uncertain_commit("record_model_use")
+        self.assert_uncertain_commit("record_model_use_in_session")
 
     def assert_uncertain_commit(self, method):
         from branespace.app.services.models.context.journal import ContextJournal

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -245,59 +244,40 @@ def known_attempt_facts(attempt: Any) -> tuple[Event, ...]:
 
 
 @contextmanager
-def strict_stage_failure(
-    stage: str,
-    error: BaseException,
-    *,
-    persist_target: bool = False,
-) -> Iterator[None]:
-    original_append = model_child.append_strict_event
-    original_started = model_child.append_model_started_event
-    original_terminal = model_child.append_model_terminal_event
+def strict_stage_failure(stage: str, error: BaseException, *, persist_target: bool = False):
+    """Fail a real writer, or lose its acknowledgement after the complete commit."""
+    if stage not in {"intent", "started", "terminal", "trace"}:
+        raise ValueError(f"unsupported strict child stage: {stage}")
+    if persist_target:
+        target = "single_model.claim" if stage in {"intent", "started"} else "single_model.settle"
+        original = model_child.RunStorage.write
 
-    def fail_selected_event(**kwargs: Any) -> Event:
-        target_type = {
-            "intent": AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-            "trace": CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        }[stage]
-        if kwargs["event_type"] != target_type:
-            return original_append(**kwargs)
-        if persist_target:
-            original_append(**kwargs)
-        raise error
+        @contextmanager
+        def lost_acknowledgement(owner, operation):
+            with original(owner, operation) as phase:
+                yield phase
+            if operation == target:
+                raise error
 
-    def fail_started(**kwargs: Any) -> Event:
-        if persist_target:
-            original_started(**kwargs)
-        raise error
-
-    def fail_terminal(**kwargs: Any) -> Event:
-        if persist_target:
-            original_terminal(**kwargs)
-        raise error
-
-    if stage in {"intent", "trace"}:
-        with patch.object(
-            model_child,
-            "append_strict_event",
-            side_effect=fail_selected_event,
-        ):
-            yield
-        return
-    if stage == "started":
-        with patch.object(
-            model_child,
-            "append_model_started_event",
-            side_effect=fail_started,
-        ):
+        with patch.object(model_child.RunStorage, "write", lost_acknowledgement):
             yield
         return
     if stage == "terminal":
-        with patch.object(
-            model_child,
-            "append_model_terminal_event",
-            side_effect=fail_terminal,
-        ):
+        name = "_append_model_terminal_in_current_transaction"
+        with patch.object(model_child, name, side_effect=error):
             yield
         return
-    raise ValueError(f"unsupported strict child stage: {stage}")
+    target = {
+        "intent": AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+        "started": MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        "trace": CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    }[stage]
+    original = model_child._append_event_in_current_transaction
+
+    def fail_selected(**kwargs):
+        if kwargs["event_type"] == target:
+            raise error
+        return original(**kwargs)
+
+    with patch.object(model_child, "_append_event_in_current_transaction", fail_selected):
+        yield

@@ -7,9 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.agents.runs.core.model_child import (
-    append_model_started_event,
-    append_model_terminal_event,
-    append_strict_event,
     validate_model_result,
 )
 from branespace.app.services.governance.capabilities.invocation_traces.commands import (
@@ -91,6 +88,12 @@ from tests.system.agents.runs.dynamic_callbacks.proof_readback import (
     _proof_closure_payload,
     _proof_job_payload,
     _proof_relation_participants,
+)
+
+from .proof_events import (
+    append_model_started_event,
+    append_model_terminal_event,
+    append_strict_event,
 )
 
 _MODEL_TERMINAL_STATES = frozenset({"succeeded", "provider_failed", "response_invalid"})

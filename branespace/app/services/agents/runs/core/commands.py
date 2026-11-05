@@ -863,7 +863,7 @@ def invoke_bound_model_for_agent(
             raise ValueError("model authority changed")
         return True
 
-    attempt = execute_strict_model_child(
+    return execute_strict_model_child(
         prepared=child,
         intent_actor_id=current.agent_provider_plugin_id,
         intent_payload_factory=intent_payload,
@@ -872,19 +872,8 @@ def invoke_bound_model_for_agent(
         native_model_request=None if native is None else native.native_request,
         native_authority_guard=None if native is None else native_guard,
         connection_record_validator=validate_connection,
+        context_journal=journal, prepared_context=native,
     )
-    if journal is not None and attempt.terminal_event is not None:
-        try:
-            journal.record_model_use(native, attempt.terminal_event)
-        except Exception:
-            return incomplete_attempt(
-                "outcome_unknown",
-                child_model_invocation_id=attempt.child_model_invocation_id,
-                intent_event=attempt.intent_event,
-                started_event=attempt.started_event,
-                terminal_event=attempt.terminal_event,
-            )
-    return attempt
 
 
 def close_failed_agent_run(

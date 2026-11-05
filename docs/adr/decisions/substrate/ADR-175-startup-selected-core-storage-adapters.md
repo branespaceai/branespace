@@ -14,9 +14,9 @@ Owner-approved 2026-10-31 with ADR-160: operation-owned facts, generation admiss
 Owner-approved 2026-11-03 with ADR-123: canonical-event/model-start acknowledged results.
 Amended 2026-11-03 with ADR-123: aggregate terminal observation, writes and receipt validation
 share one writer; local acknowledgement and normal post-commit release open no snapshots.
-Clarified 2026-10-09 and 2026-11-02–04: selected persistence preserves ADR-010/121/122 authority and uncertainty,
+Clarified 2026-10-09 and 2026-11-02–05: selected persistence preserves ADR-010/116/121/122 authority and uncertainty,
 ADR-162 native pairing and ADR-134/171/172 historical work without replay. They coordinate operation
-ownership with ADR-095/121/123/159/167/169, retaining ordinary Shell, vault and onboarding authority.
+ownership with ADR-095/116/121/123/159/167/169, retaining ordinary Shell, vault and onboarding authority.
 Amendments authorize implementation, not engine, artifact or deployment qualification.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-160, ADR-161, ADR-162, ADR-164, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -188,6 +188,7 @@ Context begin and publication acquire their exact owner/runtime/grant facts with
 Model claim observes steering through the selected transaction's existing private-input port;
 detached queue materialization is local and grants no permission or later disclosure authority.
 Closed canonical-event, model-start and shared Move T1/T2 owners return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread them. Provisional results cannot escape before commit.
+ADR-116's strict model child likewise joins current authority, intent and start in its claim; terminal, trace and Context use share settlement. Either pair rolls back together; later effect callbacks retain fresh authority outside both writers.
 Observe claim/terminal writers follow the same acknowledgement rule; exact Memory fact validation belongs to the terminal writer. Receipt validators retain native mutation guards, including rolled-back savepoint detection.
 Aggregate Run completion follows that rule too: one writer validates local acknowledgements against canonical facts, observes private-turn cancellation, selects the current delegation CAS revision, writes and validates the terminal receipt. Requested cancellation causes rollback and transfer to the existing cancellation owner; uncertain commit/cleanup never authorizes replay.
 The aggregate command cannot change its already-proven detached Move prefix. Receipt validation

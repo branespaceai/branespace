@@ -3,12 +3,11 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import (
     AgentRunHandlerMissingError,
     invoke_agent_run,
@@ -489,18 +488,41 @@ class AgentRunInvocationTests(unittest.TestCase):
                 model_provider_id=MODEL_PROVIDER_ID,
                 model_id=MODEL_ID,
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    UPDATE scoped_permission_grants
-                    SET status = 'revoked', revoked_by = 'test',
-                        revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE capability_name = 'model.infer'
-                    """
-                )
-                connection.commit()
+            from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+            from branespace.kernel.services.permissions.scoped_grants import (
+                ScopedPermissionGrantService,
+            )
 
-            original_get = SQLiteScopedPermissionGrantStore.get
+            def change_grants(*, swap=False):
+                with closing(connect_database(database_path(app_home))) as connection:
+                    transactions = SQLiteUnitOfWork(connection)
+                    service = ScopedPermissionGrantService(
+                        grants=SQLiteScopedPermissionGrantStore(connection, transactions=transactions),
+                        events=SQLiteEventStore(connection, transactions=transactions),
+                        transactions=transactions,
+                    )
+                    with transactions.transaction() as scope:
+                        authority = prepared.authority_scope if swap else prepared.model_authority_scope
+                        service.revoke_in_current_transaction(
+                            scope=scope,
+                            caller_plugin_id=CALLER_PLUGIN_ID if swap else AGENT_PLUGIN_ID,
+                            capability_name="agent.run" if swap else "model.infer",
+                            risk_class="high", authority_scope_schema_id=authority.schema_id,
+                            authority_scope_digest=authority.digest, actor_id="test-user",
+                        )
+                        if swap:
+                            authority = prepared.model_authority_scope
+                            service.grant_in_current_transaction(
+                                scope=scope, caller_plugin_id=AGENT_PLUGIN_ID,
+                                capability_name="model.infer", risk_class="high",
+                                authority_scope_schema_id=authority.schema_id,
+                                authority_scope_digest=authority.digest,
+                                authority_scope=authority.payload, actor_id="test-user",
+                            )
+                            commit_attempted.set()
+
+            change_grants()
+            original_get = SQLiteScopedPermissionGrantStore.get_current_with_event_revision
             read_count = 0
             start_authority_swap = threading.Event()
             commit_attempted = threading.Event()
@@ -509,25 +531,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             def swap_authority() -> None:
                 start_authority_swap.wait()
                 try:
-                    with closing(connect_database(database_path(app_home))) as writer:
-                        writer.execute("BEGIN IMMEDIATE")
-                        writer.execute(
-                            """
-                            UPDATE scoped_permission_grants
-                            SET status = 'revoked', revoked_by = 'test',
-                                revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                            WHERE capability_name = 'agent.run'
-                            """
-                        )
-                        writer.execute(
-                            """
-                            UPDATE scoped_permission_grants
-                            SET status = 'active', revoked_by = NULL, revoked_at = NULL
-                            WHERE capability_name = 'model.infer'
-                            """
-                        )
-                        commit_attempted.set()
-                        writer.execute("COMMIT")
+                    change_grants(swap=True)
                 except Exception as exc:
                     writer_errors.append(exc)
 
@@ -547,7 +551,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                 with (
                     patch.object(
                         SQLiteScopedPermissionGrantStore,
-                        "get",
+                        "get_current_with_event_revision",
                         new=get_then_swap_authority,
                     ),
                     self.assertRaises(agent_run_invocation.AgentRunAuthorityUnavailable),
@@ -724,7 +728,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
         )
 
-    def test_composed_authority_revocation_after_intent_prevents_model_handler(self) -> None:
+    def test_composed_authority_revocation_after_claim_prevents_model_handler(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             source_root = root / "plugins"
@@ -732,28 +736,22 @@ class AgentRunInvocationTests(unittest.TestCase):
             app_home = initialized_home(root)
             activate_fixture_plugins(app_home, source_root)
             grant_fixture_authority(app_home, source_root)
-            original_append = agent_run_model_child.append_strict_event
+            original_write = agent_run_model_child.RunStorage.write
 
-            def append_then_revoke(**kwargs):
-                event = original_append(**kwargs)
-                if kwargs["event_type"] == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE:
+            @contextmanager
+            def claim_then_revoke(owner, operation):
+                with original_write(owner, operation) as phase:
+                    yield phase
+                if operation == "single_model.claim":
                     revoke_agent_run_authority(
-                        storage_provider=select_core_storage(app_home).conversation_storage(),
-                        home=app_home,
+                        storage_provider=owner.provider, home=app_home,
                         caller_plugin_id=CALLER_PLUGIN_ID,
-                        agent_provider_id=AGENT_PROVIDER_ID,
-                        model_provider_id=MODEL_PROVIDER_ID,
-                        model_id=MODEL_ID,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        agent_provider_id=AGENT_PROVIDER_ID, model_provider_id=MODEL_PROVIDER_ID,
+                        model_id=MODEL_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         plugin_source_roots=(source_root,),
                     )
-                return event
 
-            with patch.object(
-                agent_run_model_child,
-                "append_strict_event",
-                side_effect=append_then_revoke,
-            ):
+            with patch.object(agent_run_model_child.RunStorage, "write", claim_then_revoke):
                 result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "failed", result)
