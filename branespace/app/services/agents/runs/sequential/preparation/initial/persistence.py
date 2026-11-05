@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.runtime.storage.selection import (
     close_selected_storage,
     report_storage_cleanup_failure,
     select_core_storage,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
+    challenge_writer as _challenge_writer,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
+    require_challenge_cleanup as _require_challenge_cleanup,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -572,33 +576,6 @@ def invalidate_durable_sequential_run_challenge(
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
-
-
-@contextmanager
-def _challenge_writer(provider, expected_history):
-    """Own admission, canonical writes, acknowledgement and scope cleanup."""
-    committed = False
-    try:
-        with (
-            plugin_runtime_callback_gate(),
-            provider.phase_session(expected_history=expected_history) as owner,
-        ):
-            with owner.admitted_transaction() as (session, scope, _):
-                yield session, scope
-            committed = True
-        _require_challenge_cleanup(session)
-    except TransactionOutcomeUnknownError:
-        raise
-    except Exception as error:
-        if committed:
-            raise TransactionOutcomeUnknownError("Challenge cleanup is unconfirmed.") from error
-        raise
-
-
-def _require_challenge_cleanup(session):
-    cleanup = getattr(session, "_fact_cleanup_receipt", None)
-    if cleanup is None or cleanup.confirmed is not True:
-        raise TransactionOutcomeUnknownError("Challenge cleanup is unconfirmed.")
 
 
 def _run_owned_challenge_operation(operation, *, app_home, readonly=False, **arguments):

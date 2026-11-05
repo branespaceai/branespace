@@ -56,6 +56,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _local_http_surface,
     _SequentialPreparationSurface,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,
@@ -94,7 +95,6 @@ from tests.support.agents.sequential.runtime import (
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.substrate.home import sqlite_storage_provider
 
 _FIXED = "selected v2 initial Run challenge is unavailable."
 _GOAL = "selected-v2-http-source-private-goal-13f682de"
@@ -247,7 +247,9 @@ class SequentialResponseConstructionHttpApprovalSourceTests(unittest.TestCase):
 
             receipt = apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
                 app_home=arranged.fixture.app_home,
-                storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
+                storage_provider=runtime_storage_provider(
+                    arranged.fixture.app_home, arranged.fixture.mounted_runtime.loading_result
+                ),
                 expected_history=None,
                 expected=arranged.prepared.challenge,
                 prepare_result=arranged.prepare_result,
@@ -382,7 +384,9 @@ def _published_http_approval(
     approved = (
         apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
             app_home=arranged.fixture.app_home,
-            storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
+            storage_provider=runtime_storage_provider(
+                arranged.fixture.app_home, arranged.fixture.mounted_runtime.loading_result
+            ),
             expected_history=None,
             expected=arranged.prepared.challenge,
             prepare_result=arranged.prepare_result,
@@ -524,8 +528,7 @@ def _produce_http_source(
     ):
         persisted = prepare_durable_sequential_run_response_construction_challenge(
             app_home=inputs.app_home,
-            storage_provider=sqlite_storage_provider(inputs.app_home),
-            expected_history=None,
+            **inputs.currentness._storage_inputs(inputs.app_home),
             challenge=challenge,
             now=inputs.issued_at,
         )

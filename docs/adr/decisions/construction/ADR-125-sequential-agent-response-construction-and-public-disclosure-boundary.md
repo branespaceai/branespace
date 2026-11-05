@@ -8,6 +8,13 @@ Accepted
 
 Accepted on 2026-08-15 after owner architecture review.
 
+Clarified 2026-11-05 with ADR-175: initial v2 challenge preparation, expiry,
+decisions and invalidation use one admitted writer each. Exact receipt validation
+belongs to that writer; acknowledged commit and confirmed cleanup replace a
+routine second snapshot. Later consumption retains its own authority and CAS.
+This shares storage ownership with ADR-123 without merging consent identities,
+construction authority or disclosure rules. Standalone inspection owns one snapshot.
+
 Normative companion: docs/adr/companions/2026-08-15-sequential-agent-response-construction-and-public-disclosure-contract.md
 
 Amends: ADR-040, ADR-123

@@ -441,8 +441,11 @@ consumption, any mismatch in selection, display digest, fixed profile,
 provider/plugin/package/sidecar/runtime/handler/risk, authority, gate, sink,
 origin, or host generation leaves the challenge unchanged when validation is
 non-mutating or atomically invalidates it with that code when currentness loss
-is proven. Commit or strict-readback uncertainty is `outcome_unknown` and is
-never retried.
+is proven. Initial challenge commands validate their exact receipt inside one
+admitted writer, then release it only after acknowledged commit and confirmed
+cleanup. No routine post-commit challenge snapshot is required. Commit or cleanup
+uncertainty is `outcome_unknown` and is never retried. A later challenge transition
+does not erase a known winning receipt or authorize later consumption.
 
 The durable challenge stores only content-free pre-X0 construction material.
 It stores no source response, candidate, disclosure, response-derived digest,

@@ -36,6 +36,7 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -55,7 +56,6 @@ from tests.integration.agents.runs.response_construction.preparation.test_initia
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
     _arranged_bound_response_construction,
 )
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
@@ -92,7 +92,9 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                             )
                 durable = persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=arranged.base.app_home,
-                    storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                    storage_provider=runtime_storage_provider(
+                        arranged.base.app_home, arranged.mounted.loading_result
+                    ),
                     expected_history=None,
                     challenge_id=arranged.prepared.challenge.challenge_id,
                 )

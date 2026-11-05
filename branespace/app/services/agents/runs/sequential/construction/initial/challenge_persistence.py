@@ -9,8 +9,9 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import cast
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
+from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
+    challenge_writer,
+    require_challenge_cleanup,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
@@ -49,12 +50,12 @@ class SequentialRunResponseConstructionChallengePersistenceUnavailableError(Runt
 
 
 class SequentialRunResponseConstructionChallengePersistenceOutcomeUnknownError(RuntimeError):
-    """A v2 challenge write or its strict readback may have committed."""
+    """A v2 challenge commit or cleanup could not be acknowledged."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunResponseConstructionCliChallengeDecisionReceipt:
-    """Strictly read-backed proof of whether this exact CLI CAS won."""
+    """Acknowledged native proof of whether this exact CLI CAS won."""
 
     challenge: SequentialRunResponseConstructionSupervisedChallenge
     applied: bool
@@ -75,7 +76,7 @@ class SequentialRunResponseConstructionCliChallengeDecisionReceipt:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialRunResponseConstructionWebChallengeDecisionReceipt:
-    """Strictly read-backed proof of whether this exact verified-Web CAS won."""
+    """Acknowledged native proof of whether this exact verified-Web CAS won."""
 
     challenge: SequentialRunResponseConstructionSupervisedChallenge
     applied: bool
@@ -128,7 +129,7 @@ def prepare_durable_sequential_run_response_construction_challenge(
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult:
-    """Persist one content-free prepared v2 challenge and read it back."""
+    """Persist one content-free v2 challenge in its acknowledged writer."""
 
     attempt = _prepare_attempt(
         app_home=app_home,
@@ -168,7 +169,7 @@ def access_durable_sequential_run_response_construction_challenge(
     challenge_id: str,
     now: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None:
-    """Apply v2 expiry-on-access and strictly confirm the resulting row."""
+    """Apply v2 expiry-on-access in its acknowledged writer."""
 
     attempt = _access_attempt(
         app_home=app_home,
@@ -256,7 +257,7 @@ def invalidate_durable_sequential_run_response_construction_challenge(
     invalidation_code: SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     transitioned_at: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge:
-    """CAS one exact v2 pre-lifecycle drift code and strictly read it back."""
+    """CAS one exact v2 pre-lifecycle drift code in its acknowledged writer."""
 
     attempt = _invalidation_attempt(
         app_home=app_home,
@@ -321,51 +322,29 @@ def _prepare_attempt(
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult | _AttemptFailure:
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         _require_canonical_timestamp(now)
         exact = _v2_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("v2 challenge preparation requires prepared state.")
-        with storage_provider.session() as storage:
+        with challenge_writer(storage_provider, expected_history) as (storage, scope):
             store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(expected_history, scope=scope)
-                result = store.prepare(
-                    scope=scope,
-                    challenge=exact,
-                    now=storage.transaction_utc_timestamp(scope),
-                )
-                storage.require_participants(scope)
-                storage.history.require_current(expected_history, scope=scope)
-            committed = True
+            result = store.prepare(
+                scope=scope,
+                challenge=exact,
+                now=storage.transaction_utc_timestamp(scope),
+            )
+            if result.state is SequentialRunChallengePreparationState.PREPARED:
+                if result.challenge != exact:
+                    raise ValueError("prepared v2 challenge receipt is inexact.")
+            elif result.challenge is not None or store.get(exact.challenge_id) is not None:
+                raise ValueError("refused v2 challenge unexpectedly became durable.")
+        return result
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
-
-    readback = _read_attempt(
-        app_home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        challenge_id=exact.challenge_id,
-    )
-    if isinstance(readback, _AttemptFailure):
-        return _AttemptFailure.OUTCOME_UNKNOWN
-    try:
-        if result.state is SequentialRunChallengePreparationState.PREPARED:
-            if result.challenge != exact or readback != exact:
-                raise ValueError("prepared v2 challenge readback is inexact.")
-            return SequentialRunChallengePreparationResult(
-                state=result.state,
-                challenge=readback,
-            )
-        if result.challenge is not None or readback is not None:
-            raise ValueError("refused v2 challenge unexpectedly became durable.")
-        return result
-    except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN
+        return _AttemptFailure.UNAVAILABLE
 
 
 def _read_attempt(
@@ -377,11 +356,16 @@ def _read_attempt(
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None | _AttemptFailure:
     try:
         _app_home(app_home)
-        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            storage.history.require_current(expected_history)
+        with (
+            storage_provider.phase_session(
+                readonly=True, expected_history=expected_history
+            ) as owner,
+            owner.admitted_read() as (storage, _),
+        ):
             candidate = storage.sequential_challenges.get(challenge_id)
-            storage.history.require_current(expected_history)
-        return None if candidate is None else _v2_challenge(candidate)
+            exact = None if candidate is None else _v2_challenge(candidate)
+        require_challenge_cleanup(storage)
+        return exact
     except Exception:
         return _AttemptFailure.UNAVAILABLE
 
@@ -394,41 +378,23 @@ def _access_attempt(
     challenge_id: str,
     now: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None | _AttemptFailure:
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         _require_canonical_timestamp(now)
-        with storage_provider.session() as storage:
-            store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(expected_history, scope=scope)
-                current = store.get(challenge_id)
-                if current is not None:
-                    _v2_challenge(current)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=challenge_id,
-                    now=storage.transaction_utc_timestamp(scope),
-                )
-                if accessed is not None:
-                    accessed = _v2_challenge(accessed)
-                storage.require_participants(scope)
-                storage.history.require_current(expected_history, scope=scope)
-            committed = True
+        with challenge_writer(storage_provider, expected_history) as (storage, scope):
+            accessed = storage.sequential_challenges.access(
+                scope=scope,
+                challenge_id=challenge_id,
+                now=storage.transaction_utc_timestamp(scope),
+            )
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            exact = None if accessed is None else _v2_challenge(accessed)
+            storage.transactions.require_phase_unchanged(scope, checkpoint)
+        return exact
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
-
-    readback = _read_attempt(
-        app_home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        challenge_id=challenge_id,
-    )
-    if isinstance(readback, _AttemptFailure) or readback != accessed:
-        return _AttemptFailure.OUTCOME_UNKNOWN
-    return readback
+        return _AttemptFailure.UNAVAILABLE
 
 
 def _cli_decision_attempt(
@@ -441,65 +407,52 @@ def _cli_decision_attempt(
     approval_phrase: str | None,
     transitioned_at: str,
 ) -> SequentialRunResponseConstructionCliChallengeDecisionReceipt | _AttemptFailure:
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         _require_canonical_timestamp(transitioned_at)
         exact = _prepared_correlated_challenge(expected, prepare_result=prepare_result)
         decision = SequentialRunResponseConstructionApprovalDecision(
             challenge_packet=prepare_result.challenge_packet,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
         )
-        with storage_provider.session() as storage:
+        with challenge_writer(storage_provider, expected_history) as (storage, scope):
             store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(expected_history, scope=scope)
-                transaction_now = storage.transaction_utc_timestamp(scope)
-                current = store.get(exact.challenge_id)
-                if current is None:
-                    raise ValueError("v2 challenge disappeared.")
-                _v2_challenge(current)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            transaction_now = storage.transaction_utc_timestamp(scope)
+            accessed = store.access(
+                scope=scope, challenge_id=exact.challenge_id, now=transaction_now
+            )
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            accessed = _v2_challenge(accessed)
+            if accessed == exact:
+                replacement = decide_sequential_run_response_construction_challenge_cli(
+                    exact,
+                    prepare_result=prepare_result,
+                    decision=decision,
+                    approval_phrase=approval_phrase,
+                    transitioned_at=transaction_now,
                 )
-                if accessed is None:
-                    raise ValueError("v2 challenge disappeared.")
-                accessed = _v2_challenge(accessed)
-                if accessed == exact:
-                    replacement = decide_sequential_run_response_construction_challenge_cli(
-                        exact,
-                        prepare_result=prepare_result,
-                        decision=decision,
-                        approval_phrase=approval_phrase,
-                        transitioned_at=transaction_now,
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("v2 CLI decision write is inexact.")
-                    applied = True
-                else:
-                    written = accessed
-                    applied = False
-                storage.require_participants(scope)
-                storage.history.require_current(expected_history, scope=scope)
-            committed = True
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope, expected=exact, replacement=replacement
+                )
+                if written != replacement:
+                    raise ValueError("v2 Cli decision write is inexact.")
+                applied = True
+            else:
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = accessed
+                applied = False
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            receipt = SequentialRunResponseConstructionCliChallengeDecisionReceipt(
+                challenge=_v2_challenge(written),
+                applied=applied,
+            )
+            storage.transactions.require_phase_unchanged(scope, checkpoint)
+        return receipt
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
-    return _strict_cli_receipt(
-        home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        written=written,
-        applied=applied,
-    )
+        return _AttemptFailure.UNAVAILABLE
 
 
 def _web_decision_attempt(
@@ -512,64 +465,49 @@ def _web_decision_attempt(
     decision: SequentialRunApprovalDecisionValue,
     transitioned_at: str,
 ) -> SequentialRunResponseConstructionWebChallengeDecisionReceipt | _AttemptFailure:
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         _require_canonical_timestamp(transitioned_at)
         exact = _prepared_correlated_challenge(expected, prepare_result=prepare_result)
         if type(decision) is not SequentialRunApprovalDecisionValue:
             raise ValueError("v2 Web decision is inexact.")
-        with storage_provider.session() as storage:
+        with challenge_writer(storage_provider, expected_history) as (storage, scope):
             store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(expected_history, scope=scope)
-                transaction_now = storage.transaction_utc_timestamp(scope)
-                current = store.get(exact.challenge_id)
-                if current is None:
-                    raise ValueError("v2 challenge disappeared.")
-                _v2_challenge(current)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            transaction_now = storage.transaction_utc_timestamp(scope)
+            accessed = store.access(
+                scope=scope, challenge_id=exact.challenge_id, now=transaction_now
+            )
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            accessed = _v2_challenge(accessed)
+            if accessed == exact:
+                replacement = decide_sequential_run_response_construction_challenge_verified_web(
+                    exact,
+                    prepare_result=prepare_result,
+                    decision=decision,
+                    transitioned_at=transaction_now,
                 )
-                if accessed is None:
-                    raise ValueError("v2 challenge disappeared.")
-                accessed = _v2_challenge(accessed)
-                if accessed == exact:
-                    replacement = (
-                        decide_sequential_run_response_construction_challenge_verified_web(
-                            exact,
-                            prepare_result=prepare_result,
-                            decision=decision,
-                            transitioned_at=transaction_now,
-                        )
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("v2 Web decision write is inexact.")
-                    applied = True
-                else:
-                    written = accessed
-                    applied = False
-                storage.require_participants(scope)
-                storage.history.require_current(expected_history, scope=scope)
-            committed = True
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope, expected=exact, replacement=replacement
+                )
+                if written != replacement:
+                    raise ValueError("v2 Web decision write is inexact.")
+                applied = True
+            else:
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = accessed
+                applied = False
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            receipt = SequentialRunResponseConstructionWebChallengeDecisionReceipt(
+                challenge=_v2_challenge(written),
+                applied=applied,
+            )
+            storage.transactions.require_phase_unchanged(scope, checkpoint)
+        return receipt
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
-    return _strict_web_receipt(
-        home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        written=written,
-        applied=applied,
-    )
+        return _AttemptFailure.UNAVAILABLE
 
 
 def _invalidation_attempt(
@@ -581,9 +519,8 @@ def _invalidation_attempt(
     invalidation_code: SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     transitioned_at: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | _AttemptFailure:
-    committed = False
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         _require_canonical_timestamp(transitioned_at)
         exact = _v2_challenge(expected)
         if exact.state not in {
@@ -596,51 +533,34 @@ def _invalidation_attempt(
             is not SequentialRunResponseConstructionSupervisedChallengeInvalidationCode
         ):
             raise ValueError("v2 challenge invalidation code is inexact.")
-        with storage_provider.session() as storage:
+        with challenge_writer(storage_provider, expected_history) as (storage, scope):
             store = storage.sequential_challenges
-            with runtime_currentness_transaction(storage) as scope:
-                storage.history.require_current(expected_history, scope=scope)
-                transaction_now = storage.transaction_utc_timestamp(scope)
-                current = store.get(exact.challenge_id)
-                if current is None:
-                    raise ValueError("v2 challenge disappeared.")
-                _v2_challenge(current)
-                accessed = store.access(
-                    scope=scope,
-                    challenge_id=exact.challenge_id,
-                    now=transaction_now,
+            transaction_now = storage.transaction_utc_timestamp(scope)
+            accessed = store.access(
+                scope=scope, challenge_id=exact.challenge_id, now=transaction_now
+            )
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            accessed = _v2_challenge(accessed)
+            if accessed == exact:
+                replacement = invalidate_sequential_run_response_construction_challenge(
+                    exact,
+                    invalidation_code=invalidation_code,
+                    transitioned_at=transaction_now,
                 )
-                if accessed is None:
-                    raise ValueError("v2 challenge disappeared.")
-                accessed = _v2_challenge(accessed)
-                if accessed == exact:
-                    replacement = invalidate_sequential_run_response_construction_challenge(
-                        exact,
-                        invalidation_code=invalidation_code,
-                        transitioned_at=transaction_now,
-                    )
-                    written = store.compare_and_set(
-                        scope=scope,
-                        expected=exact,
-                        replacement=replacement,
-                    )
-                    if written != replacement:
-                        raise ValueError("v2 challenge invalidation write is inexact.")
-                else:
-                    written = accessed
-                storage.require_participants(scope)
-                storage.history.require_current(expected_history, scope=scope)
-            committed = True
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = store.compare_and_set(
+                    scope=scope, expected=exact, replacement=replacement
+                )
+                if written != replacement:
+                    raise ValueError("v2 challenge invalidation write is inexact.")
+            else:
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+                written = accessed
+        return written
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
-    return _strict_readback_after_write(
-        home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        written=written,
-    )
+        return _AttemptFailure.UNAVAILABLE
 
 
 def _consume_in_current_transaction_attempt(
@@ -718,78 +638,6 @@ def _prepared_correlated_challenge(
         prepare_result=prepare_result,
     )
     return exact
-
-
-def _strict_cli_receipt(
-    *,
-    home: Path,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None,
-    written: object,
-    applied: bool,
-) -> SequentialRunResponseConstructionCliChallengeDecisionReceipt | _AttemptFailure:
-    readback = _strict_readback_after_write(
-        home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        written=written,
-    )
-    if isinstance(readback, _AttemptFailure):
-        return readback
-    try:
-        return SequentialRunResponseConstructionCliChallengeDecisionReceipt(
-            challenge=readback,
-            applied=applied,
-        )
-    except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN
-
-
-def _strict_web_receipt(
-    *,
-    home: Path,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None,
-    written: object,
-    applied: bool,
-) -> SequentialRunResponseConstructionWebChallengeDecisionReceipt | _AttemptFailure:
-    readback = _strict_readback_after_write(
-        home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        written=written,
-    )
-    if isinstance(readback, _AttemptFailure):
-        return readback
-    try:
-        return SequentialRunResponseConstructionWebChallengeDecisionReceipt(
-            challenge=readback,
-            applied=applied,
-        )
-    except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN
-
-
-def _strict_readback_after_write(
-    *,
-    home: Path,
-    storage_provider: ConversationStorageProvider,
-    expected_history: CoreHistoryAdmission | None,
-    written: object,
-) -> SequentialRunResponseConstructionSupervisedChallenge | _AttemptFailure:
-    try:
-        exact = _v2_challenge(written)
-    except Exception:
-        return _AttemptFailure.OUTCOME_UNKNOWN
-    readback = _read_attempt(
-        app_home=home,
-        storage_provider=storage_provider,
-        expected_history=expected_history,
-        challenge_id=exact.challenge_id,
-    )
-    if isinstance(readback, _AttemptFailure) or readback != exact:
-        return _AttemptFailure.OUTCOME_UNKNOWN
-    return readback
 
 
 def _v2_challenge(value: object) -> SequentialRunResponseConstructionSupervisedChallenge:

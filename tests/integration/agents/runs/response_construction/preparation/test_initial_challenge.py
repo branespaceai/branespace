@@ -123,7 +123,6 @@ from tests.support.agents.sequential.runtime import (
 )
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
-from tests.support.substrate.home import sqlite_storage_provider
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _PROVIDER_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -357,7 +356,9 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 )
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
-                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                storage_provider=runtime_storage_provider(
+                    arranged.base.app_home, arranged.mounted.loading_result
+                ),
                 expected_history=None,
                 challenge_id=arranged.prepared.challenge.challenge_id,
             )
@@ -410,7 +411,9 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 )
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
-                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                storage_provider=runtime_storage_provider(
+                    arranged.base.app_home, arranged.mounted.loading_result
+                ),
                 expected_history=None,
                 challenge_id=arranged.prepared.challenge.challenge_id,
             )

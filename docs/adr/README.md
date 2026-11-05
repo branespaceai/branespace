@@ -145,6 +145,11 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-125/175's 2026-11-05 initial-consent clarification applies the same admitted
+writer and acknowledged native receipt to the distinct construction challenge.
+Its v2 identity, construction authority and disclosure boundaries remain separate;
+later consumption retains its own currentness and CAS.
+
 ADR-123/175's 2026-11-05 initial-challenge clarification assigns preparation,
 expiry and decisions one admitted writer each. Native command receipts become
 acknowledged only after commit and cleanup; later consumption keeps its own CAS

@@ -36,6 +36,7 @@ from branespace.app.services.agents.runs.sequential.http.construction.commands i
 from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
     ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -81,7 +82,6 @@ from tests.support.agents.storage_inspection.construction import (
 )
 from tests.support.http.fakes import StaticStatusService
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
-from tests.support.substrate.home import sqlite_storage_provider
 
 _AUTHORIZATION = "Bearer local-secret"
 _ORIGIN = "http://127.0.0.1:8766"
@@ -131,7 +131,9 @@ class SequentialResponseConstructionPublicHttpRuntimeTests(unittest.TestCase):
                     )
                     challenge = read_durable_sequential_run_response_construction_challenge(
                         app_home=fixture.app_home,
-                        storage_provider=sqlite_storage_provider(fixture.app_home),
+                        storage_provider=runtime_storage_provider(
+                            fixture.app_home, fixture.mounted_runtime.loading_result
+                        ),
                         expected_history=None,
                         challenge_id=prepare_result.challenge_packet.challenge_id,
                     )
@@ -239,6 +241,7 @@ class _UnusedV1OwnerFactory:
 
 def _http_graph(fixture, *, presenter) -> _HttpGraph:
     app_home = fixture.app_home
+    provider = runtime_storage_provider(app_home, fixture.mounted_runtime.loading_result)
     authority_scope = f"app_home:{app_home}"
     metadata = SQLiteSequentialHttpDurableMetadataAdapter(app_home=app_home)
     gates = ComputerExecutionProcessGates()
@@ -259,24 +262,20 @@ def _http_graph(fixture, *, presenter) -> _HttpGraph:
     )
     v1_commands = SequentialHttpAgentRunCommandCoordinator(
         custody_manager=custody,
-        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(app_home)
-        ),
+        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(storage_provider=provider),
         metadata_classifier=metadata,
         start_preflight_reader=metadata,
         cancellation_preflight_reader=metadata,
     )
     response_commands = SequentialHttpResponseConstructionCommandCoordinator(
         custody_manager=custody,
-        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(app_home)
-        ),
+        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(storage_provider=provider),
         metadata_reader=SQLiteSequentialHttpResponseConstructionMetadataAdapter(app_home=app_home),
     )
     lanes = SequentialHttpServerExecutionLanes()
     endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
-        storage_provider=sqlite_storage_provider(app_home),
+        storage_provider=provider,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         authority_scope=authority_scope,

@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as challenge_persistence,
 )
@@ -109,7 +108,7 @@ from tests.support.agents.storage_inspection import construction as sqlite_metad
 from tests.support.agents.storage_inspection.construction import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _display,
     _fixture,
@@ -597,7 +596,7 @@ def _consumed_http_v2_lifecycle(root: Path, *, resources: ExitStack):
         persisted = (
             challenge_persistence.prepare_durable_sequential_run_response_construction_challenge(
                 app_home=fixture.app_home,
-                storage_provider=sqlite_storage_provider(fixture.app_home),
+                storage_provider=fixture.storage_provider,
                 expected_history=None,
                 challenge=challenge,
                 now=issued_at,
@@ -612,7 +611,7 @@ def _consumed_http_v2_lifecycle(root: Path, *, resources: ExitStack):
     ):
         approved = challenge_persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
             app_home=fixture.app_home,
-            storage_provider=sqlite_storage_provider(fixture.app_home),
+            storage_provider=fixture.storage_provider,
             expected_history=None,
             expected=challenge,
             prepare_result=prepare_result,
@@ -629,10 +628,9 @@ def _consumed_http_v2_lifecycle(root: Path, *, resources: ExitStack):
         binding=fixture.binding,
         plan_commitment=prepare_result.plan_commitment,
     )
-    selected = resources.enter_context(select_core_storage(fixture.app_home))
     initialized = _initialize_sequential_agent_session_for_test_fixture(
         app_home=fixture.app_home,
-        storage_provider=selected.conversation_storage(),
+        storage_provider=fixture.storage_provider,
         initiator=initiator,
         binding=fixture.binding,
         authority_scope=authority_scope,
@@ -668,7 +666,7 @@ def _consumed_http_v2_lifecycle(root: Path, *, resources: ExitStack):
         raise AssertionError("selected-v2 HTTP challenge was not consumed")
     consumed = challenge_persistence.read_durable_sequential_run_response_construction_challenge(
         app_home=fixture.app_home,
-        storage_provider=sqlite_storage_provider(fixture.app_home),
+        storage_provider=fixture.storage_provider,
         expected_history=None,
         challenge_id=challenge.challenge_id,
     )
