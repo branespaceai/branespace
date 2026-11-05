@@ -184,6 +184,9 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             delegate = select_core_storage(home).conversation_storage()
 
             class CleanupFailure:
+                def runtime_catalog_facts(self, **options):
+                    return delegate.runtime_catalog_facts(**options)
+
                 def preparation_reader(self):
                     return delegate.preparation_reader()
 

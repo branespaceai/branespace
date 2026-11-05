@@ -164,7 +164,7 @@ terminal decision in its durable writer despite a pending local attempt. After
 worker return, only the original Run owner may finish an already observed durable
 cancellation request; external attempt admission and callbacks stay closed.
 Known no-effect rejection preserves completion, and uncertainty permits no retry.
-An acknowledged terminal CAS also survives a later loser's uncertain classification;
+An acknowledged terminal CAS also survives a later loser's uncertain classification or publication timeout;
 missing terminal acknowledgement or committed revocation custody still withholds publication.
 
 ADR-071/121/175's 2026-11-04 child-construction clarification makes bound

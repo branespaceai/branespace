@@ -306,7 +306,7 @@ class SequentialAgentWorkerHostExecutionTests(unittest.TestCase):
             host.claim_cancellation_continuation(timeout_seconds=0)
         with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
             host.finish_execution_ownership()
-        host.finish_execution_ownership_as_outcome_unknown()
+        host.finish_execution_ownership_after_failed_handoff()
         with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
             host.publish_cancellation_result(
                 reservation,

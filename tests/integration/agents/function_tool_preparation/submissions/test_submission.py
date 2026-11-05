@@ -875,8 +875,8 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         original = transactions.rollback_active_transaction
         attempts = []
 
-        def lost(connection):
-            original(connection)
+        def lost(connection, **options):
+            original(connection, **options)
             attempts.append(True)
             raise RuntimeError("fixture_rollback_ack_lost")
 
@@ -929,7 +929,10 @@ class FunctionToolPublicRunTests(unittest.TestCase):
     def test_public_session_submission_completes_a_real_model_tool_model_turn(self):
         run = run_fixture.FunctionToolCoordinatorTests()
         self.addCleanup(run.doCleanups)
-        run.setUp(public_submission=True)
+        from tests.integration.models.context.agent_fixture import setup_context_worker
+
+        setup_context_worker(run, lambda owner: owner.setUp(public_submission=True),
+                             expand_tool_result=False)
         terminal, requests = run.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(terminal.state, "completed")
         self.assertEqual(terminal.revision, 4)

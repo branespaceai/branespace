@@ -19,7 +19,7 @@ worker return closes external attempt admission, the original Run owner may
 finish an already observed durable cancellation request through the same CAS
 and handoff, without reopening callbacks or permitting another external attempt.
 An acknowledged terminal CAS also survives uncertainty in a later losing
-attempt's classification. That uncertainty belongs to the cancellation attempt;
+attempt's classification or bounded publication wait. That uncertainty belongs to that attempt;
 it cannot erase the owner's acknowledged terminal. Missing terminal acknowledgement
 or committed revocation custody still withholds publication through the existing path.
 

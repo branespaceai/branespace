@@ -390,7 +390,15 @@ class TerminalReceiptOwnershipContract:
     def test_late_cancellation_uncertainty_does_not_resolve_terminal_commit_loss(self):
         self._assert_completion_drains_cancellation_loser(uncertain_loser=True, lose_ack=True)
 
-    def _assert_completion_drains_cancellation_loser(self, *, uncertain_loser=False, lose_ack=False):
+    def test_slow_cancellation_loser_preserves_acknowledged_completion(self):
+        self._assert_completion_drains_cancellation_loser(slow_loser=True)
+
+    def test_slow_cancellation_loser_does_not_resolve_terminal_commit_loss(self):
+        self._assert_completion_drains_cancellation_loser(slow_loser=True, lose_ack=True)
+
+    def _assert_completion_drains_cancellation_loser(
+        self, *, uncertain_loser=False, lose_ack=False, slow_loser=False,
+    ):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
 
@@ -460,10 +468,16 @@ class TerminalReceiptOwnershipContract:
 
         def drain(host, **values):
             self.assertTrue(publication.wait(5))
-            release.set()
-            return claim(host, **values)
+            if not slow_loser:
+                release.set()
+            try:
+                return claim(host, **values)
+            finally:
+                release.set()
 
         with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(FunctionToolWorkerHostSession, "_cancellation_handoff_max_seconds",
+                           0.05 if slow_loser else 60.0),
               patch.object(integrity.SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", complete),
               patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once),
               patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
@@ -476,7 +490,11 @@ class TerminalReceiptOwnershipContract:
                 release.set()
             self.assertEqual(len(requests), 1)
             expected = "outcome_unknown" if uncertain_loser else "already_terminal"
-            self.assertEqual(requests[0].result(timeout=5).state, expected)
+            if slow_loser:
+                with self.assertRaises(live_cancellation.SequentialAgentLiveCancellationUnavailable):
+                    requests[0].result(timeout=5)
+            else:
+                self.assertEqual(requests[0].result(timeout=5).state, expected)
         self.assertEqual(begin_results, ["already_terminal"])
         self.assertEqual(results, [expected])
         if lose_ack:

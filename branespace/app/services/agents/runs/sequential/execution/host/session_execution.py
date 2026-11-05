@@ -478,8 +478,8 @@ class _SequentialHostExecutionCoordination:
             state.handoff_closed = True
             state.condition.notify_all()
 
-    def finish_execution_ownership_as_outcome_unknown(self) -> None:
-        """Release owner custody after a bounded handoff wait became uncertain."""
+    def finish_execution_ownership_after_failed_handoff(self) -> None:
+        """Release failed handoff custody; the caller retains its own outcome evidence."""
 
         state = self._execution_state()
         state.require_owner_thread()

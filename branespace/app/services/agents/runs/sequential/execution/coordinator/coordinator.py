@@ -571,7 +571,7 @@ def _finish_requested_cancellation(
     try:
         continuation = host.claim_cancellation_continuation(timeout_seconds=2.0)
     except Exception:
-        host.finish_execution_ownership_as_outcome_unknown()
+        host.finish_execution_ownership_after_failed_handoff()
         return _unknown(
             prepared,
             observation,

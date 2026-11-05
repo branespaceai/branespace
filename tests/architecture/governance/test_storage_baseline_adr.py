@@ -135,6 +135,7 @@ class StorageBaselineDecisionTests(unittest.TestCase):
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("a local cancellation reservation does not suppress normal terminalization", records["123"])
+        self.assertIn("classification or bounded publication wait", records["123"])
         companion = (ADR_DIRECTORY / "companions" /
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
         self.assertIn("External attempts remain closed", companion)

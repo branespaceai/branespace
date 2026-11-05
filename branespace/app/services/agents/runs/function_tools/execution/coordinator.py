@@ -73,6 +73,9 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.comput
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _require_sequential_agent_activity_sink,
 )
+from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
+    SequentialAgentWorkerHostSessionUnavailable,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SequentialCancellationResult,
@@ -850,9 +853,17 @@ def _execute(
     # proves a later attempt cannot revoke this Run. That attempt's uncertain
     # classification does not erase our terminal receipt. Revocation custody or
     # an unacknowledged terminal still requires the cancellation outcome.
-    continuation = (
-        _claim_cancellation_continuation(host, claim) if host.cancellation_requested() else None
-    )
+    try:
+        continuation = (
+            _claim_cancellation_continuation(host, claim) if host.cancellation_requested() else None
+        )
+    except SequentialAgentWorkerHostSessionUnavailable:
+        if terminal.state not in {"succeeded", "failed", "cancelled"}:
+            raise
+        # This owner already holds the acknowledged terminal. Close only the
+        # failed handoff, whose exact state guard rejects every other failure.
+        host.finish_execution_ownership_after_failed_handoff()
+        continuation = None
     if continuation is not None and (
         continuation.custody is not None or terminal.state not in {"succeeded", "failed", "cancelled"}
     ):

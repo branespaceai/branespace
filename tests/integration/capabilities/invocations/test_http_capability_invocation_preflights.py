@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient  # noqa: F401
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationPreflightReader,
 )
@@ -57,7 +58,7 @@ from tests.support.plugins.lifecycle import (
     install_enable_activate_plugin,
     write_manifest,
 )
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 
 SNAPSHOT_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.snapshot_provider"
 SNAPSHOT_PROVIDER_ID = "ai.branespace.fixture.snapshot_provider.default"
@@ -80,7 +81,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             result = AppCapabilityInvocationPreflightReader(
                 app_home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=self.enterContext(select_core_storage(app_home)).conversation_storage(),
             ).inspect_preflight(
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

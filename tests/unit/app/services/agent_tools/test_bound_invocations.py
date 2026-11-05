@@ -4,9 +4,10 @@ import base64
 import hashlib
 import tempfile
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
@@ -494,8 +495,10 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                 )
                 with patch.object(
                     bound_invocations,
-                    "read_scoped_permission_grant_snapshot",
-                    return_value=(record,),
+                    "profile_read_session",
+                    return_value=nullcontext(Mock(scoped_permissions=Mock(
+                        get_current_with_event_revision=Mock(return_value=(record, 1)),
+                    ))),
                 ):
                     self.assertIs(
                         _exact_grant_state(
@@ -513,8 +516,10 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                 )
                 with patch.object(
                     bound_invocations,
-                    "read_scoped_permission_grant_snapshot",
-                    return_value=(revoked,),
+                    "profile_read_session",
+                    return_value=nullcontext(Mock(scoped_permissions=Mock(
+                        get_current_with_event_revision=Mock(return_value=(revoked, 1)),
+                    ))),
                 ):
                     self.assertIs(
                         _exact_grant_state(

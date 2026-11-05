@@ -43,6 +43,7 @@ from tests.support.agents.sequential import selected_runtime as standard
 
 
 class SelectedWorkContract(SelectedWorkerFixture):
+    setup_worker = SelectedLaunchContract.setup_worker
     consume = SelectedLaunchContract.consume
     terminal = cli_review.FunctionToolCliReviewTests.terminal
 
@@ -279,7 +280,7 @@ class SelectedStandardWorkContract(standard.SelectedStandardAgentFixture):
 
 class SQLiteStandardWorkTests(SelectedStandardWorkContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
@@ -563,6 +564,9 @@ class SelectedWorkPageContract:
 
             def session(self, *, readonly=False):
                 return provider.session(readonly=readonly)
+
+            def phase_session(self, **options):
+                return provider.phase_session(**options)
 
         (job,) = self.jobs(1)
         notice = inbox.SelectedInboxContract.publish(self)

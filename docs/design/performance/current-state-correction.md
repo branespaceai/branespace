@@ -5,7 +5,8 @@ the confirmed behavioral regressions. The [review and repair inventory](#regress
 below supersedes any implication that a lower statement count establishes a
 working composed system. The earlier dated read-model record remains historical.
 
-**Latest review, 2026-11-05:** the listed regression repairs are verified.
+**Earlier November 5 review:** the listed regression repairs are verified; the
+[new timeout and fixture review](review-2026-11-05.md) extends this inventory.
 Native handoff denial closes as a known failure, and a losing cancellation
 attempt cannot hide an acknowledged completed answer. The whole SQLite Memory
 class passes 103/103; the focused native follow-ups pass on all five engines.
