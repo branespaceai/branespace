@@ -51,6 +51,10 @@ After acknowledged commit and confirmed cleanup, the same intent passes to the
 one-use invocation owner. Neither a separate pre-claim delegation read nor a
 post-claim intent lookup is required. This receipt grants no later effect or
 disclosure authority and cannot be acknowledged from a provisional writer.
+Clarified 2026-11-05: Web/Image claims likewise bind the delegation revision
+inside their writer. Inert command preparation precedes the writer; only its
+admitted revision may be rebound there. No separate pre-claim revision read
+grants authority, and subsequent effect/disclosure gates remain independent.
 
 Clarified 2026-11-04 with ADR-175 under the approved operation-owned storage
 plan: function-tool worker initialization observes current Profile, runtime,

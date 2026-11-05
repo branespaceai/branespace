@@ -14,7 +14,7 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
-from branespace.app.services.operational_failures.fallback import capture_model_invocation
+from branespace.app.services.operational_failures.fallback import capture_bound_invocation
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
@@ -147,7 +147,7 @@ def capture_operational_failure(
     """A validated response proves only this admitted model profile is usable."""
     try:
         if context is None:
-            return capture_model_invocation(prepared)
+            return capture_bound_invocation(prepared)
         binding = prepared.operation_binding_context
         participants = {context.caller_plugin_id} | {
             item.provider_plugin_id for item in binding.bindings
@@ -160,7 +160,7 @@ def capture_operational_failure(
             )
         )
         if len(activations) != len(participants):
-            return capture_model_invocation(prepared)
+            return capture_bound_invocation(prepared)
         metadata = (
             context.request_schema_id,
             context.authority_scope_schema_id,
@@ -170,8 +170,8 @@ def capture_operational_failure(
         )
         digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode()).hexdigest()
     except Exception:
-        return capture_model_invocation(prepared)
-    return capture_model_invocation(
+        return capture_bound_invocation(prepared)
+    return capture_bound_invocation(
         prepared,
         operation_scope_digest=f"sha256:{digest}",
         resolvable_diagnostics=frozenset(

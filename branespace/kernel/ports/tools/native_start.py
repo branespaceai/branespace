@@ -36,8 +36,8 @@ _MOVE_TYPES = {
 class FunctionToolNativeStartCommand:
     """Exact original parents/prefix and inert fields for three canonical events.
 
-    The host constructs this before entering the writer. It retains all current
-    admission callbacks inside that writer; the command grants no authority.
+    The host captures inert inputs before entering the writer. Admission binds
+    the exact delegation revision inside it; the prepared command grants no authority.
     """
 
     history: CoreHistoryAdmission

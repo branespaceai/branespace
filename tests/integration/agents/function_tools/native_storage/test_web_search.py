@@ -560,21 +560,39 @@ def handler(request, context):
     def test_actual_worker_delivers_one_selected_search_result(self):
         self.assert_search_completed(execute_function_tool_cli_launch(self.consume()))
 
-    def test_actual_worker_owns_revision_and_admission_phases_before_provider(self):
-        revision = FunctionToolRunCurrentness.require_callback_delegation_revision
+    def test_native_reporter_uses_bound_history_without_opening_storage(self):
+        from branespace.app.services.operational_failures import fallback
+
+        capture, seen = bound_invocations.capture_bound_invocation, []
+
+        def owned(invocation, **values):
+            provider_type = type(invocation._storage_provider)
+            with (
+                patch.object(provider_type, "session", side_effect=AssertionError("reporter read")),
+                patch.object(provider_type, "phase_session", side_effect=AssertionError("reporter phase")),
+                patch.object(fallback, "_unavailable") as unavailable,
+            ):
+                reporter = capture(invocation, **values)
+            unavailable.assert_not_called()
+            self.assertIsNot(reporter, fallback._ignore_invocation)
+            self.assertTrue(values["invalid_response_is_unknown"])
+            seen.append(values["connection_type_id"])
+            return reporter
+
+        with patch.object(bound_invocations, "capture_bound_invocation", owned):
+            self.assert_search_completed(execute_function_tool_cli_launch(self.consume()))
+        self.assertEqual(len(seen), 1)
+        self.assertIsNone(seen[0])  # This fixture uses a connection-free provider.
+
+    def test_actual_worker_claim_owns_revision_and_admission_before_provider(self):
         admission = FunctionToolRunCurrentness.require_callback_admission_in_current_transaction
         membrane = bound_invocations._invoke_provider_handler_membrane
         owners, stages = [], []
 
-        def read_revision(owner, *, storage_phase, **values):
-            owner._storage.require_phase(storage_phase, scope=None)
-            owners.append(owner)
-            stages.append("revision")
-            return revision(owner, storage_phase=storage_phase, **values)
-
         def admit(owner, *, storage_phase, scope, **values):
             self.assertIsNotNone(scope)
             owner._storage.require_phase(storage_phase, scope=scope)
+            owners.append(owner)
             stages.append("admission")
             return admission(owner, storage_phase=storage_phase, scope=scope, **values)
 
@@ -585,12 +603,13 @@ def handler(request, context):
             return membrane(**values)
 
         with (
-            patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision", read_revision),
+            patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision",
+                         side_effect=AssertionError("native claim must own its revision read")),
             patch.object(FunctionToolRunCurrentness, "require_callback_admission_in_current_transaction", admit),
             patch.object(bound_invocations, "_invoke_provider_handler_membrane", effect),
         ):
             self.assert_search_completed(execute_function_tool_cli_launch(self.consume()))
-        self.assertEqual(stages, ["revision", "admission", "provider"])
+        self.assertEqual(stages, ["admission", "provider"])
 
     def test_actual_worker_search_is_published_in_its_conversation(self):
         turn = execute_function_tool_cli_turn(self.consume())

@@ -41,13 +41,38 @@ Five native checks pass on each engine. PostgreSQL/MySQL ran before the subseque
 pure-command preparation move outside the writer; that final placement is also
 checked on SQLite, Oracle and SQL Server. These are focused R&D checks.
 
-Consolidation remains open. The native callback's separate pre-claim delegation
-read still duplicates the claim's observation. Model currentness still has a
+Consolidation remains open. The native pre-claim delegation read is now removed
+by the 2026-11-05 checkpoint below. Model currentness still has a
 generic path for missing/uncached configuration; its callback placement needs
 review before claiming a single ownership design. Both production Agent
 coordinators already use RunStorage; the lifecycle's raw-participant constructor
 path remains in test fixtures. SQL density inside the surviving writers is a
 separate, unfinished performance task.
+
+## Native claim and reporting checkpoint, 2026-11-05
+
+Native Web/Image claim reads the delegation revision in its own serialized writer
+and binds only that revision into the prepared inert command. A real intervening
+delegation transition is covered; no separate pre-claim observation remains.
+Native failure-report construction uses the invocation's captured history and the
+same host reporter as model/embedding. The actual failure writer still admits
+that history; connection scope and unknown-result classification are unchanged.
+
+The same Web worker launch now measures **12 acquisitions/12 database units,
+185 executes and two batches**, with no unattributed acquisition or observer error.
+The earlier pristine `911daeb20` result was 18 acquisitions/21 units and 224 executes;
+`482b7f027` measured 14 acquisitions/15 units and 201 executes. These are the same
+launch action, excluding fixtures and assertions, not full conversation publication.
+Memory was not remeasured for this checkpoint; its latest result remains 30/614/6.
+
+Evidence: `/private/tmp/brane-native-claim-zl3csepg/`. Whole SQLite Web-search and
+callback-phase modules pass 40/40; operational reporter checks pass 26/26; the new
+real-worker reporter test passes after correcting its connection-free fixture
+assertion. Three claim/reporting/rollback checks pass on each native engine.
+Architecture checks pass 60/60. ADR-148's pre-existing 311-versus-300 line failure
+was repaired by paragraph reflow only; normalized words are identical, now 283 lines.
+Earlier failed diagnostics are retained. These are focused R&D checks, not release
+qualification or a claim that all operation ownership is finished.
 
 ## Reference and accounting
 

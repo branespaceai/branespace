@@ -98,9 +98,11 @@ def _resolve(
         _unavailable(home)
 
 
-def capture_model_invocation(
+def capture_bound_invocation(
     prepared: Any,
     *,
+    connection_type_id: str | None = None,
+    invalid_response_is_unknown: bool = False,
     operation_scope_digest: str | None = None,
     resolvable_diagnostics: frozenset[str] = frozenset(),
     storage_session=None,
@@ -112,6 +114,8 @@ def capture_model_invocation(
         return _capture_invocation(
             home,
             prepared.request_envelope,
+            connection_type_id,
+            invalid_response_is_unknown=invalid_response_is_unknown,
             storage_provider=prepared._storage_provider,
             runtime=prepared.runtime_loading_result,
             operation_scope_digest=operation_scope_digest,

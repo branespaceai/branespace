@@ -10,7 +10,7 @@ from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResul
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
 )
-from branespace.app.services.operational_failures.fallback import capture_model_invocation
+from branespace.app.services.operational_failures.fallback import capture_bound_invocation
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_DOCUMENT_PURPOSE,
     MODEL_EMBED_QUERY_PURPOSE,
@@ -93,7 +93,7 @@ def capture_operational_failure(
     """Query/document preprocessing and exact vector-space bindings recover separately."""
     try:
         if purpose not in (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE):
-            return capture_model_invocation(prepared, storage_session=storage_session)
+            return capture_bound_invocation(prepared, storage_session=storage_session)
         # The sealed binding includes contract, authority, vector-space, caller
         # manifest and provider manifest/runtime identities; it contains no input.
         metadata = (
@@ -107,8 +107,8 @@ def capture_operational_failure(
         )
         digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode()).hexdigest()
     except Exception:
-        return capture_model_invocation(prepared, storage_session=storage_session)
-    return capture_model_invocation(
+        return capture_bound_invocation(prepared, storage_session=storage_session)
+    return capture_bound_invocation(
         prepared,
         storage_session=storage_session,
         operation_scope_digest=f"sha256:{digest}",

@@ -145,6 +145,10 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123's 2026-11-05 native-claim clarification binds the Web/Image delegation
+revision inside the claim writer, preserving inert preparation before it and
+independent current effect/disclosure gates afterward.
+
 ADR-071/095's 2026-11-05 release-ownership clarification retains role-participant
 resolution at model provider entry. Native request/credential release separately
 observes fresh model/Context authority without repeating Computer resolution;

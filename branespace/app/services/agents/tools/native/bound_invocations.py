@@ -45,6 +45,7 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
+from branespace.app.services.operational_failures.fallback import capture_bound_invocation
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
@@ -438,6 +439,10 @@ def _invoke_bound_native_tool(
             enforce_bound_connection_type=True,
             bound_connection_type_id=prepared.binding.payload["connection_type_id"],
             provider_exception_is_outcome_unknown=True,
+            _operational_result_reporter=capture_bound_invocation(
+                invocation, connection_type_id=prepared.binding.payload["connection_type_id"],
+                invalid_response_is_unknown=True,
+            ),
             pre_handler_check=revalidate_immediately_before_handler,
         )
     except Exception:

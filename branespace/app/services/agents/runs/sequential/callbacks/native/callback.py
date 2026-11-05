@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from threading import RLock, get_ident
 from typing import Any, Protocol
@@ -202,17 +201,6 @@ class SequentialNativeToolMoveLifecycle(Protocol):
 
 
 class SequentialNativeToolSessionCustody(Protocol):
-    def require_callback_delegation_revision(
-        self,
-        *,
-        run_id: str,
-        delegation_id: str,
-        delegation_scope_digest: str,
-        binding_digest: str,
-        worker_generation_id: str,
-        storage_phase=None,
-    ) -> int: ...
-
     def native_tool_effect_currentness(
         self,
         *,
@@ -315,14 +303,33 @@ class SequentialNativeToolMoveFacts:
             intent_fields=_native_tool_intent_fields(self._identity, self._custody.prepared),
         )
 
+    def bind_admission_revision(self, revision):
+        """Bind only the revision proven by this Move's serialized claim."""
+        if type(revision) is not int or revision < 1 or self._captured_intent is not None:
+            raise ValueError("Native Move admission revision is unavailable.")
+        self._identity = replace(self._identity, delegation_revision_at_admission=revision)
+        return native_tool_move_metadata(self._identity, prepared=self._custody.prepared)
+
     def start_native_move_in_current_transaction(
         self, *, command, storage_phase, role, callback_ordinal,
     ):
         """Claim this native Move through its owning phase's fixed command."""
+        from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCommand
+
         if self._storage is None or role is not self._identity.role:
             raise ValueError("Native Move claim requires its Run storage owner and exact role.")
         self._storage.require_phase(storage_phase)
         self._phase_ledger(storage_phase, scope=storage_phase.scope).require_active(storage_phase.scope)
+        if type(command) is not FunctionToolNativeStartCommand:
+            raise ValueError("Native Move requires its prepared command.")
+        captured = command.detached_for_apply()
+        metadata = native_tool_move_metadata(self._identity, prepared=self._custody.prepared)
+        if dict(captured.move_metadata) | {
+            "delegation_revision_at_admission": self._identity.delegation_revision_at_admission,
+        } != metadata:
+            raise ValueError("Native Move admission changed its prepared inputs.")
+        if captured.move_metadata != metadata:
+            command = replace(captured, move_metadata=metadata)
         result = self._storage.start_native_move(command, phase=storage_phase)
         self._require_running_move(result.move, role=role, callback_ordinal=callback_ordinal)
         if result.intent.payload != native_tool_intent_payload(
@@ -665,22 +672,7 @@ class _SequentialNativeToolCallback:
                 raise SequentialNativeToolCallbackUnavailable("unavailable")
             self._in_flight = True
         try:
-            with (
-                nullcontext(None) if self._storage is None
-                else self._storage.read("native.callback.delegation")
-            ) as phase:
-                revision = self._session.require_callback_delegation_revision(
-                    run_id=self._identity.run_id,
-                    delegation_id=self._identity.delegation_id,
-                    delegation_scope_digest=self._identity.delegation_scope_digest,
-                    binding_digest=self._identity.binding_digest,
-                    worker_generation_id=self._identity.worker_generation_id,
-                    **({} if phase is None else {"storage_phase": phase}),
-                )
-            identity = replace(
-                self._identity,
-                delegation_revision_at_admission=revision,
-            )
+            identity = self._identity
             facts = SequentialNativeToolMoveFacts(
                 identity=identity,
                 session=self._session,

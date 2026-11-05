@@ -17,7 +17,7 @@ from branespace.app.services.operational_failures.commands import (
     service_for_session,
 )
 from branespace.app.services.operational_failures.fallback import (
-    capture_model_invocation,
+    capture_bound_invocation,
     capture_runtime_failure,
     observe_provider_invocation,
     report_runtime_loading,
@@ -420,7 +420,7 @@ class PostgreSQLReportingHistoryTests(PostgreSQLRestoreFixture):
         )
 
     def model_report(self):
-        return capture_model_invocation(
+        return capture_bound_invocation(
             self.prepared,
             operation_scope_digest="sha256:" + "a" * 64,
             resolvable_diagnostics=frozenset({"response_invalid"}),

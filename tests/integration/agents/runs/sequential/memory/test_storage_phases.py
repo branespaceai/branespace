@@ -262,22 +262,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
 
     def test_native_callback_writes_and_reads_facts_without_retaining_phase_ledger(self):
         identity = self.native_identity()
-        prepared = native_fixture._prepared(IMAGE_GENERATE_CAPABILITY_NAME)
-        callback = SequentialImageGenerationCallback(
-            identity=identity,
-            session=self.currentness,
-            storage=self.storage,
-            ledger_for_phase=self.ledger,
-            lifecycle=self.lifecycle(identity.agent_provider_plugin_id),
-            custody=SequentialNativeToolEffectCustody(
-                app_home=self.home,
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
-                vault=None,
-                image_drafts=SequentialImageDraftCustody(),
-            ),
-        )
+        callback = self.native_callback(identity)
         self.assert_native_callback(callback)
 
     def test_classic_native_factory_uses_fresh_phase_ledger_and_releases_before_effect(self):
@@ -303,6 +288,60 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertIsNone(composed.web_search)
         self.assert_native_callback(composed.image_generation)
         self.assertEqual(len(composed.image_drafts.claim_after_success()), 1)
+
+    def native_callback(self, identity):
+        prepared = native_fixture._prepared(IMAGE_GENERATE_CAPABILITY_NAME)
+        return SequentialImageGenerationCallback(
+            identity=identity,
+            session=self.currentness,
+            storage=self.storage,
+            ledger_for_phase=self.ledger,
+            lifecycle=self.lifecycle(identity.agent_provider_plugin_id),
+            custody=SequentialNativeToolEffectCustody(
+                app_home=self.home,
+                plugin_source_roots=(),
+                mounted_runtime=object.__new__(MountedPluginRuntime),
+                prepared=prepared,
+                vault=None,
+                image_drafts=SequentialImageDraftCustody(),
+            ),
+        )
+
+    def test_native_claim_binds_the_revision_advanced_after_callback_construction(self):
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+            clear_sequential_run_delegation_active_operation,
+            reserve_sequential_run_delegation_operation,
+        )
+
+        identity = self.native_identity()
+        callback = self.native_callback(identity)
+        with self.storage.write("fixture_delegation_reservation_and_clearance") as phase:
+            store = phase.session.sequential_delegations
+            current = store.get(identity.delegation_id)
+            reserved = reserve_sequential_run_delegation_operation(
+                current, expected_revision=current.revision, operation_id=identity.invocation_id,
+                transitioned_at="2026-08-01T12:00:03Z",
+            )
+            store.compare_and_set(scope=phase.scope, expected_revision=current.revision,
+                expected_state=current.state, replacement=reserved)
+            cleared = clear_sequential_run_delegation_active_operation(
+                reserved, expected_revision=reserved.revision, operation_id=identity.invocation_id,
+                transitioned_at="2026-08-01T12:00:04Z",
+            )
+            store.compare_and_set(scope=phase.scope, expected_revision=reserved.revision,
+                expected_state=reserved.state, replacement=cleared)
+        self.assertGreater(cleared.revision, identity.delegation_revision_at_admission)
+
+        def admit(*, scope, storage_phase, **values):
+            self.storage.require_phase(storage_phase, scope=scope)
+            return storage_phase.session.sequential_delegations.get(identity.delegation_id).revision
+
+        with (patch.object(self.currentness, "require_callback_admission_in_current_transaction", admit),
+              patch.object(self.currentness, "require_callback_delegation_revision",
+                           side_effect=AssertionError("revision belongs to the claim"))):
+            self.assert_native_callback(callback)
+        self.assertEqual(callback.terminal_move.payload["delegation_revision_at_admission"],
+                         cleared.revision)
 
     def native_identity(self):
         from tests.integration.agents.runs.sequential.execution.test_native_tool_terminal_facts import (

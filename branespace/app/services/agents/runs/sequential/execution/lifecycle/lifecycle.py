@@ -298,6 +298,7 @@ class SequentialAgentMoveLifecycleOwner:
             append_intent=None,
             prepare_intent=getattr(facts, "prepare_native_move", None),
             start_intent=getattr(facts, "start_native_move_in_current_transaction", None),
+            bind_admission_revision=getattr(facts, "bind_admission_revision", False),
             read_intent=getattr(facts, "require_image_generation_intent_readback", None),
             append_terminal=getattr(
                 facts,
@@ -322,6 +323,7 @@ class SequentialAgentMoveLifecycleOwner:
             append_intent=None,
             prepare_intent=getattr(facts, "prepare_native_move", None),
             start_intent=getattr(facts, "start_native_move_in_current_transaction", None),
+            bind_admission_revision=getattr(facts, "bind_admission_revision", False),
             read_intent=getattr(facts, "require_web_search_intent_readback", None),
             append_terminal=getattr(
                 facts,

@@ -373,6 +373,8 @@ class SequentialComputerExecutionMoveFacts(Protocol):
 class SequentialImageGenerationMoveFacts(Protocol):
     """Exact image-generation fact adapter; it owns no provider dispatch."""
 
+    def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
+
     def prepare_native_move(
         self, *, history: CoreHistoryAdmission, job: Job, run: Run,
         prefix: tuple[Move, ...], actor_id: str, move_metadata: Mapping[str, Any],
@@ -411,6 +413,8 @@ class SequentialImageGenerationMoveFacts(Protocol):
 
 class SequentialWebSearchMoveFacts(Protocol):
     """Exact web-search fact adapter; it owns no provider dispatch."""
+
+    def bind_admission_revision(self, revision: int) -> Mapping[str, Any]: ...
 
     def prepare_native_move(
         self, *, history: CoreHistoryAdmission, job: Job, run: Run,

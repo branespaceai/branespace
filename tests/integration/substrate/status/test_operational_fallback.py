@@ -270,14 +270,14 @@ class OperationalFallbackTests(unittest.TestCase):
             prepared.runtime_loading_result._publication_metadata = SimpleNamespace(history=history)
         if owned_capture:
             from branespace.app.services.operational_failures.fallback import (
-                capture_model_invocation,
+                capture_bound_invocation,
             )
 
             with (self.provider.phase_session(expected_history=history) as owner,
                   owner.admitted_transaction() as (session, _, _),
                   patch.object(type(self.provider), "phase_session", side_effect=AssertionError),
                   patch.object(type(self.provider), "session", side_effect=AssertionError)):
-                report = capture_model_invocation(
+                report = capture_bound_invocation(
                     prepared, storage_session=session,
                     operation_scope_digest="sha256:" + binding_revision * 64,
                     resolvable_diagnostics=frozenset({"response_invalid", "timeout"}),
@@ -538,7 +538,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(self.active()[0].outcome, "outcome_unknown")
 
     def test_failed_model_observer_capture_does_not_prevent_execution(self) -> None:
-        from branespace.app.services.operational_failures.fallback import capture_model_invocation
+        from branespace.app.services.operational_failures.fallback import capture_bound_invocation
 
         class BrokenPrepared:
             preparation = SimpleNamespace(app_home=self.home)
@@ -551,7 +551,7 @@ class OperationalFallbackTests(unittest.TestCase):
         with patch(
             "branespace.app.services.operational_failures.commands.mark_reporting_unavailable"
         ) as mark:
-            report = capture_model_invocation(prepared)
+            report = capture_bound_invocation(prepared)
             report("succeeded", None)
         mark.assert_called_once_with(self.home)
         self.assertEqual(self.active(), ())
