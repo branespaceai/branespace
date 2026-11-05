@@ -3,10 +3,11 @@
 import json
 import os
 import unittest
+from contextlib import closing, contextmanager
 from importlib import import_module
-from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model.facts import matching_events
 from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
     SequentialAgentModelFactLedgerAdapter,
@@ -26,49 +27,84 @@ CORRELATIONS = (
 
 class ModelLineageContract:
     def arrange(self):
-        self.storage = self.enterContext(self.provider.session())
-        self.events = self.storage.events
-        self.ledger = SequentialAgentModelFactLedgerAdapter(
-            transactions=self.storage.transactions,
-            events=self.events,
-            relation_writer=SimpleNamespace(
-                create_relation_in_current_transaction=lambda **kw: None
-            ),
-            relation_store=self.storage.relations,
-        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.owner = self.enterContext(closing(RunStorage(self.provider, history)))
+
+    @contextmanager
+    def phase(self, *, write=False):
+        acquire = self.owner.write if write else self.owner.read
+        with acquire("fixture.model_lineage") as phase:
+            self.storage, self.events = phase.session, phase.session.events
+            self.ledger = SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
+            try:
+                yield phase
+            finally:
+                del self.storage, self.events, self.ledger
 
     def append(self, payload, kind=TYPES[0]):
-        return self.events.append(event_type=kind, source="fixture", actor_id=None, payload=payload)
+        return self.ledger.append(event_type=kind, source="fixture", actor_id=None, payload=payload)
+
+    @contextmanager
+    def capture_statements(self):
+        connection = self.storage._connection
+        statements = []
+        native_access = getattr(type(connection), "__getattr__", None)
+
+        if native_access is None:
+            # The direct native PostgreSQL contract has no lease facade.
+            native_execute = type(connection).execute
+
+            def observe_native(owner, statement, parameters=None, **options):
+                if owner is connection:
+                    statements.append((statement, parameters))
+                return native_execute(owner, statement, parameters, **options)
+
+            with patch.object(type(connection), "execute", observe_native):
+                yield statements
+            return
+
+        def observe(owner, name):
+            method = native_access(owner, name)
+            if owner is not connection or name != "execute":
+                return method
+
+            def execute(statement, parameters=None):
+                statements.append((statement, parameters))
+                return method(statement) if parameters is None else method(statement, parameters)
+
+            return execute
+
+        with patch.object(type(connection), "__getattr__", observe):
+            yield statements
 
     def test_real_model_fact_seam_never_requests_type_wide_inventory(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.phase(write=True):
             target = self.append({"move_id": "selected", "invocation_id": "selected-call"})
             self.append({"move_id": "foreign", "invocation_id": "foreign-call"})
-        read = self.events.list_events_by_type
+        with self.phase():
+            read = self.events.list_events_by_type
 
-        def bounded(**arguments):
-            self.assertEqual(arguments["limit"], 2)
-            self.assertTrue(arguments.get("move_id") or arguments.get("invocation_id"))
-            return read(**arguments)
+            def bounded(**arguments):
+                self.assertEqual(arguments["limit"], 2)
+                self.assertTrue(arguments.get("move_id") or arguments.get("invocation_id"))
+                return read(**arguments)
 
-        with (
-            self.storage.read_snapshot(),
-            patch.object(self.events, "list_events_by_type", bounded),
-        ):
-            self.assertEqual(
-                matching_events(self.ledger, event_types=TYPES, move_id="selected"), (target,)
-            )
-            self.assertEqual(
-                matching_events(
-                    self.ledger, event_types=TYPES, child_invocation_id="selected-call"
-                ),
-                (target,),
-            )
+            with patch.object(self.events, "list_events_by_type", bounded):
+                self.assertEqual(
+                    matching_events(self.ledger, event_types=TYPES, move_id="selected"), (target,)
+                )
+                self.assertEqual(
+                    matching_events(
+                        self.ledger, event_types=TYPES, child_invocation_id="selected-call"
+                    ),
+                    (target,),
+                )
 
     def test_exact_string_correlations_preserve_order_and_duplicate_detection(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.phase(write=True):
             for value in (None, 1, True, ["1"], {"id": "1"}, "foreign", "1"):
                 self.append({field: value for field in CORRELATIONS})
             expected = tuple(
@@ -76,7 +112,7 @@ class ModelLineageContract:
                 for i in range(4)
             )
             self.append({"move_id": "picked", "invocation_id": "picked"}, "fixture.other")
-        with self.storage.read_snapshot():
+        with self.phase():
             for field in CORRELATIONS:
                 with self.subTest(field=field):
                     self.assertEqual(
@@ -102,11 +138,11 @@ class ModelLineageContract:
 
     def test_case_distinction_and_missing_identity_do_not_broaden_lookup(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.phase(write=True):
             first = self.append({"move_id": "AbC", "invocation_id": "AbC"})
             self.append({"move_id": "abc", "invocation_id": "abc"})
             self.append({"nested": {"move_id": "AbC"}})
-        with self.storage.read_snapshot():
+        with self.phase():
             self.assertEqual(
                 self.events.list_events_by_type(event_types=TYPES, limit=2, move_id="AbC"), (first,)
             )
@@ -120,7 +156,7 @@ class ModelLineageContract:
 
     def test_invalid_filter_or_limit_does_not_issue_inventory(self):
         self.arrange()
-        with self.storage.read_snapshot():
+        with self.phase():
             for field in CORRELATIONS:
                 for value in (False, 1, "", " padded "):
                     with self.subTest(field=field, value=value), self.assertRaises(ValueError):
@@ -140,9 +176,9 @@ class ModelLineageContract:
 
     def test_legacy_type_inventory_and_its_explicit_limit_are_preserved(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.phase(write=True):
             expected = tuple(self.append({"move_id": str(i)}) for i in range(4))
-        with self.storage.read_snapshot():
+        with self.phase():
             self.assertEqual(self.events.list_events_by_type(event_types=TYPES), expected)
             self.assertEqual(
                 self.events.list_events_by_type(event_types=TYPES, limit=2), expected[:2]
@@ -150,13 +186,13 @@ class ModelLineageContract:
 
     def test_bounded_query_decodes_only_the_duplicate_witnesses(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.phase(write=True):
             for i in range(30):
                 self.append({"move_id": "foreign-" + str(i)})
             expected = tuple(self.append({"move_id": "picked"}) for _ in range(4))
         module = import_module(self.decoder_module)
         with (
-            self.storage.read_snapshot(),
+            self.phase(),
             patch.object(
                 module, self.decoder_name, wraps=getattr(module, self.decoder_name)
             ) as decode,
@@ -175,21 +211,20 @@ class SQLiteModelLineageTests(ModelLineageContract, unittest.TestCase):
 
     def test_actual_queries_use_the_correlation_indexes(self):
         self.arrange()
-        connection = self.storage._connection
-        with self.storage.transaction():
+        with self.phase(write=True):
             self.append({"move_id": "picked", "invocation_id": "picked"})
         for field in ("move_id", "invocation_id", "job_id", "run_id"):
-            observed = []
-            connection.set_trace_callback(observed.append)
-            try:
-                with self.storage.read_snapshot():
+            with self.phase():
+                connection = self.storage._connection
+                with self.capture_statements() as observed:
                     self.events.list_events_by_type(event_types=TYPES, limit=2, **{field: "picked"})
-            finally:
-                connection.set_trace_callback(None)
-            (query,) = [q for q in observed if "WHERE event_type IN (" in q]
-            plan = " ".join(
-                str(tuple(row)) for row in connection.execute("EXPLAIN QUERY PLAN " + query)
-            )
+                ((query, parameters),) = [
+                    row for row in observed if "WHERE event_type IN (" in row[0]
+                ]
+                plan = " ".join(
+                    str(tuple(row))
+                    for row in connection.execute("EXPLAIN QUERY PLAN " + query, parameters)
+                )
             expected = {
                 "move_id": "events_model_move_lineage",
                 "invocation_id": "events_model_invocation_lineage",
@@ -210,24 +245,19 @@ class PostgreSQLModelLineageTests(ModelLineageContract, unittest.TestCase):
 
     def test_actual_queries_have_indexed_native_plans(self):
         self.arrange()
-        connection = self.storage._connection
-        with self.storage.transaction():
+        with self.phase(write=True):
             self.append({"move_id": "picked", "invocation_id": "picked"})
-        execute = connection.execute
         for field in ("move_id", "invocation_id", "job_id", "run_id"):
-            observed = []
-
-            def record(statement, arguments=None, *, _observed=observed):
-                if statement.startswith("SELECT * FROM events WHERE event_type = ANY"):
-                    _observed.append((statement, arguments))
-                return execute(statement, arguments)
-
-            with self.storage.read_snapshot():
-                with patch.object(connection, "execute", side_effect=record):
+            with self.phase():
+                connection = self.storage._connection
+                with self.capture_statements() as observed:
                     self.events.list_events_by_type(event_types=TYPES, limit=2, **{field: "picked"})
                 # Eligibility proof on a tiny fixture; not a production planner benchmark.
                 connection.execute("SET LOCAL enable_seqscan=off")
-                ((query, arguments),) = observed
+                ((query, arguments),) = [
+                    row for row in observed
+                    if row[0].startswith("SELECT * FROM events WHERE event_type = ANY")
+                ]
                 rows = connection.execute("EXPLAIN (FORMAT JSON) " + query, arguments).fetchall()
                 expected = {
                     "move_id": "events_model_move_lineage",

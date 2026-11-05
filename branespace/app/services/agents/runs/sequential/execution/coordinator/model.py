@@ -75,15 +75,7 @@ def _compose_sequential_model_callback(
 
 
 def _model_fact_ledger(phase) -> SequentialAgentModelFactLedgerAdapter:
-    phase.require()
-    session = phase.session
-    return SequentialAgentModelFactLedgerAdapter(
-        transactions=session.transactions,
-        events=session.events,
-        relation_writer=session.brane_commands,
-        relation_store=session.relations,
-        storage_phase=phase,
-    )
+    return SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
 
 
 def _model_identity(

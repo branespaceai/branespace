@@ -85,14 +85,7 @@ class SequentialModelStorageTests(unittest.TestCase):
         )
 
     def ledger(self, phase):
-        session = phase.session
-        ledger = SequentialAgentModelFactLedgerAdapter(
-            storage_phase=phase,
-            transactions=session,
-            events=session.events,
-            relation_store=session.relations,
-            relation_writer=session.brane_commands,
-        )
+        ledger = SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
         self.ledgers.append((phase, ledger))
         return ledger
 
@@ -140,13 +133,20 @@ class SequentialModelStorageTests(unittest.TestCase):
     def test_phase_ledger_rejects_a_relation_writer_from_a_retired_session(self):
         with self.storage.read("first.ledger") as phase:
             retired_writer = phase.session.brane_commands
-        with (self.storage.read("second.ledger") as phase,
-              self.assertRaisesRegex(ValueError, "participants differ")):
-            SequentialAgentModelFactLedgerAdapter(
-                storage_phase=phase, transactions=phase.session.transactions,
-                events=phase.session.events, relation_store=phase.session.relations,
-                relation_writer=retired_writer,
-            )
+        with self.storage.read("second.ledger") as phase:
+            ledger = self.ledger(phase)
+            with (patch.object(ledger, "_relation_writer", retired_writer),
+                  self.assertRaisesRegex(ValueError, "participants differ")):
+                ledger.get_event("foreign-participant")
+        self.assert_released()
+
+    def test_model_ledger_requires_a_live_run_phase(self):
+        with self.assertRaisesRegex(TypeError, "active Run storage phase"):
+            SequentialAgentModelFactLedgerAdapter(storage_phase=self.provider)
+        with self.storage.read("ledger.capture") as phase:
+            retired = phase
+        with self.assertRaises(TransactionScopeError):
+            SequentialAgentModelFactLedgerAdapter(storage_phase=retired)
         self.assert_released()
 
     def test_terminal_validation_failure_rolls_back_and_suppresses_effect_replay(self):

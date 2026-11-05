@@ -230,14 +230,7 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
 
     def ledger(self, phase):
         self.storage.require_phase(phase)
-        session = phase.session
-        return SequentialAgentModelFactLedgerAdapter(
-            transactions=session.transactions,
-            events=session.events,
-            relation_writer=session.brane_commands,
-            relation_store=session.relations,
-            storage_phase=phase,
-        )
+        return SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
 
     def invoke(self):
         return self.callback.invoke({"schema_version": 1, "path": "/synthetic/fixture.txt"})

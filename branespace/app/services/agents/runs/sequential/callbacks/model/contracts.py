@@ -304,7 +304,7 @@ class SequentialBoundModelSessionCustody(Protocol):
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> int: ...
 
     def model_effect_currentness(
@@ -315,7 +315,7 @@ class SequentialBoundModelSessionCustody(Protocol):
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase=None,
+        storage_phase,
     ) -> str | None: ...
 
 

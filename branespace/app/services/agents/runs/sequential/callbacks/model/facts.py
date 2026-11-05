@@ -8,6 +8,7 @@ from typing import Any
 
 from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveIntentEvidence,
@@ -133,7 +134,6 @@ class SequentialModelMoveFacts:
         "_generation",
         "_identity",
         "_layout",
-        "_ledger",
         "_storage",
         "_ledger_for_phase",
         "_prepared",
@@ -154,19 +154,18 @@ class SequentialModelMoveFacts:
         identity: SequentialAgentModelCallbackIdentity,
         custody: SequentialBoundModelEffectCustody,
         session: SequentialBoundModelSessionCustody,
-        ledger: SequentialAgentModelFactsLedger,
         layout: SequentialAgentResolvedModelLayout,
         generation: Mapping[str, Any],
         model_input_capture=None,
         capture_profile=None,
         retained_context=None,
         _own_runtime,
-        storage=None,
-        ledger_for_phase=None,
+        storage: RunStorage,
+        ledger_for_phase,
     ) -> None:
         self._own_runtime = _own_runtime
         self._storage, self._ledger_for_phase = storage, ledger_for_phase
-        if storage is not None and (ledger is not None or not callable(ledger_for_phase)):
+        if type(storage) is not RunStorage or not callable(ledger_for_phase):
             raise TypeError("model facts require one explicit phase ledger factory.")
         current = _inspect_current_inference_child(
             app_home=custody.app_home,
@@ -200,7 +199,6 @@ class SequentialModelMoveFacts:
         self._identity = identity
         self._custody = custody
         self._session = session
-        self._ledger = ledger
         self._layout = layout
         self._generation = generation
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
@@ -220,7 +218,7 @@ class SequentialModelMoveFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveIntentEvidence:
         ledger = self._phase_ledger(storage_phase, scope=scope)
         ledger.require_active(scope)
@@ -263,7 +261,7 @@ class SequentialModelMoveFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         ledger = self._phase_ledger(storage_phase)
         selection = self._captured_selection
@@ -543,7 +541,7 @@ class SequentialModelMoveFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveTerminalEvidence:
         ledger = self._phase_ledger(storage_phase, scope=scope)
         ledger.require_active(scope)
@@ -603,7 +601,7 @@ class SequentialModelMoveFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         ledger = self._phase_ledger(storage_phase)
         known = require_known_effect(effect, move=move, intent=intent)
@@ -685,10 +683,6 @@ class SequentialModelMoveFacts:
                 )
 
     def _phase_ledger(self, storage_phase, *, scope=None):
-        if self._storage is None:
-            if storage_phase is not None:
-                raise ValueError("legacy model facts cannot borrow another storage phase.")
-            return self._ledger
         if scope is None:
             self._storage.require_phase(storage_phase)
         else:
@@ -709,8 +703,6 @@ class SequentialModelMoveFacts:
             binding_digest=self._identity.binding_digest,
             worker_generation_id=self._identity.worker_generation_id,
         )
-        if self._storage is None:
-            return self._session.model_effect_currentness(**values)
         with self._storage.read("sequential_model_effect_current") as storage_phase:
             return self._session.model_effect_currentness(**values, storage_phase=storage_phase)
 

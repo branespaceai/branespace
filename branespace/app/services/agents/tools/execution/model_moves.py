@@ -185,15 +185,8 @@ class FunctionToolModelMoves:
         return session.runtime_commands
 
     def _ledger(self, phase):
-        session = phase.session
-        registry = session.brane_commands
-        return SequentialAgentModelFactLedgerAdapter(
-            transactions=session.transactions,
-            storage_phase=phase,
-            events=session.events,
-            relation_writer=registry,
-            relation_store=session.relations,
-        )
+        self._require_storage(phase)
+        return SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
 
     def _now(self):
         value = self._utc_now()

@@ -13,6 +13,7 @@ from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveCallbackResult,
     SequentialMoveOutcomeUnknown,
@@ -53,7 +54,6 @@ class SequentialAgentModelCallback:
         "_frozen",
         "_identity",
         "_in_flight",
-        "_ledger",
         "_storage",
         "_ledger_for_phase",
         "_lifecycle",
@@ -73,12 +73,11 @@ class SequentialAgentModelCallback:
         identity: SequentialAgentModelCallbackIdentity,
         custody: SequentialBoundModelEffectCustody,
         session: SequentialBoundModelSessionCustody,
-        ledger: SequentialAgentModelFactsLedger | None = None,
         lifecycle: SequentialAgentModelMoveLifecycle,
         model_input_capture=None,
         capture_profile=None,
-        storage=None,
-        ledger_for_phase=None,
+        storage: RunStorage,
+        ledger_for_phase,
     ) -> None:
         if type(identity) is not SequentialAgentModelCallbackIdentity:
             raise TypeError("identity must be exact sequential model callback identity.")
@@ -97,21 +96,9 @@ class SequentialAgentModelCallback:
             else RetainedToolContext(custody.conversation_source.context_owner, identity.run_id)
         )
         self._session = session
-        self._ledger = ledger
         self._storage, self._ledger_for_phase = storage, ledger_for_phase
-        if storage is not None:
-            from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-                RunStorage,
-            )
-
-            if (
-                type(storage) is not RunStorage
-                or ledger is not None
-                or not callable(ledger_for_phase)
-            ):
-                raise TypeError("model callback requires exact phase storage composition.")
-        elif ledger_for_phase is not None or ledger is None:
-            raise TypeError("model callback ledger is unavailable.")
+        if type(storage) is not RunStorage or not callable(ledger_for_phase):
+            raise TypeError("model callback requires exact phase storage composition.")
         self._lifecycle = lifecycle
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         self._owner_thread_id = get_ident()
@@ -180,7 +167,6 @@ class SequentialAgentModelCallback:
                     identity=identity,
                     custody=self._custody,
                     session=self._session,
-                    ledger=self._ledger,
                     storage=self._storage,
                     ledger_for_phase=self._ledger_for_phase,
                     layout=validate_layout_for_identity(layout, identity),
@@ -225,8 +211,6 @@ class SequentialAgentModelCallback:
             self._in_flight = False
 
     def _require_revision(self, **values):
-        if self._storage is None:
-            return self._session.require_callback_delegation_revision(**values)
         with self._storage.read("sequential_model_delegation") as storage_phase:
             return self._session.require_callback_delegation_revision(
                 **values, storage_phase=storage_phase

@@ -151,14 +151,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
 
     def ledger(self, phase):
         self.storage.require_phase(phase)
-        session = phase.session
-        return SequentialAgentModelFactLedgerAdapter(
-            transactions=session.transactions,
-            events=session.events,
-            relation_store=session.relations,
-            relation_writer=session.brane_commands,
-            storage_phase=phase,
-        )
+        return SequentialAgentModelFactLedgerAdapter(storage_phase=phase)
 
     def recall_parts(self):
         owner = recall_fixture._Owner(state="empty", items=())
