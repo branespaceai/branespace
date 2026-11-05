@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -18,33 +19,19 @@ class SequentialComputerFactLedgerAdapter:
     def __init__(
         self,
         *,
-        transactions: object,
-        events: object,
-        relation_writer: object,
-        relation_store: object,
-        storage_phase=None,
+        storage_phase: RunStoragePhase,
     ) -> None:
-        required = (
-            (transactions, "require_active"),
-            (events, "append"),
-            (events, "get_event"),
-            (events, "list_events_by_type"),
-            (relation_writer, "create_relation_in_current_transaction"),
-            (relation_store, "get_relation"),
-            (relation_store, "list_relations_for_target_by_types"),
-        )
-        if any(not callable(getattr(owner, method, None)) for owner, method in required):
-            raise TypeError("sequential computer fact-ledger ports are unavailable.")
-        self._transactions = transactions
-        self._events = events
-        self._relation_writer = relation_writer
-        self._relation_store = relation_store
+        if type(storage_phase) is not RunStoragePhase:
+            raise TypeError("Computer fact ledger requires an active Run storage phase.")
+        session = storage_phase.session
+        self._transactions = session.transactions
+        self._events = session.events
+        self._relation_writer = session.brane_commands
+        self._relation_store = session.relations
         self._phase = storage_phase
         self._require_live()
 
     def _require_live(self):
-        if self._phase is None:
-            return
         self._phase.require()
         session = self._phase.session
         if (
@@ -68,16 +55,9 @@ class SequentialComputerFactLedgerAdapter:
         payload: Mapping[str, Any],
     ) -> Event:
         self._require_live()
-        if self._phase is not None:
-            return self._events.append_in_current_transaction(
-                scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
-                source=source, payload=payload,
-            )
-        return self._events.append(
-            event_type=event_type,
-            actor_id=actor_id,
-            source=source,
-            payload=payload,
+        return self._events.append_in_current_transaction(
+            scope=self._phase.scope, event_type=event_type, actor_id=actor_id,
+            source=source, payload=payload,
         )
 
     def get_event(self, event_id: str) -> Event | None:

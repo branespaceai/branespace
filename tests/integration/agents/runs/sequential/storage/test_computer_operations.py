@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     revoke_sequential_run_delegation,
 )
@@ -37,6 +38,8 @@ from tests.integration.substrate.restore.native import fixture
 
 
 class SelectedComputerOperationContract(SelectedComputerOperationFixture):
+    parameter_marker = "?"
+
     def fixture_execute(self, session, statement, values=()):
         return session._connection.execute(statement, values)
 
@@ -47,7 +50,7 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
         self.assertEqual(self.operation().state.value, "intent_recorded")
         self.assertEqual(self.reservation().operation_id, self.operation_id)
         self.assertEqual(
-            self.writer.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
+            self.quarantine(),
             (self.lock_id,),
         )
         self.settle()
@@ -60,9 +63,9 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
         )
         self.assertIsNone(self.reservation())
         self.assertEqual(
-            self.writer.computer_quarantine.list_quarantining_physical_resource_lock_ids(), ()
+            self.quarantine(), ()
         )
-        delegation = self.writer.sequential_delegations.get(self.claim.delegation.delegation_id)
+        delegation = self.delegation()
         self.assertEqual(delegation.allowance_reserved, 1)
         self.assertIsNone(delegation.active_operation_id)
         with self.storage.session(readonly=True) as other, other.read_snapshot():
@@ -71,30 +74,36 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
             )
 
     def test_t1_rollback_removes_move_intent_operation_lock_and_allowance(self):
-        before = self.writer.events.list_events()
-        with self.assertRaisesRegex(RuntimeError, "rollback"), self.writer.transaction() as scope:
-            self.reserve_in(scope)
+        before = self.events()
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback"),
+            self.run_storage.write("fixture.computer.rollback_intent") as phase,
+        ):
+            self.reserve_in(phase)
             raise RuntimeError("rollback")
-        self.assertEqual(self.writer.events.list_events(), before)
-        self.assertEqual(self.writer.runtime.list_moves_for_run(self.claim.run.id), ())
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.moves(), ())
         self.assertIsNone(self.operation())
         self.assertIsNone(self.reservation())
         self.assertEqual(
-            self.writer.sequential_delegations.get(self.claim.delegation.delegation_id),
+            self.delegation(),
             self.claim.delegation,
         )
 
     def test_t2_rollback_preserves_intent_reservation_and_spent_allowance(self):
         self.reserve()
-        before = self.writer.events.list_events()
+        before = self.events()
         operation, reservation = self.operation(), self.reservation()
-        with self.assertRaisesRegex(RuntimeError, "rollback"), self.writer.transaction() as scope:
-            self.settle_in(scope)
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback"),
+            self.run_storage.write("fixture.computer.rollback_settle") as phase,
+        ):
+            self.settle_in(phase)
             raise RuntimeError("rollback")
-        self.assertEqual(self.writer.events.list_events(), before)
+        self.assertEqual(self.events(), before)
         self.assertEqual(self.operation(), operation)
         self.assertEqual(self.reservation(), reservation)
-        delegation = self.writer.sequential_delegations.get(self.claim.delegation.delegation_id)
+        delegation = self.delegation()
         self.assertEqual(
             (delegation.active_operation_id, delegation.allowance_reserved), (self.operation_id, 1)
         )
@@ -102,7 +111,7 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
 
     def test_direct_profile_reservation_blocks_t1_without_a_prefix(self):
         with self.storage.session() as other, other.transaction():
-            marker = "?" if isinstance(other._connection, sqlite3.Connection) else "%s"
+            marker = self.parameter_marker
             self.fixture_execute(
                 other,
                 "INSERT INTO computer_execution_physical_resource_reservations "
@@ -116,13 +125,13 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
                 ),
             )
         reservation = self.reservation()
-        before = self.writer.events.list_events()
+        before = self.events()
         with self.assertRaises(SequentialRunComputerExecutionResourceLockedError):
             self.reserve()
         self.assertIsNone(self.operation())
         self.assertEqual(self.reservation(), reservation)
-        self.assertEqual(self.writer.events.list_events(), before)
-        self.assertEqual(self.writer.runtime.list_moves_for_run(self.claim.run.id), ())
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.moves(), ())
 
     def test_lost_t1_acknowledgement_keeps_committed_reservation_unconfirmed(self):
         with self._lose_next_commit(), self.assertRaises(TransactionCommitOutcomeUnknownError):
@@ -140,46 +149,49 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
         self.assertIsNone(self.reservation())
         self.assertFalse(self.facts.t2_confirmed)
         self.assertFalse(self.facts.provider_started)
-        self.assertEqual(len(self.writer.runtime.list_moves_for_run(self.claim.run.id)), 1)
+        self.assertEqual(len(self.moves()), 1)
 
     @contextmanager
     def _lose_next_commit(self):
-        original = self.writer.transactions.transaction
+        original = RunStorage.write
 
         @contextmanager
-        def uncertain(**kwargs):
-            with original(**kwargs) as scope:
-                yield scope
-            raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
+        def uncertain(owner, operation):
+            with original(owner, operation) as phase:
+                yield phase
+            if owner is self.run_storage:
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with patch.object(self.writer.transactions, "transaction", uncertain):
+        with patch.object(RunStorage, "write", uncertain):
             yield
 
     def test_foreign_scope_cannot_terminalize(self):
         self.reserve()
+        operation = self.operation()
+        with self.run_storage.write("fixture.computer.foreign_scope") as other:
+            foreign_scope = other.scope
         with (
-            self.storage.session() as other,
-            other.transaction() as scope,
+            self.run_storage.write("fixture.computer.local_scope") as phase,
             self.assertRaises(TransactionScopeError),
         ):
-            self.writer.sequential_computer_operations.terminalize_operation(
-                scope=scope, expected=self.operation(), replacement=self.operation()
+            phase.session.sequential_computer_operations.terminalize_operation(
+                scope=foreign_scope, expected=operation, replacement=operation,
             )
 
     def test_stopped_run_cannot_record_intent(self):
-        with self.writer.transaction() as scope:
-            self.runtime.transition_run_in_current_transaction(
-                scope=scope,
+        with self.run_storage.write("fixture.run.fail") as phase:
+            phase.session.runtime_commands.transition_run_in_current_transaction(
+                scope=phase.scope,
                 run_id=self.claim.run.id,
                 state=RunState.FAILED,
                 actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
             )
-        before = self.writer.events.list_events()
+        before = self.events()
         with self.assertRaises(ValueError):
             self.reserve()
         self.assertIsNone(self.operation())
         self.assertIsNone(self.reservation())
-        self.assertEqual(self.writer.events.list_events(), before)
+        self.assertEqual(self.events(), before)
 
     def test_competing_terminal_writers_release_only_once(self):
         self.reserve()
@@ -190,8 +202,8 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
             response=self.effect.value.response,
             recorded_at="2026-08-01T12:02:00Z",
         )
-        with self.writer.transaction():
-            event = self.writer.events.append(
+        with self.storage.session() as writer, writer.transaction():
+            event = writer.events.append(
                 event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
                 actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
                 source=SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
@@ -218,26 +230,26 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
 
     def test_missing_reservation_cannot_be_silently_released(self):
         self.reserve()
-        with self.writer.transaction():
+        with self.storage.session() as writer, writer.transaction():
             self.fixture_execute(
-                self.writer, "DELETE FROM computer_execution_physical_resource_reservations"
+                writer, "DELETE FROM computer_execution_physical_resource_reservations"
             )
-        before = self.writer.events.list_events()
+        before = self.events()
         with self.assertRaises(SequentialRunComputerExecutionPersistenceError):
             self.settle()
-        self.assertEqual(self.writer.events.list_events(), before)
+        self.assertEqual(self.events(), before)
         self.assertEqual(self.operation().state.value, "intent_recorded")
         self.assertEqual(
-            self.writer.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
+            self.quarantine(),
             (self.lock_id,),
         )
 
     def test_revocation_preserves_known_effect_settlement_without_refund(self):
         self.reserve()
-        with self.writer.transaction() as scope:
-            current = self.writer.sequential_delegations.get(self.claim.delegation.delegation_id)
-            self.writer.sequential_delegations.compare_and_set(
-                scope=scope,
+        with self.run_storage.write("fixture.delegation.revoke") as phase:
+            current = phase.session.sequential_delegations.get(self.claim.delegation.delegation_id)
+            phase.session.sequential_delegations.compare_and_set(
+                scope=phase.scope,
                 expected_revision=current.revision,
                 expected_state=current.state,
                 replacement=revoke_sequential_run_delegation(
@@ -245,7 +257,7 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
                 ),
             )
         self.settle()
-        current = self.writer.sequential_delegations.get(self.claim.delegation.delegation_id)
+        current = self.delegation()
         self.assertEqual((current.state.value, current.allowance_reserved), ("revoked", 1))
         self.assertIsNone(current.active_operation_id)
         self.assertIsNone(self.reservation())
@@ -255,13 +267,15 @@ class SQLiteSelectedComputerOperationTests(SelectedComputerOperationContract, un
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange_operations()
 
 
 class PostgreSQLSelectedComputerOperationTests(
     SelectedComputerOperationContract, fixture.PostgreSQLRestoreFixture
 ):
+    parameter_marker = "%s"
+
     def setUp(self):
         super().setUp()
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
@@ -273,40 +287,43 @@ class PostgreSQLSelectedComputerOperationTests(
             self.test_known_outcome_records_one_operation_and_releases_reservation()
 
     def test_foreign_history_cannot_record_intent(self):
-        with self.writer.read_snapshot():
-            history = self.writer.history.current()
+        history = self.run_storage.history
         identity = replace(history.identity, history_id=str(uuid4()))
         foreign = replace(history, identity=identity, history_id=identity.history_id)
         with (
-            patch.object(self.writer.sequential_computer_operations, "_expected_history", foreign),
             self.assertRaises(CoreStorageUnavailable),
+            self.run_storage.write("fixture.computer.foreign_history") as phase,
+            patch.object(phase.session.sequential_computer_operations, "_expected_history", foreign),
         ):
-            self.reserve()
+            self.reserve_in(phase)
 
     def test_mixed_participant_cannot_record_intent(self):
+        with self.run_storage.read("fixture.capture.foreign_events") as other:
+            foreign_events = other.session.events
         with (
-            self.storage.session() as other,
-            patch.object(self.writer.sequential_computer_operations, "_events", other.events),
             self.assertRaises(TransactionScopeError),
+            self.run_storage.write("fixture.computer.foreign_participant") as phase,
+            patch.object(phase.session.sequential_computer_operations, "_events", foreign_events),
         ):
-            self.reserve()
+            self.reserve_in(phase)
 
     def test_terminal_actor_substitution_cannot_release_reservation(self):
         self.reserve()
-        before = self.writer.events.list_events()
-        append = self.writer.events.append
-
-        def wrong_actor(**values):
-            if values["event_type"] == SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE:
-                values["actor_id"] = "plugin.foreign"
-            return append(**values)
-
+        before = self.events()
         with (
-            patch.object(self.writer.events, "append", side_effect=wrong_actor),
             self.assertRaises(SequentialRunComputerExecutionPersistenceError),
+            self.run_storage.write("fixture.computer.foreign_actor") as phase,
         ):
-            self.settle()
-        self.assertEqual(self.writer.events.list_events(), before)
+            append = phase.session.events.append_in_current_transaction
+
+            def wrong_actor(**values):
+                if values["event_type"] == SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE:
+                    values["actor_id"] = "plugin.foreign"
+                return append(**values)
+
+            with patch.object(phase.session.events, "append_in_current_transaction", wrong_actor):
+                self.settle_in(phase)
+        self.assertEqual(self.events(), before)
         self.assertEqual(self.operation().state.value, "intent_recorded")
         self.assertEqual(self.reservation().operation_id, self.operation_id)
 
@@ -338,10 +355,11 @@ class PostgreSQLSelectedComputerOperationTests(
             values.update({key: original[key] for key in retained})
             with (
                 self.subTest(index=name),
+                self.storage.session() as writer,
                 self.assertRaises(errors.UniqueViolation) as caught,
-                self.writer.transaction(),
+                writer.transaction(),
             ):
-                self.writer._connection.execute(
+                writer._connection.execute(
                     sql.SQL(
                         "INSERT INTO agent_run_sequential_computer_operations ({}) VALUES ({})"
                     ).format(

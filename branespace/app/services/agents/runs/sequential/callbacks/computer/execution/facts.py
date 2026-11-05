@@ -65,6 +65,7 @@ from .contracts import (
     SequentialComputerCallbackIdentity,
     SequentialComputerCallbackPersistence,
     SequentialComputerOperationPreparation,
+    SequentialComputerPhaseParticipants,
     require_running_computer_move,
 )
 
@@ -216,7 +217,7 @@ class SequentialComputerMoveFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveIntentEvidence:
         persistence = self._persistence.for_phase(storage_phase, scope=scope)
         self._t1_attempted = True
@@ -333,10 +334,10 @@ class SequentialComputerMoveFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         persistence = self._persistence.for_phase(
-            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+            storage_phase, scope=storage_phase.scope,
         )
         intent = self._captured_intent
         event = self._captured_intent_event
@@ -452,7 +453,7 @@ class SequentialComputerMoveFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
-        storage_phase=None,
+        storage_phase,
     ) -> SequentialMoveTerminalEvidence:
         persistence = self._persistence.for_phase(storage_phase, scope=scope)
         persistence.ledger.require_active(scope)
@@ -549,10 +550,10 @@ class SequentialComputerMoveFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
-        storage_phase=None,
+        storage_phase,
     ) -> None:
         persistence = self._persistence.for_phase(
-            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+            storage_phase, scope=storage_phase.scope,
         )
         known = _require_known_effect(effect, move=move, intent=intent)
         event = self._captured_terminal_event
@@ -674,7 +675,7 @@ def _require_known_effect(
 
 
 def _matching_operation_events(
-    persistence: SequentialComputerCallbackPersistence,
+    persistence: SequentialComputerPhaseParticipants,
     *,
     event_type: str,
     operation_id: str,
@@ -706,7 +707,7 @@ def _timestamp_value(value: object) -> datetime:
 
 
 def _require_relation_targets_unused(
-    persistence: SequentialComputerCallbackPersistence,
+    persistence: SequentialComputerPhaseParticipants,
     *,
     relation_type: str,
     participants: tuple[Any, ...],

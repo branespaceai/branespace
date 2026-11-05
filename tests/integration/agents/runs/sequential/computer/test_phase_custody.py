@@ -125,11 +125,14 @@ class LogicalComputerApprovalPhaseTests(unittest.TestCase):
         )
 
         logical = SequentialComputerCallbackPersistence(storage=self.storage)
-        self.assertIsNone(logical.transactions)
-        self.assertIsNone(logical.delegations)
-        self.assertIsNone(logical.approvals)
+        for name in ("transactions", "delegations", "approvals"):
+            self.assertFalse(hasattr(logical, name))
+        with self.assertRaises(TypeError):
+            SequentialComputerCallbackPersistence(storage=self.provider)
         with self.storage.read("fixture_capture_ports") as phase:
             previous = logical.for_phase(phase)
+            for name in ("read", "write", "for_phase", "transactions"):
+                self.assertFalse(hasattr(previous, name))
             self.assertEqual(
                 previous.delegations.get(self.fixture.delegation.delegation_id),
                 self.fixture.delegation,
