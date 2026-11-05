@@ -1,17 +1,17 @@
 # Storage performance: current standing and historical results
 
 Updated: 2026-11-05. Mode: R&D. **The performance goal remains open.**
-The native-handoff and late-cancellation misclassifications are repaired.
-The subsequent slow-cancellation and fixture review is repaired at `5ed10406a`,
-where the complete SQLite Memory class passes 106/106. Ownership consolidation
-continues through `071140281`: whole affected groups cover 172 unique passing
-tests, with focused native checks and the three independent probes verified again.
-The full Memory class has not been rerun at that later checkpoint. See the
-[current review and ownership record](review-2026-11-05.md) and the
-[earlier repair inventory](current-state-correction.md#single-repair-inventory).
-The reviewed blockers are repaired; remaining ownership work is explicit. This is not architecture
-authority, release qualification, or evidence that every product workflow has
-passed on every engine.
+The implementation is consolidated onto `main` through product commit
+`c943a5649`; the sibling plugin main contains the logical-inheritance correction
+`e8bda97`. The complete SQLite Memory class passes 106/106 at `5aecdd1a8`.
+The later scheduled-claim regression is repaired and verified on all five engines;
+that bounded correction does not constitute a fresh whole-Memory measurement.
+Further performance refactoring is paused for manual testing. See the
+[current review and detailed continuation handover](review-2026-11-05.md#manual-testing-continuation)
+and the [earlier repair inventory](current-state-correction.md#single-repair-inventory).
+Known-red groups and unfinished operation budgets remain explicit. This is not
+architecture authority, release qualification, or evidence that every workflow
+passes on every engine.
 The earlier unqualified “implementation complete” status was too broad and is
 withdrawn. The dated foundation results remain below as historical evidence.
 
@@ -134,16 +134,16 @@ this follow-up. Its complete focused execution module was rerun for correctness.
 
 | Scenario | Latest recorded SQLite measurement | Scope |
 | --- | ---: | --- |
-| Recall → embedding → model/Context → Observe → turn publication | **31 database operations, 617 executes, 6 batches** | Same complete Memory fixture; setup, custody preparation and verification excluded |
+| Recall → embedding → model/Context → Observe → turn publication | **30 database operations, 614 executes, 6 batches** | Complete fixture at `5aecdd1a8`; setup, custody preparation and verification excluded |
 | Typed protected-document read including OAuth refresh | **112 product executes, 2 batches; 42 reads** | One refresh, one resource send and exact durable outcome; 18 fixture executes excluded |
 | Public model → MCP → model launch | **1,248 executes, 18 batches; 893 reads** | Two model Moves, one MCP Move and Run terminal; setup, initial consent and verification excluded |
 | Memory action wall time, without SQL profiling | **1.237 / 1.282 / 1.185 seconds** | Three fresh fixtures, timed action only; controlled providers |
 
 Memory's recorded original walkthrough used 2,017 executes and 22 batches. Its
-current count is substantially lower, but 617 is not a small justified final
+current count is substantially lower, but 614 is not a small justified final
 budget. An execute is a Python driver submission, not necessarily a transaction
-or wire round trip. The current 31 operations are implemented acquisition/snapshot
-boundaries, not 31 distinct user intentions.
+or wire round trip. The current 30 operations are implemented acquisition/snapshot
+boundaries, not 30 distinct user intentions.
 
 The measured Memory action opens **zero** physical connections and uses three
 existing handles. Six fixture-owned handles are live throughout that action;
