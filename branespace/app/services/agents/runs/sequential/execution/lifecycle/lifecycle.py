@@ -205,6 +205,7 @@ class SequentialAgentMoveLifecycleOwner:
             ),
             read_terminal=getattr(facts, "require_model_inference_terminal_readback", None),
             execute_effect=execute_effect,
+            bind_admission_revision=getattr(facts, "bind_admission_revision", None),
         )
 
     def invoke_computer_execution[ValueT](

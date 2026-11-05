@@ -28,7 +28,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
 from branespace.app.services.models.inference.bound_invocations import (
     _CurrentInferenceChildState,
     _event_context,
-    _exact_grant_state,
     _host_authored_request,
     _inspect_current_inference_child,
     _prepared_child_invocation,
@@ -37,7 +36,7 @@ from branespace.app.services.models.inference.bound_invocations import (
 )
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationEventContext,
-    record_model_invocation_started_event,
+    record_model_invocation_started_event_in_current_transaction,
     record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
@@ -72,7 +71,6 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -87,6 +85,7 @@ from .contracts import (
     SequentialBoundModelSessionCustody,
     model_inference_intent_payload,
     model_input_selection_payload,
+    model_move_metadata,
     require_running_model_move,
 )
 
@@ -128,6 +127,7 @@ class SequentialModelMoveFacts:
     __slots__ = (
         "_captured_intent",
         "_captured_selection",
+        "_captured_started",
         "_captured_terminal",
         "_custody",
         "_event_context",
@@ -167,18 +167,11 @@ class SequentialModelMoveFacts:
         self._storage, self._ledger_for_phase = storage, ledger_for_phase
         if type(storage) is not RunStorage or not callable(ledger_for_phase):
             raise TypeError("model facts require one explicit phase ledger factory.")
-        current = _inspect_current_inference_child(
-            app_home=custody.app_home,
-            plugin_source_roots=custody.plugin_source_roots,
-            child=custody.child,
-            _own_runtime=self._own_runtime,
-        )
-        if current.state is not _CurrentInferenceChildState.READY:
-            raise SequentialAgentModelCallbackUnavailable(
-                "authority_denied"
-                if current.state is _CurrentInferenceChildState.DENIED
-                else "unavailable"
-            )
+        custody.child.__post_init__()
+        runtime = custody.child._runtime_snapshot
+        if (runtime is None or custody.child._storage_provider is not storage.provider
+                or runtime._publication_metadata.history != storage.history):
+            raise SequentialAgentModelCallbackUnavailable("unavailable")
         request = _host_authored_request(
             child=custody.child,
             text_inputs=layout.text_inputs,
@@ -188,7 +181,7 @@ class SequentialModelMoveFacts:
         prepared = _prepared_child_invocation(
             app_home=custody.app_home,
             plugin_source_roots=custody.plugin_source_roots,
-            runtime=current.runtime,
+            runtime=runtime,
             child=custody.child,
             request=request,
             command_origin=identity.command_origin,
@@ -210,7 +203,15 @@ class SequentialModelMoveFacts:
         )
         self._captured_selection: Event | None = None
         self._captured_intent: Event | None = None
+        self._captured_started: Event | None = None
         self._captured_terminal: tuple[Event, ...] = ()
+
+    def bind_admission_revision(self, revision: int) -> Mapping[str, Any]:
+        """Use the delegation revision proven by the Move claim's writer."""
+        if type(revision) is not int or revision < 1 or self._captured_intent is not None:
+            raise SequentialAgentModelCallbackUnavailable("unavailable")
+        self._identity = replace(self._identity, delegation_revision_at_admission=revision)
+        return model_move_metadata(self._identity)
 
     def append_model_inference_intent_in_current_transaction(
         self,
@@ -227,6 +228,17 @@ class SequentialModelMoveFacts:
             identity=self._identity,
             callback_ordinal=callback_ordinal,
         )
+        current = _inspect_current_inference_child(
+            app_home=self._custody.app_home,
+            plugin_source_roots=self._custody.plugin_source_roots,
+            child=self._custody.child,
+            storage_session=storage_phase.session, transaction_scope=scope,
+            _own_runtime=self._own_runtime,
+        )
+        if current.state is not _CurrentInferenceChildState.READY:
+            raise SequentialAgentModelCallbackUnavailable(
+                "authority_denied" if current.state is _CurrentInferenceChildState.DENIED else "unavailable"
+            )
         selection = ledger.append(
             event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
@@ -248,8 +260,12 @@ class SequentialModelMoveFacts:
                 selection_event_id=selection.id,
             ),
         )
+        started = record_model_invocation_started_event_in_current_transaction(
+            events=storage_phase.session.events, context=self._event_context, scope=scope,
+        )
         self._captured_selection = selection
         self._captured_intent = intent
+        self._captured_started = started
         return SequentialMoveIntentEvidence(
             role=SequentialMoveRole.MODEL_INFERENCE,
             intent_event_id=intent.id,
@@ -266,15 +282,20 @@ class SequentialModelMoveFacts:
         ledger = self._phase_ledger(storage_phase)
         selection = self._captured_selection
         intent = self._captured_intent
+        started = self._captured_started
         if (
             type(selection) is not Event
             or type(intent) is not Event
+            or type(started) is not Event
             or evidence.role is not SequentialMoveRole.MODEL_INFERENCE
             or evidence.supporting_event_ids != (selection.id,)
             or evidence.intent_event_id != intent.id
-            or not selection.sequence < intent.sequence
+            or not selection.sequence < intent.sequence < started.sequence
             or ledger.get_event(selection.id) != selection
             or ledger.get_event(intent.id) != intent
+            or ledger.get_event(started.id) != started
+            or started.event_type != MODEL_INVOCATION_STARTED_EVENT_TYPE
+            or started.payload["invocation_id"] != self._event_context.invocation_id
             or matching_events(
                 ledger,
                 event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,),
@@ -302,42 +323,10 @@ class SequentialModelMoveFacts:
             or move.state is not MoveState.RUNNING
         ):
             raise SequentialMoveOutcomeUnknown("sequential model effect custody is uncertain.")
-        try:
-            started = record_model_invocation_started_event(
-                app_home=self._custody.app_home,
-                context=self._event_context,
-                runtime_snapshot=self._prepared.runtime_loading_result,
-            )
-        except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError) as exc:
-            raise SequentialMoveOutcomeUnknown(
-                "sequential model started fact is uncertain."
-            ) from exc
-        except Exception:
-            return self._failed_effect(
-                move=move,
-                intent=intent,
-                reason="unavailable",
-                started=None,
-            )
-
-        current = _inspect_current_inference_child(
-            app_home=self._custody.app_home,
-            plugin_source_roots=self._custody.plugin_source_roots,
-            child=self._custody.child,
-            _own_runtime=self._own_runtime,
-        )
-        if current.state is not _CurrentInferenceChildState.READY:
-            return self._failed_effect(
-                move=move,
-                intent=intent,
-                reason=(
-                    "authority_denied"
-                    if current.state is _CurrentInferenceChildState.DENIED
-                    else "unavailable"
-                ),
-                started=started,
-            )
-        session_state = self._session_currentness(move)
+        started = self._captured_started
+        if type(started) is not Event:
+            raise SequentialMoveOutcomeUnknown("sequential model start receipt is missing.")
+        current, session_state = self._effect_currentness(move)
         if session_state is not None:
             if session_state not in _SESSION_FAILURE_REASONS:
                 session_state = "unavailable"
@@ -346,43 +335,7 @@ class SequentialModelMoveFacts:
                     "sequential model session currentness is uncertain."
                 )
             return self._failed_effect(
-                move=move,
-                intent=intent,
-                reason=session_state,
-                started=started,
-            )
-        current = _inspect_current_inference_child(
-            app_home=self._custody.app_home,
-            plugin_source_roots=self._custody.plugin_source_roots,
-            child=self._custody.child,
-            _own_runtime=self._own_runtime,
-        )
-        if current.state is not _CurrentInferenceChildState.READY:
-            return self._failed_effect(
-                move=move,
-                intent=intent,
-                reason=(
-                    "authority_denied"
-                    if current.state is _CurrentInferenceChildState.DENIED
-                    else "unavailable"
-                ),
-                started=started,
-            )
-        grant_state = _exact_grant_state(
-            app_home=self._custody.app_home,
-            child=self._custody.child,
-            runtime_snapshot=current.runtime,
-        )
-        if grant_state is not _CurrentInferenceChildState.READY:
-            return self._failed_effect(
-                move=move,
-                intent=intent,
-                reason=(
-                    "authority_denied"
-                    if grant_state is _CurrentInferenceChildState.DENIED
-                    else "unavailable"
-                ),
-                started=started,
+                move=move, intent=intent, reason=session_state, started=started,
             )
         try:
             self._prepare_context(move, current.runtime)
@@ -444,26 +397,10 @@ class SequentialModelMoveFacts:
         from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
 
         def current():
-            state = self._session_currentness(move)
+            _observed, state = self._effect_currentness(move)
             if state == "outcome_unknown":
                 raise CompactionOutcomeUnknown("model session outcome is uncertain")
             if state is not None:
-                raise ContextBudgetError("model session changed")
-            observed = _inspect_current_inference_child(
-                app_home=self._custody.app_home,
-                plugin_source_roots=self._custody.plugin_source_roots,
-                child=self._custody.child,
-                _own_runtime=self._own_runtime,
-            )
-            if (
-                observed.state is not _CurrentInferenceChildState.READY
-                or _exact_grant_state(
-                    app_home=self._custody.app_home,
-                    child=self._custody.child,
-                    runtime_snapshot=observed.runtime,
-                )
-                is not _CurrentInferenceChildState.READY
-            ):
                 raise ContextBudgetError("model authority changed")
 
         layout = AgentContextLayout.capture(
@@ -523,17 +460,6 @@ class SequentialModelMoveFacts:
             connection,
         )
 
-    def record_context_use(self):
-        if self._context_prepared is not None and self._captured_terminal:
-            try:
-                self._context_journal.record_model_use(
-                    self._context_prepared, self._captured_terminal[0]
-                )
-            except Exception as exc:
-                # The model already completed. Losing its lineage receipt cannot
-                # turn this into a known pre-effect failure that permits replay.
-                raise SequentialMoveOutcomeUnknown("context_model_lineage_unknown") from exc
-
     def append_model_inference_terminal_in_current_transaction(
         self,
         *,
@@ -586,6 +512,11 @@ class SequentialModelMoveFacts:
                 relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
                 participants=participants,
                 actor_id=self._identity.agent_provider_plugin_id,
+            )
+        if self._context_prepared is not None and terminal_events:
+            self._context_journal.record_model_use_in_session(
+                self._context_prepared, terminal_events[0],
+                session=storage_phase.session, scope=scope,
             )
         self._captured_terminal = terminal_events
         return SequentialMoveTerminalEvidence(
@@ -695,7 +626,7 @@ class SequentialModelMoveFacts:
         ledger.require_phase(storage_phase)
         return ledger
 
-    def _session_currentness(self, move):
+    def _effect_currentness(self, move):
         values = dict(
             run_id=self._identity.run_id,
             move_id=move.id,
@@ -704,7 +635,19 @@ class SequentialModelMoveFacts:
             worker_generation_id=self._identity.worker_generation_id,
         )
         with self._storage.read("sequential_model_effect_current") as storage_phase:
-            return self._session.model_effect_currentness(**values, storage_phase=storage_phase)
+            current = _inspect_current_inference_child(
+                app_home=self._custody.app_home,
+                plugin_source_roots=self._custody.plugin_source_roots,
+                child=self._custody.child,
+                storage_session=storage_phase.session, transaction_scope=storage_phase.scope,
+                _own_runtime=self._own_runtime,
+            )
+            if current.state is _CurrentInferenceChildState.READY:
+                state = self._session.model_effect_currentness(**values, storage_phase=storage_phase)
+            else:
+                state = ("authority_denied" if current.state is _CurrentInferenceChildState.DENIED
+                         else "unavailable")
+        return current, state
 
     def _failed_effect(
         self,

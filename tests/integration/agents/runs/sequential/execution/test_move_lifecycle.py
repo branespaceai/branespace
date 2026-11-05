@@ -92,11 +92,12 @@ class _SessionPredicate:
 
 class _RoleFacts:
     def bind_admission_revision(self, revision):
-        return _move_metadata(SequentialMoveRole.MEMORY_RECALL) | {
+        return _move_metadata(self.role) | {
             "delegation_revision_at_admission": revision,
         }
 
-    def __init__(self, storage) -> None:
+    def __init__(self, storage, *, role=SequentialMoveRole.MODEL_INFERENCE) -> None:
+        self.role = role
         self._storage = storage
         self.fail_intent_body = False
         self.fail_terminal_body = False
@@ -649,7 +650,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
             memory = harness.owner.invoke_memory_recall(
                 move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                facts=harness.facts,
+                facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
                 execute_effect=lambda **_kwargs: _completed_effect(("memory",)),
             )
             model = harness.owner.invoke_model_move(
@@ -660,7 +661,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
                 harness.owner.invoke_memory_recall(
                     move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                    facts=harness.facts,
+                    facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
                     execute_effect=lambda **_kwargs: _completed_effect(("second",)),
                 )
             snapshot = harness.owner.freeze()
@@ -694,7 +695,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 with self.assertRaises(SequentialMoveLifecycleUnavailable):
                     harness.owner.invoke_memory_recall(
                         move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                        facts=harness.facts,
+                        facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
                         execute_effect=effect,
                     )
                 self.assertEqual(effect_calls, 0)
@@ -803,6 +804,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
 
     def test_stale_caller_fixed_delegation_revision_rolls_back_before_move_or_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+            harness.facts.bind_admission_revision = None  # This caller supplies fixed metadata.
             stale_metadata = _move_metadata(SequentialMoveRole.MODEL_INFERENCE)
             stale_metadata["delegation_revision_at_admission"] = 2
             effect_calls = 0

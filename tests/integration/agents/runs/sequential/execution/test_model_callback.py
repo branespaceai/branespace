@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model import (
     facts as model_callback_facts,
 )
@@ -31,12 +33,12 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
 from branespace.app.services.models.inference.bound_invocations import (
-    _CurrentInferenceChildState,
-    _PresealedModelInferenceChild,
+    _preseal_model_inference_child,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -60,6 +62,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -69,7 +72,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.agents.sequential.storage import run_storage
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
@@ -101,60 +104,29 @@ _MODEL_FACT_EVENT_TYPES = (
 
 
 class SequentialAgentModelCallbackTests(unittest.TestCase):
-    def test_fallback_runtime_owners_live_through_terminal_trace_and_close_once(self):
-        from branespace.app.services.extensions.runtime.loading.queries import (
-            PluginRuntimeLoadingResult,
-        )
+    def test_model_metadata_uses_owned_phases_without_reloading_runtime(self):
+        from branespace.app.services.models.inference import bound_invocations
 
         inspect = model_callback_facts._inspect_current_inference_child
-        close = PluginRuntimeLoadingResult.close
-        for cleanup_failure in (False, True):
+        with tempfile.TemporaryDirectory() as root, _model_harness(Path(root)) as harness:
+            phases = []
+
+            def observe(**arguments):
+                phase = harness.callback._storage._phase
+                self.assertIsNotNone(phase)
+                self.assertIs(arguments["storage_session"], phase.session)
+                phases.append(phase.operation)
+                return inspect(**arguments)
+
             with (
-                self.subTest(cleanup_failure=cleanup_failure),
-                tempfile.TemporaryDirectory() as root,
-                _model_harness(Path(root)) as harness,
+                patch.object(model_callback_facts, "_inspect_current_inference_child", observe),
+                patch.object(bound_invocations, "load_plugin_runtime_providers",
+                             side_effect=AssertionError("unowned runtime reload")),
             ):
-                loaded, closed = [], []
-
-                def capture(*, _loaded=loaded, **arguments):
-                    own = arguments.pop("_own_runtime")
-
-                    def retain(runtime):
-                        _loaded.append(runtime)
-                        own(runtime)
-
-                    return inspect(**arguments, _own_runtime=retain)
-
-                def finish(
-                    runtime,
-                    *,
-                    _loaded=loaded,
-                    _closed=closed,
-                    _failure=cleanup_failure,
-                    _harness=harness,
-                ):
-                    if any(runtime is item for item in _loaded):
-                        self.assertTrue(
-                            _harness.events.list_events_by_type(
-                                event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,)
-                            )
-                        )
-                        _closed.append(runtime)
-                    close(runtime)
-                    if _failure and any(runtime is item for item in _loaded):
-                        raise RuntimeError("fixture cleanup acknowledgement lost")
-
-                with (
-                    patch.object(model_callback_facts, "_inspect_current_inference_child", capture),
-                    patch.object(PluginRuntimeLoadingResult, "close", finish),
-                ):
-                    result = harness.callback.invoke(layout=_layout(), generation={})
-                self.assertEqual(result["output"], [{"type": "text", "text": "retain"}])
-                self.assertEqual(harness.provider_call_count, 1)
-                self.assertGreaterEqual(len(loaded), 3)
-                self.assertEqual(
-                    [id(item) for item in closed], [id(item) for item in reversed(loaded)]
-                )
+                result = harness.callback.invoke(layout=_layout(), generation={})
+            self.assertEqual(result["output"], [{"type": "text", "text": "retain"}])
+            self.assertEqual(harness.provider_call_count, 1)
+            self.assertEqual(phases, ["move.intent", "sequential_model_effect_current"])
 
     def test_callback_refreshes_delegation_revision_before_move_admission(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
@@ -347,24 +319,31 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
                 _model_harness(Path(tmpdir)) as harness,
             ):
+                original = model_callback_facts.SequentialModelMoveFacts.execute_effect
+                child = harness.callback._custody.child
                 if scenario == "session":
                     harness.session.effect_state = "binding_changed"
-                    drift = patch.object(
-                        model_callback_facts,
-                        "_exact_grant_state",
-                        wraps=model_callback_facts._exact_grant_state,
-                    )
-                    expected_reason = "binding_changed"
-                else:
-                    drift = patch.object(
-                        model_callback_facts,
-                        "_exact_grant_state",
-                        return_value=_CurrentInferenceChildState.DENIED,
-                    )
-                    expected_reason = "authority_denied"
+                expected_reason = "binding_changed" if scenario == "session" else "authority_denied"
+
+                def before_effect(
+                    owner, *, scenario=scenario, child=child, original=original, harness=harness, **values,
+                ):
+                    if scenario == "grant":
+                        with harness.callback._storage.provider.session() as writer:
+                            result = ScopedPermissionGrantService(
+                                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                            ).revoke(
+                                caller_plugin_id=child.caller_activation.plugin_id,
+                                capability_name=MODEL_INFER_CAPABILITY_NAME, risk_class=RiskClass.HIGH,
+                                authority_scope_schema_id=child.authority_scope.schema_id,
+                                authority_scope_digest=child.authority_scope.digest,
+                                actor_id="fixture.operator",
+                            )
+                            self.assertTrue(result.grant_found)
+                    return original(owner, **values)
 
                 with (
-                    drift,
+                    patch.object(model_callback_facts.SequentialModelMoveFacts, "execute_effect", before_effect),
                     self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised,
                 ):
                     harness.callback.invoke(layout=_layout(), generation={})
@@ -606,14 +585,6 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
     with ExitStack() as resources:
         resources.callback(fixture.runtime.close)
         dependency = _retention_dependency(fixture)
-        child = _PresealedModelInferenceChild(
-            caller_activation=dependency.caller_activation,
-            provider=dependency.provider,
-            provider_activation=dependency.provider_activation,
-            provider_contract=dependency.provider_contract,
-            authority_scope=dependency.authority_scope,
-            binding_context=dependency.binding_context,
-        )
         grant_scoped_model_infer(
             fixture.app_home,
             caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
@@ -623,6 +594,20 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
             provider_class="deterministic_test",
             data_egress_class="none",
             connection_type_id=None,
+        )
+
+        mounted = mount_plugin_runtime(
+            home=fixture.app_home, loading_result=fixture.runtime, source_roots=(fixture.source_root,),
+        )
+        resources.callback(lambda: asyncio.run(mounted.stop()))
+        publication = fixture.runtime._publication_metadata
+        child = _preseal_model_inference_child(
+            caller_activation=dependency.caller_activation,
+            provider=dependency.provider, provider_activation=dependency.provider_activation,
+            provider_contract=dependency.provider_contract, authority_scope=dependency.authority_scope,
+            loading_result=fixture.runtime, app_home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,), mounted_runtime=mounted,
+            storage_provider=publication.storage_provider,
         )
 
         connection = connect_existing_database(database_path(fixture.app_home))
@@ -666,7 +651,9 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
                 actor_id=PROVIDER_ONE_PLUGIN_ID,
             )
 
-        storage = resources.enter_context(run_storage(fixture.app_home))
+        storage = resources.enter_context(closing(RunStorage(
+            publication.storage_provider, publication.history,
+        )))
         session = _SessionCustody(storage)
         owner = SequentialAgentMoveLifecycleOwner(
             job=job,

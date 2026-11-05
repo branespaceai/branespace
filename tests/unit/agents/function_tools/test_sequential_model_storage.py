@@ -1,11 +1,11 @@
 """Actual sequential model facts use explicit phases around one mounted effect."""
 
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model import facts
 from branespace.app.services.agents.runs.sequential.callbacks.model.callback import (
@@ -24,7 +24,10 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from tests.integration.agents.runs.sequential.execution.test_model_callback import (
     _layout,
     _model_harness,
@@ -36,10 +39,6 @@ class _PhasePredicate:
 
     def __init__(self, storage):
         self.storage = storage
-
-    def require_callback_delegation_revision(self, *, storage_phase, **_values):
-        self.storage.require_phase(storage_phase, scope=None)
-        return 1
 
     def require_callback_admission_in_current_transaction(self, *, scope, storage_phase, **_values):
         self.storage.require_phase(storage_phase, scope=scope)
@@ -58,8 +57,7 @@ class SequentialModelStorageTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.h = self.enterContext(_model_harness(root))
-        selected = self.enterContext(select_core_storage(self.h.app_home))
-        self.provider = selected.conversation_storage()
+        self.provider = self.h.callback._storage.provider
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
             run = session.runtime.get_run(self.h.run_id)
@@ -98,6 +96,33 @@ class SequentialModelStorageTests(unittest.TestCase):
             with self.assertRaises(TransactionScopeError):
                 phase.require()
 
+    def test_model_start_shares_the_move_claim_without_a_revision_preflight(self):
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        )
+
+        starts, reads = [], []
+        append, read = SQLiteEventStore.append, RunStorage.read
+
+        def observed_append(store, **values):
+            if values["event_type"] == MODEL_INVOCATION_STARTED_EVENT_TYPE:
+                phase = self.storage._phase
+                starts.append(None if phase is None else phase.operation)
+            return append(store, **values)
+
+        def observed_read(owner, operation):
+            reads.append(operation)
+            return read(owner, operation)
+
+        with (patch.object(SQLiteEventStore, "append", observed_append),
+              patch.object(RunStorage, "read", observed_read)):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(starts, ["move.intent"])
+        self.assertNotIn("sequential_model_delegation", reads)
+        self.assertEqual(self.h.provider_call_count, 1)
+        self.assert_released()
+
     def test_actual_model_dispatch_has_no_lease_and_both_fact_writers_retire(self):
         invoke = facts._invoke_typed_model_inference_provider
         observed = []
@@ -118,6 +143,39 @@ class SequentialModelStorageTests(unittest.TestCase):
         self.assertIs(self.ledgers[0][0], self.ledgers[1][0])
         self.assertIs(self.ledgers[2][0], self.ledgers[3][0])
         self.assertIsNot(self.ledgers[0][0], self.ledgers[2][0])
+        self.assert_released()
+
+    def test_lost_claim_acknowledgement_blocks_dispatch_without_replaying_the_start(self):
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        )
+
+        write = RunStorage.write
+        acknowledgements = []
+
+        @contextmanager
+        def lost_ack(owner, operation):
+            with write(owner, operation) as phase:
+                yield phase
+            if operation == "move.intent":
+                acknowledgements.append(operation)
+                raise TransactionCommitOutcomeUnknownError("lost claim acknowledgement")
+
+        with (patch.object(RunStorage, "write", lost_ack),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(acknowledgements, ["move.intent"])
+        self.assertEqual(self.h.provider_call_count, 0)
+        (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
+        self.assertIs(move.state, MoveState.RUNNING)
+        starts = self.h.events.list_events_by_type(event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,))
+        self.assertEqual(len(starts), 1)
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(self.h.provider_call_count, 0)
+        self.assertEqual(
+            self.h.events.list_events_by_type(event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,)), starts,
+        )
         self.assert_released()
 
     def test_retired_ledger_cannot_be_rebound_to_another_native_phase(self):

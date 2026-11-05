@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import ExitStack
-from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
@@ -83,8 +82,6 @@ class SequentialAgentModelCallback:
             raise TypeError("identity must be exact sequential model callback identity.")
         if type(custody) is not SequentialBoundModelEffectCustody:
             raise TypeError("custody must be exact bound model custody.")
-        if not callable(getattr(session, "require_callback_delegation_revision", None)):
-            raise TypeError("bound model session revision custody is incomplete.")
         require_child_matches_identity(custody.child, identity)
         self._identity = identity
         self._custody = custody
@@ -150,19 +147,7 @@ class SequentialAgentModelCallback:
                         )
                     )
 
-                revision = self._require_revision(
-                    run_id=self._identity.run_id,
-                    delegation_id=self._identity.delegation_id,
-                    delegation_scope_digest=self._identity.delegation_scope_digest,
-                    binding_digest=self._identity.binding_digest,
-                    worker_generation_id=self._identity.worker_generation_id,
-                )
-                if type(revision) is not int or revision < 1:
-                    raise SequentialAgentModelCallbackUnavailable("unavailable")
-                identity = replace(
-                    self._identity,
-                    delegation_revision_at_admission=revision,
-                )
+                identity = self._identity
                 facts = SequentialModelMoveFacts(
                     identity=identity,
                     custody=self._custody,
@@ -189,7 +174,6 @@ class SequentialAgentModelCallback:
                 ):
                     raise SequentialAgentModelCallbackUnavailable("unavailable")
                 self._terminal_move = result.move
-                facts.record_context_use()
                 effect = result.value
                 if result.fatal:
                     raise SequentialAgentModelCallbackUnavailable(
@@ -209,12 +193,6 @@ class SequentialAgentModelCallback:
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
         finally:
             self._in_flight = False
-
-    def _require_revision(self, **values):
-        with self._storage.read("sequential_model_delegation") as storage_phase:
-            return self._session.require_callback_delegation_revision(
-                **values, storage_phase=storage_phase
-            )
 
     def freeze(self) -> None:
         with self._lock:
