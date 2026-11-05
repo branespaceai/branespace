@@ -854,6 +854,12 @@ class SQLiteConversationSession:
 
     def require_coherent_read(self):
         self._require_read_participants()
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            phase.require_scope(phase.scope)
+            return
         if not self._connection.in_transaction:
             raise TransactionScopeError("Read joins require this session's active snapshot.")
 

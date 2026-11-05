@@ -427,6 +427,12 @@ class _AdmittedReadCompletion:
         return self._thread == get_ident() and self._unchanged
 
 
+def _storage_admission_pin(session):
+    return (session, *(getattr(session, name, None) for name in (
+        "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
+    )))
+
+
 class DeferredStorageSession:
     """Opaque transport owner; ordinary participants are released only after admission.
 
@@ -463,13 +469,7 @@ class DeferredStorageSession:
         self._acquire_current = acquire_current
         self._confirmation_factory = confirmation_factory
         self._current_confirmation = None
-        self._admission = self._admission_pin()
-
-    def _admission_pin(self):
-        session = self._session
-        return (session, *(getattr(session, name, None) for name in (
-            "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
-        )))
+        self._admission = _storage_admission_pin(session)
 
     @contextmanager
     def transaction(self):
@@ -484,7 +484,7 @@ class DeferredStorageSession:
             or self._source_only or self._resource_only or self._thread != get_ident()
         ):
             raise TransactionScopeError("Storage writer owner is unavailable or active.")
-        if self._admission_pin() != self._admission:
+        if _storage_admission_pin(self._session) != self._admission:
             raise CoreStorageUnavailable("Storage writer changed its captured admission.")
         session = self._session
         self._entered = self._used = True
@@ -493,7 +493,7 @@ class DeferredStorageSession:
                 yield session, scope
                 if self._closed:
                     raise TransactionScopeError("Storage writer owner closed before commit.")
-                if self._admission_pin() != self._admission:
+                if _storage_admission_pin(self._session) != self._admission:
                     raise CoreStorageUnavailable("Storage writer changed its captured admission.")
         finally:
             self._entered = False
@@ -679,7 +679,7 @@ class DeferredStorageSession:
             or self._thread != get_ident()
         ):
             raise TransactionScopeError("Storage observation owner is unavailable or active.")
-        if self._admission_pin() != self._admission:
+        if _storage_admission_pin(self._session) != self._admission:
             raise CoreStorageUnavailable("Storage observation changed its captured admission.")
         self._entered = self._used = True
         try:
@@ -694,7 +694,7 @@ class DeferredStorageSession:
                     raise TransactionScopeError(
                         "Storage observation owner closed during its phase."
                     )
-                if self._admission_pin() != self._admission:
+                if _storage_admission_pin(self._session) != self._admission:
                     raise CoreStorageUnavailable("Storage observation changed its captured admission.")
         finally:
             self._entered = False
@@ -762,6 +762,7 @@ class StorageObservationPhase:
 
     def __init__(self, *, session, scope, observation, observe, active, _acquired_witness=None):
         self.session, self.scope, self.observation = session, scope, observation
+        self._admission = _storage_admission_pin(session)
         self._observe, self._active = observe, active
         self._thread = get_ident()
         self._closed = False
@@ -780,6 +781,8 @@ class StorageObservationPhase:
     def _require_lifetime(self, scope):
         if self._closed or get_ident() != self._thread or scope is not self.scope:
             raise TransactionScopeError("Storage observation is outside its owned phase.")
+        if _storage_admission_pin(self.session) != self._admission:
+            raise TransactionScopeError("Storage observation changed its captured admission.")
 
     def _read_record_witness(self):
         self.require_scope(None)

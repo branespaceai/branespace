@@ -156,6 +156,24 @@ class ParticipantLifetimeContract:
                 if not before_entry:
                     self.assertTrue(phase._closed)
 
+    def test_live_phase_rejects_changed_admission_locally_before_reusing_facts(self):
+        storage = self.run_storage()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        for acquire in (storage.read, storage.write):
+            with acquire("participant.pins") as phase:
+                phase.require()
+                for name in ("_expected_history", "_expected_revision", "_expected_identity"):
+                    with self.subTest(operation=acquire.__name__, pin=name):
+                        with (patch.object(phase.session, name, object(), create=True),
+                              meter.enabled(), meter.measure("changed_pin")):
+                            with self.assertRaises(TransactionScopeError):
+                                phase.require()
+                            with self.assertRaises(TransactionScopeError):
+                                phase.session.require_participants(phase.scope)
+                        phase.require()
+        self.assertTrue(meter.report()["valid"])
+        self.assertEqual(meter.report()["calls"], [])
+
     def test_fixed_fact_nested_validators_share_local_custody_without_sql(self):
         from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
 
@@ -488,18 +506,18 @@ class ParticipantLifetimeContract:
             with self.assertRaises(TransactionScopeError):
                 check()
 
-    def test_boundary_admission_still_rejects_changed_history_and_rolls_back(self):
+    def test_live_phase_rejects_rebinding_history_and_rolls_back(self):
         storage = self.run_storage()
         identity = replace(storage.history.identity, history_id=str(uuid4()))
         foreign_history = replace(storage.history, identity=identity, history_id=identity.history_id)
         reached = []
-        with self.assertRaises(CoreStorageUnavailable), storage.write("participant.history") as phase:
+        with self.assertRaises(TransactionScopeError), storage.write("participant.history") as phase:
             event = self.append(phase, owned=True)
             phase.session._expected_history = foreign_history
-            # A local custody check is explicitly not an admission decision.
+            # Comparing the captured owner pin grants no new storage authority.
             phase.require()
             reached.append(True)
-        self.assertEqual(reached, [True])
+        self.assertEqual(reached, [])
         phase.require_rolled_back()
         with storage.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.events.get_event(event.id))

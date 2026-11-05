@@ -276,14 +276,15 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_canonical_second_turn_identity_is_not_hidden_by_projection(self):
         self.arrange()
-        with self.storage.write("fixture_second_turn") as phase:
-            rows = phase.session.function_tool_turns.for_run(
+        with self.reopen().session() as session, session.transaction() as scope:
+            rows = session.function_tool_turns.for_run(
                 job_id=self.claim.job.id, run_id=self.claim.run.id
             )
             bound = next(
                 e for e in rows.lifecycle if e.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
             )
-            phase.session.events.append(
+            session.events.append_in_current_transaction(
+                scope=scope,
                 event_type=bound.event_type,
                 source=bound.source,
                 actor_id=bound.actor_id,
@@ -296,8 +297,8 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_missing_projection_cannot_erase_canonical_turn_custody(self):
         self.arrange()
-        with self.storage.write("fixture_corrupt_projection") as phase:
-            connection = phase.session._connection
+        with self.reopen().session() as session, session.transaction():
+            connection = session._connection
             # Corrupt only this disposable projection; canonical facts remain.
             placeholder = (
                 "?"
