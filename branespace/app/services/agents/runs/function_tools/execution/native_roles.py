@@ -77,9 +77,6 @@ class FunctionToolNativeRoles:
             run=currentness._run,
             actor_id=currentness._binding.payload["agent_provider_plugin_id"],
             storage=model._storage,
-            runtime_store=None,
-            runtime=None,
-            transactions=None,
             session=currentness,
             read_acknowledged_prefix=self._read_prefix,
         )

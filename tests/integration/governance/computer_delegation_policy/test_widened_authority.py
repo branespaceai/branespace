@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
     SequentialComputerCallbackUnavailable,
 )
@@ -26,24 +27,18 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
     read_computer_delegation_policy,
 )
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.agents.sequential.public_preparation import prepare_disabled_fixture
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
-from tests.support.substrate.home import sqlite_session
 
 
 class WidenedComputerAuthorityTests(unittest.TestCase):
@@ -110,46 +105,21 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
             prepared = arranged.custody._claim_execution()
             claim = prepared.session
             metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
-            runtime_store = SQLiteRuntimeStore(connection)
             events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
             transactions = SQLiteUnitOfWork(connection)
             delegations = SQLiteSequentialRunDelegationStore(connection, transactions=transactions)
-            runtime = RuntimeService(
-                runtime=runtime_store, events=events, transactions=transactions
-            )
-            branes = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=relations,
-                events=events,
-                transactions=transactions,
-            )
+            storage = RunStorage(claim._storage_provider, claim._history)
+            self.addCleanup(storage.close)
             predicate = claim.bind_move_session_predicate(
-                currentness=prepared.currentness,
-                storage=sqlite_session(connection, transactions),
+                currentness=prepared.currentness, storage=storage,
             )
             lifecycle = SequentialAgentMoveLifecycleOwner(
-                job=claim.job,
-                run=claim.run,
-                actor_id=metadata["agent_provider_plugin_id"],
-                runtime_store=runtime_store,
-                runtime=runtime,
-                transactions=transactions,
-                session=predicate,
+                job=claim.job, run=claim.run, actor_id=metadata["agent_provider_plugin_id"],
+                storage=storage, session=predicate,
             )
-            with predicate._storage.read_snapshot():
-                history = predicate._storage.history.current()
             computer = _compose_sequential_computer_callback(
-                prepared=prepared,
-                metadata=metadata,
-                transactions=predicate._storage.transactions,
-                delegations=predicate._storage.sequential_delegations,
-                lifecycle=lifecycle,
-                events=predicate._storage.events,
-                relations=predicate._storage.relations,
-                branes=branes,
-                storage=predicate._storage,
-                expected_history=history,
+                prepared=prepared, metadata=metadata, lifecycle=lifecycle,
+                storage=storage, expected_history=storage.history,
             )
             callback = computer.callback
             self.addCleanup(callback.freeze)
@@ -203,13 +173,14 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
                 "FROM agent_run_sequential_computer_operations ORDER BY allowance_ordinal"
             ).fetchall()
             self.assertEqual([row["allowance_ordinal"] for row in rows], list(range(1, 43)))
-            for row in rows:
-                self.assertEqual(
-                    computer.operations.get_operation(row["operation_id"]).payload[
-                        "allowance_ordinal"
-                    ],
-                    row["allowance_ordinal"],
-                )
+            with storage.read("test.operation_receipts") as phase:
+                for row in rows:
+                    self.assertEqual(
+                        phase.session.sequential_computer_operations.get_operation(row["operation_id"]).payload[
+                            "allowance_ordinal"
+                        ],
+                        row["allowance_ordinal"],
+                    )
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM moves").fetchone()[0], 42)
             self.assertEqual(
                 connection.execute(

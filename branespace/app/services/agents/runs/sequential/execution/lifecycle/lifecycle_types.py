@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_move_metadata_payload,
 )
@@ -236,7 +237,7 @@ class SequentialMoveSessionPredicate(Protocol):
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
-        storage_phase=None,
+        storage_phase: RunStoragePhase,
     ) -> int: ...
 
     def accept_callback_settlement(
@@ -258,6 +259,7 @@ class SequentialMemoryRecallMoveFacts(Protocol):
     def append_memory_recall_intent_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
@@ -266,6 +268,7 @@ class SequentialMemoryRecallMoveFacts(Protocol):
     def require_memory_recall_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -273,6 +276,7 @@ class SequentialMemoryRecallMoveFacts(Protocol):
     def append_memory_recall_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -282,6 +286,7 @@ class SequentialMemoryRecallMoveFacts(Protocol):
     def require_memory_recall_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
@@ -295,6 +300,7 @@ class SequentialModelInferenceMoveFacts(Protocol):
     def append_model_inference_intent_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
@@ -303,6 +309,7 @@ class SequentialModelInferenceMoveFacts(Protocol):
     def require_model_inference_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -310,6 +317,7 @@ class SequentialModelInferenceMoveFacts(Protocol):
     def append_model_inference_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -319,6 +327,7 @@ class SequentialModelInferenceMoveFacts(Protocol):
     def require_model_inference_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
@@ -339,6 +348,7 @@ class SequentialComputerExecutionMoveFacts(Protocol):
     def append_computer_execution_intent_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
@@ -347,6 +357,7 @@ class SequentialComputerExecutionMoveFacts(Protocol):
     def require_computer_execution_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -354,6 +365,7 @@ class SequentialComputerExecutionMoveFacts(Protocol):
     def append_computer_execution_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -363,6 +375,7 @@ class SequentialComputerExecutionMoveFacts(Protocol):
     def require_computer_execution_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
@@ -381,13 +394,14 @@ class SequentialImageGenerationMoveFacts(Protocol):
     ) -> FunctionToolNativeStartCommand: ...
 
     def start_native_move_in_current_transaction(
-        self, *, command: FunctionToolNativeStartCommand, storage_phase: object,
+        self, *, command: FunctionToolNativeStartCommand, storage_phase: RunStoragePhase,
         role: SequentialMoveRole, callback_ordinal: int,
     ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_image_generation_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -395,6 +409,7 @@ class SequentialImageGenerationMoveFacts(Protocol):
     def append_image_generation_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -404,6 +419,7 @@ class SequentialImageGenerationMoveFacts(Protocol):
     def require_image_generation_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
@@ -422,13 +438,14 @@ class SequentialWebSearchMoveFacts(Protocol):
     ) -> FunctionToolNativeStartCommand: ...
 
     def start_native_move_in_current_transaction(
-        self, *, command: FunctionToolNativeStartCommand, storage_phase: object,
+        self, *, command: FunctionToolNativeStartCommand, storage_phase: RunStoragePhase,
         role: SequentialMoveRole, callback_ordinal: int,
     ) -> tuple[Move, SequentialMoveIntentEvidence]: ...
 
     def require_web_search_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -436,6 +453,7 @@ class SequentialWebSearchMoveFacts(Protocol):
     def append_web_search_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -445,6 +463,7 @@ class SequentialWebSearchMoveFacts(Protocol):
     def require_web_search_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
@@ -463,6 +482,7 @@ class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     def append_computer_artifact_acquisition_intent_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
@@ -471,6 +491,7 @@ class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     def require_computer_artifact_acquisition_intent_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None: ...
@@ -478,6 +499,7 @@ class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     def append_computer_artifact_acquisition_terminal_in_current_transaction(
         self,
         *,
+        storage_phase: RunStoragePhase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
@@ -487,6 +509,7 @@ class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     def require_computer_artifact_acquisition_terminal_readback(
         self,
         *,
+        storage_phase: RunStoragePhase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],

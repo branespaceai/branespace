@@ -16,10 +16,12 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.callback imp
     SequentialAgentModelCallback,
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
-    SequentialAgentModelFactLedgerAdapter,
     SequentialAgentModelLayoutReference,
     SequentialAgentResolvedModelLayout,
     SequentialBoundModelEffectCustody,
+)
+from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
+    _model_fact_ledger,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
@@ -41,7 +43,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -67,8 +68,8 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.agents.sequential.storage import run_storage
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
@@ -511,8 +512,8 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
 
 
 class _SessionCustody:
-    def __init__(self, transactions: SQLiteUnitOfWork) -> None:
-        self._transactions = transactions
+    def __init__(self, storage) -> None:
+        self._storage = storage
         self.currentness_checks: list[tuple[str, str, int, str, str]] = []
         self.effect_state: str | None = None
         self.delegation_revision = 1
@@ -525,7 +526,9 @@ class _SessionCustody:
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase,
     ) -> int:
+        self._storage.require_phase(storage_phase, scope=None)
         if (
             not run_id
             or delegation_id != _DELEGATION_ID
@@ -542,8 +545,9 @@ class _SessionCustody:
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase,
     ) -> int:
-        self._transactions.require_active(scope)
+        self._storage.require_phase(storage_phase, scope=scope)
         if role is not SequentialMoveRole.MODEL_INFERENCE or callback_ordinal < 1:
             raise RuntimeError("fixture callback admission is invalid")
         return self.delegation_revision
@@ -567,7 +571,9 @@ class _SessionCustody:
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase,
     ) -> str | None:
+        self._storage.require_phase(storage_phase, scope=None)
         self.currentness_checks.append(
             (run_id, move_id, callback_ordinal, binding_digest, worker_generation_id)
         )
@@ -630,12 +636,6 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
             events=events,
             transactions=transactions,
         )
-        branes = BraneRegistryService(
-            branes=SQLiteBraneStore(connection),
-            relations=relations,
-            events=events,
-            transactions=transactions,
-        )
         with transactions.transaction() as scope:
             job = runtime.create_job_in_current_transaction(
                 scope=scope,
@@ -666,14 +666,13 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
                 actor_id=PROVIDER_ONE_PLUGIN_ID,
             )
 
-        session = _SessionCustody(transactions)
+        storage = resources.enter_context(run_storage(fixture.app_home))
+        session = _SessionCustody(storage)
         owner = SequentialAgentMoveLifecycleOwner(
             job=job,
             run=run,
             actor_id=PROVIDER_ONE_PLUGIN_ID,
-            runtime_store=runtime_store,
-            runtime=runtime,
-            transactions=transactions,
+            storage=storage,
             session=session,
         )
         identity = SequentialAgentModelCallbackIdentity(
@@ -699,12 +698,6 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
             memory_mode=memory_mode,
             worker_generation_id=_WORKER_GENERATION_ID,
         )
-        ledger = SequentialAgentModelFactLedgerAdapter(
-            transactions=transactions,
-            events=events,
-            relation_writer=branes,
-            relation_store=relations,
-        )
         callback = SequentialAgentModelCallback(
             identity=identity,
             custody=SequentialBoundModelEffectCustody(
@@ -713,7 +706,8 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
                 child=child,
             ),
             session=session,
-            ledger=ledger,
+            storage=storage,
+            ledger_for_phase=_model_fact_ledger,
             lifecycle=owner,
         )
         yield _Harness(

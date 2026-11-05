@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
+    _model_fact_ledger,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
@@ -19,16 +22,12 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
@@ -40,8 +39,9 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.agents.sequential.storage import run_storage
+from tests.support.substrate.home import initialized_home
 
 _ACTOR_ID = "ai.example.agent"
 _INVOCATION_ID = "11111111-1111-4111-8111-111111111111"
@@ -55,8 +55,8 @@ _RESOURCE_REFERENCE = "33333333-3333-4333-8333-333333333333"
 
 
 class _SessionPredicate:
-    def __init__(self, transactions: SQLiteUnitOfWork, *, memory_allowed: bool = True) -> None:
-        self._transactions = transactions
+    def __init__(self, storage, *, memory_allowed: bool = True) -> None:
+        self._storage = storage
         self.memory_allowed = memory_allowed
         self.current = True
         self.revision = 1
@@ -69,8 +69,9 @@ class _SessionPredicate:
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase,
     ) -> int:
-        self._transactions.require_active(scope)
+        self._storage.require_phase(storage_phase, scope=scope)
         if not self.current or (
             role is SequentialMoveRole.MEMORY_RECALL and not self.memory_allowed
         ):
@@ -95,18 +96,8 @@ class _RoleFacts:
             "delegation_revision_at_admission": revision,
         }
 
-    def __init__(
-        self,
-        *,
-        transactions: SQLiteUnitOfWork,
-        events: SQLiteEventStore,
-        relations: SQLiteRelationStore,
-        branes: BraneRegistryService,
-    ) -> None:
-        self._transactions = transactions
-        self._events = events
-        self._relations = relations
-        self._branes = branes
+    def __init__(self, storage) -> None:
+        self._storage = storage
         self.fail_intent_body = False
         self.fail_terminal_body = False
         self.fail_intent_readback = False
@@ -117,11 +108,13 @@ class _RoleFacts:
     def append_memory_recall_intent_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
     ) -> SequentialMoveIntentEvidence:
         event = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.memory.intent",
             move=move,
@@ -137,17 +130,20 @@ class _RoleFacts:
     def append_model_inference_intent_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
     ) -> SequentialMoveIntentEvidence:
         selection = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.model.selection",
             move=move,
             callback_ordinal=callback_ordinal,
         )
         intent = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.model.intent",
             move=move,
@@ -164,11 +160,13 @@ class _RoleFacts:
     def append_computer_execution_intent_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
     ) -> SequentialMoveIntentEvidence:
         intent = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.computer.intent",
             move=move,
@@ -184,42 +182,47 @@ class _RoleFacts:
     def require_memory_recall_intent_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None:
-        self._require_intent(move=move, evidence=evidence)
+        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
 
     def require_model_inference_intent_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None:
-        self._require_intent(move=move, evidence=evidence)
+        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
 
     def require_computer_execution_intent_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None:
-        self._require_intent(move=move, evidence=evidence)
+        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
 
     def acknowledge_intent_commit(self, **_values):
-        assert not self._transactions._connection.in_transaction
+        assert self._storage._phase is None
 
     def acknowledge_terminal_commit(self, **_values):
-        assert not self._transactions._connection.in_transaction
+        assert self._storage._phase is None
 
     def append_memory_recall_terminal_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
     ) -> SequentialMoveTerminalEvidence:
         outcome = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.memory.outcome",
             move=move,
@@ -227,6 +230,7 @@ class _RoleFacts:
         )
         relation_id = (
             self._append_relation(
+                storage_phase=storage_phase,
                 scope=scope,
                 role=SequentialMoveRole.MEMORY_RECALL,
                 move=move,
@@ -247,18 +251,21 @@ class _RoleFacts:
     def append_model_inference_terminal_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
     ) -> SequentialMoveTerminalEvidence:
         terminal = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.model.terminal",
             move=move,
             callback_ordinal=move.sequence,
         )
         trace = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.model.trace",
             move=move,
@@ -267,6 +274,7 @@ class _RoleFacts:
         terminal_ids = (terminal.id, trace.id)
         relation_id = (
             self._append_relation(
+                storage_phase=storage_phase,
                 scope=scope,
                 role=SequentialMoveRole.MODEL_INFERENCE,
                 move=move,
@@ -287,18 +295,21 @@ class _RoleFacts:
     def append_computer_execution_terminal_in_current_transaction(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
     ) -> SequentialMoveTerminalEvidence:
         terminal = self._append_event(
+            storage_phase=storage_phase,
             scope=scope,
             event_type="tests.sequential.computer.terminal",
             move=move,
             callback_ordinal=move.sequence,
         )
         relation_id = self._append_relation(
+                storage_phase=storage_phase,
             scope=scope,
             role=SequentialMoveRole.COMPUTER_EXECUTION,
             move=move,
@@ -316,43 +327,47 @@ class _RoleFacts:
     def require_memory_recall_terminal_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(move=move, effect=effect, terminal=terminal)
+        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
 
     def require_model_inference_terminal_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(move=move, effect=effect, terminal=terminal)
+        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
 
     def require_computer_execution_terminal_readback(
         self,
         *,
+        storage_phase,
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
-        self._require_terminal(move=move, effect=effect, terminal=terminal)
+        self._require_terminal(storage_phase=storage_phase, move=move, effect=effect, terminal=terminal)
 
     def _append_event(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         event_type: str,
         move: Move,
         callback_ordinal: int,
     ):
-        self._transactions.require_active(scope)
-        return self._events.append(
+        self._storage.require_phase(storage_phase, scope=scope)
+        return _model_fact_ledger(storage_phase).append(
             event_type=event_type,
             actor_id=_ACTOR_ID,
             source="tests.sequential.agent",
@@ -368,6 +383,7 @@ class _RoleFacts:
     def _append_relation(
         self,
         *,
+        storage_phase,
         scope: TransactionScope,
         role: SequentialMoveRole,
         move: Move,
@@ -402,7 +418,7 @@ class _RoleFacts:
             SequentialMoveRole.MODEL_INFERENCE: "core.move.attempted_model_inference",
             SequentialMoveRole.COMPUTER_EXECUTION: "core.move.attempted_computer_execution",
         }[role]
-        relation = self._branes.create_relation_in_current_transaction(
+        relation = self._phase(storage_phase).brane_commands.create_relation_in_current_transaction(
             scope=scope,
             relation_type=relation_type,
             participants=participants,
@@ -413,6 +429,7 @@ class _RoleFacts:
     def _require_intent(
         self,
         *,
+        storage_phase,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
     ) -> None:
@@ -420,13 +437,14 @@ class _RoleFacts:
         if self.fail_intent_readback:
             raise RuntimeError("fixture intent readback failure")
         for event_id in evidence.event_ids:
-            event = self._events.get_event(event_id)
+            event = self._phase(storage_phase).events.get_event(event_id)
             if event is None or event.payload.get("move_id") != move.id:
                 raise AssertionError("intent evidence did not read back")
 
     def _require_terminal(
         self,
         *,
+        storage_phase,
         move: Move,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
@@ -435,17 +453,22 @@ class _RoleFacts:
         if self.fail_terminal_readback:
             raise RuntimeError("fixture terminal readback failure")
         for event_id in terminal.terminal_event_ids:
-            event = self._events.get_event(event_id)
+            event = self._phase(storage_phase).events.get_event(event_id)
             if event is None or event.payload.get("move_id") != move.id:
                 raise AssertionError("terminal evidence did not read back")
         if effect.terminal_state is MoveState.COMPLETED:
             if (
                 terminal.relation_id is None
-                or self._relations.get_relation(terminal.relation_id) is None
+                or self._phase(storage_phase).relations.get_relation(terminal.relation_id) is None
             ):
                 raise AssertionError("terminal relation did not read back")
         elif terminal.relation_id is not None:
             raise AssertionError("failed Move cannot own a completion relation")
+
+
+    def _phase(self, phase):
+        self._storage.require_phase(phase)
+        return phase.session
 
 
 @dataclass(slots=True)
@@ -465,21 +488,13 @@ def _lifecycle_harness(
     memory_allowed: bool = True,
     execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 ):
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    app_home = initialized_home(root)
     connection = connect_existing_database(database_path(app_home))
     runtime_store = SQLiteRuntimeStore(connection)
     events = SQLiteEventStore(connection)
-    relations = SQLiteRelationStore(connection)
     transactions = SQLiteUnitOfWork(connection)
     runtime = RuntimeService(
         runtime=runtime_store,
-        events=events,
-        transactions=transactions,
-    )
-    branes = BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=relations,
         events=events,
         transactions=transactions,
     )
@@ -512,30 +527,19 @@ def _lifecycle_harness(
             state=RunState.RUNNING,
             actor_id=_ACTOR_ID,
         )
-    session = _SessionPredicate(transactions, memory_allowed=memory_allowed)
-    facts = _RoleFacts(
-        transactions=transactions,
-        events=events,
-        relations=relations,
-        branes=branes,
-    )
     try:
-        yield _Harness(
-            connection=connection,
-            run_id=run.id,
-            runtime_store=runtime_store,
-            owner=SequentialAgentMoveLifecycleOwner(
-                job=job,
-                run=run,
-                actor_id=_ACTOR_ID,
+        with run_storage(app_home) as storage:
+            session = _SessionPredicate(storage, memory_allowed=memory_allowed)
+            yield _Harness(
+                connection=connection,
+                run_id=run.id,
                 runtime_store=runtime_store,
-                runtime=runtime,
-                transactions=transactions,
+                owner=SequentialAgentMoveLifecycleOwner(
+                    job=job, run=run, actor_id=_ACTOR_ID, storage=storage, session=session,
+                ),
+                facts=_RoleFacts(storage),
                 session=session,
-            ),
-            facts=facts,
-            session=session,
-        )
+            )
     finally:
         connection.close()
 

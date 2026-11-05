@@ -38,7 +38,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -61,8 +60,8 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.agents.sequential.storage import run_storage
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
@@ -134,12 +133,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     events=events,
                     transactions=transactions,
                 )
-                branes = BraneRegistryService(
-                    branes=SQLiteBraneStore(connection),
-                    relations=relations,
-                    events=events,
-                    transactions=transactions,
-                )
                 actor_id = participant.binding.caller_plugin_id
                 with transactions.transaction() as scope:
                     job = runtime.create_job_in_current_transaction(
@@ -173,14 +166,13 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                 def revalidate() -> None:
                     return None
 
-                session = _SQLiteSession(transactions)
+                storage = self.enterContext(run_storage(app_home))
+                session = _SQLiteSession(storage)
                 lifecycle = SequentialAgentMoveLifecycleOwner(
                     job=job,
                     run=run,
                     actor_id=actor_id,
-                    runtime_store=runtime_store,
-                    runtime=runtime,
-                    transactions=transactions,
+                    storage=storage,
                     session=session,
                 )
                 identity = SequentialMemoryRecallIdentity(
@@ -204,6 +196,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                     plugin_source_roots=(joined.fixture.memory.source_root,),
                     mounted_runtime=joined.fixture.mounted_runtime,
                     prepared_owner=recall_coordination,
+                    storage=storage,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=None,
                     revalidate=revalidate,
@@ -211,12 +204,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
                 facts = SequentialMemoryRecallFacts(
                     identity=identity,
                     owner=owner,
-                    ledger=SequentialMemoryRecallFactLedgerAdapter(
-                        transactions=transactions,
-                        events=events,
-                        relation_writer=branes,
-                        relation_store=relations,
-                    ),
+                    storage=storage,
                 )
                 callback = SequentialMemoryRecallCallback(
                     memory_mode="bound",
@@ -551,8 +539,8 @@ class _Lifecycle:
 
 
 class _SQLiteSession:
-    def __init__(self, transactions: SQLiteUnitOfWork) -> None:
-        self._transactions = transactions
+    def __init__(self, storage) -> None:
+        self._storage = storage
 
     def require_callback_admission_in_current_transaction(
         self,
@@ -560,8 +548,9 @@ class _SQLiteSession:
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase,
     ) -> int:
-        self._transactions.require_active(scope)
+        self._storage.require_phase(storage_phase, scope=scope)
         if role is not SequentialMoveRole.MEMORY_RECALL or callback_ordinal != 1:
             raise RuntimeError("fixture callback admission mismatch")
         return 1

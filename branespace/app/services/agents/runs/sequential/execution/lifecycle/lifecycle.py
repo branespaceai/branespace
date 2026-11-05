@@ -7,9 +7,7 @@ from contextlib import contextmanager
 from threading import RLock, get_ident
 from typing import Any, NoReturn, final
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -24,13 +22,10 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.transactions import (
-    RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .lifecycle_types import (
     SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON,
@@ -75,11 +70,10 @@ class _SequentialMoveStructuralInvalid(RuntimeError):
 class SequentialAgentMoveLifecycleOwner:
     """Own sequential Memory/model/computer callback admission for one live Run.
 
-    Function-tool composition supplies a logical Run storage owner; repositories
+    Both Agent compositions supply a logical Run storage owner; repositories
     are acquired inside intent, terminal and delivery phases. Exact receipts
     are validated before commit and acknowledged only after native cleanup.
-    Legacy sequential composition retains its explicit participant path. The
-    session predicate serializes delegation admission within the owned phase.
+    The session predicate serializes delegation admission within the owned phase.
     Provider selection, role effects, role facts, and aggregate terminalization
     remain outside this class.
     """
@@ -102,11 +96,8 @@ class SequentialAgentMoveLifecycleOwner:
         "_records",
         "_read_acknowledged_prefix",
         "_run",
-        "_runtime",
-        "_runtime_store",
         "_session",
         "_storage",
-        "_transactions",
     )
 
     def __init__(
@@ -115,10 +106,7 @@ class SequentialAgentMoveLifecycleOwner:
         job: Job,
         run: Run,
         actor_id: str,
-        runtime_store: RuntimeStore | None = None,
-        runtime: RuntimeService | None = None,
-        transactions: RollbackVerifyingTransactionManager | None = None,
-        storage=None,
+        storage: RunStorage,
         session: SequentialMoveSessionPredicate,
         read_acknowledged_prefix=None,
     ) -> None:
@@ -133,19 +121,7 @@ class SequentialAgentMoveLifecycleOwner:
             raise _unavailable()
         if not isinstance(actor_id, str) or not actor_id or actor_id != actor_id.strip():
             raise _unavailable()
-        if storage is None and (
-            type(runtime) is not RuntimeService
-            or runtime._runtime is not runtime_store
-            or runtime._transactions is not transactions
-        ):
-            raise _unavailable()
-        if storage is not None and (
-            any(value is not None for value in (runtime_store, runtime, transactions))
-            or not all(
-                callable(getattr(storage, name, None))
-                for name in ("read", "write", "require_phase")
-            )
-        ):
+        if type(storage) is not RunStorage:
             raise _unavailable()
         if not all(
             callable(candidate)
@@ -155,26 +131,9 @@ class SequentialAgentMoveLifecycleOwner:
             )
         ):
             raise _unavailable()
-        if storage is None and not all(
-            callable(getattr(owner, name, None))
-            for owner, name in (
-                (runtime_store, "get_job"),
-                (runtime_store, "get_run"),
-                (runtime_store, "get_move"),
-                (runtime_store, "list_moves_for_run"),
-                (transactions, "transaction"),
-                (transactions, "require_active"),
-                (transactions, "require_rolled_back"),
-            )
-        ):
-            raise _unavailable()
-
         self._job = job
         self._run = run
         self._actor_id = actor_id
-        self._runtime_store = runtime_store
-        self._runtime = runtime
-        self._transactions = transactions
         self._storage = storage
         self._session = session
         if read_acknowledged_prefix is not None and not callable(read_acknowledged_prefix):
@@ -429,7 +388,7 @@ class SequentialAgentMoveLifecycleOwner:
                 for hook in (bind_admission_revision, after_intent_commit, after_terminal_commit)
             ):
                 self._raise_unavailable()
-            if start_intent is not None and (self._storage is None or not callable(prepare_intent)):
+            if start_intent is not None and not callable(prepare_intent):
                 self._raise_unavailable()
             try:
                 normalized_metadata = validate_retained_move_metadata_payload(move_metadata)
@@ -575,7 +534,7 @@ class SequentialAgentMoveLifecycleOwner:
                     scope=scope,
                     role=role,
                     callback_ordinal=callback_ordinal,
-                    **self._phase_arguments(storage_phase),
+                    storage_phase=storage_phase,
                 )
                 if bind_admission_revision is not None:
                     admitted_metadata = validate_retained_move_metadata_payload(
@@ -618,18 +577,18 @@ class SequentialAgentMoveLifecycleOwner:
                         scope=scope,
                         move=started,
                         callback_ordinal=callback_ordinal,
-                        **self._phase_arguments(storage_phase),
+                        storage_phase=storage_phase,
                     )
                 if type(intent) is not SequentialMoveIntentEvidence or intent.role is not role:
                     raise _SequentialMoveStructuralInvalid
                 with self._receipt_validation(storage_phase, scope):
                     self._require_t1_readback(started=started, storage_phase=storage_phase)
                     read_intent(move=started, evidence=intent,
-                                **self._phase_arguments(storage_phase))
+                                storage_phase=storage_phase)
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
-            self._require_confirmed_rollback_or_unknown(scope, storage_phase)
+            self._require_confirmed_rollback_or_unknown(storage_phase)
             self._raise_unavailable()
         if started is None or intent is None:
             self._raise_outcome_unknown()
@@ -664,7 +623,7 @@ class SequentialAgentMoveLifecycleOwner:
                     move=running_move,
                     intent=intent,
                     effect=effect,
-                    **self._phase_arguments(storage_phase),
+                    storage_phase=storage_phase,
                 )
                 self._validate_terminal_evidence(role=role, effect=effect, terminal=terminal)
                 terminal_move = self._runtime_for(
@@ -678,11 +637,11 @@ class SequentialAgentMoveLifecycleOwner:
                 with self._receipt_validation(storage_phase, scope):
                     self._require_t2_readback(expected=terminal_move, storage_phase=storage_phase)
                     read_terminal(move=terminal_move, intent=intent, effect=effect,
-                                  terminal=terminal, **self._phase_arguments(storage_phase))
+                                  terminal=terminal, storage_phase=storage_phase)
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
-            self._require_confirmed_rollback_or_unknown(scope, storage_phase)
+            self._require_confirmed_rollback_or_unknown(storage_phase)
             self._raise_outcome_unknown()
         if terminal_move is None or terminal is None:
             self._raise_outcome_unknown()
@@ -744,14 +703,14 @@ class SequentialAgentMoveLifecycleOwner:
             self._in_flight = True
             return self._attempt_count
 
-    def _require_completed_prefix_in_current_transaction(self, storage_phase=None) -> None:
+    def _require_completed_prefix_in_current_transaction(self, storage_phase) -> None:
         store = self._store_for(storage_phase)
         job = store.get_job(self._job.id)
         run = store.get_run(self._run.id)
         if job != self._job or run != self._run:
             raise _SequentialMoveStructuralInvalid
         if self._read_acknowledged_prefix is not None and self._read_acknowledged_prefix(
-            **self._phase_arguments(storage_phase)
+            storage_phase=storage_phase
         ) != tuple(self._records):
             raise _SequentialMoveStructuralInvalid
         if tuple(store.list_moves_for_run(self._run.id)) != tuple(
@@ -768,7 +727,7 @@ class SequentialAgentMoveLifecycleOwner:
             if last != self._records[-1].move:
                 raise _SequentialMoveStructuralInvalid
 
-    def _require_t1_readback(self, *, started: Move, storage_phase=None) -> None:
+    def _require_t1_readback(self, *, started: Move, storage_phase) -> None:
         store = self._store_for(storage_phase)
         job = store.get_job(self._job.id)
         run = store.get_run(self._run.id)
@@ -783,7 +742,7 @@ class SequentialAgentMoveLifecycleOwner:
                 raise _SequentialMoveStructuralInvalid
 
     def _require_t2_prefix_in_current_transaction(
-        self, running_move: Move, storage_phase=None
+        self, running_move: Move, storage_phase
     ) -> None:
         store = self._store_for(storage_phase)
         job = store.get_job(self._job.id)
@@ -802,7 +761,7 @@ class SequentialAgentMoveLifecycleOwner:
             if prior != self._records[-2].move:
                 raise _SequentialMoveStructuralInvalid
 
-    def _require_t2_readback(self, *, expected: Move, storage_phase=None) -> None:
+    def _require_t2_readback(self, *, expected: Move, storage_phase) -> None:
         store = self._store_for(storage_phase)
         job = store.get_job(self._job.id)
         run = store.get_run(self._run.id)
@@ -844,55 +803,35 @@ class SequentialAgentMoveLifecycleOwner:
     @contextmanager
     def _receipt_validation(self, storage_phase, scope):
         """Validate provisional facts without allowing the reader to mutate them."""
-        manager = self._transactions if storage_phase is None else storage_phase.session.transactions
+        self._storage.require_phase(storage_phase, scope=scope)
+        manager = storage_phase.session.transactions
         checkpoint = manager.phase_checkpoint(scope)
         yield
         manager.require_phase_unchanged(scope, checkpoint)
 
     @contextmanager
     def _write_storage(self, operation, *, native_intent=False):
-        if self._storage is None:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                yield None, scope
-        else:
-            writer = (
-                self._storage.write(operation) if not native_intent
-                else self._storage.native_intent_writer()
-            )
-            with writer as storage_phase:
-                yield storage_phase, storage_phase.scope
+        writer = (
+            self._storage.write(operation) if not native_intent
+            else self._storage.native_intent_writer()
+        )
+        with writer as storage_phase:
+            yield storage_phase, storage_phase.scope
 
     def _store_for(self, storage_phase):
-        if self._storage is None:
-            if storage_phase is not None:
-                raise _unavailable()
-            return self._runtime_store
         self._storage.require_phase(storage_phase)
         return storage_phase.session.runtime
 
     def _runtime_for(self, storage_phase):
-        if self._storage is None:
-            return self._runtime
         self._storage.require_phase(storage_phase)
         session = storage_phase.session
         return session.runtime_commands
 
-    def _phase_arguments(self, storage_phase):
-        if self._storage is None:
-            return {}
-        self._storage.require_phase(storage_phase)
-        return {"storage_phase": storage_phase}
-
-    def _require_confirmed_rollback_or_unknown(
-        self, scope: TransactionScope | None, storage_phase=None
-    ) -> None:
+    def _require_confirmed_rollback_or_unknown(self, storage_phase) -> None:
         try:
-            if self._storage is None:
-                self._transactions.require_rolled_back(scope)
-            elif storage_phase is None:
+            if storage_phase is None:
                 raise _outcome_unknown()
-            else:
-                storage_phase.require_rolled_back()
+            storage_phase.require_rolled_back()
         except Exception:
             self._raise_outcome_unknown()
 

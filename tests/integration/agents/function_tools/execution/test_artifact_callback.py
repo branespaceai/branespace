@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution import (
     artifact_callback,
@@ -43,12 +42,11 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from tests.integration.agents.runs.sequential.execution import test_move_lifecycle
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _lifecycle_harness,
     _move_metadata,
 )
-from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class _Operation:
@@ -93,9 +91,6 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.enterContext(
-            patch.object(test_move_lifecycle, "initialize_database", initialize_selected_core)
-        )
         self.h = self.enterContext(
             _lifecycle_harness(
                 Path(temporary.name), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
@@ -129,7 +124,7 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
             worker_generation_id=str(uuid4()),
             execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         )
-        history = sqlite_session(self.h.connection, self.h.facts._transactions).history.current()
+        history = self.h.owner._storage.history
         provider = sqlite_storage_provider(
             Path(temporary.name) / ".branespace", expected_history=history
         )

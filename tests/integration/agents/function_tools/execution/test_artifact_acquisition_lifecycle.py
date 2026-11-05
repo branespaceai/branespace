@@ -9,6 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
+    _model_fact_ledger,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveIntentEvidence,
@@ -29,6 +32,8 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
     _require_known_terminal_snapshot,
 )
 from branespace.data_layer.sqlite.agents.delegations.inspection import SQLiteSequentialMoveFactRows
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -67,16 +72,16 @@ def _metadata(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
 class _Facts:
     def __init__(self, harness):
         self.harness = harness
-        self.events = harness.facts._events
-        self.relations = harness.facts._relations
+        self.events = SQLiteEventStore(harness.connection)
+        self.relations = SQLiteRelationStore(harness.connection)
         self.intent = self.terminal = self.relation = None
         self.fail_readback = False
 
     def append_computer_artifact_acquisition_intent_in_current_transaction(
-        self, *, scope, move, callback_ordinal
+        self, *, scope, move, callback_ordinal, storage_phase
     ):
-        self.harness.facts._transactions.require_active(scope)
-        self.intent = self.events.append(
+        self.harness.owner._storage.require_phase(storage_phase, scope=scope)
+        self.intent = _model_fact_ledger(storage_phase).append(
             event_type=ACQUISITION_INTENT_EVENT_TYPE,
             source=ACQUISITION_EVENT_SOURCE,
             actor_id=move.payload["agent_provider_plugin_id"],
@@ -101,13 +106,13 @@ class _Facts:
         )
         return SequentialMoveIntentEvidence(role=_ROLE, intent_event_id=self.intent.id)
 
-    def require_computer_artifact_acquisition_intent_readback(self, *, move, evidence):
-        assert self.events.get_event(evidence.intent_event_id) == self.intent
+    def require_computer_artifact_acquisition_intent_readback(self, *, move, evidence, storage_phase):
+        assert storage_phase.session.events.get_event(evidence.intent_event_id) == self.intent
 
     def append_computer_artifact_acquisition_terminal_in_current_transaction(
-        self, *, scope, move, intent, effect
+        self, *, scope, move, intent, effect, storage_phase
     ):
-        self.harness.facts._transactions.require_active(scope)
+        self.harness.owner._storage.require_phase(storage_phase, scope=scope)
         fields = (
             "invocation_id",
             "job_id",
@@ -122,7 +127,7 @@ class _Facts:
             "payload_persisted",
             "response_data_persisted",
         )
-        self.terminal = self.events.append(
+        self.terminal = _model_fact_ledger(storage_phase).append(
             event_type=ACQUISITION_TERMINAL_EVENT_TYPE,
             source=ACQUISITION_EVENT_SOURCE,
             actor_id=move.payload["agent_provider_plugin_id"],
@@ -140,7 +145,7 @@ class _Facts:
                 }
             ).payload,
         )
-        self.relation = self.harness.facts._branes.create_relation_in_current_transaction(
+        self.relation = storage_phase.session.brane_commands.create_relation_in_current_transaction(
             scope=scope,
             relation_type=ACQUISITION_RELATION_TYPE,
             participants=acquisition_relation_participants(
@@ -156,14 +161,14 @@ class _Facts:
             relation_id=self.relation.id,
         )
 
-    def require_computer_artifact_acquisition_terminal_readback(self, **_kwargs):
+    def require_computer_artifact_acquisition_terminal_readback(self, *, storage_phase, **_kwargs):
         if self.fail_readback:
             raise RuntimeError("lost receipt readback")
-        assert self.events.get_event(self.terminal.id) == self.terminal
-        assert self.relations.get_relation(self.relation.id) == self.relation
+        assert storage_phase.session.events.get_event(self.terminal.id) == self.terminal
+        assert storage_phase.session.relations.get_relation(self.relation.id) == self.relation
 
     def acknowledge_terminal_commit(self, **_kwargs):
-        assert not self.harness.connection.in_transaction
+        assert self.harness.owner._storage._phase is None
 
     def evidence(self, move):
         return SequentialMoveFactEvidence(

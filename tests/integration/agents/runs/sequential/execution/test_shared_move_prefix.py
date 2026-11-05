@@ -8,9 +8,6 @@ from sqlite3 import ProgrammingError
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
-    _model_fact_ledger,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
@@ -27,7 +24,7 @@ from tests.integration.agents.runs.sequential.execution.test_move_lifecycle impo
     _move_metadata,
     _RoleFacts,
 )
-from tests.support.substrate.home import initialized_home, sqlite_session, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 def sharing_owner(original, read_prefix):
@@ -35,9 +32,7 @@ def sharing_owner(original, read_prefix):
         job=original._job,
         run=original._run,
         actor_id=original._actor_id,
-        runtime_store=original._runtime_store,
-        runtime=original._runtime,
-        transactions=original._transactions,
+        storage=original._storage,
         session=original._session,
         read_acknowledged_prefix=read_prefix,
     )
@@ -55,11 +50,11 @@ class SharedMovePrefixTests(unittest.TestCase):
     def test_two_owners_extend_the_same_acknowledged_serial_history(self):
         with tempfile.TemporaryDirectory() as tmp, _lifecycle_harness(Path(tmp)) as harness:
             first = harness.owner
-            second = sharing_owner(first, lambda: tuple(first._records))
+            second = sharing_owner(first, lambda **_: tuple(first._records))
             invoke(first, harness.facts)
             result = invoke(second, harness.facts)
             self.assertEqual(result.move.sequence, 2)
-            first._read_acknowledged_prefix = lambda: tuple(second._records)
+            first._read_acknowledged_prefix = lambda **_: tuple(second._records)
             result = invoke(first, harness.facts)
             self.assertEqual(result.move.sequence, 3)
             snapshot = first.freeze()
@@ -79,7 +74,7 @@ class SharedMovePrefixTests(unittest.TestCase):
             ):
                 first = harness.owner
 
-                def read_prefix(first=first, defect=defect):
+                def read_prefix(first=first, defect=defect, **_):
                     records = tuple(first._records)
                     return {
                         "missing": (),
@@ -99,7 +94,7 @@ class SharedMovePrefixTests(unittest.TestCase):
     def test_previously_consumed_prefix_cannot_be_removed(self):
         with tempfile.TemporaryDirectory() as tmp, _lifecycle_harness(Path(tmp)) as harness:
             first = harness.owner
-            second = sharing_owner(first, lambda: tuple(first._records))
+            second = sharing_owner(first, lambda **_: tuple(first._records))
             invoke(first, harness.facts)
             invoke(second, harness.facts)
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
@@ -160,53 +155,23 @@ class _PhasePredicate:
         return True
 
 
-class _PhaseFacts:
+class _PhaseFacts(_RoleFacts):
     def __init__(self, storage, *, failure=None):
-        self.storage, self.failure, self.phases = storage, failure, []
+        super().__init__(storage)
+        self.phases = []
+        if failure is not None:
+            setattr(self, "fail_" + failure, True)
 
-    def _facts(self, storage_phase, operation):
-        self.storage.require_phase(storage_phase)
-        self.phases.append(storage_phase)
-        session = storage_phase.session
-        ledger = _model_fact_ledger(storage_phase)
-        facts = _RoleFacts(
-            transactions=session.transactions,
-            events=ledger,
-            relations=session.relations,
-            branes=session.brane_commands,
-        )
-        if self.failure == operation:
-            setattr(facts, "fail_" + operation, True)
-        return facts
-
-    def append_model_inference_intent_in_current_transaction(self, *, storage_phase, **values):
-        return self._facts(
-            storage_phase, "intent_body"
-        ).append_model_inference_intent_in_current_transaction(**values)
-
-    def require_model_inference_intent_readback(self, *, storage_phase, **values):
-        self._facts(storage_phase, "intent_readback").require_model_inference_intent_readback(
-            **values
-        )
-
-    def append_model_inference_terminal_in_current_transaction(self, *, storage_phase, **values):
-        return self._facts(
-            storage_phase, "terminal_body"
-        ).append_model_inference_terminal_in_current_transaction(**values)
-
-    def require_model_inference_terminal_readback(self, *, storage_phase, **values):
-        self._facts(storage_phase, "terminal_readback").require_model_inference_terminal_readback(
-            **values
-        )
+    def _phase(self, phase):
+        self.phases.append(phase)
+        return super()._phase(phase)
 
 
 @contextmanager
 def logical_owner(root):
     initialized_home(root)
     with _lifecycle_harness(root) as harness:
-        session = sqlite_session(harness.connection, harness.owner._transactions)
-        with session.read_snapshot():
-            history = session.history.current()
+        history = harness.owner._storage.history
         provider = _ObservedProvider(
             sqlite_storage_provider(root / ".branespace", expected_history=history)
         )
@@ -226,6 +191,20 @@ def logical_owner(root):
 
 
 class LogicalMoveStorageTests(unittest.TestCase):
+    def test_lifecycle_rejects_session_participants_as_its_storage_owner(self):
+        with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+            _, owner, storage, _, predicate = values
+            with storage.read("test.owner_contract") as phase:
+                for participant in (phase.session, phase.session.transactions, phase.session.runtime):
+                    with (
+                        self.subTest(participant=type(participant).__name__),
+                        self.assertRaises(SequentialMoveLifecycleUnavailable),
+                    ):
+                        SequentialAgentMoveLifecycleOwner(
+                            job=owner._job, run=owner._run, actor_id=owner._actor_id,
+                            storage=participant, session=predicate,
+                        )
+
     def assert_released(self, storage, provider):
         self.assertIsNone(storage._phase)
         self.assertEqual(provider.active, 0)

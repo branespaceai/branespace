@@ -9,6 +9,7 @@ from threading import Event as ThreadEvent
 from threading import Lock, Thread
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
@@ -23,9 +24,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.facts import (
     SequentialComputerMoveFacts,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.ledger import (
-    SequentialComputerFactLedgerAdapter,
-)
 from branespace.app.services.agents.runs.sequential.execution.coordinator.computer import (
     _compose_sequential_computer_callback,
 )
@@ -38,21 +36,14 @@ from branespace.data_layer.sqlite.agents.delegations.computer_operation_approval
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
     SQLiteComputerDelegationPolicyStore,
     read_computer_delegation_policy,
 )
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
@@ -72,10 +63,7 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
     computer_delegation_policy_from_value,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
-from tests.support.substrate.home import sqlite_session
 
 _PRIVATE_ARGUMENT = "direct-computer-private-argument-26453761"
 
@@ -97,23 +85,22 @@ class _BoundaryClock:
 @contextmanager
 def _write_lock_boundary(
     *,
-    transactions: SQLiteUnitOfWork,
+    storage: RunStorage,
     database: Path,
-    target_transaction: int,
     clock: _BoundaryClock,
     boundary_time: str,
     boundary_action: Callable | None = None,
 ):
-    original_transaction = transactions.transaction
-    transaction_count = 0
+    original_write = RunStorage.write
+    boundary_count = 0
     errors: list[BaseException] = []
 
     @contextmanager
-    def boundary_transaction():
-        nonlocal transaction_count
-        transaction_count += 1
+    def boundary_transaction(owner, operation):
+        nonlocal boundary_count
         holder: Thread | None = None
-        if transaction_count == target_transaction:
+        if owner is storage and operation == "move.intent":
+            boundary_count += 1
             held = ThreadEvent()
             attempted = ThreadEvent()
 
@@ -142,8 +129,8 @@ def _write_lock_boundary(
                 raise errors[0]
             attempted.set()
         try:
-            with original_transaction() as scope:
-                yield scope
+            with original_write(owner, operation) as phase:
+                yield phase
         finally:
             if holder is not None:
                 holder.join(10.0)
@@ -152,31 +139,10 @@ def _write_lock_boundary(
                 if errors:
                     raise errors[0]
 
-    transactions.transaction = boundary_transaction  # type: ignore[method-assign]
-    try:
+    with patch.object(RunStorage, "write", boundary_transaction):
         yield
-    finally:
-        transactions.transaction = original_transaction  # type: ignore[method-assign]
-
-
-class _LogicalComputerPredicate:
-    def __init__(self, storage, claim):
-        self.storage, self.claim = storage, claim
-        self.phases = []
-
-    def require_callback_admission_in_current_transaction(
-        self, *, scope, role, callback_ordinal, storage_phase
-    ):
-        self.storage.require_phase(storage_phase, scope=scope)
-        self.phases.append(storage_phase)
-        current = storage_phase.session.sequential_delegations.get(self.claim.delegation.delegation_id)
-        if current != self.claim.delegation or callback_ordinal != 1:
-            raise RuntimeError("fixture callback delegation changed")
-        return current.revision + 1
-
-    def accept_callback_settlement(self, *, role, callback_ordinal, move):
-        self.storage._require_available("callback.settlement.accept")
-        return move is not None and move.state is MoveState.COMPLETED and move.sequence == callback_ordinal
+    if boundary_count != 1:
+        raise AssertionError("computer intent writer boundary was not reached exactly once")
 
 
 class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
@@ -208,66 +174,19 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 prepared.semantic_input.provider_context["computer_plan"]
             )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                runtime_store = SQLiteRuntimeStore(connection)
-                events = SQLiteEventStore(connection)
-                relations = SQLiteRelationStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
                 delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
+                    connection, transactions=SQLiteUnitOfWork(connection),
                 )
-                operations = SQLiteSequentialRunComputerExecutionStore(
-                    connection,
-                    transactions=transactions,
+                logical_storage = RunStorage(claim._storage_provider, claim._history)
+                self.addCleanup(logical_storage.close)
+                predicate = claim.bind_move_session_predicate(
+                    currentness=prepared.currentness, storage=logical_storage,
                 )
-                approvals = SQLiteSequentialComputerOperationApprovalStore(
-                    connection,
-                    transactions=transactions,
+                lifecycle = SequentialAgentMoveLifecycleOwner(
+                    job=claim.job, run=claim.run,
+                    actor_id=metadata["agent_provider_plugin_id"],
+                    storage=logical_storage, session=predicate,
                 )
-                runtime = RuntimeService(
-                    runtime=runtime_store,
-                    events=events,
-                    transactions=transactions,
-                )
-                branes = BraneRegistryService(
-                    branes=SQLiteBraneStore(connection),
-                    relations=relations,
-                    events=events,
-                    transactions=transactions,
-                )
-                logical_storage = None
-                if logical:
-                    from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-                        RunStorage,
-                    )
-
-                    reader = claim._storage_provider.preparation_reader()
-                    try:
-                        history = reader.observe_current().history
-                    finally:
-                        reader.close()
-                    logical_storage = RunStorage(claim._storage_provider, history)
-                    self.addCleanup(logical_storage.close)
-                    predicate = _LogicalComputerPredicate(logical_storage, claim)
-                    lifecycle = SequentialAgentMoveLifecycleOwner(
-                        job=claim.job, run=claim.run,
-                        actor_id=metadata["agent_provider_plugin_id"],
-                        storage=logical_storage, session=predicate,
-                    )
-                else:
-                    predicate = claim.bind_move_session_predicate(
-                        currentness=prepared.currentness,
-                        storage=sqlite_session(connection, transactions),
-                    )
-                    lifecycle = SequentialAgentMoveLifecycleOwner(
-                        job=claim.job,
-                        run=claim.run,
-                        actor_id=metadata["agent_provider_plugin_id"],
-                        runtime_store=runtime_store,
-                        runtime=runtime,
-                        transactions=transactions,
-                        session=predicate,
-                    )
                 callback = SequentialAgentComputerCallback(
                     identity=SequentialComputerCallbackIdentity(
                         invocation_id=metadata["invocation_id"],
@@ -285,22 +204,7 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                         computer_plan=computer_plan,
                     ),
                     currentness=prepared.currentness,
-                    persistence=SequentialComputerCallbackPersistence(storage=logical_storage)
-                    if logical else SequentialComputerCallbackPersistence(
-                        transactions=transactions,
-                        delegations=delegations,
-                        approvals=approvals,
-                        operations=operations,
-                        read_policy=lambda scope: (
-                            read_computer_delegation_policy(connection).policy
-                        ),
-                        ledger=SequentialComputerFactLedgerAdapter(
-                            transactions=transactions,
-                            events=events,
-                            relation_writer=branes,
-                            relation_store=relations,
-                        ),
-                    ),
+                    persistence=SequentialComputerCallbackPersistence(storage=logical_storage),
                     lifecycle=lifecycle,
                     process_gates=prepared.computer_process_gates,
                 )
@@ -443,57 +347,25 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
             )
             clock = _BoundaryClock(initial_time)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                runtime_store = SQLiteRuntimeStore(connection)
-                events = SQLiteEventStore(connection)
-                relations = SQLiteRelationStore(connection)
                 transactions = SQLiteUnitOfWork(connection)
-                delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
-                )
-                runtime = RuntimeService(
-                    runtime=runtime_store,
-                    events=events,
-                    transactions=transactions,
-                )
-                branes = BraneRegistryService(
-                    branes=SQLiteBraneStore(connection),
-                    relations=relations,
-                    events=events,
-                    transactions=transactions,
-                )
+                delegations = SQLiteSequentialRunDelegationStore(connection, transactions=transactions)
+                storage = RunStorage(claim._storage_provider, claim._history)
+                self.addCleanup(storage.close)
                 predicate = claim.bind_move_session_predicate(
-                    currentness=prepared.currentness,
-                    storage=sqlite_session(connection, transactions),
+                    currentness=prepared.currentness, storage=storage,
                 )
                 lifecycle = SequentialAgentMoveLifecycleOwner(
-                    job=claim.job,
-                    run=claim.run,
-                    actor_id=metadata["agent_provider_plugin_id"],
-                    runtime_store=runtime_store,
-                    runtime=runtime,
-                    transactions=transactions,
-                    session=predicate,
+                    job=claim.job, run=claim.run,
+                    actor_id=metadata["agent_provider_plugin_id"], storage=storage, session=predicate,
                 )
-                with predicate._storage.read_snapshot():
-                    history = predicate._storage.history.current()
                 computer = _compose_sequential_computer_callback(
-                    prepared=prepared,
-                    metadata=metadata,
-                    transactions=predicate._storage.transactions,
-                    delegations=predicate._storage.sequential_delegations,
-                    lifecycle=lifecycle,
-                    events=predicate._storage.events,
-                    relations=predicate._storage.relations,
-                    branes=branes,
-                    storage=predicate._storage,
-                    expected_history=history,
+                    prepared=prepared, metadata=metadata, lifecycle=lifecycle,
+                    storage=storage, expected_history=storage.history,
                 )
                 callback = computer.callback
                 callback._timestamp_now = clock
                 assert callback._approval_ceremony is not None
                 callback._approval_ceremony._timestamp_now = clock
-                target_transaction = 1 if approval_requirement == "run_delegated" else 3
                 provider_effect_calls = 0
 
                 def replace_policy(connection):
@@ -515,9 +387,8 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
 
                 with (
                     _write_lock_boundary(
-                        transactions=transactions,
+                        storage=storage,
                         database=database_path(arranged.app_home),
-                        target_transaction=target_transaction,
                         clock=clock,
                         boundary_time=boundary_time,
                         boundary_action=replace_policy if tighten_policy else None,
@@ -576,10 +447,14 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 if tighten_policy:
                     self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
                     self.assertEqual(delegation.scope.payload["allowance_total"], 2)
-                    self.assertIsNone(computer.approvals.get_nonterminal_for_run(claim.run.id))
+                    self.assertIsNone(SQLiteSequentialComputerOperationApprovalStore(
+                        connection, transactions=transactions,
+                    ).get_nonterminal_for_run(claim.run.id))
                 elif approval_requirement == "run_delegated":
                     self.assertIs(delegation.state, SequentialRunDelegationState.EXPIRED)
-                    self.assertIsNone(computer.approvals.get_nonterminal_for_run(claim.run.id))
+                    self.assertIsNone(SQLiteSequentialComputerOperationApprovalStore(
+                        connection, transactions=transactions,
+                    ).get_nonterminal_for_run(claim.run.id))
                 else:
                     self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
                     approval = connection.execute(
