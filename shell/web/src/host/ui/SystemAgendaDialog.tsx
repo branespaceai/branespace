@@ -10,6 +10,8 @@ interface SystemAgendaDialogProps {
   readonly closeDisabled?: boolean;
   readonly onClose: () => void;
   readonly children: JSX.Element;
+  readonly headerActions?: JSX.Element;
+  readonly footer?: JSX.Element;
   readonly wizard?: boolean;
   readonly size?: "default" | "small";
 }
@@ -19,6 +21,7 @@ export function SystemAgendaDialog(props: SystemAgendaDialogProps) {
     description={props.description} closeLabel={props.closeLabel}
     closeDisabled={props.closeDisabled} dismissOnOutside={!props.wizard}
     size={props.size === "small" ? "small" : "large"} fill={props.wizard} onClose={props.onClose}
+    headerActions={props.headerActions} footer={props.footer}
     titleAccessory={<Show when={props.titleInfo}>{info =>
       <UiTooltip material="glass" label={info()}>{id =>
         <Button variant="quiet" class="br-icon-button" aria-label={`${props.title} information`}

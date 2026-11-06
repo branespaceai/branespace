@@ -35,7 +35,7 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
     <section class="operational-history" aria-label="Failure history" aria-busy={loading()}>
       <Show when={error()}>
         <p role="alert">History is unavailable. The failure remains unresolved.</p>
-        <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load(after())}>Refresh history</Button>
+        <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load(after())}>Refresh history</Button>
       </Show>
       <Show when={loading()}><p role="status">Reading history…</p></Show>
       <ol>
@@ -46,12 +46,12 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
           </li>
         )}</For>
       </ol>
-      <div class="operational-actions">
+      <div class="operational-pager">
         <Show when={after() !== undefined}>
-          <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load()}>Latest history</Button>
+          <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load()}>Latest history</Button>
         </Show>
         <Show when={page()?.nextCursor}>{(cursor) => (
-          <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load(cursor())}>Older history</Button>
+          <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load(cursor())}>Older history</Button>
         )}</Show>
       </div>
     </section>

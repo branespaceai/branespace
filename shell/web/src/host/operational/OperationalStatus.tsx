@@ -1,8 +1,9 @@
-import { Button } from "@brane-uikit";
+import { Button, Icon } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
+import { UiAlert, UiTooltip } from "../ui/UiPrimitives";
 import { FailureRow } from "./FailureRow";
 import { formatObservationTime } from "./FailureHistory";
 import "./operational.css";
@@ -236,28 +237,37 @@ export function OperationalStatus(props: {
               "Some operations need attention. Unaffected features remain available."}
           closeLabel="Close operational status"
           onClose={closeStatus}
+          headerActions={<UiTooltip label="Refresh status">{id =>
+            <Button variant="quiet" class="br-icon-button" aria-label="Refresh status" aria-describedby={id}
+              disabled={loading()} onClick={() => void refresh(cursor())}><Icon name="reset" /></Button>
+          }</UiTooltip>}
+          footer={<div class="operational-footer">
+            <p class="operational-footer__note">Dismissed warnings stay unresolved. Updated warnings appear again.</p>
+            <div class="br-dialog__actions">
+              <Show when={dismissed().size > 0}>
+                <Button variant="secondary" aria-pressed={showDismissed()} onClick={() => setShowDismissed(value => !value)}>
+                  {showDismissed() ? "Hide dismissed" : "Show dismissed"}
+                </Button>
+              </Show>
+              <Button variant="secondary" disabled={readingWarnings() || props.operations === undefined || snapshot()?.unresolvedCount === 0}
+                onClick={() => void reviewDismissAll()}>{readingWarnings() ? "Reading warnings…" : "Dismiss all"}</Button>
+              <Button variant="secondary" type="button" onClick={closeStatus}>Continue</Button>
+            </div>
+          </div>}
         >
           <div class="operational-status-panel" aria-busy={loading()}>
             <div class="operational-toast-mount" ref={setDialogToastMount} />
             <Show when={unavailable()}>
-              <p role="alert">Status unavailable. Continue using unaffected features.</p>
-              <Show when={snapshot()}>{(last) => <p>Last known status · {formatObservationTime(last().observedAt)} · stale</p>}</Show>
+              <UiAlert severity="warning" role="alert" title="Status unavailable">
+                Continue using unaffected features.
+                <Show when={snapshot()}>{(last) => (
+                  <span class="operational-status__stale">Last known status · {formatObservationTime(last().observedAt)} · stale</span>
+                )}</Show>
+              </UiAlert>
             </Show>
-            <div class="operational-toolbar">
-              <p>Dismissed warnings stay unresolved. Updated warnings appear again.</p>
-              <div class="operational-actions">
-                <Show when={dismissed().size > 0}>
-                  <Button variant="secondary" aria-pressed={showDismissed()} onClick={() => setShowDismissed(value => !value)}>
-                    {showDismissed() ? "Hide dismissed" : "Show dismissed"}
-                  </Button>
-                </Show>
-                <Button variant="secondary" disabled={readingWarnings() || props.operations === undefined || snapshot()?.unresolvedCount === 0}
-                  onClick={() => void reviewDismissAll()}>{readingWarnings() ? "Reading warnings…" : "Dismiss all"}</Button>
-              </div>
-            </div>
-            <Show when={dismissError()}>{message => <p role="alert">{message()}</p>}</Show>
+            <Show when={dismissError()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
             <Show when={visibleFailures().length > 0} fallback={<Show when={!loading() && snapshot()}>
-              <p>{snapshot()?.failures.length ? "All warnings on this page are dismissed. They remain unresolved." : "No warnings on this page."}</p>
+              <p class="operational-empty">{snapshot()?.failures.length ? "All warnings on this page are dismissed. They remain unresolved." : "No warnings on this page."}</p>
             </Show>}>
               <div class="system-inventory__scroll" tabIndex={0} aria-label="Operational warnings table">
                 <table class="system-inventory__table operational-table" aria-label="Operational warnings">
@@ -273,15 +283,13 @@ export function OperationalStatus(props: {
                 </table>
               </div>
             </Show>
-            <div class="operational-actions">
+            <div class="operational-pager">
               <Show when={cursor() !== undefined}>
-                <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(undefined)}>First page</Button>
+                <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void refresh(undefined)}>First page</Button>
               </Show>
               <Show when={snapshot()?.nextCursor}>{(next) => (
-                <Button variant="secondary" type="button" class="system-action" disabled={loading() || unavailable()} onClick={() => void refresh(next())}>More failures</Button>
+                <Button variant="secondary" size="small" type="button" disabled={loading() || unavailable()} onClick={() => void refresh(next())}>More failures</Button>
               )}</Show>
-              <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(cursor())}>Refresh status</Button>
-              <Button variant="secondary" type="button" class="system-action" onClick={closeStatus}>Continue</Button>
             </div>
           </div>
         </SystemAgendaDialog>
@@ -289,12 +297,14 @@ export function OperationalStatus(props: {
       <Show when={open() && dismissReview()}>{captured => (
         <SystemAgendaDialog title="Dismiss all warnings?" size="small"
           description={`Hide ${captured().size} ${captured().size === 1 ? "warning" : "warnings"} in this tab until it is reloaded.`}
-          closeLabel="Cancel dismissing warnings" onClose={() => setDismissReview(undefined)}>
-          <p>The issues remain unresolved and Operational status will not change. No operation will be retried.</p>
-          <p>You can show dismissed warnings again. New or changed warnings will remain visible.</p>
-          <div class="operational-actions">
+          closeLabel="Cancel dismissing warnings" onClose={() => setDismissReview(undefined)}
+          footer={<div class="br-dialog__actions">
             <Button variant="secondary" onClick={() => setDismissReview(undefined)}>Cancel</Button>
             <Button variant="primary" onClick={confirmDismissAll}>Dismiss warnings</Button>
+          </div>}>
+          <div class="operational-confirm">
+            <p>The issues remain unresolved and Operational status will not change. No operation will be retried.</p>
+            <p>You can show dismissed warnings again. New or changed warnings will remain visible.</p>
           </div>
         </SystemAgendaDialog>
       )}</Show>
