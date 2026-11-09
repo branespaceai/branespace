@@ -62,6 +62,7 @@ from .dtos import (
 )
 from .embedding_metadata import resolve_embedding_vector_space
 from .storage import (
+    captured_model_provider,
     model_options_inputs,
     model_options_storage,
     model_options_storage_scope,
@@ -305,21 +306,13 @@ def _resolve_model_provider_option_with_captured_resolver(
     """Resolve one option through a pre-captured exact callback."""
 
     try:
-        if (
-            type(provider) is not ActiveCapabilityProviderDescriptor
-            or type(resolver_reference) is not ModelProviderOptionsResolverReference
-            or type(authority) is not ModelEmbeddingProviderAuthorityDescriptor
-            or type(activation) is not ActivatedPluginManifestDigest
-            or type(sidecar) is not ProviderContractSidecarResult
-            or object.__getattribute__(resolver_reference, "resolver") is not resolver_callable
-        ):
-            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
-        selected = _SelectedModelProvider(
+        selected = captured_model_provider(
             provider=provider,
-            resolver=resolver_reference,
+            resolver_reference=resolver_reference,
+            resolver_callable=resolver_callable,
             authority=authority,
             activation=activation,
-            sidecars=(sidecar,),
+            sidecar=sidecar,
             provider_artifact_digest=provider_artifact_digest,
         )
         result = _query_selected_model_provider_options(
@@ -331,18 +324,22 @@ def _resolve_model_provider_option_with_captured_resolver(
             resolver_callable=resolver_callable,
             **model_options_inputs(app_home, runtime_snapshot, revalidate=revalidate),
         )
-        if (
-            result.state != MODEL_PROVIDER_OPTIONS_READY
-            or len(result.options) != 1
-            or result.options[0].model_id != model_id
-            or result.options[0].availability != MODEL_PROVIDER_OPTION_AVAILABLE
-        ):
-            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
-        return result.options[0]
+        return _resolved_model_provider_option(result, model_id=model_id)
     except ModelProviderOptionsError:
         raise
     except Exception:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
+
+
+def _resolved_model_provider_option(result, *, model_id):
+    if (
+        result.state != MODEL_PROVIDER_OPTIONS_READY
+        or len(result.options) != 1
+        or result.options[0].model_id != model_id
+        or result.options[0].availability != MODEL_PROVIDER_OPTION_AVAILABLE
+    ):
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+    return result.options[0]
 
 
 def inspect_model_provider_option(

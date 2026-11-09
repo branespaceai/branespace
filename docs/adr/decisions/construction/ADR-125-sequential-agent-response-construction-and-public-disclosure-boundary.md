@@ -50,9 +50,6 @@ a serializer hook would authorize disclosure too late. HTTP duplicate suppressio
 must also cover construction and release across restart and concurrent workers.
 Known Run success with withheld disclosure needs a distinct command-result family.
 
-The admission gate is met: exact consent, authority, restart and disclosure
-choices span CLI and HTTP, with materially different alternatives below.
-
 ## Decision
 
 Branespace admits one optional constructed-disclosure path for the first live
@@ -274,8 +271,6 @@ constructed result; they do not pair flows, call operators, or own replay
 truth. The data layer owns only the existing operation-specific HTTP CAS and
 retention rules, not a generic flow ledger.
 
-The companion fixes v2 mechanics and leaves ADR-123's v1 companion unchanged.
-
 Production eligibility requires the exact package and reproduced digests; a
 reviewed, pinned, contract-declared no-effect local provider and ADR-118
 sidecar; operation adapters; runtime-stop, replay, sink, diagnostic, and
@@ -300,8 +295,5 @@ response replay, exactly-once delivery, hard deadlines, hostile-plugin containme
 filter correctness, or public distribution and release policy.
 
 ## Consequences
-
-The Run remains durable truth while a host-sealed linear operator stack acts on
-transient public text; operators target contracts and surfaces share meaning.
 
 Costs are a v2 family, combined consent, durable HTTP custody, explicit Run-success/disclosure states, and no lost-output recovery, preferable to hidden interception or false v1 identity.

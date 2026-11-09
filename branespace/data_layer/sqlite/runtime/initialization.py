@@ -39,18 +39,53 @@ _HEADER_SQL = (
     "BEGIN SELECT RAISE(ABORT, 'Core bootstrap receipt is immutable'); END",
 )
 _HEADER_CHECKSUM = hashlib.sha256("\n".join(_HEADER_SQL).encode()).hexdigest()
+_HEADER_FIELDS = (
+    "singleton", "store_id", "history_id", "initialization_id", "bootstrap_digest", "schema_checksum",
+)
+_IDENTITY_EVENT_FIELDS = (
+    "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at",
+)
+_IDENTITY_OBSERVATION_COLUMNS = ",".join((
+    "(SELECT COUNT(*) FROM identity_headers) AS identity_header_count",
+    "(SELECT COUNT(*) FROM identity_initializations) AS identity_confirmation_count",
+    *(f"ih.{name} AS identity_header_{name}" for name in _HEADER_FIELDS),
+    *(f"ii.{name} AS identity_{name}" for name in _IDENTITY_EVENT_FIELDS),
+    "ib.id AS identity_brane_id", "ib.brane_type AS identity_brane_type",
+    "ib.source_event_id AS identity_source_event_id", "ib.created_at AS identity_brane_created_at",
+    *(f"ic.{name} AS identity_creation_{name}" for name in _IDENTITY_EVENT_FIELDS),
+))
+
+
+def _identity_from_headers(rows):
+    row = None if len(rows) != 1 else rows[0]
+    if row is None or row["singleton"] != 1 or row["schema_checksum"] != _HEADER_CHECKSUM:
+        raise CoreStorageUnavailable("Core namespace identity is unavailable.")
+    return CoreStoreIdentity(
+        row["store_id"], row["history_id"], row["initialization_id"], row["bootstrap_digest"]
+    )
+
+
+def _identity_from_observation(row):
+    """Decode the same header and canonical graph inside a bounded owner read."""
+    row = dict(row)
+    headers = (
+        ({name: row["identity_header_" + name] for name in _HEADER_FIELDS},)
+        if row["identity_header_count"] == 1 else ()
+    )
+    identity = _identity_from_headers(headers)
+    confirmations = (
+        ({name.removeprefix("identity_"): row[name] for name in row
+          if name.startswith("identity_")},)
+        if row["identity_confirmation_count"] == 1 else ()
+    )
+    SQLiteCoreStorageBootstrap._require_canonical_identity_rows(confirmations, identity)
+    return identity
 
 
 def read_core_storage_header(connection) -> CoreStoreIdentity:
     """Read adapter custody inside the caller's already admitted snapshot."""
     rows = connection.execute("SELECT * FROM core_bootstrap_receipt LIMIT 2").fetchall()
-    row = None if len(rows) != 1 else rows[0]
-    if row is None or row["singleton"] != 1 or row["schema_checksum"] != _HEADER_CHECKSUM:
-        raise CoreStorageUnavailable("Core namespace identity is unavailable.")
-    identity = CoreStoreIdentity(
-        row["store_id"], row["history_id"], row["initialization_id"], row["bootstrap_digest"]
-    )
-    return identity
+    return _identity_from_headers(rows)
 
 
 def read_core_store_identity(connection) -> CoreStoreIdentity:
@@ -187,24 +222,19 @@ class SQLiteCoreStorageBootstrap:
     def _require_canonical_identity(connection, identity):
         # The initialization and its exact graph witnesses form one bounded
         # observation, rather than four point reads through separate stores.
-        event_columns = (
-            "sequence",
-            "id",
-            "event_type",
-            "actor_id",
-            "source",
-            "payload_json",
-            "created_at",
-        )
         rows = connection.execute(
             "SELECT e.*, b.id AS brane_id, b.brane_type, b.source_event_id, "
             "b.created_at AS brane_created_at, "
-            + ", ".join(f"c.{name} AS creation_{name}" for name in event_columns)
+            + ", ".join(f"c.{name} AS creation_{name}" for name in _IDENTITY_EVENT_FIELDS)
             + " FROM events e LEFT JOIN branes b ON b.id = ? "
             "LEFT JOIN events c ON c.id = b.source_event_id "
             "WHERE e.event_type = ? LIMIT 2",
             (identity.store_id, CORE_STORE_INITIALIZED_EVENT),
         ).fetchall()
+        SQLiteCoreStorageBootstrap._require_canonical_identity_rows(rows, identity)
+
+    @staticmethod
+    def _require_canonical_identity_rows(rows, identity):
         if len(rows) != 1:
             raise CoreStorageUnavailable("Core initialization confirmation is unavailable.")
         row = rows[0]
@@ -232,7 +262,7 @@ class SQLiteCoreStorageBootstrap:
         creation = (
             None
             if row["creation_id"] is None
-            else event_from_row({name: row[f"creation_{name}"] for name in event_columns})
+            else event_from_row({name: row[f"creation_{name}"] for name in _IDENTITY_EVENT_FIELDS})
         )
         require_brane_fact(brane, creation, brane_type=CORE_STORE_BRANE_TYPE)
         if creation.actor_id != "local.node.operator":

@@ -60,7 +60,7 @@ class SourcePhaseFacts:
 
 
 class SourcePhaseReader:
-    """An adapter-owned, callback-free acquisition with an independent readback."""
+    """An adapter-owned, callback-free acquisition with fresh source confirmation."""
 
     __slots__ = ("_pins", "_components", "_input_decoder")
 
@@ -70,6 +70,10 @@ class SourcePhaseReader:
         self._input_decoder = InputRecordDecoder()
 
     def acquire(self, storage, *, plugin_ids, runtime_cursor, **selectors):
+        roots = self._roots(storage, plugin_ids, runtime_cursor, selectors)
+        return self._read(storage._connection, roots, plugin_ids, runtime_cursor)
+
+    def _roots(self, storage, plugin_ids, runtime_cursor, selectors):
         if (
             _pins(storage) != self._pins
             or type(plugin_ids) is not tuple
@@ -77,10 +81,13 @@ class SourcePhaseReader:
         ):
             raise AuthorizationCeremonyUnavailable
         storage._require_read_participants()
-        roots = InputRoots(**selectors)
-        return self._read(storage._connection, roots, plugin_ids, runtime_cursor)
+        return InputRoots(**selectors)
 
     def _read(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None):
+        records = self._records(connection, roots, plugin_ids, runtime_cursor, cursor=cursor)
+        return self._decode(records, roots, plugin_ids, runtime_cursor, cursor=cursor)
+
+    def _records(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None, extra_parts=()):
         require_components(self._components)
         access = self._components.access(connection)
         storage_records = ()
@@ -105,6 +112,7 @@ class SourcePhaseReader:
             *storage_parts,
             current_input_query_parts(roots, bind=access.bind, dialect=self._components.dialect),
             activation.query_parts(plugin_ids, bind=access.bind, dialect=self._components.dialect),
+            *extra_parts,
         )
         if cursor is not None and cursor != runtime_cursor:
             parts += (_cursor_parts(cursor, access),)
@@ -113,6 +121,9 @@ class SourcePhaseReader:
         )
         if len(records) > queries.MAX_PHASE_ROWS:
             raise AuthorizationCeremonyUnavailable
+        return records
+
+    def _decode(self, records, roots, plugin_ids, runtime_cursor, *, cursor=None):
         if cursor is not None and cursor != runtime_cursor:
             _require_cursor(records, cursor, runtime_cursor)
         grouped = queries.split_records(
@@ -157,3 +168,6 @@ class SourcePhaseReader:
         )
         _ISSUED_FACTS[id(facts)] = facts
         return observation, facts
+
+
+_SOURCE_READER_DISPATCH = (SourcePhaseReader, tuple(vars(SourcePhaseReader).items()))

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 import pymysql
 
+from branespace.data_layer.mysql.database.change_tracking import MutationProfile
 from branespace.data_layer.mysql.database.connection import (
     SESSION_SQL_MODE,
     open_connection,
@@ -53,7 +54,24 @@ class MySQLRuntimeConnections:
             ),
         )
         self.fact_retention = self._owner.fact_retention
-        self._structural_profile = None
+        self._structural_profile_entry = None
+
+    @property
+    def _structural_profile(self):
+        """Preserve the readonly key view of the one retained profile entry."""
+        entry = self._structural_profile_entry
+        return None if entry is None else entry[0]
+
+    @_structural_profile.setter
+    def _structural_profile(self, value):
+        if value is None:
+            self._structural_profile_entry = None
+        elif type(value) is tuple and len(value) == 2 and type(value[1]) is MutationProfile:
+            self._structural_profile_entry = value
+        else:
+            entry = self._structural_profile_entry
+            profile = entry[1] if entry is not None and entry[0] == value else None
+            self._structural_profile_entry = value, profile
 
     @contextmanager
     def session(

@@ -58,14 +58,19 @@ def row(
 def _read_parameters(connection, parameters, clob_parameters):
     if not clob_parameters:
         return parameters
-    # Long string binds (including setinputsizes(CLOB)) fail in native SELECTs.
-    # Temporary LOB locators retain full input. Cursor/connection custody releases
-    # their references; LOB.close() is not a temporary-LOB free operation.
+    # Short nonempty text fits a value bind without creating a locator that
+    # retires the connection lease. Keep empty CLOB distinct from Oracle's NULL
+    # empty VARCHAR2. Long SELECT inputs still require temporary LOB locators;
+    # LOB.close() is not a temporary-LOB free operation.
     result = dict(parameters) if isinstance(parameters, Mapping) else list(parameters)
     for name in clob_parameters:
         key = name if isinstance(result, dict) else int(name) - 1
-        if result[key] is not None:
-            result[key] = connection.createlob(DB_TYPE_CLOB, result[key])
+        value = result[key]
+        if value is None or (
+            type(value) is str and 0 < len(value) <= 4000 and len(value.encode("utf-8")) <= 4000
+        ):
+            continue
+        result[key] = connection.createlob(DB_TYPE_CLOB, value)
     return result
 
 

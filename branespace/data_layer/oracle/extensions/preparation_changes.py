@@ -87,7 +87,7 @@ class OracleProfilePreparationSessionReader:
                 scope is not None or observation is not None and observation.cursor != cursor
             ):
                 observation, changes = read_current_preparation_frontier(
-                    self._connection, dialect="oracle", cursor=cursor, runtime_only=runtime_only,
+                    self._connection, dialect="oracle", cursor=cursor, runtime_only=runtime_only, reader=self,
                     expected_store_id=self._expected_store_id, expected_revision=self._expected_revision,
                     expected_history=self._expected_history, observation=observation,
                 )
@@ -505,3 +505,7 @@ def _cursor_head(connection, sequence):
 
 
 _ORIGINAL_OBSERVE_CURRENT = OracleProfilePreparationChangeReader.observe_current
+
+_OAUTH_SOURCE_CONFIRMATION_DISPATCH = (
+    OracleProfilePreparationChangeReader, tuple(vars(OracleProfilePreparationChangeReader).items()),
+)

@@ -91,3 +91,19 @@ def prepared_has_capability_name(
         request_envelope.capability_name == capability_name
         or request_envelope.selected_capability_name == capability_name
     )
+
+
+class _ProviderEntryObservation:
+    """One host invocation's entry/refusal bookkeeping; never a durable verdict."""
+
+    def __init__(self, invocation_id, binding):
+        self.invocation_id, self.binding = invocation_id, binding
+        self.entered = self.refused = self.failed = False
+
+    def require(self, request, binding):
+        if request.invocation_id != self.invocation_id or binding is not self.binding:
+            raise ValueError("Provider entry observation differs.")
+
+    @property
+    def confirmed_no_entry(self):
+        return self.refused and not self.entered and not self.failed

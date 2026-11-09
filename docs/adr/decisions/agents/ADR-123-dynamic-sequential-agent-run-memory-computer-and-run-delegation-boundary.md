@@ -6,6 +6,17 @@ Date: 2026-07-26
 
 Accepted
 
+Amended in place 2026-11-05: cancellation of an exactly bound durable turn no
+longer assumes its execution authority remains ready after worker return. The
+original owner selects `operator_cancelled` for ready authority or
+`outer_authority_revoked` for known denial inside the revocation writer. Explicit
+callers retain their reason-specific admission checks. After the delegation CAS
+wins, cancellation closure admits current ready or denied facts, preserving the
+winning reason despite later denial or reapproval. Unavailable evidence, changed
+private custody, unknown effects/commits and unproven termination still prohibit
+closure. This corrects a stranded running Run after an acknowledged cancellation
+request and grant revocation; it grants no new execution or disclosure authority.
+
 Clarified 2026-11-05 with ADR-175: initial challenge preparation, expiry,
 approval and invalidation each own one admitted writer. Their native commands
 return exact validated receipts; acknowledged commit and confirmed cleanup

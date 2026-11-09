@@ -122,11 +122,14 @@ class StorageSetupOperationsTests(unittest.TestCase):
                 mysql,
                 dict(database="core", runtime_account_host="%", operator_account_host="%"),
             ),
-            (SQLServerCoreDestination, sqlserver, dict(database="core", namespace="core")),
+            (SQLServerCoreDestination, sqlserver, dict(database="core", namespace="dbo")),
         ]
         for cls, managed_factory, extra in cases:
             with self.subTest(engine=cls.__name__):
                 target = cls(**{**common, **extra})
+                if cls is SQLServerCoreDestination:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        replace(target, namespace="core")
                 self.assertEqual(target.transport, "tls")
                 local = replace(target, transport="local-tcp")
                 self.assertEqual(local.runtime(SimpleNamespace()).host, "127.0.0.1")
@@ -137,6 +140,7 @@ class StorageSetupOperationsTests(unittest.TestCase):
                     replace(local, host="192.168.1.10")
                 with self.assertRaises(CoreStorageUnavailable):
                     managed_factory(SimpleNamespace(destination=local.to_bytes()))
+        self.assertEqual(self.owner.inspect()["state"], "blank")
         profile = setup_profile(self.home, "personal-core.v1", "branespace.storage.oracle.bundled")
         inputs = dict(
             host="localhost",
@@ -149,6 +153,7 @@ class StorageSetupOperationsTests(unittest.TestCase):
             operator_user="BRANE_CORE",
             transport="local-tcp",
             tls_ca_certificate="",
+            backup_directory="",
         )
         intent = profile.prepare(inputs)
         self.assertEqual(json.loads(intent.destination)["transport"], "local-tcp")

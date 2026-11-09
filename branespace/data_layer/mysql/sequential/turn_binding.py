@@ -1,5 +1,6 @@
 """Bounded native facts and exact writer custody for conversation/Run binding."""
 
+from branespace.data_layer.agent_custody.turns.consent_reads import read_turn_consent
 from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.mysql.database.event_queries import (
@@ -21,10 +22,12 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class MySQLFunctionToolTurnStore:
-    def __init__(self, connection, transactions, *, turns, events, branes, relations, challenges):
+    def __init__(self, connection, transactions, *, turns, events, branes, relations, challenges, consent_reader=None):
         self._connection, self._transactions = (connection, transactions)
         self._turns, self._events = (turns, events)
         self._branes, self._relations, self._challenges = (branes, relations, challenges)
+
+        self._consent_reader = consent_reader
 
     def _require_participants(self):
         for participant in (
@@ -42,6 +45,9 @@ class MySQLFunctionToolTurnStore:
                     "Function-tool turn participant belongs to another session."
                 )
         return self._turns._current_history()
+
+    def consent_facts(self, turn_id, *, caller_session):
+        return read_turn_consent(self, turn_id, caller_session=caller_session)
 
     def by_id(self, turn_id):
         turn_id = validate_uuid("turn_id", turn_id)

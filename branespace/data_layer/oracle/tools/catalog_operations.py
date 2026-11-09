@@ -12,6 +12,8 @@ from oracledb import Error
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_catalog_batch,
     read_historical_catalog,
+    read_public_saved_binding_facts,
+    saved_binding_implementations,
 )
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
@@ -25,6 +27,9 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore, _relation
 from branespace.data_layer.oracle.tools.recipient_acceptance import OracleRecipientAcceptanceStore
+from branespace.data_layer.oracle.tools.remote_client_selections import (
+    OracleRemoteClientSelectionStore,
+)
 from branespace.data_layer.oracle.tools.remote_sources import OracleRemoteSourceStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.data_layer.transactions.observations import (
@@ -221,6 +226,13 @@ class OracleCatalogOperationStore:
                 raise ValueError
             return current
 
+    def public_saved_binding_facts(self, revision, *, source_id, readiness_revision, scope=None):
+        """Complete public metadata in the existing exact read or writer phase."""
+        return read_public_saved_binding_facts(
+            self, revision, source_id=source_id, readiness_revision=readiness_revision,
+            scope=scope, dialect='oracle', implementations=_SAVED_READERS,
+        )
+
     def historical_observation_at(self, revision: int) -> CatalogOperation:
         """Inspect saved lineage only; this establishes no currentness or custody."""
         with self._read_snapshot():
@@ -364,46 +376,20 @@ class OracleCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            value = expected.record.payload
             authorization = self._require_recipient(expected.record, observation=True)
-            own = native_row(
-                self._connection,
-                "SELECT sequence FROM events WHERE event_type IN ( 'kernel.agent_tool.catalog.reserved', "
-                "'kernel.agent_tool.catalog.dispatch_started', 'kernel.agent_tool.catalog.observed', "
-                "'kernel.agent_tool.catalog.rejected') AND (JSON_VALUE(payload_json, "
-                "'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = :1 AND event_type = "
-                "'kernel.agent_tool.catalog.observed'",
-                (value["operation_id"],),
+            ctes, query, parameters = _currentness_parts(expected)
+            currentness = native_row(
+                self._connection, "WITH " + ctes + " " + query, parameters,
             )
-            conflict = native_row(
-                self._connection,
-                "SELECT later.payload_json FROM events later JOIN events reserved ON reserved.event_type = "
-                "'kernel.agent_tool.catalog.reserved' AND (JSON_VALUE(reserved.payload_json, "
-                "'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = (JSON_VALUE(later.payload_json, "
-                "'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) WHERE later.event_type = "
-                "'kernel.agent_tool.catalog.observed' AND later.sequence > :1 AND "
-                "(JSON_VALUE(later.payload_json, '$.source_binding_digest.stringOnly()' RETURNING "
-                "VARCHAR2(4000))) = :2 AND (JSON_VALUE(later.payload_json, "
-                "'$.client_binding_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :3 AND "
-                "(JSON_VALUE(reserved.payload_json, '$.record.connection_id.stringOnly()' RETURNING "
-                "VARCHAR2(4000))) = :4 AND coalesce((JSON_VALUE(later.payload_json, "
-                "'$.catalog_digest.stringOnly()' RETURNING VARCHAR2(4000))), CHR(0)) != :5 ORDER BY "
-                "later.sequence FETCH FIRST 1 ROWS ONLY",
-                (
-                    own["sequence"],
-                    value["authority_scope"]["remote_source_binding_digest"],
-                    value["authority_scope"]["remote_client_binding_digest"],
-                    value["connection_id"],
-                    expected.terminal_fact["catalog_digest"],
-                ),
-            )
-            if conflict is not None:
-                fact = parse_bounded_json(conflict["payload_json"], maximum_bytes=32768)
+            if currentness is None:
+                raise ValueError
+            if currentness["conflict_payload_json"] is not None:
+                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32768)
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
                 raise CatalogObservationChanged("catalog_observation_changed")
-            return (own["sequence"], authorization)
+            return (currentness["sequence"], authorization)
 
     def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
         """Read the exact still-authorized dispatch before credential use or admission."""
@@ -709,6 +695,49 @@ def _brane(row):
     return Brane(**row)
 
 
+def _currentness_parts(expected):
+    """The ordinary complete observed-sequence/permanent-conflict query."""
+    value = expected.record.payload
+    return (
+        (
+            'selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( '
+            "'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started', "
+            "'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected') AND "
+            "(JSON_VALUE(payload_json, '$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = "
+            ":sc_operation AND event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS "
+            '(SELECT later.payload_json FROM events later JOIN events reserved ON '
+            "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND "
+            "(JSON_VALUE(reserved.payload_json, '$.operation_id.stringOnly()' RETURNING "
+            "VARCHAR2(4000))) = (JSON_VALUE(later.payload_json, '$.operation_id.stringOnly()' "
+            'RETURNING VARCHAR2(4000))) WHERE later.event_type = '
+            "'kernel.agent_tool.catalog.observed' AND later.sequence > (SELECT sequence FROM "
+            'selected_observation) AND (JSON_VALUE(later.payload_json, '
+            "'$.source_binding_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :sc_source AND "
+            "(JSON_VALUE(later.payload_json, '$.client_binding_digest.stringOnly()' RETURNING "
+            'VARCHAR2(4000))) = :sc_client AND (JSON_VALUE(reserved.payload_json, '
+            "'$.record.connection_id.stringOnly()' RETURNING VARCHAR2(4000))) = :sc_connection AND "
+            "coalesce((JSON_VALUE(later.payload_json, '$.catalog_digest.stringOnly()' RETURNING "
+            'VARCHAR2(4000))), CHR(0)) != :sc_digest ORDER BY later.sequence FETCH FIRST 1 ROWS ONLY)'
+        ),
+        (
+            'SELECT selected_observation.sequence, later_conflict.payload_json AS '
+            'conflict_payload_json FROM selected_observation LEFT JOIN later_conflict ON 1 = 1'
+        ),
+        {
+            "sc_operation": value["operation_id"],
+            "sc_source": value["authority_scope"]["remote_source_binding_digest"],
+            "sc_client": value["authority_scope"]["remote_client_binding_digest"],
+            "sc_connection": value["connection_id"],
+            "sc_digest": expected.terminal_fact["catalog_digest"],
+        },
+    )
+
+
 _GRAPH_READERS = graph_reader_implementations(
     OracleCatalogOperationStore, OracleEventStore, OracleBraneStore, OracleRelationStore,
+)
+
+_SAVED_READERS = saved_binding_implementations(
+    OracleCatalogOperationStore, OracleRemoteClientSelectionStore, OracleConnectionStore,
+    OracleEventStore, OracleBraneStore, OracleRelationStore,
 )

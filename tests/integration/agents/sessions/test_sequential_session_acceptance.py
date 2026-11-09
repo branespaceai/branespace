@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -61,6 +61,94 @@ from tests.support.agents.runs.session_service import (
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_model_only_archive_blocks_new_turns_but_preserves_receipts(self) -> None:
+        self._assert_archive_admission_and_receipt(sequential=False)
+
+    def test_sequential_archive_blocks_new_turns_but_preserves_receipts(self) -> None:
+        self._assert_archive_admission_and_receipt(sequential=True)
+
+    def _assert_archive_admission_and_receipt(self, *, sequential):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
+            command = dict(command_origin="local.cli", authority_scope=AUTHORITY_SCOPE)
+            created = service.create_session(idempotency_key="archive-create", **command)
+            session_id = created.session.session_id
+            arguments = dict(
+                session_id=session_id, preset_id=preset_id, preset_revision=preset_revision,
+                model_id=None, text_blocks=("Accepted before archive",),
+                idempotency_key="archive-first", **command,
+            )
+            if sequential:
+                preset = _create_qwen_sequential_preset(service)
+                arguments.update(
+                    sequential_preset_id=preset.preset_id,
+                    sequential_preset_revision=preset.revision,
+                )
+            accepted = service.submit_turn(**arguments)
+            self.assertFalse(accepted.duplicate)
+            self.assertEqual(accepted.turn.state, "queued")
+
+            def snapshot():
+                summaries = service.list_sessions(include_archived=True)
+                with (
+                    service._execution.provider.session(readonly=True) as storage,
+                    storage.read_snapshot(),
+                ):
+                    events = tuple(storage.events.list_events())
+                    turns = storage.turns.list_for_conversation(
+                        conversation_id=session_id, limit=100,
+                    )
+                objects = tuple(sorted(
+                    (str(path.relative_to(service.app_home)), path.read_bytes())
+                    for path in (service.app_home / "objects").rglob("*") if path.is_file()
+                ))
+                return summaries, events, turns, objects
+
+            before_archive = snapshot()
+            archived = service.archive_session(
+                session_id=session_id, idempotency_key="archive", **command,
+            )
+            self.assertFalse(archived.duplicate)
+            self.assertTrue(archived.session.archived)
+            archived_state = snapshot()
+            self.assertEqual(archived_state[2:], before_archive[2:])
+            self.assertEqual(archived_state[2][0].state, AgentSessionTurnState.QUEUED)
+            replay = service.submit_turn(**arguments)
+            self.assertTrue(replay.duplicate)
+            self.assertEqual(replay.turn.turn_id, accepted.turn.turn_id)
+            self.assertEqual(replay.turn.state, "queued")
+            self.assertEqual(snapshot(), archived_state)
+
+            cancelled = service.cancel_turn(
+                session_id=session_id, turn_id=accepted.turn.turn_id,
+                idempotency_key="archive-cancel", **command,
+            )
+            self.assertEqual(cancelled.turn.state, "cancelled")
+            before_refusals = snapshot()
+            replay = service.submit_turn(**arguments)
+            self.assertTrue(replay.duplicate)
+            self.assertEqual(replay.turn.turn_id, accepted.turn.turn_id)
+            self.assertEqual(replay.turn.state, "cancelled")
+            self.assertEqual(snapshot(), before_refusals)
+            with self.assertRaisesRegex(AgentSessionConflict, "idempotency key"):
+                service.submit_turn(**dict(arguments, text_blocks=("Conflicting request",)))
+            self.assertEqual(snapshot(), before_refusals)
+            fresh = dict(arguments, idempotency_key="archive-fresh", text_blocks=("New content",))
+            with self.assertRaisesRegex(AgentSessionConflict, "archived sessions"):
+                service.submit_turn(**fresh)
+            self.assertEqual(snapshot(), before_refusals)
+            self.assertTrue(before_refusals[0][0].archived)
+
+            restored = service.restore_session(
+                session_id=session_id, idempotency_key="archive-restore", **command,
+            )
+            self.assertFalse(restored.session.archived)
+            following = service.submit_turn(**fresh)
+            self.assertFalse(following.duplicate)
+            self.assertNotEqual(following.turn.turn_id, accepted.turn.turn_id)
+            self.assertEqual(following.turn.state, "queued")
+
     def test_sequential_completion_publishes_with_optional_v5_tool_bindings(self) -> None:
         for tools_profile in (False, True):
             with self.subTest(tools_profile=tools_profile), tempfile.TemporaryDirectory() as tmpdir:
@@ -560,8 +648,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(reopened.summary.turn_count, 0)
 
     def test_sequential_turn_seals_and_deduplicates_explicit_model_override(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = _create_qwen_sequential_preset(service)
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -635,8 +724,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         )
 
     def test_sequential_turn_rejects_companion_replaced_before_acceptance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             sequential = _create_qwen_sequential_preset(service)
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -665,6 +755,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
                 clock=replace_companion_before_acceptance,
             )
+            resources.callback(racing_service.close)
             with self.assertRaisesRegex(
                 AgentSessionConflict,
                 "companion run profile changed before turn acceptance",

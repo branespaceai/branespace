@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import stat
+from contextlib import ExitStack
 from dataclasses import replace
 
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
@@ -23,6 +24,9 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
 from branespace.app.services.agents.sessions.context.selection import (
     read_context_selection,
     record_context_selection,
+)
+from branespace.app.services.agents.sessions.context.selection_owner import (
+    prepare_context_selection_owner,
 )
 from branespace.app.services.agents.sessions.context.turn_context import (
     conversation_context,
@@ -228,8 +232,14 @@ def _prepare(
         require_unbound_function_tool_turn,
     )
 
+    selection_owner = prepare_context_selection_owner(
+        profile=profile, computer=computer, memory=memory, web_roles=web_roles,
+    )
     if web_roles is None:
-        binding = profile.bind(computer=computer, memory=memory)
+        binding = (
+            profile.bind(computer=computer, memory=memory)
+            if selection_owner is None else selection_owner.binding
+        )
     else:
         # Entry checked these exact roles. No callback or transaction separates
         # that check from this binding read; the write below has its own fence.
@@ -270,7 +280,7 @@ def _prepare(
         web_roles=web_roles,
     )
     blocks, artifact_inputs, source = _select_personal_context(
-        **arguments, actor=actor, remote=remote
+        **arguments, actor=actor, remote=remote, selection_owner=selection_owner,
     )
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
@@ -330,12 +340,18 @@ def _select_personal_context(
     web_roles,
     actor,
     remote,
+    selection_owner=None,
 ):
     from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
         _require_submitted_input,
     )
 
-    with provider.session() as storage, runtime_currentness_transaction(storage) as scope:
+    with ExitStack() as resources:
+        if selection_owner is None:
+            storage = resources.enter_context(provider.session())
+            scope = resources.enter_context(runtime_currentness_transaction(storage))
+        else:
+            storage, scope = resources.enter_context(selection_owner.transaction())
         storage.require_participants(scope)
         storage.history.require_current(computer._storage_history, scope=scope)
         if remote is not None and remote.require_in_session(storage) != claimed:
@@ -380,7 +396,7 @@ def _select_personal_context(
         )
         if web_roles is not None:
             web_roles.require_current()
-        else:
+        elif selection_owner is None:
             profile.require_current()
         storage.require_participants(scope)
     return blocks, artifact_inputs, source

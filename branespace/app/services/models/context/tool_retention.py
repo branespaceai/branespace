@@ -36,8 +36,12 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.models.context_journal import (
+    ContextToolSourceContent,
+    ContextToolSourcesCommand,
+)
 
-from .journal import _append, _brane, _journal_transaction, _link, _require_owned
+from .journal import _journal_transaction, _require_owned
 from .readback import _require_link
 from .sources import ConversationContextOwner
 
@@ -166,7 +170,7 @@ class RetainedToolContext:
         self, groups, *, disclosure_move_id, disclosure_invocation_id, require_authority
     ):
         result = []
-        with _journal_transaction(self.owner.storage_provider) as (session, scope):
+        with _journal_transaction(self.owner.storage_provider, admitted=True) as (session, scope):
             self.owner.require_in_session(session)
             require_authority(session, scope=scope)
             run = session.runtime.get_run(self.run_id)
@@ -180,75 +184,31 @@ class RetainedToolContext:
             started = _require_disclosure(
                 session, self.run_id, disclosure_move_id, disclosure_invocation_id, live=True
             )
+            pending, order = [], []
             for group in groups:
                 require_settled_native(session, self.run_id, group)
                 body = native_request_bytes({"tool_exchange": list(group)})
                 digest = sha256(body).hexdigest()
-                unit = self._sources.get(digest)
-                if unit is None:
-                    source_id = _brane(
-                        session, scope, self.owner.principal, CONTEXT_TOOL_SOURCE_BRANE, None
+                order.append(digest)
+                if digest not in self._sources:
+                    pending.append((digest, ContextToolSourceContent(
+                        group[-1]["model_call_id"], len(group), body,
+                    )))
+            created = {}
+            if pending:
+                coordinates = session.apply_context_tool_sources(ContextToolSourcesCommand(
+                    self.owner.principal, self.owner.conversation_id, self.run_id, turn.turn_id,
+                    disclosure_move_id, disclosure_invocation_id, started.id,
+                    tuple(source for _, source in pending),
+                ), scope=scope)
+                for (digest, source), (source_id, content_id) in zip(pending, coordinates, strict=True):
+                    text = source.content.decode("utf-8")
+                    created[digest] = ContextUnit(
+                        uuid4().hex, text, "tool_exchange",
+                        (ContextSourceSpan(source_id, content_id, 0, len(text)),), True, False,
                     )
-                    content = session.structured_content.publish(
-                        brane_id=source_id,
-                        schema_id=TOOL_SOURCE_SCHEMA,
-                        content=body,
-                        scope=scope,
-                    )
-                    _link(
-                        session,
-                        scope,
-                        CONVERSATION_TOOL_SOURCE,
-                        None,
-                        ("conversation", "brane", self.owner.conversation_id),
-                        ("source", "brane", source_id),
-                    )
-                    _link(
-                        session,
-                        scope,
-                        TOOL_SOURCE_CONTENT,
-                        None,
-                        ("source", "brane", source_id),
-                        ("content", "object", str(content.object_id)),
-                    )
-                    fact = _append(
-                        session,
-                        scope,
-                        CONTEXT_TOOL_SOURCE_RECORDED,
-                        None,
-                        {
-                            "source_id": source_id,
-                            "source_revision": str(content.object_id),
-                            "run_id": self.run_id,
-                            "turn_id": turn.turn_id,
-                            "conversation_id": self.owner.conversation_id,
-                            "model_call_id": group[-1]["model_call_id"],
-                            "entry_count": len(group),
-                            "disclosure_move_id": disclosure_move_id,
-                            "disclosure_invocation_id": disclosure_invocation_id,
-                            "disclosure_started_event_id": started.id,
-                            "portable_schema": TOOL_SOURCE_SCHEMA,
-                            "content_digest": digest,
-                        },
-                    )
-                    _link(
-                        session,
-                        scope,
-                        TOOL_SOURCE_FACT,
-                        None,
-                        ("source", "brane", source_id),
-                        ("fact", "event", fact.id),
-                    )
-                    text = body.decode("utf-8")
-                    unit = ContextUnit(
-                        uuid4().hex,
-                        text,
-                        "tool_exchange",
-                        (ContextSourceSpan(source_id, str(content.object_id), 0, len(text)),),
-                        True,
-                        False,
-                    )
-                result.append((digest, unit))
+            result = [(digest, self._sources[digest] if digest in self._sources else created[digest])
+                      for digest in order]
             require_authority(session, scope=scope)
         # Publish process-local custody only after the selected-store commit.
         self._sources.update(result)

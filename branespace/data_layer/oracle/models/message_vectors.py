@@ -26,6 +26,7 @@ from branespace.data_layer.relevance.vectors.records import (
     lexical_terms_from_rows,
     message_from_row,
     require_candidates,
+    require_facet_page,
     require_native_search,
     require_page,
     require_publication,
@@ -107,12 +108,13 @@ class OracleMessageVectorStore:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (:1,:2)",
-            versions,
+            list(dict.fromkeys(versions)),
         )
+        requested_facets = {item.key[1] for item in vectors}
         facets = tuple(
             item.facet_declaration_digest
             for item in record.facet_set.declarations
-            if item.facet_id == "message.text"
+            if item.facet_id in requested_facets
         )
         self._artifacts.retain_facets(record, facets)
         return retain_artifacts(
@@ -174,6 +176,7 @@ class OracleMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id IN (" + markers + ")",
             (job_id, *(item.message_id for item in candidates)),
         )
@@ -201,6 +204,7 @@ class OracleMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id"
             + comparison
             + ":2 ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT :3 ROWS ONLY",
@@ -230,6 +234,7 @@ class OracleMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id"
             + comparison
             + ":2 ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT :3 ROWS ONLY",
@@ -241,6 +246,43 @@ class OracleMessageVectorStore:
                 {**item, "vector_data": _vector_bytes(item["vector_data"])},
                 vector_space,
                 terms.get(item["message_id"], ()),
+            )
+            for item in values
+        )
+
+    def read_facet_page(self, *, job_id, after=None, limit=32):
+        self._require_readable()
+        require_facet_page(job_id, after, limit)
+        descriptor = self._row(
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
+            (job_id,),
+        )
+        if descriptor is None:
+            raise MessageVectorStorageError("Message vector generation is unavailable.")
+        space = space_from_row(descriptor)
+        # Oracle treats an empty string as NULL. Every admitted facet sorts after "0".
+        cursor = after or ("00000000-0000-0000-0000-000000000000", "0")
+        values = self._rows(
+            "SELECT v.message_id,m.content_object_id,v.vector_data,v.facet_id,"
+            "v.facet_digest,v.material_evidence_digest "
+            "FROM relevance_message_vectors v "
+            "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
+            "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
+            "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
+            "AND (v.message_id>:2 OR (v.message_id=:3 AND v.facet_id>:4)) "
+            "ORDER BY v.message_id,v.facet_id OFFSET 0 ROWS FETCH NEXT :5 ROWS ONLY",
+            (job_id, cursor[0], cursor[0], cursor[1], limit),
+        )
+        terms = self._read_terms(
+            job_id,
+            tuple(item["message_id"] for item in values if item["facet_id"] == "message.text"),
+        )
+        return tuple(
+            message_from_row(
+                {**item, "vector_data": _vector_bytes(item["vector_data"])},
+                space,
+                terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
             )
             for item in values
         )

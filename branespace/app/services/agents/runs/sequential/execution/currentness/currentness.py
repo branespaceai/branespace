@@ -318,7 +318,7 @@ class SequentialAgentExecutionCurrentnessCustody:
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase,
+        storage,
     ) -> str | None:
         """Fence one exact bound image/search provider effect just before dispatch."""
 
@@ -334,9 +334,12 @@ class SequentialAgentExecutionCurrentnessCustody:
         ):
             return "binding_changed"
         try:
+            if storage.provider is not self._storage_provider or storage.history != self._history:
+                raise ValueError("sequential_native_effect_storage_changed")
             with (
                 plugin_runtime_callback_gate(),
                 self._lock,
+                storage.read("sequential_native_effect_current") as storage_phase,
                 _currentness_snapshot(
                     self._storage_provider, self._history, storage_phase=storage_phase
                 ),

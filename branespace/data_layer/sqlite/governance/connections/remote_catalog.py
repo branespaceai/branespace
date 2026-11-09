@@ -11,11 +11,16 @@ from itertools import permutations
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_catalog_batch,
     read_historical_catalog,
+    read_public_saved_binding_facts,
+    saved_binding_implementations,
 )
 from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     RecipientAcceptancePersistenceError,
     SQLiteRecipientAcceptanceStore,
+)
+from branespace.data_layer.sqlite.governance.connections.remote_client_selections import (
+    SQLiteRemoteClientSelectionStore,
 )
 from branespace.data_layer.sqlite.governance.connections.remote_sources import (
     SQLiteRemoteSourceStore,
@@ -391,6 +396,13 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return current
 
+    def public_saved_binding_facts(self, revision, *, source_id, readiness_revision, scope=None):
+        """Complete public metadata in the existing exact read or writer phase."""
+        return read_public_saved_binding_facts(
+            self, revision, source_id=source_id, readiness_revision=readiness_revision,
+            scope=scope, dialect='sqlite', implementations=_SAVED_READERS,
+        )
+
     def historical_observation_at(self, revision: int) -> CatalogOperation:
         """Inspect saved lineage only; this establishes no currentness or custody."""
         with self._read_snapshot():
@@ -545,48 +557,22 @@ class SQLiteCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            value = expected.record.payload
             authorization = self._require_recipient(expected.record, observation=True)
-            own = self._connection.execute(
-                """SELECT sequence FROM events WHERE event_type IN (
-                       'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
-                       'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
-                   AND json_extract(payload_json, '$.operation_id') = ?
-                   AND event_type = 'kernel.agent_tool.catalog.observed'""",
-                (value["operation_id"],),
+            ctes, query, parameters = _currentness_parts(expected)
+            currentness = self._connection.execute(
+                "WITH " + ctes + " " + query, parameters,
             ).fetchone()
-            conflict = self._connection.execute(
-                """SELECT later.payload_json FROM events AS later JOIN events AS reserved
-                   ON reserved.event_type IN (
-                       'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
-                       'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
-                   AND reserved.event_type = 'kernel.agent_tool.catalog.reserved'
-                   AND json_extract(reserved.payload_json, '$.operation_id') =
-                       json_extract(later.payload_json, '$.operation_id')
-                   WHERE later.event_type = 'kernel.agent_tool.catalog.observed'
-                   AND later.sequence > ?
-                   AND json_extract(later.payload_json, '$.source_binding_digest') = ?
-                   AND json_extract(later.payload_json, '$.client_binding_digest') = ?
-                   AND json_extract(reserved.payload_json, '$.record.connection_id') = ?
-                   AND coalesce(json_extract(later.payload_json, '$.catalog_digest'), '') != ?
-                   ORDER BY later.sequence LIMIT 1""",
-                (
-                    own["sequence"],
-                    value["authority_scope"]["remote_source_binding_digest"],
-                    value["authority_scope"]["remote_client_binding_digest"],
-                    value["connection_id"],
-                    expected.terminal_fact["catalog_digest"],
-                ),
-            ).fetchone()
-            if conflict is not None:
-                fact = parse_bounded_json(conflict["payload_json"], maximum_bytes=32_768)
+            if currentness is None:
+                raise ValueError
+            if currentness["conflict_payload_json"] is not None:
+                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
                 # Validate the conflicting canonical lineage and projections
                 # before interpreting it. Corruption also blocks admission.
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
                 raise CatalogObservationChanged("catalog_observation_changed")
-            return own["sequence"], authorization
+            return currentness["sequence"], authorization
 
     def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
         """Read the exact still-authorized dispatch before credential use or admission."""
@@ -916,6 +902,57 @@ class SQLiteCatalogOperationStore:
                 raise
 
 
+def _currentness_parts(expected):
+    """The ordinary complete observed-sequence/permanent-conflict query."""
+    value = expected.record.payload
+    return (
+        (
+            'selected_observation AS (\n                   SELECT sequence FROM events WHERE '
+            "event_type IN (\n                       'kernel.agent_tool.catalog.reserved', "
+            "'kernel.agent_tool.catalog.dispatch_started',\n                       "
+            "'kernel.agent_tool.catalog.observed', "
+            "'kernel.agent_tool.catalog.rejected')\n                   AND json_extract(payload_json, "
+            "'$.operation_id') = :sc_operation\n                   AND event_type = "
+            "'kernel.agent_tool.catalog.observed'\n                   ), later_conflict AS "
+            '(\n                   SELECT later.payload_json FROM events AS later JOIN events AS '
+            'reserved\n                   ON reserved.event_type IN (\n                       '
+            "'kernel.agent_tool.catalog.reserved', "
+            "'kernel.agent_tool.catalog.dispatch_started',\n                       "
+            "'kernel.agent_tool.catalog.observed', "
+            "'kernel.agent_tool.catalog.rejected')\n                   AND reserved.event_type = "
+            "'kernel.agent_tool.catalog.reserved'\n                   AND "
+            "json_extract(reserved.payload_json, '$.operation_id') =\n                       "
+            "json_extract(later.payload_json, '$.operation_id')\n                   WHERE "
+            "later.event_type = 'kernel.agent_tool.catalog.observed'\n                   AND "
+            'later.sequence > (SELECT sequence FROM selected_observation)\n                   AND '
+            "json_extract(later.payload_json, '$.source_binding_digest') = "
+            ':sc_source\n                   AND json_extract(later.payload_json, '
+            "'$.client_binding_digest') = :sc_client\n                   AND "
+            "json_extract(reserved.payload_json, '$.record.connection_id') = "
+            ':sc_connection\n                   AND coalesce(json_extract(later.payload_json, '
+            "'$.catalog_digest'), '') != :sc_digest\n                   ORDER BY later.sequence LIMIT "
+            '1\n                   )'
+        ),
+        (
+            'SELECT selected_observation.sequence,\n                       '
+            'later_conflict.payload_json AS conflict_payload_json\n                   FROM '
+            'selected_observation LEFT JOIN later_conflict ON 1 = 1'
+        ),
+        {
+            "sc_operation": value["operation_id"],
+            "sc_source": value["authority_scope"]["remote_source_binding_digest"],
+            "sc_client": value["authority_scope"]["remote_client_binding_digest"],
+            "sc_connection": value["connection_id"],
+            "sc_digest": expected.terminal_fact["catalog_digest"],
+        },
+    )
+
+
 _GRAPH_READERS = graph_reader_implementations(
     SQLiteCatalogOperationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+)
+
+_SAVED_READERS = saved_binding_implementations(
+    SQLiteCatalogOperationStore, SQLiteRemoteClientSelectionStore, SQLiteConnectionStore,
+    SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
 )

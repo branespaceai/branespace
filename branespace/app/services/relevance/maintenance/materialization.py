@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agents.conversations.messages.content import MessageContentReader
+from branespace.app.services.agents.conversations.messages.content import (
+    MessageContentReader,
+    message_content_batch,
+)
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import DomainRecordRelevanceSource
 from branespace.app.services.extensions.domain_records.queries import (
@@ -32,7 +35,10 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS,
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES,
 )
-from branespace.kernel.domain.relevance.message_source import MessageRelevanceChange
+from branespace.kernel.domain.relevance.message_source import (
+    MAX_MESSAGE_SOURCE_PAGE,
+    MessageRelevanceChange,
+)
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
@@ -384,7 +390,19 @@ def materialize_relevance_host_projection_batch(
         if is_message_source(prepared.source) and not multimodal
         else nullcontext()
     )
-    with message_snapshot as snapshot:
+    with message_snapshot as snapshot, ExitStack() as content_lifetime:
+        message_sources = None
+        message_content_store = None
+        if snapshot is not None:
+            require_current()
+            message_sources = _text_message_sources(snapshot.source, changes)
+            if message_sources is not None:
+                selectors = tuple((change.source.message_id, change.source.content_object_id)
+                                  for change in changes if change.source.eligible
+                                  and change.source.changed_event_sequence <= change.event_sequence)
+                message_content_store = content_lifetime.enter_context(message_content_batch(
+                    snapshot.source.session.structured_content, selectors,
+                ))
         for change in changes:
             require_current()
             if change.corpus_revision != expected:
@@ -402,6 +420,8 @@ def materialize_relevance_host_projection_batch(
                 record_sources=record_sources,
                 source_storage=source_storage,
                 message_storage=None if snapshot is None else snapshot.source,
+                message_sources=message_sources,
+                message_content_store=message_content_store,
             )
             rasters = [
                 item["document_material"] for item in event_items if "document_material" in item
@@ -461,6 +481,8 @@ def _materialize_change(
     record_storage=None,
     source_storage=None,
     message_storage=None,
+    message_sources=None,
+    message_content_store=None,
     record_sources=None,
 ) -> tuple[
     tuple[Mapping[str, Any], ...],
@@ -474,6 +496,8 @@ def _materialize_change(
             change,
             source_storage=source_storage,
             message_storage=message_storage,
+            message_sources=message_sources,
+            message_content_store=message_content_store,
         )
     payload = _event_payload(change)
     if payload["declaring_plugin_id"] != prepared.source.source_plugin_id:
@@ -607,11 +631,37 @@ def _materialize_change(
     return tuple(items), tuple(tombstones), aggregate_bytes
 
 
-def _read_message_content(storage, source):
-    storage.require_message_material_authority(source)
-    if storage.messages.get(source.message_id) != source:
+def _text_message_sources(storage, changes):
+    """Validate this text batch once inside its already-owned source snapshot.
+
+    Metadata and content authority precede the bounded body probes. Bodies
+    retain their original incremental consumption limits, and no provider or
+    file decoder runs while these facts are used.
+    """
+    read = getattr(storage, "current_message_rows", None)
+    if not callable(read) or len(changes) > MAX_MESSAGE_SOURCE_PAGE:
+        return None
+    sources = tuple(
+        change.source for change in changes
+        if change.source.eligible and change.source.changed_event_sequence <= change.event_sequence
+    )
+    current = read(tuple(source.message_id for source in sources))
+    if type(current) is not dict or any(current.get(source.message_id) != source for source in sources):
         raise RelevanceHostProjectionMaintenanceUnavailable("Message source changed")
-    return MessageContentReader(storage.session.structured_content, source.message_id).get_bounded(
+    storage.require_messages_material_authority(tuple(current.values()))
+    return current
+
+
+def _read_message_content(storage, source, *, message_sources=None, message_content_store=None):
+    if message_sources is None:
+        storage.require_message_material_authority(source)
+        current = storage.messages.get(source.message_id)
+    else:
+        current = message_sources.get(source.message_id)
+    if current != source:
+        raise RelevanceHostProjectionMaintenanceUnavailable("Message source changed")
+    objects = storage.session.structured_content if message_content_store is None else message_content_store
+    return MessageContentReader(objects, source.message_id).get_bounded(
         ObjectId(source.content_object_id), max_bytes=1_048_576
     )
 
@@ -623,6 +673,8 @@ def _materialize_message(
     *,
     source_storage=None,
     message_storage=None,
+    message_sources=None,
+    message_content_store=None,
 ) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...], int]:
     source = change.source
     if source.changed_event_sequence > change.event_sequence:
@@ -634,7 +686,8 @@ def _materialize_message(
             with projection_storage_snapshot(storage=source_storage) as snapshot:
                 raw = _read_message_content(snapshot.source, source)
         else:
-            raw = _read_message_content(message_storage, source)
+            raw = _read_message_content(message_storage, source, message_sources=message_sources,
+                                        message_content_store=message_content_store)
         if raw is None:
             raise RelevanceHostProjectionMaintenanceUnavailable("message content is unavailable")
         content = message_content_payload_from_bytes(raw)

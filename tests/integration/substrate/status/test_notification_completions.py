@@ -53,6 +53,7 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.service, self.preset_id, self.preset_revision = configured_service(
             Path(directory.name)
         )
+        self.addCleanup(self.service.close)
         self.home = self.service.app_home
         self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
 

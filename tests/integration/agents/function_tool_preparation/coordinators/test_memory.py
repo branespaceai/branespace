@@ -62,7 +62,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.memory.operation_invocations import recall_execution
+from branespace.app.services.memory.operation_invocations import recall_context
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
@@ -78,6 +78,10 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.memory.operations import operation_plan_dependencies as dependencies
 from tests.support.memory.operations import operation_plans as memory
@@ -134,29 +138,35 @@ def install_memory(harness, *, model_children=False):
         memory.PROVIDER_ONE_PLUGIN_ID,
         model.AGENT_PLUGIN,
     ):
-        install_enable_activate_plugin(home, plugin_id, root)
-    runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(root,))
-    replace_plugin_settings(
-        storage_provider=sqlite_storage_provider(home),
-        home=home,
-        plugin_source_roots=(root,),
-        plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
-        expected_revision=None,
-        command_origin="local.cli",
-        runtime_snapshot=runtime,
-        settings={
-            "retention_target": {
-                "provider_id": dependencies.MODEL_INFER_PROVIDER_ID,
-                "model_id": dependencies.RETENTION_MODEL_ID,
+        install_enable_activate_plugin(home, plugin_id, root, require_activated=True)
+    with ExitStack() as setup:
+        runtime = setup.enter_context(
+            load_plugin_runtime_providers(home=home, plugin_source_roots=(root,))
+        )
+        replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(home),
+            home=home,
+            plugin_source_roots=(root,),
+            plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+            expected_revision=None,
+            command_origin="local.cli",
+            runtime_snapshot=runtime,
+            settings={
+                "retention_target": {
+                    "provider_id": dependencies.MODEL_INFER_PROVIDER_ID,
+                    "model_id": dependencies.RETENTION_MODEL_ID,
+                },
+                "embedding_target": {
+                    "provider_id": dependencies.MODEL_EMBED_PROVIDER_ID,
+                    "model_id": dependencies.MODEL_ID,
+                },
             },
-            "embedding_target": {
-                "provider_id": dependencies.MODEL_EMBED_PROVIDER_ID,
-                "model_id": dependencies.MODEL_ID,
-            },
-        },
-    )
-    _seed_memory_generation(harness, runtime)
-    harness.mounted = mount_plugin_runtime(home=home, source_roots=(root,), loading_result=runtime)
+        )
+        _seed_memory_generation(harness, runtime)
+        harness.mounted = mount_plugin_runtime(home=home, source_roots=(root,), loading_result=runtime)
+        # The mount now owns the selected storage; failure before this transfer
+        # must close it while retaining the original setup exception.
+        setup.pop_all()
     return log
 
 
@@ -232,6 +242,7 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
 
     from branespace.app.runtime.storage.selection import conversation_storage_scope
     from branespace.app.services.models.embedding.bindings import (
+        ModelEmbeddingBindingError,
         resolve_model_embedding_operation_binding,
     )
     from branespace.kernel.ports.memory.corpus import (
@@ -242,15 +253,43 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
     )
 
     with conversation_storage_scope(harness.home, storage_provider) as provider:
-        binding = resolve_model_embedding_operation_binding(
-            home=harness.home,
-            plugin_source_roots=(harness.root,),
-            runtime_snapshot=runtime,
-            storage_provider=provider,
-            caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
-            provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
-            model_id=dependencies.MODEL_ID,
-        )
+        try:
+            binding = resolve_model_embedding_operation_binding(
+                home=harness.home,
+                plugin_source_roots=(harness.root,),
+                runtime_snapshot=runtime,
+                storage_provider=provider,
+                caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+                provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
+                model_id=dependencies.MODEL_ID,
+            )
+        except ModelEmbeddingBindingError as error:
+            # Preserve the original failure with bounded, content-free loader
+            # facts. A missing provider must not erase the preceding setup fault.
+            error.add_note(
+                "Memory source setup: "
+                + json.dumps(
+                    {
+                        "selected_embedding_descriptors": sum(
+                            candidate.provider_id == dependencies.MODEL_EMBED_PROVIDER_ID
+                            for candidate in runtime.active_capabilities.descriptors_for(
+                                "model.embed"
+                            )
+                        ),
+                        "selected_embedding_loader_states": [
+                            result.state.value
+                            for result in runtime.plugin_results
+                            if result.plugin_id == dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID
+                        ],
+                        "source_errors": runtime.source_error_count,
+                        "source_conflicts": runtime.source_conflict_count,
+                        "lifecycle_error": runtime.lifecycle_error is not None,
+                        "activation_error": runtime.activation_error is not None,
+                    },
+                    sort_keys=True,
+                )
+            )
+            raise
         owner = MemoryCorpusOwner(memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1")
         with provider.session() as session, session.transaction() as scope:
             current = session.settings.get(plugin_id=memory.PROVIDER_ONE_PLUGIN_ID)
@@ -278,6 +317,44 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
 
 
 class FunctionToolMemoryTests(unittest.TestCase):
+    def test_source_setup_preserves_failed_embedding_loader_diagnostics(self):
+        from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactIntegrityError
+        from branespace.app.services.extensions.runtime.loading import queries as loading_queries
+        from branespace.app.services.extensions.runtime.loading import runtime_loading
+        from branespace.app.services.models.embedding.bindings import ModelEmbeddingBindingError
+
+        harness = profile.FunctionToolProfilePreparationTests.harness(self)
+        snapshot = runtime_loading.snapshot_plugin_runtime_artifact_stage
+        close_storage = loading_queries.close_selected_storage
+        faults, closed = [], []
+
+        def unavailable(**values):
+            if values["plugin_id"] == dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID:
+                faults.append(values["plugin_id"])
+                raise PluginRuntimeArtifactIntegrityError("private artifact failure sentinel")
+            return snapshot(**values)
+
+        def close(owner, *, error=None):
+            if isinstance(error, ModelEmbeddingBindingError):
+                closed.append(error)
+            return close_storage(owner, error=error)
+
+        with (
+            patch.object(runtime_loading, "snapshot_plugin_runtime_artifact_stage", unavailable),
+            patch.object(loading_queries, "close_selected_storage", close),
+            self.assertRaises(ModelEmbeddingBindingError) as raised,
+        ):
+            install_memory(harness)
+        self.assertTrue(faults)
+        self.assertEqual(closed, [raised.exception])
+        notes = getattr(raised.exception, "__notes__", ())
+        self.assertEqual(len(notes), 1)
+        diagnostic = json.loads(notes[0].removeprefix("Memory source setup: "))
+        self.assertEqual(diagnostic["selected_embedding_descriptors"], 0)
+        self.assertEqual(diagnostic["selected_embedding_loader_states"], ["failed_import"])
+        self.assertNotIn("private artifact failure sentinel", notes[0])
+        self.assertNotIn(str(harness.home), notes[0])
+
     def test_known_recall_currentness_failure_is_diagnosed_without_model_or_tool_retry(self):
         self._exercise(recall_failure=True)
 
@@ -332,9 +409,28 @@ class FunctionToolMemoryTests(unittest.TestCase):
                 "    transcript = None",
             )
             if with_remote
-            else WORKER
+            else WORKER.replace(
+                "layout=handles + base",
+                "layout=(*context.conversation_history_handles, *handles, *base)",
+            )
         )
-        with patch.object(model, "WORKER_SOURCE", source):
+        with (
+            patch.object(model, "WORKER_SOURCE", source),
+            patch.object(
+                profile.options_fixture,
+                "_install",
+                with_context_install(
+                    profile.options_fixture._install,
+                ),
+            ),
+            patch.object(
+                profile.FunctionToolProfilePreparationTests,
+                "harness",
+                with_context_profile(
+                    profile.FunctionToolProfilePreparationTests.harness,
+                ),
+            ),
+        ):
             if with_remote:
                 create = profile.FunctionToolProfilePreparationTests.harness
                 logs = []
@@ -400,6 +496,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         service = AgentSessionService(
             app_home=harness.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
         )
+        self.addCleanup(service.close)
         session = service.create_session(
             command_origin="local.cli",
             authority_scope=f"app_home:{harness.home}",
@@ -436,15 +533,21 @@ class FunctionToolMemoryTests(unittest.TestCase):
         with ExitStack() as effects:
             preview = None
             if recall_failure:
-                revalidate = recall_execution._revalidate_memory_recall_profile_lane
+                controller = recall_context._MemoryRecallContextController
+                confirm = controller._confirm_active_generation
+                changed = []
 
-                def fail_reveal(**kwargs):
-                    state = revalidate(**kwargs)
-                    return "unavailable" if memory_log.exists() else state
+                def stale_generation(current, **kwargs):
+                    # Entry revalidation precedes the provider. Exercise the
+                    # live generation check inside its subsequent Recall read.
+                    if memory_log.exists():
+                        kwargs["generation_pin"] = "stale-generation"
+                        changed.append(True)
+                    return confirm(current, **kwargs)
 
                 effects.enter_context(
                     patch.object(
-                        recall_execution, "_revalidate_memory_recall_profile_lane", fail_reveal
+                        controller, "_confirm_active_generation", stale_generation
                     )
                 )
                 diagnosed = effects.enter_context(
@@ -603,6 +706,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
             job_id=terminal.job_id,
         )
         if recall_failure:
+            self.assertEqual(changed, [True])
             self.assertEqual(terminal.state.value, "failed", observed)
             self.assertEqual(observed["classification"], "failed", observed)
             self.assertEqual(

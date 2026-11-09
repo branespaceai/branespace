@@ -24,6 +24,14 @@ class NativeVectorLayoutUnavailable(CoreStorageUnavailable):
     """The exact layout requires inspection or is unsupported; never fall back."""
 
 
+class NativeVectorLayoutOutcomeUnknown(NativeVectorLayoutUnavailable):
+    """Retained DDL intent lacks completion proof; absence never authorizes replay."""
+
+
+class NativeVectorLayoutPreconditionUnavailable(NativeVectorLayoutUnavailable):
+    """A prerequisite failed before this step's DDL intent; prior effects remain intact."""
+
+
 def supports_message_text_layout(facets: RelevanceHostProjectionFacetSet) -> bool:
     """Text spaces select text even when the source also declares image facets.
 

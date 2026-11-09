@@ -9,6 +9,9 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     semantic_facet_declaration_digest,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, storage_payload_digest
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalDocument,
@@ -54,7 +57,8 @@ class SelectedProjectionQueryController:
         if (
             type(record) is not RelevanceHostProjectionCoordinationRecord
             or type(history) is not CoreHistoryAdmission
-            or type(vector_space) is not ModelEmbeddingVectorSpace
+            or type(vector_space)
+            not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
             or record.ranking_descriptor.vector_space_digest != vector_space.digest
             or not all(
                 callable(value)
@@ -180,7 +184,7 @@ class SelectedProjectionQueryController:
                 view = (
                     _RecordQuerySnapshot(self, storage.source, generation)
                     if self._source_kind == "record"
-                    else _MessageQuerySnapshot(self, storage.source.session, generation)
+                    else _MessageQuerySnapshot(self, storage.source, generation)
                 )
                 try:
                     result = work(view)
@@ -205,6 +209,7 @@ class _MessageQuerySnapshot:
     __slots__ = (
         "__owner",
         "__session",
+        "__source",
         "__generation",
         "__active",
         "__failed",
@@ -212,8 +217,9 @@ class _MessageQuerySnapshot:
         "__count",
     )
 
-    def __init__(self, owner, session, generation):
-        self.__owner, self.__session, self.__generation = owner, session, generation
+    def __init__(self, owner, source, generation):
+        self.__owner, self.__source, self.__generation = owner, source, generation
+        self.__session = source.session
         self.__active, self.__failed, self.__rows = True, False, 0
         self.__count = None
 
@@ -223,7 +229,7 @@ class _MessageQuerySnapshot:
             raise ProjectionStorageUnavailable("Message query snapshot is unavailable.")
 
     def _revoke(self):
-        self.__active, self.__session = False, None
+        self.__active, self.__session, self.__source = False, None, None
 
     def __invoke(self, read):
         try:
@@ -359,6 +365,52 @@ class _MessageQuerySnapshot:
                 job_id=self.__generation.promoted.job_id,
                 after_message_id=after_message_id,
             )
+            self.__rows += len(rows)
+            return rows
+
+        return self.__invoke(read)
+
+    def vector_facets(self, *, after=None):
+        from ..sources.message_images import require_message_image_evidence
+
+        def read():
+            if self.vector_count() > 4096 or self.__rows >= 4096:
+                raise ProjectionStorageUnavailable("Message exact-read bound exceeded.")
+            rows = self.__session.message_vectors.read_facet_page(
+                job_id=self.__generation.promoted.job_id,
+                after=after,
+            )
+            if (
+                type(rows) is not tuple
+                or len(rows) > 32
+                or self.__rows + len(rows) > self.vector_count()
+                or any(type(item) is not MessageVector for item in rows)
+            ):
+                raise ProjectionStorageUnavailable("Message facet values are invalid.")
+            keys = tuple(row.key for row in rows)
+            if keys != tuple(sorted(set(keys))) or (
+                after is not None and any(key <= after for key in keys)
+            ):
+                raise ProjectionStorageUnavailable("Message facet order is invalid.")
+            for row in rows:
+                image = row.image_facet
+                if image is None:
+                    continue
+                require_message_image_evidence(
+                    self.__source,
+                    source=self.__source.messages.get(row.message_id),
+                    facet={
+                        "source_plugin_id": self.__generation.source_plugin_id,
+                        "facet_id": image.facet_id,
+                        "facet_declaration_digest": image.facet_declaration_digest,
+                    },
+                    evidence={
+                        "evidence_type_id": "relevance.material.raster_image.v1",
+                        "evidence_digest": image.material_evidence_digest,
+                    },
+                    source_plugin_id=self.__generation.source_plugin_id,
+                    semantic_facets=self.__owner._semantic_facets,
+                )
             self.__rows += len(rows)
             return rows
 

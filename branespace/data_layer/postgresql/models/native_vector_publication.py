@@ -16,7 +16,6 @@ from branespace.data_layer.postgresql.models.native_vector_layout import (
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.relevance.vectors.artifact_values import (
     artifact_value,
-    scope_coordinates,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutRequest
@@ -34,10 +33,12 @@ def binding(connection, job_id):
 
 
 def exact_binding(connection, record):
+    from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
+
     value = binding(connection, record.job_id)
     if (
         value is None
-        or value["scope_digest"] != scope_coordinates(record)[0]
+        or value["scope_digest"] != PostgreSQLVectorArtifacts(connection).coordinates(record)[0]
         or value["current_job_id"] != record.job_id
         or value["current_revision"] != value["serving_revision"]
         or connection.execute(
@@ -72,7 +73,10 @@ def publish_layout(connection, transactions, *, record, vector_space, vectors):
     selected = lock_private_slot(connection, record)
     journal = prepared_journal(connection, transactions, record, vector_space)
     table = sql.Identifier(layout_name(selected["origin_job_id"]))
-    artifacts = tuple(artifact_value(record, vector_space, value) for value in vectors)
+    artifacts = tuple(
+        artifact_value(record, vector_space, value, scope_digest=selected["scope_digest"])
+        for value in vectors
+    )
     existing = connection.execute(
         sql.SQL(
             "SELECT message_id,artifact_digest,vector_data::real[] AS vector_data "

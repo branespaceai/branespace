@@ -21,6 +21,245 @@ class OracleHistoryCompositionTests(HistorySessionContract, OracleRestoreFixture
     pass
 
 
+class OracleHistoryInspectionTests(OracleRestoreFixture):
+    def test_initial_inspection_is_one_fresh_read_without_runtime_admission(self):
+        from branespace.data_layer.oracle.runtime import history, identity
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+
+        expected = CoreHistoryAdmission(self.identity, self.identity.history_id)
+        with self.native.session() as session:
+            with (
+                patch.object(history, "rows", wraps=history.rows) as acquired,
+                patch.object(identity, "rows", side_effect=AssertionError("second identity read")),
+            ):
+                self.assertEqual(session.history.current(), expected)
+                self.assertEqual(session.history.current(), expected)
+            self.assertEqual(acquired.call_count, 2)
+            for call in acquired.call_args_list:
+                self.assertIs(call.args[0], session.connection)
+                self.assertNotIn("core_schema_current", call.args[1])
+                self.assertNotIn("core_schema_migrations", call.args[1])
+                self.assertNotIn("storage_provider", call.args[1])
+            self.assertFalse(session.transactions._reading)
+
+    def test_inspection_keeps_duplicate_header_and_initialization_evidence(self):
+        from branespace.data_layer.oracle.runtime import history
+
+        original = history.rows
+        with self.native.session() as session:
+            for role in ("identity", "initialization"):
+                def duplicated(connection, statement, parameters, *, role=role):
+                    records = original(connection, statement, parameters)
+                    selected = next(item for item in records if item["record_role"] == role)
+                    return (*records, {**selected, "record_position": 2})
+
+                with (
+                    self.subTest(role=role),
+                    patch.object(history, "rows", duplicated),
+                    self.assertRaisesRegex(CoreStorageUnavailable, "identity is unavailable"),
+                ):
+                    session.history.current()
+
+    def test_inspection_keeps_original_payload_text_and_creation_provenance(self):
+        from branespace.data_layer.oracle.runtime import history
+        from branespace.kernel.domain.substrate.events import EventValidationError
+
+        original = history.rows
+        cases = (
+            ("initialization", "event_payload_json", '{"x":1,"x":2}', EventValidationError),
+            ("identity", "event_payload_json", '{"x":1,"x":2}', EventValidationError),
+            ("identity", "brane_brane_type", "wrong", CoreStorageUnavailable),
+            ("identity", "event_actor_id", "wrong", CoreStorageUnavailable),
+            ("identity", "event_sequence", 2**63 - 1, CoreStorageUnavailable),
+            ("identity", "event_id", None, CoreStorageUnavailable),
+        )
+        with self.native.session() as session:
+            for role, field, value, error in cases:
+                def changed(connection, statement, parameters, *, role=role, field=field, value=value):
+                    return tuple(
+                        {**record, field: value} if record["record_role"] == role else record
+                        for record in original(connection, statement, parameters)
+                    )
+
+                with (
+                    self.subTest(role=role, field=field), patch.object(history, "rows", changed),
+                    self.assertRaises(error),
+                ):
+                    session.history.current()
+
+    def test_unprojected_anchor_and_orphan_receipt_cannot_look_unenrolled(self):
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.kernel.domain.substrate.storage import (
+            CORE_ANCHOR_ENROLLED_EVENT,
+            CORE_STORE_EVENT_SOURCE,
+        )
+
+        with self.native.session(owner=True) as session, session.transactions.transaction():
+            for kind in ("canonical", "projection"):
+                with self.subTest(kind=kind):
+                    with (
+                        self.assertRaisesRegex(RuntimeError, "rollback test mutation"),
+                        session.transactions.savepoint(),
+                    ):
+                        if kind == "canonical":
+                            session.events.append(
+                                event_type=CORE_ANCHOR_ENROLLED_EVENT,
+                                source=CORE_STORE_EVENT_SOURCE,
+                                actor_id="local.node.operator",
+                                payload=self.enrollment.to_payload(),
+                            )
+                        else:
+                            head = session.events.get_event_at_sequence(
+                                session.events.head_sequence()
+                            )
+                            execute(
+                                session.connection,
+                                "INSERT INTO core_storage_history_receipts "
+                                "(receipt_id,kind,source_event_id,payload_digest) "
+                                "VALUES (:id,'history',:event_id,:digest)",
+                                {"id": self.identity.store_id, "event_id": head.id,
+                                 "digest": "0" * 64},
+                            )
+                        with self.assertRaises(CoreStorageUnavailable):
+                            session.history.current()
+                        raise RuntimeError("rollback test mutation")
+                    self.assertIsNone(session.history.current().anchor_id)
+
+    def test_same_writer_and_historical_cutoff_keep_complete_history_checks(self):
+        from branespace.kernel.domain.substrate.storage import CORE_ANCHOR_ENROLLED_EVENT
+        from tests.support.substrate.oracle_identity import anchor, transition
+
+        with (
+            self.native.session(owner=True) as session,
+            session.transactions.transaction() as scope,
+        ):
+            initial = session.history.current(scope=scope)
+            enrolled = anchor(session, scope)
+            self.assertIsNone(initial.anchor_id)
+            self.assertEqual(session.history.current(scope=scope), enrolled)
+            anchor_sequence = session.events.list_events_by_type(
+                event_types=(CORE_ANCHOR_ENROLLED_EVENT,), limit=2
+            )[0].sequence
+            value, _ = transition(session, scope)
+            restored = session.history_operator.publish(value, scope=scope)
+            self.assertEqual(session.history.current(scope=scope), restored)
+            for cutoff in (anchor_sequence - 1, restored.transition_sequence - 1):
+                self.assertEqual(
+                    session.history_operator._inspect(
+                        self.identity.store_id, at_sequence=cutoff
+                    ), enrolled,
+                )
+            self.assertEqual(
+                session.history_operator._inspect(
+                    self.identity.store_id, at_sequence=restored.transition_sequence
+                ), restored,
+            )
+
+    def test_new_snapshot_observes_concurrent_enrollment(self):
+        from tests.support.substrate.oracle_identity import anchor
+
+        with self.native.session() as reader:
+            with reader.transactions.read_snapshot():
+                initial = reader.history.current()
+                with (
+                    self.native.session(owner=True) as writer,
+                    writer.transactions.transaction() as scope,
+                ):
+                    enrolled = anchor(writer, scope)
+                self.assertEqual(reader.history.current(), initial)
+            self.assertEqual(reader.history.current(), enrolled)
+
+    def test_initial_inspection_does_not_release_after_unknown_read_cleanup(self):
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        with self.native.session(lost="rollback") as session:
+            with self.assertRaises(TransactionRollbackOutcomeUnknownError):
+                session.history.current()
+            self.assertTrue(session.transactions._uncertain)
+
+
+class OracleCurrentAdmissionQueryTests(OracleRestoreFixture):
+    def _read(self, session):
+        from branespace.data_layer.oracle.runtime import history
+
+        return history.read_current_admission(
+            session.connection, session.transactions,
+            expected_identity=self.identity, expected_revision=self.revision,
+        )
+
+    def test_each_current_admission_uses_one_fresh_submission(self):
+        from branespace.data_layer.oracle.runtime import history
+
+        with (self.native.session() as session, session.transactions.read_snapshot(),
+              patch.object(history, "rows", wraps=history.rows) as read):
+            for count in (1, 2):
+                observed = self._read(session)
+                self.assertEqual(observed.history.identity, self.identity)
+                self.assertEqual(observed.revision, self.revision)
+                self.assertEqual(read.call_count, count)
+
+    def test_pending_malformed_storage_event_refuses_immediately_and_rolls_back(self):
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangesUnavailable,
+        )
+        from branespace.kernel.domain.substrate.storage import (
+            CORE_PROVIDER_ADMITTED_EVENT,
+            CORE_STORE_EVENT_SOURCE,
+        )
+
+        provider = self.provider()
+        with (self.assertRaisesRegex(RuntimeError, "rollback admission probe"),
+              provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            before = session.preparation_changes.read(scope=scope).cursor
+            event = session.events.append_in_current_transaction(
+                scope=scope, event_type=CORE_PROVIDER_ADMITTED_EVENT,
+                source=CORE_STORE_EVENT_SOURCE, actor_id="local.node.operator", payload={},
+            )
+            self.assertIsNotNone(session.events.get_event(event.id))
+            with self.assertRaises(ProfilePreparationChangesUnavailable):
+                session.preparation_changes.read(cursor=before, scope=scope)
+            raise RuntimeError("rollback admission probe")
+        with (provider.phase_session(readonly=True) as owner,
+              owner.admitted_read() as (session, _)):
+            self.assertIsNone(session.events.get_event(event.id))
+            self.assertEqual(session.preparation_changes.read(cursor=before).cursor, before)
+
+    def test_original_decoder_rejects_raw_json_provenance_and_duplicate_evidence(self):
+        from branespace.data_layer.oracle.runtime import history
+
+        original = history.rows
+        cases = (
+            ("storage_initialization", "storage_e_payload_json", '{"x":1,"x":2}'),
+            ("storage_store_creation", "storage_e_actor_id", "foreign"),
+            ("storage_store_brane", "storage_b_brane_type", "foreign"),
+            ("storage_initialization", None, None),
+        )
+        with self.native.session() as session, session.transactions.read_snapshot():
+            for role, field, value in cases:
+                def changed(connection, statement, parameters, *, role=role, field=field, value=value):
+                    records = original(connection, statement, parameters)
+                    if field is None:
+                        duplicate = next(row for row in records if row["record_role"] == role)
+                        return (*({**row, "record_position": row["record_position"] + 1}
+                                  if row["record_role"] == "storage_locator_audit" else row
+                                  for row in records), dict(duplicate))
+                    return tuple(
+                        {**row, field: value} if row["record_role"] == role else row
+                        for row in records
+                    )
+
+                with (self.subTest(role=role, field=field),
+                      patch.object(history, "rows", changed),
+                      patch.object(history, "decode_current_admission_records",
+                                   wraps=history.decode_current_admission_records) as decode,
+                      self.assertRaises(CoreStorageUnavailable)):
+                    self._read(session)
+                self.assertEqual(decode.call_count, 1)
+
+
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "requires disposable Oracle fixture"
 )

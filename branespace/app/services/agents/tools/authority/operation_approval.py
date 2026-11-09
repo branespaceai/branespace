@@ -26,7 +26,6 @@ from branespace.app.services.agents.tools.authority.admission import (
 from branespace.app.services.agents.tools.authority.operation_review import render_operation_review
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     find_remembered_consent,
-    publish_remembered_consent,
     remembered_consent_scopes,
     require_remembered_consent,
 )
@@ -342,10 +341,7 @@ class FunctionToolOperationApprovals:
                         else "budget_exhausted"
                     )
                     return self._refuse(proposal, binding, model_call, reason)
-            remote = self._admission._remote_tools.get(binding.digest)
             try:
-                if remote is not None:
-                    remote._binding_observation(admitted_run=True)
                 rendering = self._render(binding, arguments, ordinal)
             except RemoteCatalogDiscoveryUnavailable:
                 self._history(binding, model_move, model_call, arguments, result_limit_bytes)
@@ -608,84 +604,15 @@ class FunctionToolOperationApprovals:
         return decided
 
     def _decide_cas(
-        self,
-        expected,
-        replacement,
-        timestamp,
-        *,
-        remember_scope="once",
-        remote_decision=None,
+        self, expected, replacement, timestamp, *, remember_scope="once", remote_decision=None,
+        cli_decision=None,
     ):
-        # The presenter verified this exact request. No presenter call or
-        # dispatch is allowed inside the following transaction.
-        pending = self._pending
-        if pending is None or expected != pending.review.approval:
-            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
-        if remember_scope != "once" and remember_scope not in pending.review.remember_scopes:
-            raise FunctionToolAdmissionError("remembered_consent_unavailable")
-        attempted = False
-        try:
-            with self._journal._transaction() as phase:
-                scope = phase.scope
-                self._require_pending(pending, phase=phase, scope=scope)
-                if expected.remote:
-                    if (
-                        self._remote is None
-                        or remote_decision is not self._remote._decision
-                        or remote_decision is None
-                        or replacement is not None
-                        or remember_scope != "once"
-                    ):
-                        raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
-                    proof = self._remote.decision_proof(
-                        phase.session,
-                        scope,
-                        approval=expected,
-                    )
-                    replacement = expected.transition(
-                        "approved" if remote_decision.decision == "approve" else "denied",
-                        expected_revision=expected.payload["revision"],
-                        now=timestamp,
-                        presenter_decision_proof_digest=proof,
-                    )
-                elif remote_decision is not None:
-                    raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
-                attempted = True
-                result = phase.session.tool_approvals.compare_and_set(
-                    scope=scope,
-                    expected=expected,
-                    replacement=replacement,
-                    transitioned_at=timestamp,
-                )
-                if result != replacement:
-                    raise ValueError
-                remembered = publish_remembered_consent(
-                    self,
-                    pending,
-                    replacement,
-                    choice=remember_scope,
-                    phase=phase,
-                    scope=scope,
-                    timestamp=timestamp,
-                )
-        except Exception:
-            if attempted:
-                self._uncertain()
-            raise
-        self._readback(replacement)
-        if remembered is not None:
-            try:
-                with self._snapshot() as phase:
-                    if (
-                        phase.session.tool_approvals.remembered.get(
-                            remembered.payload["consent_id"]
-                        )
-                        != remembered
-                    ):
-                        raise ValueError
-            except Exception:
-                self._uncertain()
-        return replacement
+        from .operation_decisions import decide_cas
+
+        return decide_cas(
+            self, expected, replacement, timestamp, remember_scope=remember_scope,
+            remote_decision=remote_decision, cli_decision=cli_decision,
+        )
 
     def _terminate(self, state, diagnostic):
         if self._closed.is_set():
@@ -752,24 +679,31 @@ class FunctionToolOperationApprovals:
         return None
 
     def _require_pending(self, pending, *, phase, scope):
-        binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
-        self._admission.require_current(scope, pending.review.approval, phase=phase)
-        require_remembered_consent(self, binding, pending.review.approval, phase=phase)
-        try:
-            rendering = self._render(
-                binding, pending.arguments, pending.review.approval.payload["call_ordinal"]
+        from .pending_facts import pending_review_inputs
+
+        with pending_review_inputs(self, pending, phase, scope) as sources:
+            binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
+            self._admission.require_current(
+                scope, pending.review.approval, phase=phase,
+                **({} if sources is None else {"_pending_sources": sources}),
             )
-        except RemoteCatalogDiscoveryUnavailable:
-            raise FunctionToolAdmissionError("tool_operation_review_stale") from None
-        if (
-            self._closed.is_set()
-            or self._journal._now() >= pending.review.approval.payload["deadline"]
-            or self._journal._monotonic_time() >= pending.deadline_monotonic
-            or rendering != pending.review.rendering
-            or _rendering_digest(pending.review.rendering)
-            != pending.review.approval.payload["trusted_rendering_digest"]
-        ):
-            raise FunctionToolAdmissionError("tool_operation_review_stale")
+            require_remembered_consent(self, binding, pending.review.approval, phase=phase)
+            try:
+                rendering = self._render(
+                    binding, pending.arguments, pending.review.approval.payload["call_ordinal"],
+                    phase=phase,
+                )
+            except RemoteCatalogDiscoveryUnavailable:
+                raise FunctionToolAdmissionError("tool_operation_review_stale") from None
+            if (
+                self._closed.is_set()
+                or self._journal._now() >= pending.review.approval.payload["deadline"]
+                or self._journal._monotonic_time() >= pending.deadline_monotonic
+                or rendering != pending.review.rendering
+                or _rendering_digest(pending.review.rendering)
+                != pending.review.approval.payload["trusted_rendering_digest"]
+            ):
+                raise FunctionToolAdmissionError("tool_operation_review_stale")
 
     def _require_history(self, pending, *, phase=None, scope=None):
         binding, commitment, model_move, model_call = self._custody.require_proposal(
@@ -832,9 +766,9 @@ class FunctionToolOperationApprovals:
             yield current
             self._journal._require_storage(current, scope=scope)
 
-    def _read_approval(self, approval_id):
-        with self._snapshot() as phase:
-            return phase.session.tool_approvals.get_by_id(approval_id)
+    def _read_approval(self, approval_id, *, phase=None):
+        with self._snapshot(phase=phase) as current:
+            return current.session.tool_approvals.get_by_id(approval_id)
 
     def _resolve_presenter(self, *, for_review=False):
         if self._remote is not None:
@@ -869,8 +803,8 @@ class FunctionToolOperationApprovals:
             return None
         return session
 
-    def _render(self, binding, arguments, ordinal):
-        text = render_operation_review(self, binding, arguments, ordinal)
+    def _render(self, binding, arguments, ordinal, *, phase=None):
+        text = render_operation_review(self, binding, arguments, ordinal, phase=phase)
         if len(text.encode("utf-8")) > MAX_TRUSTED_ARGUMENT_RENDERING_BYTES:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_rendering_too_large")
         return text
@@ -985,3 +919,7 @@ def _rendering_digest(rendering):
 
 def _timestamp(value):
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolOperationApprovals).items()
+                               if callable(value) or isinstance(value, (property, staticmethod, classmethod)))

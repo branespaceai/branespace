@@ -121,6 +121,30 @@ class CatalogReadMemoTests(unittest.TestCase):
                 finally:
                     native.set_trace_callback(None)
 
+    def test_saved_currentness_acquires_observation_and_conflict_in_one_read(self):
+        expected = self.observed()
+        revision = last_event_sequence(self.home)
+        provider = self.selected_provider()
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            native = native_sqlite_connection(session._connection)
+            statements = []
+            native.set_trace_callback(statements.append)
+            try:
+                result = session.catalog_operations.saved_observation_with_readiness_and_authorization(
+                    revision, readiness_revision=revision
+                )
+            finally:
+                native.set_trace_callback(None)
+            self.assertEqual(result, (expected, revision, expected, None))
+            reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+            self.assertEqual(len(reads), 2)  # Complete graph, then fresh currentness facts.
+            plan = tuple(native.execute("EXPLAIN QUERY PLAN " + reads[-1]))
+            self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
+            self.assertTrue(any(
+                "SEARCH later USING INDEX events_event_type_idx (event_type=? AND rowid>?)"
+                in row[3] for row in plan
+            ), plan)
+
     @classmethod
     def setUpClass(cls):
         # Prepare real authority once, then isolate every test with a database
@@ -128,8 +152,6 @@ class CatalogReadMemoTests(unittest.TestCase):
         class Seed(fixture.CatalogOperationPersistenceTests):
             pass
 
-        Seed.setUpClass()
-        cls.addClassCleanup(Seed.tearDownClass)
         seed = Seed()
         cls.addClassCleanup(seed.doCleanups)
         seed.setUp()

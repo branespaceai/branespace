@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
@@ -21,7 +22,6 @@ from branespace.data_layer.sqlite.computer_executions import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
@@ -61,17 +61,15 @@ from tests.support.computer.persistence.execution import (
 class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         (
             self.prepared,
             self.limits,
             self.policy,
             self.binding,
         ) = _prepared_challenge()
-
-    def tearDown(self) -> None:
-        self._tmpdir.cleanup()
 
     def _prepare(
         self,
@@ -269,8 +267,9 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 state=ComputerChallengePreparationState.ACTIVE_LIMIT_REACHED,
                 challenge=None,
             ),
-        ):
+        ) as preparation_fault:
             result = self._prepare()
+        preparation_fault.assert_called_once()
         self.assertIs(
             result.state,
             ComputerChallengePreparationState.ACTIVE_LIMIT_REACHED,
@@ -311,12 +310,13 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 "prepare_challenge",
                 autospec=True,
                 side_effect=RuntimeError("injected preparation failure"),
-            ),
+            ) as preparation_fault,
             self.assertRaises(
                 persistence.ComputerExecutionPersistenceOutcomeUnknownError
             ) as captured,
         ):
             self._prepare()
+        preparation_fault.assert_called_once()
         self.assertIsNone(captured.exception.quarantine_hint)
         self.assertIsNone(
             persistence.read_durable_challenge(
@@ -333,10 +333,11 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 "prepare_challenge",
                 autospec=True,
                 side_effect=RuntimeError("injected preparation failure"),
-            ),
+            ) as preparation_fault,
             self.assertRaises(persistence.ComputerExecutionPersistenceUnavailableError) as captured,
         ):
             self._prepare()
+        preparation_fault.assert_called_once()
         self.assertEqual(
             str(captured.exception),
             persistence.PERSISTENCE_UNAVAILABLE_REASON,
@@ -357,11 +358,12 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 "read_durable_challenge",
                 autospec=True,
                 return_value=None,
-            ),
+            ) as readback_fault,
             self.assertRaises(persistence.ComputerExecutionPersistenceOutcomeUnknownError),
         ):
             self._prepare()
 
+        readback_fault.assert_called_once()
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
             persisted = SQLiteComputerExecutionStore(
                 connection,
@@ -407,7 +409,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         ):
             with self.subTest(state=state):
                 home = ensure_home(Path(self._tmpdir.name) / f".branespace-denial-fault-{index}")
-                initialize_database(home)
+                initialize_selected_core(home)
                 candidate, _, _, _ = _prepared_challenge()
 
                 with (
@@ -439,11 +441,14 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
     def test_prepare_post_commit_close_failure_is_outcome_unknown(self) -> None:
         original_session = SQLiteConversationStorageProvider.session
+        close_failure_injected = False
 
         @contextmanager
         def close_failing_session(provider, **options):
+            nonlocal close_failure_injected
             with original_session(provider, **options) as session:
                 yield session
+            close_failure_injected = True
             raise RuntimeError("injected session close failure")
 
         with (
@@ -456,6 +461,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         ):
             self._prepare()
 
+        self.assertTrue(close_failure_injected)
         self.assertEqual(
             persistence.read_durable_challenge(
                 storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
@@ -656,7 +662,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             "compare_and_set_challenge",
             autospec=True,
             side_effect=ComputerExecutionCompareAndSetError("injected compare-and-set loss"),
-        ):
+        ) as cas_fault:
             result = persistence.apply_presenter_decision(
                 storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
@@ -665,6 +671,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 transitioned_at=APPROVED_AT,
             )
 
+        cas_fault.assert_called_once()
         self.assertIs(
             result.state,
             persistence.ComputerChallengePresenterDecisionState.CAS_LOST,
@@ -722,7 +729,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 "compare_and_set_challenge",
                 autospec=True,
                 side_effect=ComputerExecutionCompareAndSetError("injected compare-and-set loss"),
-            ),
+            ) as cas_fault,
             self.assertRaises(
                 persistence.ComputerExecutionPersistenceOutcomeUnknownError
             ) as captured,
@@ -735,6 +742,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 transitioned_at=APPROVED_AT,
             )
 
+        cas_fault.assert_called_once()
         self.assertIsNone(captured.exception.quarantine_hint)
         self.assertEqual(
             persistence.read_durable_challenge(
@@ -753,7 +761,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 "read_durable_challenge",
                 autospec=True,
                 return_value=self.prepared,
-            ),
+            ) as readback_fault,
             self.assertRaises(persistence.ComputerExecutionPersistenceOutcomeUnknownError),
         ):
             persistence.apply_presenter_decision(
@@ -764,6 +772,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 transitioned_at=APPROVED_AT,
             )
 
+        readback_fault.assert_called_once()
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
             persisted = SQLiteComputerExecutionStore(
                 connection,

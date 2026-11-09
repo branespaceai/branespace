@@ -173,6 +173,64 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
         require_grant_set(owner, phase, requirements)
         self.assertEqual([call.args for call in checker.call_args_list], [(phase, *row) for row in requirements])
 
+    def test_profile_review_reads_a_fresh_grant_set_at_each_observation(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+            FunctionToolProfileAuthority,
+        )
+
+        owner = object.__new__(FunctionToolProfileAuthority)
+        requirements = tuple(SimpleNamespace(request=SimpleNamespace(
+            grant=grant, authority_scope=record.authority_scope,
+        )) for grant, record in zip(self.grants, self.records, strict=True))
+        single = Mock(side_effect=self.values)
+        acquire = Mock(return_value=self.values)
+        store = SimpleNamespace(get_current_with_event_revision=single,
+                                get_current_set_with_event_revisions=acquire)
+        self.assertEqual(owner._read_states(store, requirements), self.values)
+        acquire.assert_called_once_with(grants=self.grants)
+        single.assert_not_called()
+        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
+                          revoked_at="2026-01-01T00:01:00.000Z")
+        changed = ((revoked, 3), self.values[1])
+        acquire.return_value = changed
+        self.assertEqual(owner._read_states(store, requirements), changed)
+        self.assertEqual(acquire.call_count, 2)
+
+    def test_profile_review_keeps_duplicate_and_legacy_scalar_dispatch(self):
+        from dataclasses import asdict
+
+        from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+            FunctionToolProfileAuthority,
+        )
+
+        owner = object.__new__(FunctionToolProfileAuthority)
+        requirement = SimpleNamespace(request=SimpleNamespace(
+            grant=self.grants[0], authority_scope=self.records[0].authority_scope,
+        ))
+        scalar = Mock(return_value=self.values[0])
+        store = SimpleNamespace(get_current_with_event_revision=scalar)
+        self.assertEqual(owner._read_states(store, (requirement,)), (self.values[0],))
+        store.get_current_set_with_event_revisions = Mock(side_effect=AssertionError("duplicate set"))
+        self.assertEqual(owner._read_states(store, (requirement, requirement)), (self.values[0],) * 2)
+        self.assertEqual([call.kwargs for call in scalar.call_args_list], [asdict(self.grants[0])] * 3)
+        store.get_current_set_with_event_revisions.assert_not_called()
+
+    def test_profile_review_still_rejects_a_different_authority_payload(self):
+        from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+            FunctionToolAuthorityUnavailable,
+            FunctionToolProfileAuthority,
+        )
+
+        owner = object.__new__(FunctionToolProfileAuthority)
+        requirement = SimpleNamespace(request=SimpleNamespace(
+            grant=self.grants[0], authority_scope={"provider_id": "different.model"},
+        ))
+        store = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=(self.values[0],)))
+        with self.assertRaisesRegex(FunctionToolAuthorityUnavailable, "tool_profile_grant_invalid"):
+            owner._read_states(store, (requirement,))
+
 
 if __name__ == "__main__":
     unittest.main()

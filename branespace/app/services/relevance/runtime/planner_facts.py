@@ -29,15 +29,29 @@ from ..maintenance.planner_protocol import RelevanceHostProjectionPlannerPhase
 
 
 @contextmanager
-def planner_configuration(resolver, *, current_request=None):
+def planner_configuration(resolver, *, current_request=None, planning_request=None,
+                          selected_storage=None):
     """Share exact dependencies only inside one live, coherent host observation."""
-    with (
-        resolver._storage.read()
-        if current_request is None
-        else resolver._storage.read_operation(current_request)
-    ) as storage:
+    boundary = (nullcontext(selected_storage) if selected_storage is not None else
+                resolver._storage.read() if current_request is None else
+                resolver._storage.read_operation(current_request))
+    with boundary as storage:
         session, thread, active = storage.source.session, get_ident(), True
         lifecycle, statuses, settings = {}, {}, {}
+        if planning_request is not None:
+            from branespace.kernel.services.extensions.plugins.activation import (
+                activation_statuses_from_events,
+            )
+
+            fixed = storage.acquire_planning_fixed(planning_request)
+            if fixed is not NotImplemented:
+                lifecycle.update(dict.fromkeys(fixed.request.activation_plugin_ids))
+                lifecycle.update((value.lifecycle.plugin_id, value.lifecycle) for value in fixed.activations)
+                statuses.update(activation_statuses_from_events(
+                    value.activation_event for value in fixed.activations
+                    if value.activation_event is not None
+                ))
+                settings.update(fixed.authority.settings)
 
         def require_live():
             if not active or get_ident() != thread or storage.source.session is not session:
@@ -81,6 +95,7 @@ def planner_configuration(resolver, *, current_request=None):
             )
         finally:
             active = False
+            storage._planning_fixed = None
 
 
 def prepare_provider_plan_request(
@@ -165,13 +180,16 @@ def revalidate_retained_provider_plan(
     require_maintenance_authorization,
     current_request=None,
     consume_retained=None,
+    planning_request=None,
 ):
     """Share current host inputs without running any provider in their snapshot."""
     if not resolver._embedding_bindings.has_retained_binding(include_prepared=True):
         return None
     try:
         descriptor = None
-        with planner_configuration(resolver, current_request=current_request) as configuration:
+        with planner_configuration(
+            resolver, current_request=current_request, planning_request=planning_request,
+        ) as configuration:
             authorization = read_authorization(configuration)
             if authorization is None:
                 return None
@@ -333,6 +351,118 @@ def require_configuration_embedding_grant(*, configuration, storage, **identity)
     )
 
 
+def owned_planning_request(planner, record, prepared, current_request):
+    """Exact local text selectors for the existing callback-free read owner.
+
+    A replaced provider-plan callable retains its original arguments and readers.
+    This request contains no source/count selectors and authorizes no action.
+    """
+    from inspect import getattr_static
+    from types import MethodType
+
+    from branespace.app.runtime.plugins.sources import (
+        discover_activation_manifest_candidates,
+        discover_source_plugins,
+    )
+    from branespace.kernel.domain.extensions.relevance_declarations import (
+        MAX_ACTIVATED_RELEVANCE_SOURCES,
+    )
+    from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+    from branespace.kernel.domain.models.model_embedding import (
+        MODEL_EMBED_CAPABILITY_NAME,
+        MODEL_EMBED_REQUIRED_RISK_CLASS,
+    )
+    from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
+    from branespace.kernel.ports.relevance.planning_current import ProjectionPlanningCurrentRequest
+
+    from ..maintenance.contracts import PreparedRelevanceHostProjection
+    from ..maintenance.planning import RelevanceHostProjectionPlanner
+    from ..sources.canonical import is_message_source
+    from .production import _ORIGINAL_PLAN_REVALIDATOR, _ProductionRelevanceResolver
+
+    if type(planner) is not RelevanceHostProjectionPlanner:
+        return None
+    method = getattr_static(planner, "_revalidate_provider_plan", None)
+    if type(method) is not MethodType or method.__func__ is not _ORIGINAL_PLAN_REVALIDATOR:
+        return None
+    resolver = method.__self__
+    if (
+        type(resolver) is not _ProductionRelevanceResolver
+        or getattr_static(type(resolver), "revalidate_provider_plan") is not _ORIGINAL_PLAN_REVALIDATOR
+    ):
+        return None
+    if prepared is None and current_request is None:
+        from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
+            relevance_host_projection_maintenance_grant,
+        )
+        from branespace.kernel.domain.relevance.message_source import (
+            MESSAGE_SOURCE_AUTHORITY_ID,
+            MESSAGE_SOURCE_CORPUS_ID,
+            MESSAGE_SOURCE_PLUGIN_ID,
+        )
+
+        from .embedding_plans import (
+            _PLANNING_SELECTOR_PROGRAMS,
+            ProjectionEmbeddingPlanBindings,
+            _SelectedEmbedding,
+        )
+
+        bindings = getattr_static(resolver, "_embedding_bindings", None)
+        if (type(bindings) is not ProjectionEmbeddingPlanBindings
+                or any(getattr_static(bindings, name, None) is not original
+                       for name, original in _PLANNING_SELECTOR_PROGRAMS)):
+            return None
+        selected = bindings.planning_selection()
+        payload = record.authorization.payload
+        if (type(selected) is not _SelectedEmbedding
+                or selected.compatible_promoted_generation is not None
+                or selected.binding.connection_type_id is not None
+                or (payload["source_plugin_id"], payload["source_authority_id"], payload["source_corpus_id"])
+                != (MESSAGE_SOURCE_PLUGIN_ID, MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID)):
+            return None
+        binding, scope = selected.binding, selected.authority_scope
+        source_plugin_id = payload["source_plugin_id"]
+        maintenance_grant = relevance_host_projection_maintenance_grant(
+            authority_scope_digest=payload["maintenance_authority_scope_digest"],
+        )
+    else:
+        if (current_request is None or type(prepared) is not PreparedRelevanceHostProjection
+                or not is_message_source(prepared.source)
+                or prepared.embedding_preplan.compatible_promoted_generation is not None
+                or prepared.provider_plan.document_embedding_child.binding.connection_type_id is not None):
+            return None
+        child = prepared.provider_plan.document_embedding_child
+        binding, scope = child.binding, child.authority_scope
+        source_plugin_id = prepared.source.source_plugin_id
+        maintenance_grant = prepared.maintenance_authority_scope.grant
+    discovery = discover_source_plugins(planner._plugin_source_roots)
+    candidates = discover_activation_manifest_candidates(discovery)
+    declaring_ids = {
+        value.plugin_id for value in candidates if value.manifest is not None
+        and (value.manifest.semantic_facets or value.manifest.domain_record_types)
+    }
+    settings_ids = tuple(sorted({
+        source_plugin_id, binding.caller_plugin_id, binding.provider_plugin_id,
+    }))
+    activation_ids = tuple(sorted(declaring_ids | set(settings_ids)))
+    if len(activation_ids) > MAX_ACTIVATED_RELEVANCE_SOURCES + 3:
+        return None  # Optional finite composition must not bound the inert source catalog.
+    publication = resolver._mounted_runtime.loading_result._publication_metadata
+    if publication is None:
+        return None
+    return ProjectionPlanningCurrentRequest(
+        planner._storage.history, planner._storage.principal, record,
+        RuntimeAuthorityRequest(
+            planner._storage.history, (publication.cursor,), settings_ids,
+            (maintenance_grant, ScopedPermissionGrant(
+                binding.caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
+                MODEL_EMBED_REQUIRED_RISK_CLASS, scope.schema_id, scope.digest,
+            )), include_identity=True,
+        ),
+        activation_ids, operation=current_request,
+    )
+
+
 def try_revalidate_text_operation(
     planner, *, record, prepared, operation, require_exact_target, items=(), tombstones=(),
 ):
@@ -369,6 +499,9 @@ def _try_revalidate_text_plan(
     from branespace.app.runtime.plugins.sources import (
         discover_activation_manifest_candidates,
         discover_source_plugins,
+    )
+    from branespace.kernel.domain.extensions.relevance_declarations import (
+        MAX_ACTIVATED_RELEVANCE_SOURCES,
     )
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
     from branespace.kernel.domain.models.model_embedding import (
@@ -417,6 +550,9 @@ def _try_revalidate_text_plan(
         prepared.source.source_plugin_id, child.binding.caller_plugin_id,
         child.binding.provider_plugin_id,
     }))
+    activation_ids = tuple(sorted(declaring_ids | set(settings_ids)))
+    if len(activation_ids) > MAX_ACTIVATED_RELEVANCE_SOURCES + 3:
+        return None  # Keep the ordinary post-settlement planner for a larger inert catalog.
     publication = resolver._mounted_runtime.loading_result._publication_metadata
     if publication is None:
         raise ValueError("Detached planner runtime publication is unavailable.")
@@ -430,7 +566,7 @@ def _try_revalidate_text_plan(
             planner._storage.history, (publication.cursor,), settings_ids,
             (prepared.maintenance_authority_scope.grant, grant), include_identity=True,
         ),
-        tuple(sorted(declaring_ids | set(settings_ids))),
+        activation_ids,
         operation=None if operation is None else current_operation_request(record),
         messages=ProjectionPlanningMessageRequest(
             tuple(sorted({item["target"]["brane_id"] for item in items})),

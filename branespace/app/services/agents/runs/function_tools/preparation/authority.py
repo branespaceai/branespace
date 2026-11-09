@@ -14,6 +14,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
     FunctionToolInitialConsentUnavailable,
     PreparedFunctionToolInitialConsent,
 )
+from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+    _consumption_provider,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _capture_sequential_run_consumption_authority_snapshot,
     _SequentialConsumptionActivationExpectation,
@@ -26,7 +29,13 @@ from branespace.app.services.agents.runs.sequential.preparation.session.consumpt
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.agents.sequential_presets.function_tool_grant_storage import (
+    original_initial_authority_dispatch,
+)
+from branespace.app.services.agents.tools.preparation.storage import (
+    require_profile_readiness_after_read,
+    runtime_storage_provider,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
 )
@@ -48,11 +57,44 @@ def capture_function_tool_initial_authority(
 
 
 def _capture(prepared):
+    # Decide before invoking any replaceable factory. Custom/self-restoring
+    # dispatch keeps the ordinary path for this entire capture.
+    provider = _consumption_provider(prepared)
+    if provider is None or not original_initial_authority_dispatch():
+        return _capture_separately(prepared)
+    profile, readiness = prepared.profile, []
+    history = profile.agent.generation._publication_metadata.history
+    with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
+        authority = FunctionToolProfileAuthority.from_initial_consent(
+            prepared, _storage_session=phase.session, _readiness=readiness,
+        )
+        try:
+            if (_consumption_provider(prepared) is not provider
+                    or not original_initial_authority_dispatch(authority)
+                    or authority._binding != prepared.binding):
+                raise ValueError
+            captured = _capture_facts(
+                prepared, authority, provider, phase, storage_session=phase.session, readiness=readiness,
+            )
+            prepared.require_current(_storage_session=phase.session, _readiness=readiness)
+            if (_consumption_provider(prepared) is not provider
+                    or not original_initial_authority_dispatch(authority)):
+                raise ValueError
+            phase.require(scope=None)
+        finally:
+            authority.close()
+    if (_consumption_provider(prepared) is not provider
+            or not original_initial_authority_dispatch()):
+        raise ValueError
+    require_profile_readiness_after_read(profile, readiness)
+    return captured
+
+
+def _capture_separately(prepared):
     authority = FunctionToolProfileAuthority.from_initial_consent(prepared)
     try:
         if authority._binding != prepared.binding:
             raise ValueError
-        code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
         memory_activations, memory_grants = (), ()
         if prepared.memory_owner is not None:
             recall, observe = prepared.memory_owner._exact_plans_for_consumption_fence(
@@ -68,22 +110,9 @@ def _capture(prepared):
         provider = runtime_storage_provider(prepared.profile.home, prepared.profile.agent.generation)
         history = prepared.profile.agent.generation._publication_metadata.history
         with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
-            captured = _capture_sequential_run_consumption_authority_snapshot(
-                app_home=prepared.profile.home,
-                storage_provider=provider, storage_phase=phase,
-                activations=(*_participants(prepared), *memory_activations),
-                grants=tuple(
-                    _SequentialConsumptionGrantExpectation(
-                        grant=item.request.grant,
-                        authority_scope=item.request.authority_scope,
-                        invalidation_code=code,
-                    )
-                    for item in authority._requirements
-                )
-                + tuple(memory_grants),
-                binding_digest=prepared.binding.digest,
-                physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
-                function_tool_consent=prepared,
+            captured = _capture_facts(
+                prepared, authority, provider, phase,
+                memory_activations=memory_activations, memory_grants=memory_grants,
             )
         prepared.require_current()
         return captured
@@ -91,7 +120,34 @@ def _capture(prepared):
         authority.close()
 
 
-def _participants(prepared):
+def _capture_facts(
+    prepared, authority, provider, phase, *, storage_session=None, readiness=None,
+    memory_activations=(), memory_grants=(),
+):
+    code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+    return _capture_sequential_run_consumption_authority_snapshot(
+        app_home=prepared.profile.home,
+        storage_provider=provider, storage_phase=phase,
+        activations=(
+            *_participants(prepared, **({} if storage_session is None else {
+                "storage_session": storage_session, "readiness": readiness,
+            })), *memory_activations,
+        ),
+        grants=tuple(
+            _SequentialConsumptionGrantExpectation(
+                grant=item.request.grant,
+                authority_scope=item.request.authority_scope,
+                invalidation_code=code,
+            )
+            for item in authority._requirements
+        ) + tuple(memory_grants),
+        binding_digest=prepared.binding.digest,
+        physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
+        function_tool_consent=prepared,
+    )
+
+
+def _participants(prepared, *, storage_session=None, readiness=None):
     profile, bound = prepared.profile, prepared.binding.payload
     computer = bound["computer_binding"]
     codes = {
@@ -118,7 +174,11 @@ def _participants(prepared):
             remote._readiness_revision,
         )
         if key not in observations:
-            observations[key] = remote._binding_observation()
+            observations[key] = remote._binding_observation(
+                **({} if storage_session is None else {"_storage_session": storage_session})
+            )
+            if readiness is not None:
+                readiness.append(observations[key])
         # The witness is shared only in this capture; each tool still proves
         # its own operation, retained generation and readiness deadlines.
         remote._require_binding_observation_current(observations[key])

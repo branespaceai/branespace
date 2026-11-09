@@ -2,11 +2,69 @@
 
 from xml.etree import ElementTree
 
+import oracledb
+
 from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.models.native_vector_layout import INDEX_RECIPE, layout_name
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorLayoutPreconditionUnavailable,
+    NativeVectorLayoutUnavailable,
+)
+
+
+def hnsw_resource_configuration_ready(connection):
+    """Observe whether memory is provably disabled, using owner-only reads.
+
+    A PDB's zero vector value also represents automatic growth. Its positive SGA
+    target permits that mode; it is not a reservation or a promise of build success.
+    A global zero vector setting, or both local targets at zero, cannot support HNSW.
+    Other containers' limits and concurrent allocations can still reject a build.
+    """
+    try:
+        values = rows(
+            connection,
+            "SELECT name,value,con_id FROM SYS.V_$SYSTEM_PARAMETER "
+            "WHERE name IN ('vector_memory_size','sga_target')",
+        )
+    except oracledb.Error as error:
+        if getattr(error.args[0], "code", None) in {942, 1031}:
+            raise NativeVectorLayoutPreconditionUnavailable(
+                "Native HNSW preparation requires owner access to its resource configuration."
+            ) from None
+        raise
+    settings = {}
+    for item in values:
+        name, value, container = item["name"], item["value"], item["con_id"]
+        if (
+            name not in {"vector_memory_size", "sga_target"}
+            or name in settings
+            or type(value) is not str
+            or not value.isascii()
+            or not value.isdecimal()
+            or len(value) > 19
+            or int(value) > (1 << 63) - 1
+            or type(container) is not int
+            or container < 0
+        ):
+            raise NativeVectorLayoutPreconditionUnavailable(
+                "Native HNSW resource configuration is unavailable."
+            )
+        settings[name] = int(value), container
+    if settings.keys() != {"vector_memory_size", "sga_target"}:
+        raise NativeVectorLayoutPreconditionUnavailable(
+            "Native HNSW resource configuration is incomplete."
+        )
+    vector, container = settings["vector_memory_size"]
+    return vector != 0 or (container != 0 and settings["sga_target"][0] != 0)
+
+
+def require_hnsw_resource_configuration(connection):
+    if not hnsw_resource_configuration_ready(connection):
+        raise NativeVectorLayoutPreconditionUnavailable(
+            "Native HNSW preparation requires a configured Vector Pool or automatic-growth SGA target."
+        )
 
 
 def index_name(job_id):

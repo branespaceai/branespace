@@ -1,9 +1,12 @@
-"""Installed Oracle mutation guards must qualify without weakening their exact body."""
+"""Oracle connection cleanup, bounded diagnostics and exact installed mutation guards."""
 
 import importlib.util
 import unittest
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 from . import test_oracle_read_reuse
 
@@ -212,3 +215,204 @@ class OracleDiscardCleanupTests(unittest.TestCase):
         native.close.assert_called_once()
         self.assertEqual(self.owner.state().idle, 0)
         self.owner.close()
+
+
+@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
+class OracleDriverDiagnosticsTests(unittest.TestCase):
+    setUp = test_oracle_read_reuse.OracleConnectionOwnershipTests.setUp
+    borrow = test_oracle_read_reuse.OracleConnectionOwnershipTests.borrow
+    unit = test_oracle_read_reuse.OracleConnectionOwnershipTests.unit
+
+    def tearDown(self):
+        self.owner.close()
+
+    def driver_error(self, code="ORA-00904"):
+        from oracledb.errors import _Error
+
+        detail = _Error(message=code + ": synthetic-private-detail", context="synthetic-context")
+        self.assertEqual(detail.full_code, code)
+        return self.adapter.oracledb.DatabaseError(detail)
+
+    def assert_conversion(self, caught, original):
+        self.assertIs(type(caught.exception), ConversationStorageError)
+        self.assertEqual(str(caught.exception), "Oracle storage is unavailable.")
+        self.assertIs(caught.exception.__context__, original)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def direct_connect_failure(self, error):
+        self.connect.side_effect = error
+        receipt = self.adapter.OracleCleanupReceipt()
+        with (
+            self.assertRaises(ConversationStorageError) as caught,
+            self.adapter.open_connection(self.destination, cleanup_receipt=receipt),
+        ):
+            self.fail("A failed connection must not yield.")
+        self.assert_conversion(caught, error)
+        self.assertFalse(receipt.confirmed)
+        self.assertEqual(self.opened, [])
+        return caught.exception
+
+    def test_actual_driver_metadata_emits_one_code_without_prose_or_traceback(self):
+        for code in ("ORA-00904", "DPY-1001", "DPI-1047"):
+            with self.subTest(code=code):
+                error = self.driver_error(code)
+                with self.assertLogs(self.adapter.__name__, level="WARNING") as logs:
+                    self.direct_connect_failure(error)
+                self.assertEqual(len(logs.records), 1)
+                record = logs.records[0]
+                self.assertEqual(record.msg, "Oracle storage driver failure: %s")
+                self.assertEqual(record.args, (code,))
+                self.assertEqual(record.getMessage(), "Oracle storage driver failure: " + code)
+                self.assertIs(record.exc_info, False)
+                self.assertIsNone(record.exc_text)
+                self.assertIsNone(record.stack_info)
+                self.assertNotIn("synthetic-private-detail", str(record.__dict__))
+                self.assertNotIn("synthetic-context", str(record.__dict__))
+
+    def test_malformed_and_string_subclass_codes_are_not_logged_or_coerced(self):
+        class DerivedCode(str):
+            def __str__(self):
+                raise AssertionError("A code subclass must not be coerced.")
+
+        class CoercibleCode:
+            def __str__(self):
+                raise AssertionError("Metadata must not be coerced.")
+
+        values = (
+            None, 904, True, b"ORA-00904", DerivedCode("ORA-00904"), CoercibleCode(),
+            "", "ORA-904", "ORA-000904", "ora-00904", "DPY-10001", "DPI-104",
+            "ORA-００９０４", "ORA-00904\n", "ORA-00904: synthetic-private-detail",
+            "ORA-00904 DPY-1001", "x" * 10000,
+        )
+        for value in values:
+            with self.subTest(kind=type(value).__name__):
+                error = self.adapter.oracledb.DatabaseError(SimpleNamespace(full_code=value))
+                with self.assertNoLogs(self.adapter.__name__, level="WARNING"):
+                    self.direct_connect_failure(error)
+
+    def test_prose_only_and_missing_metadata_are_not_parsed(self):
+        for arguments in ((), ("ORA-00904: synthetic-private-detail",), (904,), ({},)):
+            with self.subTest(argument_count=len(arguments)):
+                error = self.adapter.oracledb.DatabaseError(*arguments)
+                with self.assertNoLogs(self.adapter.__name__, level="WARNING"):
+                    self.direct_connect_failure(error)
+
+    def test_dynamic_or_raising_metadata_is_never_invoked(self):
+        calls = []
+
+        class RaisingMetadata:
+            @property
+            def full_code(self):
+                calls.append("descriptor")
+                raise RuntimeError("synthetic-private-detail")
+
+        class DynamicMetadata:
+            def __getattr__(self, name):
+                calls.append("dynamic")
+                return "ORA-00904"
+
+        for detail in (RaisingMetadata(), DynamicMetadata()):
+            with self.subTest(kind=type(detail).__name__):
+                error = self.adapter.oracledb.DatabaseError(detail)
+                with self.assertNoLogs(self.adapter.__name__, level="WARNING"):
+                    self.direct_connect_failure(error)
+        self.assertEqual(calls, [])
+
+    def test_metadata_inspection_failure_cannot_replace_conversion(self):
+        for failure in (RuntimeError("synthetic"), KeyboardInterrupt(), SystemExit()):
+            with self.subTest(kind=type(failure).__name__):
+                error = self.driver_error()
+                with (
+                    patch.object(self.adapter, "getattr_static", side_effect=failure),
+                    self.assertNoLogs(self.adapter.__name__, level="WARNING"),
+                ):
+                    self.direct_connect_failure(error)
+
+    def test_logger_creation_failure_cannot_replace_conversion(self):
+        error = self.driver_error()
+        with patch.object(self.adapter.logging, "getLogger", side_effect=SystemExit()):
+            self.direct_connect_failure(error)
+
+    def test_logger_failure_preserves_direct_body_error_and_acknowledged_cleanup(self):
+        for failure in (RuntimeError("synthetic"), KeyboardInterrupt(), SystemExit()):
+            with self.subTest(kind=type(failure).__name__):
+                error = self.driver_error()
+                receipt = self.adapter.OracleCleanupReceipt()
+                logger = Mock()
+                logger.warning.side_effect = failure
+                with (
+                    patch.object(self.adapter.logging, "getLogger", return_value=logger),
+                    self.assertRaises(ConversationStorageError) as caught,
+                    self.adapter.open_connection(self.destination, cleanup_receipt=receipt) as native,
+                ):
+                    raise error
+                self.assert_conversion(caught, error)
+                native.close.assert_called_once()
+                self.assertTrue(receipt.confirmed)
+                logger.warning.assert_called_once_with(
+                    "Oracle storage driver failure: %s", "ORA-00904",
+                    exc_info=False, stack_info=False,
+                )
+
+    def test_direct_preparation_failure_closes_transport_and_logs_once(self):
+        error = self.driver_error()
+        self.prepare.side_effect = error
+        receipt = self.adapter.OracleCleanupReceipt()
+        with (
+            self.assertLogs(self.adapter.__name__, level="WARNING") as logs,
+            self.assertRaises(ConversationStorageError) as caught,
+            self.adapter.open_connection(self.destination, cleanup_receipt=receipt),
+        ):
+            self.fail("A failed preparation must not yield.")
+        self.assert_conversion(caught, error)
+        self.assertEqual(len(logs.records), 1)
+        self.opened[0].close.assert_called_once()
+        self.assertTrue(receipt.confirmed)
+
+    def test_retained_transport_failure_logs_once_without_yield_or_cleanup_claim(self):
+        error = self.driver_error()
+        self.connect.side_effect = error
+        self.cleanup = self.adapter.OracleCleanupReceipt()
+        with (
+            self.assertLogs(self.adapter.__name__, level="WARNING") as logs,
+            self.assertRaises(ConversationStorageError) as caught,
+            self.borrow(),
+        ):
+            self.fail("A failed retained transport must not yield.")
+        self.assert_conversion(caught, error)
+        self.assertEqual(len(logs.records), 1)
+        self.assertFalse(self.cleanup.confirmed)
+        self.assertEqual(self.opened, [])
+
+    def test_retained_body_failure_and_logger_failure_still_discard_transport(self):
+        error = self.driver_error()
+        self.cleanup = self.adapter.OracleCleanupReceipt()
+        logger = Mock()
+        logger.warning.side_effect = KeyboardInterrupt()
+        with (
+            patch.object(self.adapter.logging, "getLogger", return_value=logger),
+            self.assertRaises(ConversationStorageError) as caught,
+            self.borrow() as native,
+        ):
+            self.cleanup.transactions = self.unit(native)
+            raw = native.native_for_validation()
+            raise error
+        self.assert_conversion(caught, error)
+        raw.close.assert_called_once()
+        self.assertFalse(self.cleanup.confirmed)
+        self.assertEqual(self.owner.state().cleanup_failures, 0)
+        logger.warning.assert_called_once()
+
+    def test_non_driver_failure_keeps_identity_and_emits_no_driver_code(self):
+        error = ValueError("synthetic-private-detail")
+        receipt = self.adapter.OracleCleanupReceipt()
+        with (
+            self.assertNoLogs(self.adapter.__name__, level="WARNING"),
+            self.assertRaises(ValueError) as caught,
+            self.adapter.open_connection(self.destination, cleanup_receipt=receipt) as native,
+        ):
+            raise error
+        self.assertIs(caught.exception, error)
+        native.close.assert_called_once()
+        self.assertTrue(receipt.confirmed)

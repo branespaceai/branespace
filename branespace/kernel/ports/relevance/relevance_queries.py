@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import NotImplementedType
 from typing import Protocol
 
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
@@ -21,6 +22,10 @@ from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationState,
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.relevance.planning_current import (
+    ProjectionPlanningCurrentRequest,
+    ProjectionPlanningFixedFacts,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,3 +271,30 @@ __all__ = (
     "RelevanceQueryOperationConflict",
     "RelevanceQueryRouteBusy",
 )
+
+
+class _RelevanceSessionFacts(Protocol):
+    """Private organization of the existing ConversationStorageSession contract."""
+
+    def relevance_query_message_facts(
+        self, request: RelevanceQueryMessageRequest,
+    ) -> RelevanceQueryMessageFacts:
+        """Read complete raw reference/ownership sets in this exact disclosure snapshot.
+
+        The caller retains original history, mutation and release guards; content
+        reads use this same snapshot. No source row or permission decision is retained.
+        """
+        ...
+
+
+    def projection_planning_fixed_facts(
+        self, request: ProjectionPlanningCurrentRequest,
+    ) -> ProjectionPlanningFixedFacts | NotImplementedType:
+        """Optional fixed raw planning inputs in this already-admitted read phase.
+
+        Open no session or snapshot. Preserve exact history, native mutation and
+        cleanup guards. Decline unsupported/custom readers before acquisition;
+        errors after acquisition propagate. Callers retain policy and independent
+        confirmation; no result authorizes later work or crosses a callback.
+        """
+        return NotImplemented

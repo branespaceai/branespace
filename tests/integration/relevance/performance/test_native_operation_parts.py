@@ -274,8 +274,8 @@ class NativeOperationPartsTests(unittest.TestCase):
     def test_provider_delegates_capture_supplied_history_and_shared_owner(self):
         specs = (
             ("postgresql", "agents.composition.provider", "PostgreSQL", "connection_owner"),
-            ("mysql", "agents.composition.session", "MySQL", "resources"),
-            ("oracle", "agents.composition.session", "Oracle", "connection_owner"),
+            ("mysql", "agents.composition.provider", "MySQL", "resources"),
+            ("oracle", "agents.composition.provider", "Oracle", "connection_owner"),
             ("sqlserver", "agents.composition.provider", "SQLServer", "connections"),
         )
         for engine, path, prefix, owner_name in specs:

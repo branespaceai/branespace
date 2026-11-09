@@ -22,31 +22,43 @@ def inspect_core_identity(connection, transactions, *, expected_store_id=None):
         confirmations = events.list_events_by_type(
             event_types=(CORE_STORE_INITIALIZED_EVENT,), limit=2
         )
-        if len(headers) != 1 or len(confirmations) != 1 or headers[0]["singleton"] != 1:
-            raise CoreStorageUnavailable("Oracle canonical namespace identity is unavailable.")
-        header = dict(headers[0])
-        header.pop("singleton")
-        source_event_id = header.pop("source_event_id")
-        identity = CoreStoreIdentity(**header)
-        if expected_store_id is not None and identity.store_id != expected_store_id:
-            raise CoreStorageUnavailable("Oracle namespace identity differs from its binding.")
-        event = confirmations[0]
+        identity, source_event_id = _identity_from_headers(
+            headers, confirmations, expected_store_id=expected_store_id
+        )
         brane = OracleBraneStore(connection, transactions).get_brane(identity.store_id)
         creation = None if brane is None else events.get_event(brane.source_event_id)
-        try:
-            require_brane_fact(brane, creation, brane_type=CORE_STORE_BRANE_TYPE)
-        except ValueError, TypeError:
-            raise CoreStorageUnavailable("Oracle namespace provenance is invalid.") from None
-        if (
-            event.id != source_event_id
-            or event.source != CORE_STORE_EVENT_SOURCE
-            or event.actor_id != "local.node.operator"
-            or event.payload != identity.to_payload()
-            or creation.actor_id != "local.node.operator"
-            or creation.sequence >= event.sequence
-        ):
-            raise CoreStorageUnavailable("Oracle namespace confirmation contradicts its receipt.")
-        return identity
+        return _identity_from_facts(identity, source_event_id, confirmations[0], brane, creation)
+
+
+def _identity_from_headers(headers, confirmations, *, expected_store_id=None):
+    """Validate the bounded raw header and canonical confirmation cardinalities."""
+    if len(headers) != 1 or len(confirmations) != 1 or headers[0]["singleton"] != 1:
+        raise CoreStorageUnavailable("Oracle canonical namespace identity is unavailable.")
+    header = dict(headers[0])
+    header.pop("singleton")
+    source_event_id = header.pop("source_event_id")
+    identity = CoreStoreIdentity(**header)
+    if expected_store_id is not None and identity.store_id != expected_store_id:
+        raise CoreStorageUnavailable("Oracle namespace identity differs from its binding.")
+    return identity, source_event_id
+
+
+def _identity_from_facts(identity, source_event_id, event, brane, creation):
+    """The existing provenance checks, with no SQL, schema or admission decision."""
+    try:
+        require_brane_fact(brane, creation, brane_type=CORE_STORE_BRANE_TYPE)
+    except ValueError, TypeError:
+        raise CoreStorageUnavailable("Oracle namespace provenance is invalid.") from None
+    if (
+        event.id != source_event_id
+        or event.source != CORE_STORE_EVENT_SOURCE
+        or event.actor_id != "local.node.operator"
+        or event.payload != identity.to_payload()
+        or creation.actor_id != "local.node.operator"
+        or creation.sequence >= event.sequence
+    ):
+        raise CoreStorageUnavailable("Oracle namespace confirmation contradicts its receipt.")
+    return identity
 
 
 def publish_initial_identity(connection, transactions, identity, *, scope):

@@ -51,6 +51,15 @@ def _read_exclusions(connection, transactions):
     """
     current = SQLServerHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
+        orphan = row(
+            connection,
+            "SELECT 1 AS present WHERE EXISTS "
+            "(SELECT 1 FROM [__core__].core_history_deletion_exclusions) "
+            "OR EXISTS (SELECT 1 FROM [__core__].events WHERE event_type=%(kind)s)",
+            {"kind": RESTORED_DELETION_EVENT},
+        )
+        if orphan is not None:
+            raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
         return ()
     events = SQLServerEventStore(connection, transactions)
     transition = events.get_event(current.transition_event_id)

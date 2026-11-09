@@ -330,10 +330,28 @@ class OracleVectorArtifacts:
             {"job": job_id},
         )
 
-    def ensure(self, parent):
-        from branespace.data_layer.relevance.vectors.artifact_values import scope_coordinates
+    def coordinates(self, parent):
+        from branespace.data_layer.relevance.vectors.artifact_values import (
+            inherited_scope_coordinates,
+            scope_coordinates,
+        )
 
-        coordinates = scope_coordinates(parent)
+        if parent.base_generation is None:
+            return scope_coordinates(parent)
+        base = self.generation(parent.base_generation.job_id)
+        scope = (
+            None
+            if base is None
+            else row(
+                self.db,
+                "SELECT * FROM relevance_artifact_scopes WHERE scope_digest=:1",
+                (base["scope_digest"],),
+            )
+        )
+        return inherited_scope_coordinates(parent, base, scope)
+
+    def ensure(self, parent):
+        coordinates = self.coordinates(parent)
         current = self.generation(parent.job_id, lock=True)
         base_id = None if parent.base_generation is None else parent.base_generation.job_id
         epoch = parent.authorization.target_generation.generation
@@ -390,7 +408,9 @@ class OracleVectorArtifacts:
                 self.db,
                 "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
-                + ") VALUES (:1,:2,:3,:4,:5,:6,:7,:8,:9,:10,:11)",
+                + ") VALUES ("
+                + ",".join(f":{index}" for index in range(1, len(SPACE_COLUMNS) + 2))
+                + ")",
                 space_values(vector_space),
             )
         elif space_from_row(existing) != vector_space:

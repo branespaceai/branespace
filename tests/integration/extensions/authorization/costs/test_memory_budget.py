@@ -42,6 +42,13 @@ class MemoryOperationBudgetTests(unittest.TestCase):
         self.assertEqual(len(operations[0]["acquisitions"]), 1)
         self.assertEqual(len(operations[0]["cuts"]), 1)
 
+    def test_recall_settlement_owns_one_acquisition_and_snapshot(self):
+        operations = [item for item in self.report["operations"] if item["name"] == "move.terminal"]
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["budget_row"], "recall.settle")
+        self.assertEqual(len(operations[0]["acquisitions"]), 1)
+        self.assertEqual(len(operations[0]["cuts"]), 1)
+
     def test_memory_database_handles_acquire_no_storage(self):
         handle_methods = {
             "_prepare_profile_provider_database_for_claimed_effect",

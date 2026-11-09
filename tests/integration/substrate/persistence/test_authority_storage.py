@@ -213,6 +213,31 @@ class AuthorityStorageContract:
             self.assertEqual(result[0][0], first)
             reader.assert_called_once_with(**SCOPED_KEY)
 
+    def test_scoped_set_preserves_rebound_reader_and_validator_refusals(self):
+        first = self.grant_scoped()
+        store = self.session.scoped_grants
+        with self.provider.session(readonly=True) as other:
+            foreign = other.scoped_grants
+        refused = (ScopedPermissionGrantReadError, TransactionScopeError)
+        with self.session.read_snapshot():
+            for name in ("get_current_with_event_revision", "_read_current_grant",
+                         "_read_current_with_event_revision"):
+                if not hasattr(store, name):
+                    continue
+                with self.subTest(reader=name), patch.object(store, name, getattr(foreign, name)):
+                    with self.assertRaises(refused):
+                        store.get_current_with_event_revision(**SCOPED_KEY)
+                    with self.assertRaises(refused):
+                        store.get_current_set_with_event_revisions(grants=(first.to_grant(),))
+            rows = getattr(store, "_rows", None)
+            if rows is not None:
+                foreign._rows.keys = ()
+                with patch.object(rows, "validate", foreign._rows.validate):
+                    with self.assertRaises(ScopedPermissionGrantReadError):
+                        store.get_current_with_event_revision(**SCOPED_KEY)
+                    with self.assertRaises(ScopedPermissionGrantReadError):
+                        store.get_current_set_with_event_revisions(grants=(first.to_grant(),))
+
     def test_scoped_set_rejects_noncanonical_evidence_in_any_member(self):
         first = self.grant_scoped()
         key = SCOPED_KEY | {"caller_plugin_id": "fixture.orphan"}

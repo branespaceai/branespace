@@ -335,6 +335,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
         live._binding, live._execution_facts = self.binding, self.facts
         live._thread, live._closed = current_thread(), Event()
         live._scope = Mock()
+        live._storage = Mock(spec=RunStorage)
         live._run = SimpleNamespace(id=str(uuid4()))
         live._worker_generation = str(uuid4())
         self.live = live
@@ -399,6 +400,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                     for effect in (
                         lambda **kwargs: self.live.model_effect_currentness(phase=None, **kwargs),
                         lambda **kwargs: self.live.native_tool_effect_currentness(
+                            storage=self.live._storage,
                             role=currentness_module.SequentialMoveRole.WEB_SEARCH, **kwargs
                         ),
                     ):

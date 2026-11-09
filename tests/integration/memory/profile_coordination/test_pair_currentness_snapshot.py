@@ -434,10 +434,13 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             provider = _pair_storage_type(proof)
             acquire = provider.memory_pair_authority_facts
 
-            def runtime(current, *, runtime_observation=None):
+            def runtime(current, *, runtime_observation=None, storage_session=None):
                 self.assertIsNotNone(runtime_observation)
+                self.assertIsNone(storage_session)
                 events.append("recall" if current is capsules[0] else "observe")
-                return refresh(current, runtime_observation=runtime_observation)
+                return refresh(
+                    current, runtime_observation=runtime_observation, storage_session=storage_session,
+                )
 
             def custody(owner, **kwargs):
                 events.append("recall custody" if owner is proof._recall_owner else "observe custody")

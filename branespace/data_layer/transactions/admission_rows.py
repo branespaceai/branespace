@@ -76,6 +76,11 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
         return ()
     if not native_reader:
         return tuple(store.get_current_with_event_revision(**asdict(grant)) for grant in grants)
+    from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import grant_set_inputs
+
+    supplied = grant_set_inputs(store, grants, dialect=dialect)
+    if supplied is not NotImplemented:
+        return supplied
     binding = _snapshot_bound(store)
     scope, components = (None, installed_fact_components(dialect)) if binding is None else binding
     if components.dialect != dialect:
@@ -133,7 +138,7 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
 
 def read_current_preparation_frontier(
     connection, *, dialect, cursor, runtime_only, expected_store_id=None,
-    expected_identity=None, expected_revision=None, expected_history=None, observation=None,
+    expected_identity=None, expected_revision=None, expected_history=None, observation=None, reader=None,
 ):
     """Prove an empty relevant suffix within the caller's native observation.
 
@@ -169,7 +174,12 @@ def read_current_preparation_frontier(
                   expected_history=expected_history, cursor=None)
     if dialect != "sqlite":
         decode["expected_store_id"] = expected_store_id
-    if observation is not None:
+    from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import frontier_inputs
+
+    supplied = frontier_inputs(reader, cursor, runtime_only, decode)
+    if supplied is not NotImplemented:
+        observation, evidence = supplied
+    elif observation is not None:
         # A caller-owned immutable snapshot already proved this exact admission.
         # Read only the relevant suffix in that same snapshot.
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)

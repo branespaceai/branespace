@@ -61,6 +61,7 @@ class MySQLRemoteClientSelectionStore:
             return read_graph_observation(
                 self, selection_id, lambda: self._get_snapshot(selection_id),
                 participant="remote_client_selections", implementations=_GRAPH_READERS,
+                retain_writer=False,
             )
 
     def _get_snapshot(self, selection_id):

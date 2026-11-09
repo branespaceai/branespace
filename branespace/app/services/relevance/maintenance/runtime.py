@@ -14,7 +14,11 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
 )
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorLayoutOutcomeUnknown,
+    NativeVectorLayoutPreconditionUnavailable,
+    NativeVectorLayoutProvisioner,
+)
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -533,6 +537,27 @@ def _drive_maintenance_attempt(
         return owner._invalidate_record(
             record=record, reason_code="relevance.maintenance.route_drifted"
         )
+    except NativeVectorLayoutPreconditionUnavailable:
+        # The adapter rejected this new step before entering its DDL intent.
+        # Its durable observation is enough; polling adds no unexpected failure.
+        return _attempt(
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            "relevance.maintenance.native_layout_precondition_unavailable",
+            record,
+            more_work=False,
+        )
+    except NativeVectorLayoutOutcomeUnknown as error:
+        # The native owner retains its own DDL intent, independently of an
+        # embedding operation. Reinspection is not permission to repeat DDL.
+        # A retained absence adds no diagnostic beyond the original failure.
+        if error.__cause__ is not None:
+            report_maintenance_failure(record, error, stage=stage)
+        return _attempt(
+            RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN,
+            "relevance.maintenance.native_layout_outcome_unknown",
+            record,
+            more_work=False,
+        )
     except Exception as error:
         report_maintenance_failure(record, error, stage=stage)
         if record is not None and record.inflight_operation is not None:
@@ -562,7 +587,10 @@ def _reconcile_host_inputs(owner):
             records = records_by_plugin.get(source.source_plugin_id, ())
             try:
                 inputs = owner._planner.prepare_reconciliation_inputs(
-                    source=source, records=records, active_scopes=active_scopes, storage=storage,
+                    source=source,
+                    records=records,
+                    active_scopes=active_scopes,
+                    storage=storage,
                 )
             except Exception:
                 unavailable += 1
@@ -600,14 +628,18 @@ def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
             planning_scope = getattr(owner, "_provider_planning_scope", None)
             with nullcontext() if planning_scope is None else planning_scope():
                 authorization = owner._planner._authorization_from_inputs(
-                    source=source, records=records, inputs=inputs,
+                    source=source,
+                    records=records,
+                    inputs=inputs,
                 )
                 maintenance_route_digest = authorization.source_coordinate.maintenance_route_digest(
                     authorization.sealed_route
                 )
                 coordinate = authorization.source_coordinate
                 with owner._read_storage() as storage:
-                    owner._require_authorization(authorization.maintenance_authority_scope, storage=storage)
+                    owner._require_authorization(
+                        authorization.maintenance_authority_scope, storage=storage
+                    )
                     store = storage.projections
                     build = store.get_build_for_source(
                         source_authority_id=coordinate.source_authority_id,

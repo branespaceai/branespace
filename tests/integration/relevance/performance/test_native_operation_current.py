@@ -27,6 +27,8 @@ from tests.integration.relevance.storage import fixture
 from tests.integration.relevance.storage.test_projection_journal import (
     RECOVERY_DIGEST,
     ProjectionJournalContract,
+    ProjectionWriterConfirmationContract,
+    assert_sqlite_independent_confirmation_after_snapshot_cleanup,
 )
 from tests.integration.substrate.restore.oracle import fixture as oracle_selected_fixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
@@ -72,7 +74,7 @@ def read_source_frozen(session, record):
     )
 
 
-class NativeCurrentContract:
+class NativeCurrentContract(ProjectionWriterConfirmationContract):
     def arrange_current(self):
         payload = {"schema_version": 1, "fixture": "native-current"}
         self.grant = relevance_host_projection_maintenance_grant(
@@ -211,6 +213,11 @@ class NativeCurrentContract:
             self.assertEqual(
                 abandoned.abandoned, session.relevance_projections.read_abandonment(frozen)
             )
+
+
+class SQLiteCurrentOperationTests(NativeCurrentContract, fixture.SQLiteVectorFixture, unittest.TestCase):
+    def test_independent_confirmation_detects_committed_grant_revocation(self):
+        assert_sqlite_independent_confirmation_after_snapshot_cleanup(self)
 
 
 @unittest.skipUnless(

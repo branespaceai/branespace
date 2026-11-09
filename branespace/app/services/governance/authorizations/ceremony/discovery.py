@@ -49,7 +49,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
-    OAuthIssuerSelectionProof,
     require_resource_header_method,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
@@ -461,27 +460,10 @@ class _DiscoveryAttempt:
             self._validated_result = None
 
     def _prepare_issuer_proof(self, document):
+        from .current import prepare_issuer_proof
+
         started = time.monotonic()
-
-        def prepare(store, effects, admission, scope, resolve):
-            current, operation, approval = self._current(store)
-            admission.require_current(self._invocation, operation, approval, current.lease, scope)
-            if self._effect not in current.effects or self._effect.state.stage != "traced":
-                raise OAuthDiscoveryUnavailable
-            proof = OAuthIssuerSelectionProof.from_parents(
-                operation=operation,
-                approval=approval,
-                registration=self._review.options.inputs.registration,
-                candidates=self._effect.candidates,
-                server_effect=self._effect.record,
-                trace=self._effect.trace,
-                document=document,
-                issued_at_epoch_ms=time.time_ns() // 1_000_000,
-            )
-            admission.require_current(self._invocation, operation, approval, current.lease, scope)
-            return proof
-
-        proof = self._reader(prepare)
+        proof = prepare_issuer_proof(self, document)
         self._issuer_proof_monotonic_end = (
             started
             + (proof.payload["expires_at_epoch_ms"] - proof.payload["issued_at_epoch_ms"]) / 1000
@@ -552,16 +534,13 @@ class _DiscoveryAttempt:
         if self._pending is not None or self._ceremony_review is None:
             raise OAuthDiscoveryUnavailable
 
-        def prepare(store, effects, admission, scope, resolve):
-            _, operation, approval = self._current(store)
-            self._ceremony_review.require_records(operation.record, approval)
-            return OAuthPendingSecrets.prepare(
-                operation=operation,
-                approval=approval,
-                generation=self._review.options.snapshot["authorization_generation"],
-            ), approval
+        from .current import read_browser_preparation
 
-        (material, self._pending), approved = self._reader(prepare)
+        operation, approved = read_browser_preparation(self)
+        material, self._pending = OAuthPendingSecrets.prepare(
+            operation=operation, approval=approved,
+            generation=self._review.options.snapshot["authorization_generation"],
+        )
         self._pending_monotonic_end = (
             time.monotonic()
             + max(0, self._pending.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000)
@@ -699,39 +678,29 @@ class _DiscoveryAttempt:
 
     def accept_callback(self, *, query, callback_uri):
         """Internal host receipt: invalid requests preserve the pending attempt."""
+        from .current import read_callback_current, require_callback_window
+
+        require_callback_window(self)
         expected = None
 
-        def current(store, effects, admission, scope, resolve):
-            snapshot, operation, approval = self._current(store)
-            if (
-                self._pending is None
-                or operation.state.stage != "pending_callback"
-                or time.monotonic() >= self._pending_monotonic_end
-                or (expected is not None and (operation, approval) != expected)
-                or not self._pending.payload["issued_at_epoch_ms"]
-                <= time.time_ns() // 1_000_000
-                < self._pending.payload["deadline_epoch_ms"]
-                or not any(
-                    item.record["operation_id"] == self.operation_id
-                    and item.record["bundle_kind"] == "pending"
-                    and item.state.status == "written"
-                    for item in snapshot.custody
-                )
-            ):
-                raise OAuthDiscoveryUnavailable
-            store._require_live(scope, operation.record, approval)
-            return operation, approval
-
-        expected = self._reader(current)
-
         def still_current():
-            self._reader(current)
+            nonlocal expected
+            observed = read_callback_current(self, expected=expected)
+            if expected is None:
+                expected = observed
 
-        material = self._vault.read_pending(
-            connection_id=expected[0].record.payload["connection_id"],
-            pending=self._pending,
-            require_current=still_current,
-        )
+        try:
+            material = self._vault.read_pending(
+                connection_id=self._operation.payload["connection_id"],
+                pending=self._pending,
+                require_current=still_current,
+            )
+        except Exception:
+            # Vault custody sanitizes callback errors. Preserve the storage
+            # owner's uncertain cleanup classification at the operation edge.
+            if self._uncertain:
+                raise OAuthDiscoveryOutcomeUnknown(self.operation_id) from None
+            raise OAuthDiscoveryUnavailable from None
         validated = None
         try:
             validated = material.validate_callback(
@@ -771,12 +740,11 @@ class _DiscoveryAttempt:
         finally:
             material.close()
 
-    def _cleanup_pending(self):
+    def _cleanup_pending(self, *, published=None):
         if self._pending is None or self._vault is None:
             return
 
-        def held(store, effects, admission, scope, resolve):
-            current, _, _ = self._current(store)
+        def selected(current):
             return next(
                 (
                     item
@@ -786,7 +754,13 @@ class _DiscoveryAttempt:
                 None,
             )
 
-        item = self._reader(held, live=False)
+        def held(store, effects, admission, scope, resolve):
+            return selected(self._current(store)[0])
+
+        # The immediate publication continuation may use its committed inventory
+        # for the next CAS. The actual vault boundaries still read fresh facts.
+        item = (self._reader(held, live=False) if published is None else
+                selected(self._current_facts(published)[0]))
         if item is None or item.state.status == "proven_deleted":
             return
         if item.state.status != "deletion_pending":
@@ -902,3 +876,8 @@ class _DiscoveryAttempt:
             )
 
         self._writer(cancel, live=False)
+
+
+_CURRENTNESS_FACT_METHODS = tuple((name, getattr(_DiscoveryAttempt, name)) for name in (
+    "_current_facts", "_require_discovery_budget", "_require_resource_document",
+))

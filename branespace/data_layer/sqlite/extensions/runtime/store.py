@@ -30,8 +30,10 @@ from branespace.kernel.ports.extensions.runtime import (
 
 
 class SQLiteRuntimeStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        if transactions is not None:
+            self._transactions = transactions
 
     def read_jobs(self, *, limit: int) -> tuple[Job, ...]:
         _require_inspection_limit(limit)
@@ -97,14 +99,18 @@ class SQLiteRuntimeStore:
         return self._job_by_id(job_id)
 
     def get_job(self, job_id: str) -> Job | None:
-        row = self._connection.execute(
-            """
-            SELECT id, job_type, state, payload_json, created_at, updated_at
-            FROM jobs
-            WHERE id = ?
-            """,
-            (job_id,),
-        ).fetchone()
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        row = parent_input(self, "job", job_id)
+        if row is NotImplemented:
+            row = self._connection.execute(
+                """
+                SELECT id, job_type, state, payload_json, created_at, updated_at
+                FROM jobs
+                WHERE id = ?
+                """,
+                (job_id,),
+            ).fetchone()
         return None if row is None else job_from_row(row)
 
     def list_jobs(self) -> tuple[Job, ...]:
@@ -144,14 +150,18 @@ class SQLiteRuntimeStore:
         return self._run_by_id(run_id)
 
     def get_run(self, run_id: str) -> Run | None:
-        row = self._connection.execute(
-            """
-            SELECT id, job_id, state, created_at, updated_at
-            FROM runs
-            WHERE id = ?
-            """,
-            (run_id,),
-        ).fetchone()
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        row = parent_input(self, "run", run_id)
+        if row is NotImplemented:
+            row = self._connection.execute(
+                """
+                SELECT id, job_id, state, created_at, updated_at
+                FROM runs
+                WHERE id = ?
+                """,
+                (run_id,),
+            ).fetchone()
         return None if row is None else run_from_row(row)
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:

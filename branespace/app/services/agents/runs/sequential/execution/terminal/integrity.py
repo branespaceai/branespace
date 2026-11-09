@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from branespace.app.runtime.agent_worker.recipe import (
@@ -470,21 +471,30 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._transactions.require_active(scope)
         self._validated_prefix = None
         self._storage_phase.require(scope=scope)
-        if (terminal_kind != "cancelled" and self._function_tools is not None
-                and self._currentness._turn_cancellation_requested(storage_phase=self._storage_phase)):
-            raise SequentialTerminalCancellationRequested
-        metadata = _require_root(job, run, delegation, terminal_kind, before_close=True)
-        _require_currentness(
-            self._currentness,
-            scope=scope,
-            phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-            job=job,
-            run=run,
-            delegation=delegation,
-            terminal_kind=terminal_kind,
-            reason_code=reason_code,
-            storage_phase=self._storage_phase,
-        )
+        observation = (nullcontext(None) if self._function_tools is None
+                       else self._function_tools.observe_currentness())
+        with observation as row_read:
+            shared = {} if row_read is None else {"row_read": row_read}
+            if self._function_tools is not None:
+                requested = self._currentness._turn_cancellation_requested(
+                    storage_phase=self._storage_phase, **shared)
+                if terminal_kind != "cancelled" and requested:
+                    raise SequentialTerminalCancellationRequested
+                if terminal_kind == "cancelled" and not requested:
+                    raise SequentialTerminalIntegrityError("exact turn cancellation is unproven.")
+            metadata = _require_root(job, run, delegation, terminal_kind, before_close=True)
+            _require_currentness(
+                self._currentness,
+                scope=scope,
+                phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
+                job=job,
+                run=run,
+                delegation=delegation,
+                terminal_kind=terminal_kind,
+                reason_code=reason_code,
+                storage_phase=self._storage_phase,
+                **shared,
+            )
         _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
             events=self._events,
@@ -571,6 +581,7 @@ def _require_currentness(
     terminal_kind: str,
     reason_code: str,
     storage_phase,
+    row_read=None,
 ) -> None:
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
@@ -603,14 +614,16 @@ def _require_currentness(
             run=run,
             delegation=delegation,
             transaction_scope=scope, storage_phase=storage_phase,
+            **({} if row_read is None else {"row_read": row_read}),
         )
     if type(result) is not SequentialExecutionCurrentnessResult:
         raise SequentialTerminalIntegrityError("terminal currentness result is malformed.")
     if result.state is SequentialExecutionCurrentnessState.UNAVAILABLE:
         raise SequentialTerminalCurrentnessUnavailable
     expected_states = {SequentialExecutionCurrentnessState.READY}
-    if terminal_kind == "cancelled" and reason_code == "outer_authority_revoked":
-        expected_states = {SequentialExecutionCurrentnessState.DENIED}
+    if terminal_kind == "cancelled":
+        # The winning revocation retains its reason across later grant changes.
+        expected_states.add(SequentialExecutionCurrentnessState.DENIED)
     elif terminal_kind == "failed" and reason_code == "binding_or_authority_changed":
         # A later reapproval cannot erase the owner's already known fatal denial.
         expected_states.add(SequentialExecutionCurrentnessState.DENIED)

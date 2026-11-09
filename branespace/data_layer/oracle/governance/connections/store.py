@@ -95,22 +95,7 @@ class OracleConnectionStore:
                     if fact is None or fact["fact_sequence"] is None
                     else {name: fact["fact_" + name] for name in _EVENT_FIELDS}
                 )
-            if record is None or record.status is not ConnectionStatus.ACTIVE or fact is None:
-                raise ConnectionValidationError("active connection event is unavailable.")
-            event = _event(fact)
-            if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
-                payload = parse_connection_created_payload(event.payload)
-            elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
-                payload = parse_connection_updated_payload(event.payload)
-            else:
-                raise ConnectionValidationError("active connection event is unavailable.")
-            if event.sequence >= 2**63 or any(
-                getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
-            ):
-                raise ConnectionValidationError(
-                    "connection projection does not match its current event."
-                )
-            return record, event.sequence
+            return _active_record(record, fact)
 
     def create(
         self,
@@ -344,3 +329,23 @@ def _record(record):
 
 
 _ORIGINAL_GET = OracleConnectionStore.get
+
+
+def _active_record(record, fact):
+    """Validate detached projection/lifecycle rows with the ordinary getter rules."""
+    if record is None or record.status is not ConnectionStatus.ACTIVE or fact is None:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    event = _event(fact)
+    if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
+        payload = parse_connection_created_payload(event.payload)
+    elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
+        payload = parse_connection_updated_payload(event.payload)
+    else:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    if event.sequence >= 2**63 or any(
+        getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
+    ):
+        raise ConnectionValidationError(
+            "connection projection does not match its current event."
+        )
+    return record, event.sequence

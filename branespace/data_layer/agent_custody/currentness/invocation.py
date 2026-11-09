@@ -72,6 +72,10 @@ def read_invocation_currentness(session, request, *, scope, dialect, graph_adapt
         raise TransactionScopeError("Invocation facts changed their original owner.")
     _admitted_original_phase(session, scope, phase, history, revision)
     transactions.require_phase_unchanged(scope, original)
-    return detached(FunctionToolInvocationCurrentnessFacts(
+    result = detached(FunctionToolInvocationCurrentnessFacts(
         request, history, revision, job, run, delegation, identity, ownership, turn, private,
     ))
+    from branespace.data_layer.agent_custody.model_start.inputs import remember_claim_parents
+
+    remember_claim_parents(session, scope, result)
+    return result

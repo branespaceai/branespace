@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -46,12 +47,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_DOCUMENT_PURPOSE,
 )
-from branespace.kernel.domain.models.model_embedding_authority import (
-    ModelEmbeddingAuthorityScope,
-    ModelMultimodalProjectionAuthorityScope,
-)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionRankingDescriptor,
 )
 from branespace.kernel.domain.relevance.message_source import (
@@ -114,7 +110,8 @@ from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
 from .embedding_authority import require_embedding_grant
-from .embedding_plans import ProjectionEmbeddingPlanBindings
+from .embedding_handoff import initialize_programs as _initialize_embedding_handoff
+from .embedding_plans import ProjectionEmbeddingPlanBindings, _SelectedEmbedding
 from .planner_facts import (
     planner_configuration,
     prepare_provider_plan_request,
@@ -124,6 +121,7 @@ from .planner_facts import (
     revalidate_retained_provider_plan,
 )
 from .projection_compatibility import (
+    can_retain_current_selection,
     compatible_projection_binding,
     compatible_promoted_selection,
     selection_reuses_record,
@@ -185,24 +183,6 @@ class _CurrentPlannerFacts:
     settings_digest: str
     validated_settings: Mapping[str, Any] = field(repr=False)
     eligible_targets: tuple[RelevanceHostProjectionEmbeddingTarget, ...] = field(repr=False)
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _SelectedEmbedding:
-    facts: _CurrentPlannerFacts = field(repr=False)
-    planning_key_digest: str
-    selection_digest: str
-    target: RelevanceHostProjectionEmbeddingTarget
-    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding = field(
-        repr=False
-    )
-    authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope = field(
-        repr=False
-    )
-    compatible_promoted_generation: RelevanceHostProjectionBaseGeneration | None = None
-    promoted_source_compatibility: RelevancePromotedSourceCompatibility | None = field(
-        default=None, repr=False
-    )
 
 
 class _ProductionRelevanceResolver:
@@ -323,6 +303,7 @@ class _ProductionRelevanceResolver:
         require_maintenance_authorization,
         current_request=None,
         consume_retained=None,
+        planning_request=None,
     ):
         return revalidate_retained_provider_plan(
             self,
@@ -330,6 +311,7 @@ class _ProductionRelevanceResolver:
             require_maintenance_authorization=require_maintenance_authorization,
             current_request=current_request,
             consume_retained=consume_retained,
+            planning_request=planning_request,
         )
 
     def resolve_query_binding(
@@ -454,6 +436,13 @@ class _ProductionRelevanceResolver:
         configuration=None,
     ) -> _SelectedEmbedding | None:
         retained_only = configuration is not None
+        can_retain = partial(
+            can_retain_current_selection,
+            sealed_route=sealed_route,
+            source_coordinate=source_coordinate,
+            reuse_record=reuse_record,
+            reuse_source_proof=reuse_source_proof,
+        )
         with (
             planner_configuration(self) if configuration is None else nullcontext(configuration)
         ) as configuration:
@@ -466,11 +455,11 @@ class _ProductionRelevanceResolver:
                 facts=facts,
                 eligible_embedding_targets=facts.eligible_targets,
             )
-            if reuse_record is None and reuse_source_proof is None:
+            if reuse_source_proof is None:
                 retained = self._embedding_bindings.resolve_selection(
                     resolver=self, facts=facts, request=request, configuration=configuration
                 )
-                if retained is not None:
+                if retained is not None and can_retain(selected=retained):
                     return retained
             if retained_only:
                 return None
@@ -511,7 +500,7 @@ class _ProductionRelevanceResolver:
                 storage=self._storage,
                 selected=storage,
             )
-        if reuse_record is None and reuse_source_proof is None:
+        if can_retain(selected=selected):
             self._embedding_bindings.retain_selection(request, selected)
         return selected
 
@@ -997,3 +986,8 @@ __all__ = (
     "ProductionRelevanceComposition",
     "create_production_relevance_composition",
 )
+
+
+_ORIGINAL_PLAN_REVALIDATOR = _ProductionRelevanceResolver.revalidate_provider_plan
+
+_initialize_embedding_handoff()

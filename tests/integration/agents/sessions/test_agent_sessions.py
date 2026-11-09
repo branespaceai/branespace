@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -250,8 +250,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(inspect.call_count, 1)
 
     def test_session_rename_archive_and_restore_survive_reopen(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, _, _ = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -276,6 +277,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 app_home=service.app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
+            resources.callback(reopened.close)
             visible = reopened.list_sessions()
             including_archived = reopened.list_sessions(include_archived=True)
             restored = reopened.restore_session(
@@ -549,8 +551,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(current.state, AgentSessionTurnState.OUTCOME_UNKNOWN.value)
 
     def test_acceptance_is_idempotent_busy_safe_and_restart_readable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -597,6 +600,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 app_home=service.app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
+            resources.callback(reopened_service.close)
             reopened = reopened_service.get_session(session_id=created.session.session_id)
             reopened_claim = reopened_service.claim_next_turn(
                 generation_id=new_worker_generation_id()

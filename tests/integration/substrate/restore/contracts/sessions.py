@@ -632,6 +632,7 @@ class HistorySessionContract:
     def test_committed_phase_frontier_checks_current_storage_before_release(self):
         from importlib import import_module
 
+        from branespace.data_layer.transactions.schema_current import installed_schema
         from branespace.kernel.domain.extensions.plugins import (
             PLUGIN_DISABLED_EVENT_TYPE,
             PLUGIN_EVENT_SOURCE,
@@ -646,7 +647,7 @@ class HistorySessionContract:
         self.addCleanup(reader.close)
         adapter = type(provider).__module__.split(".")[2]
         current = import_module(f"branespace.data_layer.{adapter}.runtime.history")
-        migrations = {} if adapter == "sqlite" else {"migrations": current.load_migrations()}
+        migrations = {} if adapter == "sqlite" else {"migrations": installed_schema(adapter)[0]}
         acquisitions = []
 
         def acquire(

@@ -156,10 +156,28 @@ class _EmbeddingParentRead:
     the selected coherent session and the parent's existing admission result.
     It must close before metadata, vault, provider or dispatch-bookkeeping calls.
     No result is retained for a later invocation or effect boundary.
+
+    An optional writer yields raw session/scope custody plus a deferred parent
+    inspector. Acquisition must not reject logical parent revocation: settlement
+    still records the actual effect outcome and only then withholds release.
     """
 
     acquire: Callable[[], AbstractContextManager]
     before_read: Callable[[], str | None] | None = None
+    acquire_writer: Callable[[], AbstractContextManager] | None = None
+    bracket_before_dispatch: bool = False
+
+    def bracket_dispatch(self, callback):
+        """Keep legacy parent checks around an arbitrary dispatch callback."""
+        def dispatch():
+            if self() is not None:
+                raise ValueError("Embedding parent is unavailable before dispatch.")
+            state = None if callback is None else callback()
+            if self() is not None:
+                raise ValueError("Embedding parent changed during dispatch preparation.")
+            return state
+
+        return dispatch
 
     def prepare(self):
         # This callback may run arbitrary enclosing-flow preparation. It must

@@ -53,6 +53,9 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RecordingHostCallbacks,
 )
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
 class ModelEnvelope(RecordingHostCallbacks):
@@ -153,6 +156,93 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
 
 
 class SelectedWorkerContract(SelectedWorkerFixture):
+    def publish_unrelated_plugin(self, *, activate):
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activate_plugin,
+            enable_plugin,
+            install_plugin,
+        )
+        from tests.support.extensions.runtime_loading import write_manifest
+
+        plugin_id = "fixture.unrelated.publication"
+        write_manifest(self.root / plugin_id / "plugin.json", plugin_id=plugin_id, entrypoint=None)
+        values = dict(home=self.home, plugin_id=plugin_id, command_origin="local.cli",
+                      storage_provider=self.provider)
+        install_plugin(plugin_source_roots=(self.root,), **values)
+        if activate:
+            enable_plugin(**values)
+            self.assertTrue(activate_plugin(plugin_source_roots=(self.root,), **values).activated)
+
+    def assert_model_after_unrelated_plugin(self, *, activate):
+        self.arrange()
+        mounted = self.profile.mounted_runtime
+        self.publish_unrelated_plugin(activate=activate)
+        self.execute()
+        self.assertIs(self.profile.mounted_runtime, mounted)
+        self.assertEqual(len(self.requests()), 1)
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.COMPLETED])
+        self.assertEqual(len(self.envelope.frames), 1)
+
+    def test_unrelated_plugin_install_preserves_mounted_worker_model_turn(self):
+        self.assert_model_after_unrelated_plugin(activate=False)
+
+    def test_unrelated_plugin_activation_preserves_mounted_worker_model_turn(self):
+        self.assert_model_after_unrelated_plugin(activate=True)
+
+    def test_model_resource_resolution_runs_outside_storage(self):
+        self.arrange()
+        catalog = self.outer._computer._catalog
+        prepare = catalog.prepare_resource
+        phases = []
+
+        def resolve(owner, **values):
+            phases.append(self.storage._phase)
+            self.assertIsNone(self.storage._phase)
+            return prepare(**values)
+
+        with patch.object(type(catalog), "prepare_resource", resolve):
+            self.execute()
+        self.assertEqual(phases, [None])
+        self.assertEqual(len(self.requests()), 1)
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.COMPLETED])
+        self.assertEqual(len(self.envelope.frames), 1)
+
+    def test_resource_resolver_revocation_still_prevents_model_dispatch(self):
+        self.arrange()
+        catalog = self.outer._computer._catalog
+        prepare = catalog.prepare_resource
+        resolved = []
+
+        def revoke(owner, **values):
+            self.assertIsNone(self.storage._phase)
+            prepared = prepare(**values)
+            self.revoke_model()
+            resolved.append(True)
+            return prepared
+
+        with (
+            patch.object(type(catalog), "prepare_resource", revoke),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.execute()
+        self.assertEqual(resolved, [True])
+        self.assertEqual(self.requests(), [])
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.FAILED])
+        self.assertEqual(self.envelope.frames, [])
+
+    def test_computer_plugin_revocation_after_unrelated_change_blocks_model(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+
+        self.arrange()
+        self.publish_unrelated_plugin(activate=True)
+        disable_plugin(home=self.home, storage_provider=self.provider, command_origin="local.cli",
+                       plugin_id=self.outer._computer._direct_binding.provider_plugin_id)
+        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+            self.execute()
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.durable_moves(), ())
+        self.assertEqual(self.envelope.frames, [])
+
     def test_actual_worker_ready_checks_selected_turn_and_profile_without_effect(self):
         self.arrange()
         with self.storage.write("fixture_boundary") as phase:
@@ -713,3 +803,27 @@ class PostgreSQLWorkerCurrentnessTests(SelectedWorkerContract, unittest.TestCase
                 # Migration 0030 adds an explicit-C Run correlation index;
                 # either applicable Run index is a valid access path here.
                 self.assertTrue(any(f'"Index Name": "{index}"' in plan for index in indexes), plan)
+
+
+class _NativeWorkerFixture:
+    def setUp(self):
+        from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+            _NativeFactsFixture,
+        )
+
+        self.setup_worker(_NativeFactsFixture.setup_selected_fixture)
+
+    def reopen(self):
+        return self.native_facts.provider()
+
+
+class MySQLWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerWorkerCurrentnessTests(_NativeWorkerFixture, SelectedWorkerContract, SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture

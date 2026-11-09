@@ -391,7 +391,11 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
         challenge_id = self.f.prepared.prepare_result.challenge_packet.challenge_id
         with (
             patch(_PRESENTER, return_value=True),
-            patch.object(owner_module, "read_durable_sequential_run_challenge", return_value=None),
+            patch(
+                "branespace.app.services.agents.runs.sequential.preparation.session.initialization."
+                "_strict_sequential_run_challenge_readback",
+                side_effect=RuntimeError("fixture confirmation unavailable"),
+            ),
         ):
             result = owner.present_and_consume()
         self.assertEqual(result.state.value, "outcome_unknown")

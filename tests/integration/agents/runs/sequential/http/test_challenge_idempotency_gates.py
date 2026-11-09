@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationDurablePreflightResult,
@@ -42,8 +43,7 @@ from tests.integration.agents.runs.sequential.http import challenge_custody_fixt
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class _OwnerFactory:
@@ -226,7 +226,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
             )
             fresh_first = _reserve_start(
                 first.idempotency_input,
@@ -275,7 +275,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
             )
             reservations = [
                 _reserve_start(
@@ -410,7 +410,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         # Database setup must finish before the bounded live-owner interval.
         tmpdir = self.enterContext(tempfile.TemporaryDirectory())
         coordinator = SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+            storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
         )
         with ThreadPoolExecutor(max_workers=1) as pool:
             start = pool.submit(
@@ -491,7 +491,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 preflight.idempotency_input,
                 key="terminal-without-owner",
                 coordinator=SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                    storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
                 ),
             )
 
@@ -532,7 +532,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 preflight.idempotency_input,
                 key="lost-owner-cancel",
                 coordinator=SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                    storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
                 ),
             )
 

@@ -19,6 +19,9 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogObservationChanged,
     RemoteCatalogReadinessExpired,
 )
+from branespace.app.services.governance.connections.catalog.saved_observations import (
+    saved_source_locator,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
@@ -318,12 +321,14 @@ class PreparedRemoteFunctionTool:
     ):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
+        locator = saved_source_locator(self._catalog, value)
         if result_release:
             item = self._catalog._saved_result_source_observation_at(
                 *arguments,
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
+                **locator,
             )
         elif admitted_run:
             item = self._catalog._saved_run_source_observation_at(
@@ -332,6 +337,7 @@ class PreparedRemoteFunctionTool:
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
+                **locator,
             )
         else:
             item = self._catalog._saved_binding_observation_at(
@@ -340,6 +346,7 @@ class PreparedRemoteFunctionTool:
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
+                **locator,
             )
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run
@@ -496,7 +503,8 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained):
         )
         if key not in observations:
             observations[key] = catalog._saved_binding_observation_at(
-                revision, key[1], maintenance=True, readiness_revision=key[2]
+                revision, key[1], maintenance=True, readiness_revision=key[2],
+                **saved_source_locator(catalog, value),
             )
         observation = observations[key]
         _require_saved_binding_metadata(binding, observation)
@@ -593,3 +601,158 @@ _TRANSFER_IMPLEMENTATIONS = tuple((name, getattr(PreparedRemoteFunctionTool, nam
     "_require_admitted_run_current_with_observations", "_require_source_current",
     "_binding_observation", "_require_binding_observation_current", "_require_route_current",
 ))
+
+
+_PUBLIC_CONTEXT_METHODS = (*_TRANSFER_IMPLEMENTATIONS, (
+    "_require_result_release_with_observations",
+    PreparedRemoteFunctionTool._require_result_release_with_observations,
+))
+
+
+def _public_context_original(live, selected, sources):
+    from branespace.app.services.agents.runs.function_tools.execution import (
+        currentness,
+        persistence,
+        selected_currentness,
+    )
+    from branespace.app.services.agents.runs.sequential.execution.currentness import computer
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _original_dispatch,
+        original_profile_configuration,
+    )
+    from branespace.app.services.agents.tools.preparation import services
+
+    from .saved_observations import public_materializers_original
+
+    if (not _original_dispatch(live, currentness.FunctionToolRunCurrentness,
+                               (*currentness._REVALIDATION_IMPLEMENTATIONS, *currentness._INVOCATION_IMPLEMENTATIONS))
+            or not _original_dispatch(selected, selected_currentness.SelectedFunctionToolCurrentness,
+                                      selected_currentness._PUBLIC_CONTEXT_DISPATCH)):
+        return False
+    if (not _original_dispatch(selected.storage, persistence.RunStorage, persistence._PUBLIC_CURRENTNESS_DISPATCH)
+            or not selected.storage.public_catalog_composition_supported()
+            or not public_materializers_original() or selected._remote_context is not None or live._memory is not None
+            or not _original_dispatch(live._computer, computer.SequentialComputerCurrentnessProof,
+                                      computer._CURRENTNESS_INSPECTION_IMPLEMENTATIONS)
+            or not original_profile_configuration(live._profile)
+            or (selected_currentness._require_typed_authorizations, services.require_profile_tool_services)
+            != selected_currentness._PUBLIC_CONTEXT_AUTHORIZATION):
+        return False
+    profile = live._profile
+    if (type(profile.remote_tools) is not tuple
+            or any(not _original_dispatch(item, PreparedRemoteFunctionTool, _PUBLIC_CONTEXT_METHODS)
+                   for item in profile.remote_tools)):
+        return False
+    bindings = tuple(item for item in profile.record.document.function_tool_bindings.bindings
+                     if item.digest in sources)
+    tools = tuple(item for item in profile.remote_tools if item.binding.digest in sources)
+    return (
+        bool(sources) and len(bindings) == len(tools) == len(sources)
+        and all(item.payload["source_class"] == "remote_mcp"
+                and item.payload["authentication_class"] == "none"
+                and item.payload["schema_version"] == 1 for item in bindings)
+    )
+
+
+def prepare_public_context_sources(live, selected, sources):
+    """An inert optional plan for this call only; no storage or authority result."""
+    from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+        _mounted_publication_state,
+    )
+    from branespace.kernel.ports.tools.currentness import PublicCatalogSelector
+
+    from .saved_observations import _capture_public_saved
+
+    if not _public_context_original(live, selected, sources):
+        return None
+    profile, entries = live._profile, []
+    generation = profile.agent.generation
+    if generation._publication_metadata is None:
+        return None
+    state = _mounted_publication_state(profile.home, profile.mounted_runtime, generation)
+    with state.lock:
+        state._require_namespace_inputs()
+        if not state.namespace_ready or state.namespace_changed:
+            return None
+        inputs = state.source_inputs
+    for tool in profile.remote_tools:
+        if tool.binding.digest not in sources:
+            continue
+        catalog, value = tool._catalog, tool.binding.payload
+        captured = _capture_public_saved(catalog, generation, value["source_id"], tool._readiness_revision)
+        if captured is NotImplemented:
+            return None
+        if (tool._route._runtime_snapshot is not generation
+                or catalog._mounted is not profile.mounted_runtime
+                or catalog._provider is not selected.storage.provider):
+            return None
+        selector = PublicCatalogSelector(value["source_id"], value["observed_catalog_revision"],
+                                         tool._readiness_revision, value["remote_client_options_snapshot_id"])
+        entries.append((tool, captured, selector))
+    return _PublicContextSources(live, selected, sources, tuple(entries), inputs,
+                                 time.time_ns() // 1_000_000, time.monotonic_ns())
+
+
+@dataclass(frozen=True, slots=True)
+class _PublicContextSources:
+    live: object
+    selected: object
+    sources: frozenset
+    entries: tuple
+    inputs: tuple
+    anchor_ms: int
+    anchor_ns: int
+
+    @property
+    def selectors(self):
+        return tuple(dict.fromkeys(item[2] for item in self.entries))
+
+    def apply(self, facts, runtime):
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _MountedRuntimeNamespaceChanged,
+        )
+
+        from .saved_observations import _capture_public_saved
+
+        if not _public_context_original(self.live, self.selected, self.sources):
+            return NotImplemented
+        profile = self.live._profile
+        tools = tuple(item for item in profile.remote_tools if item.binding.digest in self.sources)
+        if any(tool is not entry[0] for tool, entry in zip(tools, self.entries, strict=True)):
+            return NotImplemented
+        for tool, captured, selector in self.entries:
+            current = _capture_public_saved(tool._catalog, profile.agent.generation,
+                                            selector.source_id, selector.readiness_revision)
+            if (current is NotImplemented or current[0] is not captured[0]
+                    or current[1] is not captured[1] or current[2] != captured[2]):
+                return NotImplemented
+        try:
+            with runtime.namespace_observation(facts.runtime_changes) as namespace:
+                namespace.consume(home=profile.home, roots=profile.source_roots,
+                                  mounted=profile.mounted_runtime, selected=(), strict=True)
+        except _MountedRuntimeNamespaceChanged:
+            return NotImplemented
+        with runtime.namespace_observation(facts.runtime_changes) as namespace:
+            self.selected._require_participant_callbacks(
+                self.live, facts.delegation, self.sources, runtime_observation=namespace,
+                resolve_computer=False, public_catalogs=(self, facts, runtime),
+            )
+        return True
+
+    def observations(self, facts, runtime):
+        from .saved_observations import _materialize_public_saved
+
+        values = dict(zip(self.selectors, facts.public_catalogs, strict=True))
+        result = {}
+        for tool, captured, selector in self.entries:
+            key = (tool._catalog, selector.revision, selector.snapshot_id,
+                   selector.readiness_revision, True, False)
+            if key not in result:
+                with runtime.namespace_observation(facts.runtime_changes) as namespace:
+                    item, _ = _materialize_public_saved(
+                        tool._catalog, selector.snapshot_id, generation=self.live._profile.agent.generation,
+                        facts=values[selector], captured=captured, source_inputs=self.inputs,
+                        namespace=namespace, maintenance=True, anchor_ms=self.anchor_ms, anchor_ns=self.anchor_ns,
+                    )
+                result[key] = item
+        return result

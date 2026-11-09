@@ -55,6 +55,9 @@ _SOURCES = (
     "relevance/0039_projection_plugin_latest",
     "relevance/0040_projection_physical_selectors",
     "relevance/0041_projection_selector_custody",
+    "relevance/0042_multimodal_vector_spaces",
+    "relevance/0043_message_raster_facets",
+    "relevance/0044_projection_no_entry",
 )
 
 # INSTEAD OF validation guards retain their existing savepoint behavior. An

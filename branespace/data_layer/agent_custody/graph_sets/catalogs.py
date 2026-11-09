@@ -6,9 +6,12 @@ truncated graph. Every adapter keeps its existing replay and graph validators.
 """
 
 from collections import defaultdict
+from contextlib import closing
 from importlib import import_module
+from types import FunctionType
 
 from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
     native_readers_match,
     read_graph_observation,
 )
@@ -16,14 +19,26 @@ from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
 )
-from branespace.kernel.ports.tools.catalog_operations import CatalogOperation
+from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogObservationChanged,
+    CatalogOperation,
+    CatalogPersistenceUnavailable,
+    PublicSavedBindingFacts,
+)
 
 from .read import _rows
 from .selections import _bind, _table
+
+_CONNECTION_FIELDS = (
+    "connection_id", "display_name", "connection_type_id", "declaring_plugin_id",
+    "connection_type_digest", "status", "settings_json", "secret_refs_json",
+    "created_at", "updated_at", "disabled_at", "deleted_at",
+)
 
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _FIELDS = {
@@ -38,6 +53,173 @@ _FIELDS = {
                   "relation_created_at", "source_event_id"),
 }
 _GRAPH_BOUND = 4096
+
+
+def saved_binding_implementations(catalog, selection, connection, events, branes, relations):
+    """Pin this finite native composition beside each adapter's graph readers."""
+    classes = (catalog, events, branes, relations, selection, events, branes, relations, connection)
+    namespaces = tuple(dict.fromkeys(cls.__module__ for cls in classes)) + (
+        __name__, "branespace.data_layer.agent_custody.graph_sets.selections",
+    )
+    dependencies = tuple(
+        (vars(import_module(name)), key, value)
+        for name in namespaces for key, value in vars(import_module(name)).items()
+        if type(value) is FunctionType or key == "_LATEST_EVENT"
+    )
+    return graph_reader_implementations(*classes), dependencies
+
+
+def _saved_readers_match(owners, implementations, dependencies, connection):
+    # Reject replaced lookup/descriptor paths before probing bound methods.
+    # In particular a self-restoring __getattribute__ cannot opt itself in.
+    for owner, (cls, methods) in zip(owners, implementations, strict=True):
+        if type(owner) is not cls or cls.__getattribute__ is not object.__getattribute__:
+            return False
+        instance = object.__getattribute__(owner, "__dict__")
+        if any(cls.__dict__.get(name) is not descriptor or name in instance
+               for name, descriptor in methods):
+            return False
+    return (
+        all(namespace.get(name) is value for namespace, name, value in dependencies)
+        and native_readers_match(owners, implementations, connection)
+    )
+
+
+def _saved_catalog_part(original, *, dialect, catalog, connections):
+    """Compose the existing currentness query and exact lifecycle projection."""
+    ctes, currentness, parameters = catalog._currentness_parts(original)
+    value = original.record.payload
+    connection_values = (
+        connections.CONNECTION_EVENT_SOURCE, connections.CONNECTION_CREATED_EVENT_TYPE,
+        connections.CONNECTION_UPDATED_EVENT_TYPE, connections.CONNECTION_DISABLED_EVENT_TYPE,
+        connections.CONNECTION_DELETED_EVENT_TYPE, value["connection_id"],
+    )
+    names = ("source", "created", "updated", "disabled", "deleted", "connection_id")
+    latest = connections._LATEST_EVENT
+    if dialect in ("sqlite", "postgresql"):
+        marker = "?" if dialect == "sqlite" else "%s"
+        for name in names:
+            latest = latest.replace(marker, _bind(dialect, name), 1)
+    parameters = {**parameters, **dict(zip(names, connection_values, strict=True))}
+    fields = ("id", "sequence", "conflict_payload_json") + tuple(
+        "connection_" + name for name in _CONNECTION_FIELDS
+    ) + tuple("fact_" + name for name in _EVENT)
+    query = (
+        "SELECT '1' AS id,q.sequence,q.conflict_payload_json,"
+        + ",".join(f"c.{name} AS connection_{name}" for name in _CONNECTION_FIELDS)
+        + "," + ",".join(f"e.{name} AS fact_{name}" for name in _EVENT)
+        + " FROM (" + currentness + ") q LEFT JOIN " + _table(dialect, "connections")
+        + " c ON c.connection_id=" + _bind(dialect, "connection_id")
+        + " LEFT JOIN (" + latest + ") e ON 1=1"
+    )
+    return ctes, query, fields, parameters
+
+
+def read_public_saved_binding_facts(
+    store, revision, *, source_id, readiness_revision, scope, dialect, implementations,
+):
+    """Two finite acquisitions in one already admitted phase, without callbacks.
+
+    The first complete canonical journal supplies connection locators. The
+    second streams all selection history beside current connection/conflict
+    facts. No observation or result is retained for another invocation.
+    """
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    from .selections import _decode_selection_rows, _selection_query
+
+    readers, dependencies = implementations
+    if type(revision) is not int or not 0 < revision < 2**63:
+        raise ValueError("Saved catalog revision is invalid.")
+    if (type(store) is not readers[0][0]
+            or type(readiness_revision) is not int or readiness_revision < revision):
+        return NotImplemented
+    transactions = object.__getattribute__(store, "_transactions")
+    phase = transactions._storage_phase
+    if type(phase) is not StorageObservationPhase:
+        return NotImplemented
+    session, connection = phase.session, object.__getattribute__(store, "_connection")
+    selections, connections = session.remote_client_selections, session.connections
+    if type(selections) is not readers[4][0] or type(connections) is not readers[8][0]:
+        return NotImplemented
+    catalog_fields = object.__getattribute__(store, "__dict__")
+    selection_fields = object.__getattribute__(selections, "__dict__")
+    owners = (store, *(catalog_fields[name] for name in ("_events", "_branes", "_relations")),
+              selections, *(selection_fields[name] for name in ("_events", "_branes", "_relations")), connections)
+    if not _saved_readers_match(owners, readers, dependencies, connection):
+        return NotImplemented
+    if (
+        session.catalog_operations is not store or session.transactions is not transactions
+        or session._connection is not connection or transactions._connection is not connection
+        or selections._transactions is not transactions or connections._transactions is not transactions
+    ):
+        raise ValueError("Saved catalog facts belong to another storage owner.")
+    phase.require_scope(scope)
+    catalog = import_module(type(store).__module__)
+    if dialect == "sqlite" and not (
+        store._memo_eligible()
+        and type(catalog.native_sqlite_connection(connection)) is catalog.sqlite3.Connection
+        and connection.row_factory is catalog.sqlite3.Row and connection.text_factory is str
+    ):
+        return NotImplemented
+    connection_module = import_module(type(connections).__module__)
+    with store._boundary():
+        original = store.historical_observation_at(revision)
+        value = original.record.payload
+        if (value["authority_scope"]["remote_source_id"] != source_id
+                or value["authority_scope"]["bearer_response_guard_digest"] is not None
+                or value["credential_fences"]["credential_revision"] is not None):
+            raise ValueError("Saved catalog facts are not the selected public source.")
+        identity = remote_client_selection_id(source_id=source_id, connection_id=value["connection_id"])
+        query, parameters, event = _selection_query(identity, dialect, catalog_parts=_saved_catalog_part(
+            original, dialect=dialect, catalog=catalog, connections=connection_module,
+        ))
+        cursor = (connection.execute(query, parameters) if dialect in ("sqlite", "postgresql") else
+                  import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
+                      connection, query, parameters))
+        current_rows = []
+
+        def selection_rows():
+            for row in cursor:
+                if row["record_role"] == "cs_catalog":
+                    current_rows.append(row)
+                    if len(current_rows) > 1:
+                        raise ValueError("Saved catalog facts are ambiguous.")
+                else:
+                    yield row
+
+        with closing(cursor):
+            saved = _decode_selection_rows(selections, identity, selection_rows(), dialect=dialect, event=event)
+        if len(current_rows) != 1 or current_rows[0]["cs_catalog_sequence"] != revision:
+            raise ValueError("Saved catalog observation is unavailable.")
+        row = current_rows[0]
+        if row["cs_catalog_conflict_payload_json"] is not None:
+            fact = parse_bounded_json(row["cs_catalog_conflict_payload_json"], maximum_bytes=32_768)
+            conflict = store.get(fact["operation_id"])
+            if conflict is None or conflict.state != "observed":
+                raise ValueError
+            raise CatalogObservationChanged("catalog_observation_changed")
+        decoder = connection_module.record_from_row if dialect == "sqlite" else connection_module._record
+        record = None if row["cs_catalog_connection_connection_id"] is None else decoder({
+            name: row["cs_catalog_connection_" + name] for name in _CONNECTION_FIELDS
+        })
+        fact = None if row["cs_catalog_fact_sequence"] is None else {
+            name: row["cs_catalog_fact_" + name] for name in _EVENT
+        }
+        record, connection_revision = connection_module._active_record(record, fact)
+        readiness = original if readiness_revision == revision else store.historical_observation_at(readiness_revision)
+        if (
+            readiness.record.payload["authority_scope"] != value["authority_scope"]
+            or readiness.record.payload["connection_id"] != value["connection_id"]
+            or readiness.record.payload["connection_revision"] != value["connection_revision"]
+            or readiness.record.grant != original.record.grant
+            or readiness.terminal_fact["catalog_digest"] != original.terminal_fact["catalog_digest"]
+        ):
+            raise CatalogPersistenceUnavailable("catalog_observation_changed")
+        if not _saved_readers_match(owners, readers, dependencies, connection):
+            raise ValueError("Saved catalog readers changed during acquisition.")
+        phase.require_scope(scope)
+        return PublicSavedBindingFacts(original, readiness_revision, readiness, saved, record, connection_revision)
 
 
 def _identity(dialect):
@@ -168,7 +350,8 @@ def read_historical_catalog(store, revision, *, dialect, implementations, event_
         return current
 
     return read_graph_observation(store, ("historical_catalog", revision), read,
-        participant="catalog_operations", implementations=implementations)
+        participant="catalog_operations", implementations=implementations,
+        retain_writer=dialect != "mysql")
 
 
 def _decode_catalog_batch(store, identities, graph, *, dialect, memo):

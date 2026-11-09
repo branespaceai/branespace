@@ -697,6 +697,116 @@ class PlannerStageInputsContract:
 class WorkerCurrentInputsContract:
     """Actual worker acquisition and planner currentness share one live observation."""
 
+    def _promoted_selection_inputs(self):
+        service, authorization = self.start()
+        self.finish(service, authorization)
+        self.message(self.focus, text="Synthetic append after completed projection")
+        (source,), records = self.planner.source_catalogs()
+        current = self.planner.prepare_authorization_route(
+            source=source, records=records.get(source.source_plugin_id, ()), generation=None
+        )
+        route = current.source_coordinate.maintenance_route_digest(current.sealed_route)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            promoted = session.relevance_projections.get_promoted_for_route(route)
+        self.assertIsNotNone(promoted)
+        return dict(
+            sealed_route=current.sealed_route, source_coordinate=current.source_coordinate,
+            generation=current.generation, reuse_record=promoted,
+        )
+
+    def test_promoted_selection_retains_only_the_unchanged_current_recipe(self):
+        from branespace.app.services.relevance.runtime.planner_facts import planner_configuration
+        from branespace.app.services.relevance.runtime.projection_compatibility import (
+            can_retain_current_selection,
+        )
+
+        inputs = self._promoted_selection_inputs()
+        with self.resolver.planning_scope():
+            selected = self.resolver._select_embedding(**inputs)
+            with (
+                planner_configuration(self.resolver) as observation,
+                patch.object(self.resolver, "_invoke_planner", side_effect=AssertionError("I/O")),
+                patch.object(
+                    embedding_plans, "resolve_projection_embedding_binding",
+                    side_effect=AssertionError("metadata inside snapshot"),
+                ),
+            ):
+                self.assertIs(
+                    self.resolver._select_embedding(**inputs, configuration=observation), selected
+                )
+                for changes in (
+                    dict(generation=inputs["generation"] + 1),
+                    dict(reuse_source_proof=object()),
+                    dict(source_coordinate=replace(inputs["source_coordinate"], corpus_revision=0)),
+                ):
+                    with self.subTest(changes=tuple(changes)):
+                        self.assertIsNone(self.resolver._select_embedding(
+                            **(inputs | changes), configuration=observation
+                        ))
+                self.assertIs(
+                    self.resolver._select_embedding(**inputs, configuration=observation), selected
+                )
+            criteria = {key: value for key, value in inputs.items() if key != "generation"}
+            criteria["reuse_source_proof"] = None
+            for changed in (
+                replace(selected, target=replace(selected.target, model_id="synthetic.other")),
+                replace(selected, binding=replace(
+                    selected.binding, caller_activated_manifest_digest="sha256:" + "f" * 64
+                )),
+                replace(selected, compatible_promoted_generation=(
+                    inputs["reuse_record"].as_promoted_base_generation()
+                )),
+            ):
+                self.assertFalse(can_retain_current_selection(selected=changed, **criteria))
+            criteria["source_coordinate"] = replace(
+                inputs["source_coordinate"], privacy_scope_digest="sha256:" + "f" * 64
+            )
+            self.assertFalse(can_retain_current_selection(selected=selected, **criteria))
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_promoted_selection_observes_revocation_before_reusing_recipe(self):
+        from branespace.app.services.relevance.runtime.planner_facts import planner_configuration
+
+        inputs = self._promoted_selection_inputs()
+        with self.resolver.planning_scope():
+            selected = self.resolver._select_embedding(**inputs)
+            authority = selected.authority_scope
+            with self.storage.session() as session, session.transaction() as transaction:
+                ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                ).revoke_in_current_transaction(
+                    scope=transaction, caller_plugin_id=selected.facts.activated_provider.plugin_id,
+                    capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                    risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope_digest=authority.digest, actor_id=None,
+                )
+            with (
+                self.assertRaises(RelevanceEmbeddingPermissionNeeded),
+                planner_configuration(self.resolver) as observation,
+                patch.object(self.resolver, "_invoke_planner", side_effect=AssertionError("I/O")),
+            ):
+                self.resolver._select_embedding(**inputs, configuration=observation)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_promoted_selection_cannot_survive_mounted_runtime_retirement(self):
+        from branespace.app.services.relevance.runtime.planner_facts import planner_configuration
+
+        inputs = self._promoted_selection_inputs()
+        source = self.planner.source_catalogs()[0][0]
+        with self.resolver.planning_scope():
+            self.resolver._select_embedding(**inputs)
+            asyncio.run(self.mounted.stop())
+            with (
+                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+                planner_configuration(self.resolver) as observation,
+                patch.object(self.resolver, "_invoke_planner", side_effect=AssertionError("I/O")),
+            ):
+                self.resolver.resolve_embedding_preplan(
+                    source=source, **inputs, configuration=observation,
+                )
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
     def prepared_operation(self):
         _service, authorization = self.start()
         route = authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)

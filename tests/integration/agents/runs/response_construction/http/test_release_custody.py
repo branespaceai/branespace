@@ -67,8 +67,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as v1
 from tests.support.computer.resources.descriptors import _descriptor
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _AUTHORITY_SCOPE = "app_home:/tmp/brane"
@@ -270,7 +269,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -385,7 +384,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
     def test_operation_admission_is_exact_cross_custody_and_stale_state_safe(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane_a, _coordinator_a, _reservation_a, custody_a = _minted(
                 home,
                 key="operation-admission-a",
@@ -445,7 +444,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         lane._register_response_construction_start_preflight(preflight)
 
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -574,7 +573,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         lane_b._register_response_construction_start_preflight(preflight_b)
 
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -615,7 +614,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
     def test_private_custody_is_redacted_noncopyable_and_one_use(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, coordinator, _reservation, custody = _minted(
                 home,
                 key="one-use-release",
@@ -660,7 +659,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             self.assertTrue(lane._response_construction_release_state.terminal_attempted)
 
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             _lane_value, coordinator, _reservation, custody = _minted(
                 home,
                 key="one-use-failure",
@@ -693,7 +692,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         key = "PRIVATE_KEY_CANARY"
         terminalizer_error = RuntimeError("PRIVATE_PROVIDER_CANARY")
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, _coordinator, _reservation, custody = _minted(home, key=key)
             with (
                 patch.object(
@@ -741,7 +740,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
     def test_claimed_state_and_shutdown_winners_prevent_terminal_attempts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, _coordinator, _reservation, custody = _minted(
                 home,
                 key="lost-claimed-state",
@@ -760,7 +759,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             self.assertFalse(lane._response_construction_release_state.terminal_attempted)
 
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, _coordinator, _reservation, custody = _minted(
                 home,
                 key="shutdown-wins",
@@ -798,7 +797,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         claim_errors: list[BaseException] = []
 
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, _coordinator, _reservation, custody = _minted(
                 home,
                 key="claim-wins-shutdown-race",

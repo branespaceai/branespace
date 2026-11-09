@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerCleanupReceipt,
     SQLServerDestination,
@@ -201,7 +202,7 @@ class SQLServerConversationProofProvider:
             dialect="sqlserver",
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=lambda history: SQLServerProfilePreparationChangeReader(
+            confirmation_factory=None if not readonly else lambda history: SQLServerProfilePreparationChangeReader(
                 self.destination,
                 self.expected_store_id,
                 expected_revision=self.expected_revision,
@@ -368,3 +369,38 @@ class SQLServerConversationProofProvider:
             expected_revision=self.expected_revision,
             expected_history=self.expected_history,
         )
+
+
+# Original selected provider dispatch for one closed initial-preparation read.
+_INITIAL_PREPARATION_PROVIDER = (
+    SQLServerConversationProofProvider,
+    tuple((name, value) for name, value in vars(SQLServerConversationProofProvider).items()
+          if name not in ("__dict__", "__weakref__")),
+)
+
+
+# One shared complete submission over this provider's original participants.
+def _personal_submission_adapter():
+    # Keep the existing provider/session import cycle closed after class definition.
+    from . import session as native
+
+    return SubmissionAdapter("sqlserver", native.SQLServerConversationSession,
+        personal_reads=native._PERSONAL_READS,
+        events=native.SQLServerEventStore,
+        branes=native.SQLServerBraneStore,
+        relations=native.SQLServerRelationStore,
+        structured_content=native.SQLServerStructuredContentStore,
+        turns=native.SQLServerAgentSessionTurnStore,
+        personal_turns=native.SQLServerPersonalTurnStore,
+        idempotency=native.SQLServerCommandIdempotencyRegistry,
+        transactions=native.SQLServerUnitOfWork,
+        conversations=native.SQLServerConversationMetadataStore,
+        ownership=native.SQLServerResourceOwnershipStore,
+        local_identity=native.SQLServerLocalIdentityStore,
+        history=native.SQLServerHistoryReader,
+        intake=native.SQLServerDirectIntakeGuard,
+        agent_profile_presets=native.SQLServerSequentialAgentRunCompositionPresetStore,
+    )
+
+
+_PERSONAL_SUBMISSION = _personal_submission_adapter()

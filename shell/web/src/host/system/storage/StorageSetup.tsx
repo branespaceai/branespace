@@ -6,6 +6,7 @@ import { UiAlert, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../../u
 import { StorageChoices } from "./StorageChoices";
 import { StorageFields } from "./StorageFields";
 import { StoragePasswords } from "./StoragePasswords";
+import { StorageSetupHelp } from "./StorageSetupHelp";
 import "./storage-setup.css";
 
 const ERROR_TEXT: Record<StorageSetupErrorCode, string> = {
@@ -55,6 +56,11 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
     Object.values(target.credentials).some(value => value !== "unentered" && value !== "deleted")) ?? [];
   const canCreate = () => planned() && Object.values(intent()!.credentials).every(value => value === "unentered" || value === "verified");
   const testMatches = () => !!testId() && snapshot()?.operation.connection_test_id === testId();
+  const nativeIndex = () => {
+    const operation = snapshot()?.operation;
+    return operation?.state === "completed" && operation.error_code === null &&
+      (!operation.connection_test_id || testMatches()) ? operation.native_index : undefined;
+  };
   const testing = () => !!testId() && (busy() || (testMatches() && snapshot()?.operation.state === "running"));
   createEffect(on([selected, destination, step], () => { setTestId(undefined); }));
   const clearPasswords = () => { setRuntimePassword(""); setOperatorPassword(""); };
@@ -271,7 +277,15 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
         <Show when={props.operations && !expired()}>
           <Show when={snapshot()?.state === "blank" && selected() && !selectedCurrent()}><UiAlert class="storage-setup__notice" severity="warning">This adapter changed or became unavailable. Select an available adapter again before reviewing setup.</UiAlert></Show>
           <Show when={snapshot()?.operation.state === "running"}><p class="storage-setup__notice">{testing() ? "Testing the database connection…" : "Setup is running. You can close this wizard; the operation keeps running."}</p></Show>
-          <Show when={testMatches() && snapshot()?.operation.state === "completed"}><UiAlert class="storage-setup__notice" severity="success" title="Connection test passed">Connection and setup checks passed for both accounts. Nothing was created or saved. These checks run again when you create storage.</UiAlert></Show>
+          <Show when={testMatches() && snapshot()?.operation.state === "completed"}><UiAlert class="storage-setup__notice" severity="success" title="Connection test passed">Connection and account checks passed. Nothing was created or saved. These checks run again when you create storage.</UiAlert></Show>
+          <Show when={nativeIndex()}>{fact => <UiAlert class="storage-setup__notice" severity={fact().state === "ready" ? "success" : "warning"}
+            title={fact().state === "ready" ? "Indexing memory configuration checked" : fact().state === "configuration_required" ? "Indexing needs memory configuration" : "Indexing memory configuration could not be checked"}>
+            <Show when={fact().state === "ready"} fallback={fact().state === "configuration_required"
+              ? "Storage can be created and used. Related-item indexing needs Oracle vector memory configuration. Ask your database administrator to configure a Vector Pool or supported automatic-growth SGA target, then retry indexing in Branespace."
+              : "Storage can be created and used. Ask your database administrator to check Oracle vector memory configuration and the migration account’s access to it. Related-item indexing may remain unavailable."}>
+              Oracle vector memory configuration was available during this check. Indexing checks it again before building an index; this does not reserve capacity.
+            </Show>
+          </UiAlert>}</Show>
           <Show when={(!snapshot()?.operation.connection_test_id || testMatches()) && snapshot()?.operation.error_code}>{code => <UiAlert class="storage-setup__notice" severity="warning" title={testMatches() ? "Connection test failed" : "Setup needs attention"}>{ERROR_TEXT[code()]}</UiAlert>}</Show>
           <Show when={editing() || canCreate()}><div class="storage-setup__footer">
             <span><Show when={editing()} fallback="Storage recovery">Step {stepNumber()} of {stepCount()}<small>{stepLabel()}</small></Show></span>
@@ -322,6 +336,7 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
             <form id={formId} ref={connectionForm} onSubmit={event => { event.preventDefault(); advance(); }}>
               <Show when={step() === 0} fallback={<>
                 <div class="storage-setup__selected"><Icon name="layers" /><strong>{selected()?.label}</strong></div>
+                <Show when={selected()}>{choice => <StorageSetupHelp choice={choice()} />}</Show>
                 <StorageFields fields={selected()?.fields ?? []} destination={destination()} disabled={disabled()}
                   onChange={changeDestination} />
                 {passwords()}
@@ -333,6 +348,7 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
           </Show>
           <Show when={intent()}>{target => <section aria-label="Prepared storage setup">
             <Show when={canCreate()}><p>Confirm this destination. Creating storage initializes Core tables in the selected location.</p></Show>
+            <Show when={canCreate() && !target().destination && providerFor(target())}>{choice => <StorageSetupHelp choice={choice()} />}</Show>
             <UiKeyValueTable label="Prepared storage destination">
               <tr><th>Storage</th><td>{providerFor(target())?.label ?? target().provider_id}</td></tr>
               <tr><th>Setup state</th><td>{target().state === "planned" ? "Ready to create" : target().state.replaceAll("_", " ")}</td></tr>

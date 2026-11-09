@@ -6,7 +6,11 @@ from collections.abc import Sequence
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.oracle.database.statements import execute, execute_returning, row, rows
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    _graph_insert,
+)
+from branespace.data_layer.oracle.database.statements import execute_returning, row, rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -65,19 +69,16 @@ class OracleRelationStore:
                 parameters,
                 outputs=(("returned_created_at", str),),
             )
-            for participant in participants:
-                execute(
-                    self._connection,
-                    "INSERT INTO relation_participants (relation_id,position,role,target_type,target_id) "
-                    "VALUES (:id,:position,:role,:target_type,:target_id)",
-                    {
-                        "id": relation_id,
-                        "position": participant.position,
-                        "role": participant.role,
-                        "target_type": participant.target_type.value,
-                        "target_id": participant.target_id,
-                    },
-                )
+            _graph_insert(
+                RelationProjectionWriter(self._connection, self._transactions, "oracle"),
+                "relation_participants",
+                ("relation_id", "position", "role", "target_type", "target_id"),
+                tuple(
+                    (parameters["id"], participant.position, participant.role,
+                     participant.target_type.value, participant.target_id)
+                    for participant in participants
+                ),
+            )
         return Relation(
             id=parameters["id"],
             relation_type=parameters["relation_type"],

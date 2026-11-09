@@ -11,10 +11,6 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.initial_o
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionCustody,
 )
-from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
-    read_bound_function_tool_turn,
-)
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
@@ -68,14 +64,8 @@ class FunctionToolInitialLaunchCustody:
             }
         )
         self._prepared, self._token, self._session = prepared, token, session
-        turn_storage = {
-            "storage_provider": runtime_storage_provider(
-                prepared.profile.home, prepared.profile.agent.generation
-            ),
-            "expected_history": prepared.computer._storage_history,
-        }
-        self._turn = read_bound_function_tool_turn(
-            consent=prepared, challenge=token.challenge, **turn_storage
+        self._turn = session._take_confirmed_function_tool_turn(
+            consent=prepared, challenge=token.challenge,
         )
         self._runtime_scope = runtime_scope
         self._memory = memory

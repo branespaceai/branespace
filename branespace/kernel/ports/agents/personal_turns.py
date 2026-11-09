@@ -1,15 +1,33 @@
 """Personal worker persistence, distinct from managed assigned-attempt custody."""
 
 from dataclasses import dataclass
+from types import NotImplementedType
 from typing import Protocol
 
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
-from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionRecord,
+    AgentSessionTurnRecord,
+    AgentSessionTurnSelection,
+    validate_timestamp,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyScope,
+    validate_idempotency_key,
+)
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentity,
+    PrincipalScope,
+    ResourceOwnership,
+)
 from branespace.kernel.domain.substrate.branes import Brane, Relation
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -185,10 +203,37 @@ class FunctionToolTurnRows:
     challenge: SequentialRunSupervisedChallenge | None = None
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolTurnConsentFacts:
+    """Fresh pre-content facts in one owner; no consent or release decision."""
+
+    rows: FunctionToolTurnRows
+    identity: LocalIdentity
+    history: CoreHistoryAdmission
+    ownership: ResourceOwnership
+    private_turns: tuple[AgentSessionTurnRecord, ...]
+    branes: tuple[Brane | None, ...]
+    brane_events: tuple[Event | None, ...]
+    relations: tuple[tuple[Relation, ...], ...]
+    relation_events: tuple[Event | None, ...]
+
+
 class FunctionToolTurnStore(Protocol):
     """Conversation/Run binding participates in the consuming writer session."""
 
     def by_id(self, turn_id: str) -> FunctionToolTurnRows | None: ...
+
+    def consent_facts(
+        self, turn_id: str, *, caller_session: object,
+    ) -> FunctionToolTurnConsentFacts | None | NotImplementedType:
+        """Optional complete facts in this store's already active selected owner.
+
+        Unsupported composition returns NotImplemented before any acquisition.
+        The supplied calling session must be this store's exact selected owner.
+        The caller keeps ordinary dispatch, actual content and later authority.
+        Nothing is retained for another call or released before owner cleanup.
+        """
+        return NotImplemented
 
     def for_run(self, *, job_id: str, run_id: str) -> FunctionToolTurnRows | None:
         """Unique turn across canonical facts, relations and mutable projection."""
@@ -206,3 +251,77 @@ class FunctionToolTurnStore(Protocol):
         event_sequence: int,
         timestamp: str,
     ) -> AgentSessionTurnRecord: ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalSubmissionRequest:
+    """Detached inputs for the existing fresh local, attachment-free submission."""
+
+    history: CoreHistoryAdmission
+    principal: PrincipalScope
+    conversation_id: str
+    selection: AgentSessionTurnSelection
+    execution_profile: str
+    actor_id: str
+    timestamp: str
+    generation_id: str
+    receipt_scope: CommandIdempotencyScope
+    idempotency_key: str
+    request_digest: str
+    receipt_now: str
+    expires_at: str
+    content: bytes
+    content_object_id: ObjectId
+    graph_kinds: tuple[str, ...]
+
+    def __post_init__(self):
+        if (type(self.history) is not CoreHistoryAdmission or type(self.principal) is not PrincipalScope
+                or type(self.selection) is not AgentSessionTurnSelection
+                or type(self.receipt_scope) is not CommandIdempotencyScope
+                or type(self.content) is not bytes or type(self.content_object_id) is not ObjectId
+                or type(self.graph_kinds) is not tuple or len(self.graph_kinds) != 7
+                or any(type(value) is not str or not value for value in self.graph_kinds)
+                or self.receipt_scope.command_origin != "local.cli"):
+            raise ValueError("Personal submission requires exact detached inputs.")
+        for name in ("conversation_id", "generation_id"):
+            value = getattr(self, name)
+            if type(value) is not str or validate_uuid(name, value) != value:
+                raise ValueError("Personal submission identifier is invalid.")
+        for name in ("execution_profile", "actor_id", "timestamp", "idempotency_key",
+                     "request_digest", "receipt_now", "expires_at"):
+            if type(getattr(self, name)) is not str:
+                raise ValueError("Personal submission scalar is not detached.")
+        validate_timestamp(self.timestamp)
+        validate_idempotency_key(self.idempotency_key)
+        message_content_payload_from_bytes(self.content)
+        if ObjectId.from_bytes(self.content) != self.content_object_id:
+            raise ValueError("Personal submission content identity differs.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalSubmissionFacts:
+    request: PersonalSubmissionRequest
+    conversation: AgentSessionRecord | None
+    active_turn: AgentSessionTurnRecord | None
+    profile: object
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalSubmissionCommand:
+    facts: PersonalSubmissionFacts
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalSubmissionResult:
+    request: PersonalSubmissionRequest
+    turn: AgentSessionTurnRecord
+
+
+class PersonalSubmissionWriter(Protocol):
+    """One fresh submission on its original admitted writer, never later authority."""
+
+    def prepare(self, request: PersonalSubmissionRequest, *, scope: TransactionScope
+                ) -> PersonalSubmissionFacts | NotImplementedType: ...
+
+    def apply(self, command: PersonalSubmissionCommand, *, scope: TransactionScope
+              ) -> PersonalSubmissionResult: ...

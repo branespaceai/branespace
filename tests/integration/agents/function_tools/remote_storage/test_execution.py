@@ -6,9 +6,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.agents.tools.execution.custody import ToolCustodyError
 from branespace.app.services.agents.tools.execution.local import ToolInvocationOutcomeUnknown
@@ -84,9 +81,10 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
         (record,) = self.records()
         self.assertEqual(record.move.state, MoveState.COMPLETED)
         self.assertEqual(record.settlement["effect_certainty"], "confirmed")
-        with runtime_currentness_transaction(self.storage) as scope:
+        with self.run_storage.write("fixture_model_release") as phase:
             self.gate.require_model_release(
-                scope=scope, source_binding_digests=self.custody.result_source_binding_digests()
+                phase=phase, scope=phase.scope,
+                source_binding_digests=self.custody.result_source_binding_digests(),
             )
         exchange = self.custody.release_for_model(
             self.custody.transcript_handle(),
@@ -99,11 +97,12 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
         self.assertEqual(exchange[-1]["text_content"], "private-result-marker")
         self.revoke_leaf()
         with (
-            runtime_currentness_transaction(self.storage) as scope,
+            self.run_storage.write("fixture_model_release_revoked") as phase,
             self.assertRaises(FunctionToolAdmissionError),
         ):
             self.gate.require_model_release(
-                scope=scope, source_binding_digests=self.custody.result_source_binding_digests()
+                phase=phase, scope=phase.scope,
+                source_binding_digests=self.custody.result_source_binding_digests(),
             )
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             facts = repr(reader.events.list_events())
@@ -114,40 +113,49 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             )
 
     def test_static_credential_release_is_after_marker_and_outside_any_transaction(self):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
         self.arrange(static=True)
         self.prepare_execution()
         read = self.vault.read_secret
-        original = self.storage.read_snapshot
-        snapshots = []
+        original = ConnectionOwner.lease
+        owners = set()
 
-        @contextmanager
-        def observed():
-            with original():
-                snapshots.append(True)
-                try:
-                    yield
-                finally:
-                    snapshots.pop()
+        def observed(owner, *args, **kwargs):
+            owners.add(owner)
+            return original(owner, *args, **kwargs)
+
+        def require_released():
+            self.assertTrue(owners)
+            self.assertFalse(
+                [owner for owner in tuple(owners) if owner.state().active],
+                "Core storage lease overlaps external access",
+            )
 
         def checked_read(reference):
-            self.assertFalse(snapshots)
+            require_released()
             self.assertTrue(self.executor._live._acknowledged)
             self.assertIsNotNone(self.records()[0].dispatch)
-            # Both adapters reject starting a snapshot under an active writer.
-            with self.storage.read_snapshot():
-                pass
+            require_released()
             return read(reference)
 
         def behavior(body, headers):
+            require_released()
             self.assertEqual(headers["Authorization"], "Bearer " + fixture.TOKEN)
             return reply(body, {"content": [{"type": "text", "text": "synthetic result"}]})
 
         with (
-            patch.object(self.storage, "read_snapshot", observed),
+            patch.object(ConnectionOwner, "lease", observed),
             patch.object(self.vault, "read_secret", checked_read),
             fault_server(self.http, behavior) as seen,
         ):
+            with (
+                self.provider.session(readonly=True),
+                self.assertRaisesRegex(AssertionError, "Core storage lease"),
+            ):
+                require_released()
             result = self.invoke()
+        require_released()
         self.assertEqual(len(seen), 1)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         self.assertEqual(self.vault.read_refs, [fixture.REFERENCE, fixture.REFERENCE])
@@ -177,12 +185,25 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
     def test_failed_recipient_invalidation_keeps_dispatch_unknown_and_closes_custody(self):
         self.arrange(static=True)
         self.prepare_execution()
+        transaction, failed = self.journal._transaction, []
+
+        def unavailable(**_):
+            failed.append(True)
+            raise ValueError("synthetic unavailable")
+
+        @contextmanager
+        def writer(operation="tool_invocation"):
+            with transaction(operation) as phase:
+                if operation != "remote_tool_recipient_rejection":
+                    yield phase
+                    return
+                with patch.object(
+                    phase.session.recipient_acceptance, "invalidate", side_effect=unavailable
+                ):
+                    yield phase
+
         with (
-            patch.object(
-                self.storage.recipient_acceptance,
-                "invalidate",
-                side_effect=ValueError("synthetic unavailable"),
-            ),
+            patch.object(self.journal, "_transaction", writer),
             fault_server(
                 self.http,
                 lambda body, _: reply(body, {"content": [{"type": "text", "text": fixture.TOKEN}]}),
@@ -190,6 +211,7 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             self.assertRaises(ToolInvocationOutcomeUnknown),
         ):
             self.invoke()
+        self.assertEqual(failed, [True])
         self.assertEqual(len(seen), 1)
         self.assertEqual(self.recipient().payload["state"], "accepted")
         self.assertTrue(self.discovery._closed.is_set())
@@ -198,33 +220,35 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
     def test_lost_invalidation_readback_retains_the_fence_and_unknown_dispatch(self):
         self.arrange(static=True)
         self.prepare_execution()
-        transaction, read = self.storage.transaction, self.storage.recipient_acceptance.get
-        active, lost = [], []
+        read, lost = type(self.run_storage).read, []
 
         @contextmanager
-        def writer():
-            with transaction() as scope:
-                active.append(scope)
-                try:
-                    yield scope
-                finally:
-                    active.pop()
+        def reader(storage, operation):
+            with read(storage, operation) as phase:
+                if (
+                    storage is not self.run_storage
+                    or operation != "remote_tool_recipient_rejection_readback"
+                ):
+                    yield phase
+                    return
+                get = phase.session.recipient_acceptance.get
 
-        def lose_readback(identity):
-            result = read(identity)
-            if (
-                not active
-                and not lost
-                and result is not None
-                and result.payload["state"] == "invalidated"
-            ):
-                lost.append(True)
-                raise ValueError("synthetic lost invalidation readback")
-            return result
+                def lose_readback(identity):
+                    result = get(identity)
+                    if (
+                        not lost
+                        and result is not None
+                        and result.payload["state"] == "invalidated"
+                    ):
+                        lost.append(True)
+                        raise ValueError("synthetic lost invalidation readback")
+                    return result
+
+                with patch.object(phase.session.recipient_acceptance, "get", lose_readback):
+                    yield phase
 
         with (
-            patch.object(self.storage, "transaction", writer),
-            patch.object(self.storage.recipient_acceptance, "get", lose_readback),
+            patch.object(type(self.run_storage), "read", reader),
             fault_server(
                 self.http,
                 lambda body, _: reply(body, {"content": [{"type": "text", "text": fixture.TOKEN}]}),
@@ -242,11 +266,12 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
         self.arrange(static=True)
         self.prepare_execution()
         accepted = self.recipient()
-        with runtime_currentness_transaction(self.storage) as scope:
-            self.storage.recipient_acceptance.invalidate(scope=scope, expected=accepted)
+        with self.run_storage.write("fixture_recipient_invalidation") as phase:
+            phase.session.recipient_acceptance.invalidate(scope=phase.scope, expected=accepted)
             with self.assertRaises(FunctionToolAdmissionError):
                 self.gate.require_model_release(
-                    scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+                    phase=phase, scope=phase.scope,
+                    source_binding_digests=(self.bindings.bindings[0].digest,),
                 )
         self.assertEqual(self.records(), ())
         self.assertEqual(self.recipient().payload["state"], "invalidated")
@@ -254,21 +279,21 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
     def test_lost_dispatch_commit_ack_sends_no_bytes_and_releases_no_credential(self):
         self.arrange(static=True)
         self.prepare_execution()
-        transaction = self.storage.transaction
+        transaction = self.journal._transaction
         lost = []
 
         @contextmanager
-        def fail_dispatch_ack():
-            with transaction() as scope:
-                yield scope
-                rows = self.storage.tool_invocations.list_for_run(self.parents["run_id"])
+        def fail_dispatch_ack(operation="tool_invocation"):
+            with transaction(operation) as phase:
+                yield phase
+                rows = phase.session.tool_invocations.list_for_run(self.parents["run_id"])
                 dispatched = rows and rows[0].dispatch is not None
             if dispatched and not lost:
                 lost.append(True)
                 raise TransactionCommitOutcomeUnknownError("synthetic acknowledgement loss")
 
         with (
-            patch.object(self.storage, "transaction", fail_dispatch_ack),
+            patch.object(self.journal, "_transaction", fail_dispatch_ack),
             fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
             self.assertRaises(ToolInvocationOutcomeUnknown),
         ):
@@ -309,7 +334,7 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
             if (
                 record is not None
                 and record.settlement is not None
-                and kwargs.get("scope") is None
+                and kwargs.get("phase") is None
                 and not lost
             ):
                 lost.append(True)
@@ -350,13 +375,26 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
     def test_mixed_catalog_journal_participant_is_rejected_before_reservation(self):
         self.arrange()
         self.prepare_execution()
+        transaction, swapped = self.journal._transaction, []
+
+        @contextmanager
+        def writer(operation="tool_invocation"):
+            with transaction(operation) as phase:
+                if operation != "tool_reservation":
+                    yield phase
+                    return
+                with patch.object(phase.session, "catalog_operations", other.catalog_operations):
+                    swapped.append(True)
+                    yield phase
+
         with (
             self.reopen().session() as other,
-            patch.object(self.storage, "catalog_operations", other.catalog_operations),
+            patch.object(self.journal, "_transaction", writer),
             fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
             self.assertRaises(TransactionScopeError),
         ):
             self.invoke()
+        self.assertEqual(swapped, [True])
         self.assertEqual(seen, [])
         self.assertEqual(self.records(), ())
 
@@ -368,11 +406,12 @@ class SelectedRemoteContract(fixture.RemoteExecutionFixture):
         object.__setattr__(runtime, "_publication_metadata", replace(publication, history=None))
         try:
             with (
-                runtime_currentness_transaction(self.storage) as scope,
+                self.run_storage.write("fixture_remote_publication") as phase,
                 self.assertRaisesRegex(FunctionToolAdmissionError, "tool_remote_storage_mismatch"),
             ):
                 self.gate.require_model_release(
-                    scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+                    phase=phase, scope=phase.scope,
+                    source_binding_digests=(self.bindings.bindings[0].digest,),
                 )
         finally:
             object.__setattr__(runtime, "_publication_metadata", publication)

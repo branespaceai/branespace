@@ -117,7 +117,11 @@ class OracleRuntimeStore:
         return self._required("jobs", identity, _job)
 
     def get_job(self, job_id: str) -> Job | None:
-        record = row(self._connection, "SELECT * FROM jobs WHERE id=:id", {"id": job_id})
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        record = parent_input(self, "job", job_id)
+        if record is NotImplemented:
+            record = row(self._connection, "SELECT * FROM jobs WHERE id=:id", {"id": job_id})
         return None if record is None else _job(record)
 
     def list_jobs(self) -> tuple[Job, ...]:
@@ -143,7 +147,11 @@ class OracleRuntimeStore:
         return self._required("runs", identity, _run)
 
     def get_run(self, run_id: str) -> Run | None:
-        record = row(self._connection, "SELECT * FROM runs WHERE id=:id", {"id": run_id})
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        record = parent_input(self, "run", run_id)
+        if record is NotImplemented:
+            record = row(self._connection, "SELECT * FROM runs WHERE id=:id", {"id": run_id})
         return None if record is None else _run(record)
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:

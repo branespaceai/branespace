@@ -4,8 +4,13 @@ from contextlib import contextmanager, nullcontext
 
 from branespace.kernel.domain.domain_records.projections import DomainRecordCurrentRow
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
+from branespace.kernel.domain.relevance.message_source import (
+    MAX_MESSAGE_SOURCE_PAGE,
+    MessageRelevanceSource,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.relevance.relevance_sources import RelevanceMessageSourceStore
 
 
 def runtime_relevance_storage_binding(
@@ -110,6 +115,32 @@ class RelevanceSourceStorage:
     def require_owned_record(self, record_id):
         if self.session.ownership.get_owned(record_id, self.principal) is None:
             raise CoreStorageUnavailable("Personal relevance record is unavailable.")
+
+    def current_message_rows(self, message_ids):
+        """One bounded exact metadata set in this caller's original snapshot."""
+        self.session.require_coherent_read()
+        if (
+            type(message_ids) is not tuple or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
+            or any(type(identity) is not str or not identity for identity in message_ids)
+        ):
+            raise CoreStorageUnavailable("Personal relevance message selectors are invalid.")
+        selected = tuple(dict.fromkeys(message_ids))
+        if not selected:
+            return {}
+        batch = getattr(self.messages, "get_many", None)
+        # Startup-provider admission is unchanged. The original source port
+        # remains sufficient when an adapter has no bounded implementation yet.
+        if getattr(batch, "__func__", None) is RelevanceMessageSourceStore.get_many:
+            batch = None
+        rows = batch(selected) if callable(batch) else tuple(self.messages.get(key) for key in selected)
+        if type(rows) is not tuple or len(rows) != len(selected) or any(
+            row is not None and (
+                type(row) is not MessageRelevanceSource or row.message_id != identity
+            ) for identity, row in zip(selected, rows, strict=True)
+        ):
+            raise CoreStorageUnavailable("Personal relevance message set differs from its selectors.")
+        self.session.require_coherent_read()
+        return dict(zip(selected, rows, strict=True))
 
     def require_message_material_authority(self, message, *, tombstone=False):
         self.require_messages_material_authority(

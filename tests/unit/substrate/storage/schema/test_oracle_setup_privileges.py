@@ -2,8 +2,9 @@
 
 import importlib.util
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
@@ -49,10 +50,13 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
     def principal(self, connection):
         return next(name for name, value in self.connections.items() if value is connection)
 
-    def connection(self, destination, *, namespace_required):
+    @contextmanager
+    def connection(self, destination, *, namespace_required, cleanup_receipt=None):
         self.assertFalse(namespace_required)
         self.opened.append(destination.user)
-        return nullcontext(self.connections[destination.user])
+        yield self.connections[destination.user]
+        if cleanup_receipt is not None:
+            cleanup_receipt.confirmed = True
 
     def row(self, connection, query, params=None):
         principal = self.principal(connection)
@@ -77,7 +81,7 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
             return self.columns
         self.fail("unexpected read-only fixture query")
 
-    def probe(self):
+    def probe(self, *, inspect_native_index=False):
         with (
             patch.object(self.privileges, "open_connection", side_effect=self.connection),
             patch.object(self.privileges, "row", side_effect=self.row),
@@ -85,7 +89,9 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
             patch.object(self.privileges, "execute") as execute,
         ):
             try:
-                self.privileges.probe_initialization_credentials(self.operator, self.runtime)
+                return self.privileges.probe_initialization_credentials(
+                    self.operator, self.runtime, inspect_native_index=inspect_native_index
+                )
             finally:
                 execute.assert_not_called()
                 self.secret.assert_not_called()
@@ -163,5 +169,192 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
         self.assertEqual(self.opened, [self.operator.user])
 
     def test_provisioned_distinct_accounts_pass_without_mutations(self):
-        self.probe()
+        self.assertIsNone(self.probe())
         self.assertEqual(self.opened, [self.operator.user, self.runtime.user])
+
+    def test_optional_native_configuration_is_separate_from_core_account_success(self):
+        from branespace.data_layer.oracle.models import native_vector_indexes
+
+        self.connections[self.operator.user] = SimpleNamespace(version="23.26.3.0.0")
+        for vector, sga, expected in (
+            ("0", "0", "configuration_required"),
+            ("134217728", "0", "ready"),
+            ("0", "536870912", "ready"),
+            ("unknown", "0", "unavailable"),
+        ):
+            with (
+                self.subTest(expected=expected, vector=vector),
+                patch.object(
+                    native_vector_indexes,
+                    "rows",
+                    return_value=[
+                        {"name": "vector_memory_size", "value": vector, "con_id": 3},
+                        {"name": "sga_target", "value": sga, "con_id": 3},
+                    ],
+                ) as read,
+            ):
+                self.opened.clear()
+                fact = self.probe(inspect_native_index=True)
+                self.assertEqual(
+                    fact.to_payload(),
+                    {
+                        "state": expected,
+                        "guidance": "oracle_vector_pool",
+                    },
+                )
+                self.assertEqual(self.opened, [self.operator.user, self.runtime.user])
+                self.assertIs(read.call_args.args[0], self.connections[self.operator.user])
+
+    def test_unreadable_native_configuration_is_bounded_but_broken_connection_is_not_success(self):
+        import oracledb
+
+        from branespace.data_layer.oracle.models import native_vector_indexes
+
+        self.connections[self.operator.user] = SimpleNamespace(version="23.26.3.0.0")
+        for code in (942, 1031, 3113):
+            with (
+                self.subTest(code=code),
+                patch.object(
+                    native_vector_indexes,
+                    "rows",
+                    side_effect=oracledb.DatabaseError(SimpleNamespace(code=code)),
+                ),
+            ):
+                if code == 3113:
+                    with self.assertRaises(oracledb.Error):
+                        self.probe(inspect_native_index=True)
+                else:
+                    self.assertEqual(self.probe(inspect_native_index=True).state, "unavailable")
+
+    def test_unreported_native_capability_is_not_ready_and_default_probe_does_not_read_it(self):
+        from branespace.data_layer.oracle.models import native_vector_indexes
+
+        self.connections[self.operator.user] = SimpleNamespace(version="19.0.0.0.0")
+        with patch.object(native_vector_indexes, "rows") as read:
+            self.assertIsNone(self.probe(inspect_native_index=True))
+            self.connections[self.operator.user].version = "23.26.3.0.0"
+            self.assertIsNone(self.probe())
+            read.assert_not_called()
+
+    def test_native_fact_requires_both_account_cleanup_and_runtime_permissions(self):
+        from branespace.data_layer.oracle.models import native_vector_indexes
+
+        self.connections[self.operator.user] = SimpleNamespace(version="23.26.3.0.0")
+        closed = []
+
+        @contextmanager
+        def connection(destination, *, namespace_required, cleanup_receipt=None):
+            self.assertFalse(namespace_required)
+            yield self.connections[destination.user]
+            closed.append(destination.user)
+            if destination.user == self.runtime.user:
+                raise RuntimeError("private cleanup diagnostic")
+            if cleanup_receipt is not None:
+                cleanup_receipt.confirmed = True
+
+        with patch.object(
+            native_vector_indexes, "hnsw_resource_configuration_ready", return_value=True
+        ):
+            self.locks[self.runtime.user] = False
+            with self.assertRaises(StorageSetupProbeFailure):
+                self.probe(inspect_native_index=True)
+            self.locks[self.runtime.user] = True
+            with (
+                patch.object(self, "connection", side_effect=connection),
+                self.assertRaisesRegex(RuntimeError, "private cleanup diagnostic"),
+            ):
+                self.probe(inspect_native_index=True)
+            self.assertEqual(closed, [self.operator.user, self.runtime.user])
+
+    def raw_probe(self, *, state, failing_role, inspect_native_index=True):
+        from branespace.data_layer.oracle.database import connection as connections
+        from branespace.data_layer.oracle.models import native_vector_indexes
+        from branespace.kernel.ports.relevance.native_vector_layouts import (
+            NativeVectorLayoutPreconditionUnavailable,
+        )
+
+        closed = []
+
+        def close(role, user):
+            closed.append(user)
+            if role == failing_role:
+                raise RuntimeError("controlled private close failure")
+
+        for role, destination in (("operator", self.operator), ("runtime", self.runtime)):
+            self.connections[destination.user] = SimpleNamespace(
+                version="23.26.3.0.0",
+                close=Mock(side_effect=lambda role=role, user=destination.user: close(role, user)),
+            )
+        outcome = error = None
+        with (
+            patch.object(
+                connections,
+                "_resolve_binding",
+                side_effect=lambda target: SimpleNamespace(parameters={"user": target.user}),
+            ),
+            patch.object(connections, "_prepare_connection"),
+            patch.object(
+                connections.oracledb,
+                "connect",
+                side_effect=lambda **kw: self.connections[kw["user"]],
+            ),
+            patch.object(self.privileges, "row", side_effect=self.row),
+            patch.object(self.privileges, "rows", side_effect=self.rows),
+            patch.object(self.privileges, "execute") as execute,
+            patch.object(
+                native_vector_indexes,
+                "hnsw_resource_configuration_ready",
+                return_value=state == "ready",
+                side_effect=NativeVectorLayoutPreconditionUnavailable(
+                    "private configuration diagnostic"
+                )
+                if state == "unavailable"
+                else None,
+            ) as resource,
+        ):
+            self.assertIs(self.privileges.open_connection, connections.open_connection)
+            try:
+                outcome = self.privileges.probe_initialization_credentials(
+                    self.operator, self.runtime, inspect_native_index=inspect_native_index
+                )
+            except Exception as failure:
+                error = failure
+            execute.assert_not_called()
+            self.secret.assert_not_called()
+            self.assertEqual(resource.call_count, int(inspect_native_index))
+        return outcome, error, closed
+
+    def test_actual_raw_wrapper_requires_both_cleanup_receipts_for_every_fact_state(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        for state in ("ready", "configuration_required", "unavailable"):
+            for failing_role in (None, "operator", "runtime"):
+                with self.subTest(state=state, failing_role=failing_role):
+                    fact, error, closed = self.raw_probe(state=state, failing_role=failing_role)
+                    self.assertEqual(
+                        closed,
+                        [self.operator.user]
+                        if failing_role == "operator"
+                        else [self.operator.user, self.runtime.user],
+                    )
+                    if failing_role is None:
+                        self.assertIsNone(error)
+                        self.assertEqual(
+                            fact.to_payload(), {"state": state, "guidance": "oracle_vector_pool"}
+                        )
+                    else:
+                        self.assertIsNone(fact)
+                        self.assertIs(type(error), CoreStorageUnavailable)
+                        self.assertEqual(
+                            str(error), "Oracle setup connection cleanup is unconfirmed."
+                        )
+
+    def test_default_probe_keeps_existing_raw_cleanup_behavior_without_releasing_facts(self):
+        for failing_role in (None, "operator", "runtime"):
+            with self.subTest(failing_role=failing_role):
+                fact, error, closed = self.raw_probe(
+                    state="ready", failing_role=failing_role, inspect_native_index=False
+                )
+                self.assertIsNone(fact)
+                self.assertIsNone(error)
+                self.assertEqual(closed, [self.operator.user, self.runtime.user])

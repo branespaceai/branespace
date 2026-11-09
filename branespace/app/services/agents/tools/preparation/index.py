@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
+from functools import partial
+from inspect import getattr_static
 from pathlib import Path
 from threading import Condition, RLock, get_ident
+from types import FunctionType
 from typing import Protocol
 from weakref import WeakSet
 
@@ -336,3 +339,47 @@ class ProfilePreparationIndex:
                 self._tracker.close()
             finally:
                 self._condition.notify_all()
+
+
+_GENERATION_DISPATCH = tuple(
+    (owner, tuple((name, value) for name, value in owner.__dict__.items()
+                  if type(value) is FunctionType or isinstance(value, property)))
+    for owner in (ProfilePreparationLease, ProfilePreparationIndex)
+)
+
+
+def original_generation_lease(configuration, mounted, generation):
+    """Inspect host callback ownership without invoking a supplied callback.
+
+    This is only eligibility for sharing a native read. Every generation and
+    lease check still runs within that read; no currentness verdict is retained.
+    """
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _original_dispatch,
+        _plain_fields,
+    )
+    from branespace.app.services.extensions.runtime.mounted.mount import (
+        _PROFILE_GENERATION_CURRENT,
+        _PROFILE_GENERATION_DISPATCH,
+        MountedPluginRuntime,
+    )
+
+    lease = configuration.lease
+    if (not _original_dispatch(lease, ProfilePreparationLease, _GENERATION_DISPATCH[0][1])
+            or not _plain_fields(lease, ("_owner",))):
+        return False
+    index = lease._owner
+    if (not _original_dispatch(index, ProfilePreparationIndex, _GENERATION_DISPATCH[1][1])
+            or not _original_dispatch(mounted, MountedPluginRuntime, _PROFILE_GENERATION_DISPATCH)
+            or not _plain_fields(index, ("_is_current", "_condition"))
+            or not _plain_fields(mounted, ("_profile_preparations", "_host_identity"))):
+        return False
+    retained = getattr_static(mounted, "_profile_preparations", None)
+    callback = getattr_static(index, "_is_current", None)
+    return (
+        type(retained) is tuple and len(retained) == 2
+        and retained[0] is generation and retained[1] is index
+        and type(callback) is partial and callback.func is _PROFILE_GENERATION_CURRENT
+        and len(callback.args) == 2 and callback.args[0] is mounted
+        and callback.args[1] is generation and not callback.keywords
+    )

@@ -4,7 +4,6 @@ import json
 import os
 import unittest
 from contextlib import contextmanager
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
@@ -265,28 +264,40 @@ class DiscoveryWriterContract(SelectionFixture):
         )
 
         self.select_current()
-        original, checked = current.require_discovery_parents, []
+        original, checked, owners = current.require_discovery_parents, [], []
+        phase_session = type(self.provider).phase_session
+
+        @contextmanager
+        def capture(provider, **options):
+            with phase_session(provider, **options) as owner:
+                owners.append(owner)
+                yield owner
+
         with self.presenter(), self.network(), self.attempt() as attempt:
             attempt.read("protected_resource")
 
             def change_source(owner, operation, approval, inputs):
-                native = owner._source_check_storage
+                native = owners[-1]
                 self.assertFalse(native._entered)
                 session = native._session
-                connection, transactions = session._connection, session.transactions
+                transactions = session.transactions
                 self.assertIsNone(transactions._scope)
                 self.assertIsNone(transactions._storage_phase)
-                if hasattr(connection, "info"):
-                    self.assertEqual(connection.info.transaction_status.name, "IDLE")
-                elif hasattr(transactions, "_reading"):
-                    self.assertFalse(transactions._reading)
-                else:
-                    self.assertFalse(connection.in_transaction)
+                self.assertTrue(session._fact_cleanup_receipt.confirmed)
+                # Test released custody through the real reader. Native drivers
+                # classify a closed transport differently; none may return data.
+                with self.assertRaises(Exception) as ended, session.read_snapshot():
+                    session.local_identity.read()
+                self.assertIn(type(ended.exception).__name__, {
+                    "TransactionScopeError", "OperationalError", "InterfaceError",
+                    "ProgrammingError",
+                })
                 checked.append(True)
                 self.select_current()
                 return original(owner, operation, approval, inputs)
 
             with (
+                patch.object(type(self.provider), "phase_session", capture),
                 patch.object(current, "require_discovery_parents", side_effect=change_source),
                 self.assertRaises((
                     AuthorizationCeremonyUnavailable, discovery.OAuthDiscoveryUnavailable,
@@ -296,6 +307,219 @@ class DiscoveryWriterContract(SelectionFixture):
                 attempt._check_current()
             self.assertEqual(checked, [True])
             self.assertEqual(len(self.sockets), 1)
+
+    def test_fixed_effect_check_uses_one_source_observation_and_rejects_later_revocation(self):
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        self.select_current()
+        with self.presenter(), self.network(), self.attempt() as attempt:
+            attempt.read("protected_resource")
+            with patch.object(
+                type(attempt._source_confirmation), "observe_phase",
+                side_effect=AssertionError("Fixed currentness acquired a second observation"),
+            ):
+                attempt._check_current()
+                self.select_current()
+                with self.assertRaises(AuthorizationCeremonyUnavailable):
+                    attempt._check_current()
+            self.assertEqual(len(self.sockets), 1)
+
+    def test_fixed_source_read_composes_ceremony_and_source_evidence(self):
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            ProjectionAccess,
+        )
+
+        read, observed = ProjectionAccess.read, []
+
+        def capture(access, *args, **kwargs):
+            rows = read(access, *args, **kwargs)
+            roles = {row.get("record_role") for row in rows}
+            if any(isinstance(role, str) and role.startswith("input_") for role in roles):
+                observed.append((access.dialect, roles))
+            return rows
+
+        self.select_current()
+        with self.presenter(), self.network(), self.attempt() as attempt:
+            attempt.read("protected_resource")
+            with patch.object(ProjectionAccess, "read", capture):
+                attempt._check_current()
+            self.assertEqual(len(observed), 1)
+            dialect, roles = observed[0]
+            # Native plans stay separate where composition regresses execution.
+            # SQLite/PostgreSQL acquire the ceremony in this same statement.
+            combined = dialect in ("sqlite", "postgresql")
+            self.assertEqual("p0" in roles, combined)
+            if combined:
+                self.assertIn("event", roles)
+                self.assertIn("p1", roles)
+            self.assertEqual(len(self.sockets), 1)
+
+    def test_fixed_source_read_rejects_missing_source_or_ceremony_witness(self):
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            ProjectionAccess,
+        )
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        read, decode = ProjectionAccess.read, current.decode_current_records
+        self.select_current()
+        with self.presenter(), self.network(), self.attempt() as attempt:
+            attempt.read("protected_resource")
+            for group in ("input_connection", "event"):
+                removed = []
+
+                def omit_witness(access, *args, removed=removed, group=group, **kwargs):
+                    rows = read(access, *args, **kwargs)
+                    result = []
+                    for row in rows:
+                        role = row.get("record_role", "")
+                        if group != "event" and role == group:
+                            removed.append(role)
+                        else:
+                            result.append(row)
+                    return tuple(result)
+
+                def omit_canonical(records, *args, group=group, removed=removed, **kwargs):
+                    # Staged engines independently reacquire locator events.
+                    # Remove a final canonical witness, after that acquisition.
+                    result = []
+                    for row in records:
+                        if group == "event" and not removed and row["record_role"] == "event":
+                            removed.append("event")
+                        else:
+                            result.append(row)
+                    return decode(tuple(result), *args, **kwargs)
+
+                with (
+                    self.subTest(group=group),
+                    patch.object(ProjectionAccess, "read", omit_witness),
+                    patch.object(current, "decode_current_records", omit_canonical),
+                    self.assertRaises(AuthorizationCeremonyUnavailable),
+                ):
+                    attempt._check_current()
+                self.assertEqual(len(removed), 1)
+                self.assertEqual(len(self.sockets), 1)
+            # The fault changed only returned evidence, not canonical storage.
+            attempt._check_current()
+
+    def test_initial_and_cleanup_operations_own_their_storage_admission(self):
+        provider, original = self.provider, self.attempt
+
+        class OwnedProvider:
+            def __getattr__(inner, name):
+                return getattr(provider, name)
+
+            def session(inner, **kwargs):
+                raise AssertionError("Sign-in opened separate pre-operation admission")
+
+        @contextmanager
+        def attempt():
+            with original(OwnedProvider()) as value:
+                yield value
+
+        with patch.object(self, "attempt", attempt):
+            self.complete_initial_sign_in(allow_refresh=True)
+
+    def test_fixed_preparations_and_callback_do_not_use_generic_live_reads(self):
+        from branespace.app.services.governance.authorizations.ceremony import current
+
+        read = discovery._DiscoveryAttempt._reader
+
+        def cleanup_read(attempt, work, *, live=True):
+            self.assertFalse(live, "A fixed live read entered the generic callback phase")
+            return read(attempt, work, live=live)
+
+        with (
+            patch.object(discovery._DiscoveryAttempt, "_reader", cleanup_read),
+            patch.object(current, "read_callback_current", wraps=current.read_callback_current) as callback,
+        ):
+            self.complete_initial_sign_in(allow_refresh=True)
+        self.assertEqual(callback.call_count, 2)
+        self.assertIsNone(callback.call_args_list[0].kwargs["expected"])
+        self.assertIsNotNone(callback.call_args_list[1].kwargs["expected"])
+
+    def test_fixed_browser_preparation_rejects_missing_canonical_witness(self):
+        from branespace.app.services.governance.authorizations.ceremony import current
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import current as rows
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        decode, removed = rows.decode_current_records, []
+
+        def omit_canonical(records, *args, **kwargs):
+            result = []
+            for row in records:
+                if not removed and row["record_role"] == "event":
+                    removed.append("event")
+                else:
+                    result.append(row)
+            return decode(tuple(result), *args, **kwargs)
+
+        self.select_current()
+        with (
+            self.presenter(), self.network(),
+            patch.object(discovery, "review_oauth_ceremony", return_value=True),
+            self.attempt() as attempt,
+        ):
+            attempt.read("protected_resource")
+            attempt.read("authorization_server")
+            attempt.approve_ceremony(allow_refresh=True)
+            with (
+                patch.object(rows, "decode_current_records", omit_canonical),
+                self.assertRaises(AuthorizationCeremonyUnavailable),
+            ):
+                current.read_browser_preparation(attempt)
+            self.assertEqual(removed, ["event"])
+            current.read_browser_preparation(attempt)
+
+    def test_fixed_browser_preparation_cleanup_failure_preserves_unknown(self):
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+        self.select_current()
+        with (
+            self.presenter(), self.network(),
+            patch.object(discovery, "review_oauth_ceremony", return_value=True),
+            self.attempt() as attempt,
+        ):
+            attempt.read("protected_resource")
+            attempt.read("authorization_server")
+            attempt.approve_ceremony(allow_refresh=True)
+            with (
+                patch.object(DeferredStorageSession, "read_oauth_source_current",
+                             side_effect=TransactionRollbackOutcomeUnknownError("lost reply")),
+                self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown),
+            ):
+                attempt.start_browser()
+            self.assertTrue(attempt._uncertain)
+            self.assertIsNone(attempt._pending)
+            self.assertEqual(len(self.sockets), 2)
+        self.assertEqual(self.inspect().lease.operation_id, attempt.operation_id)
+
+    def test_callback_vault_exit_reacquires_and_rejects_changed_selection(self):
+        from branespace.app.services.governance.authorizations.ceremony import current
+
+        read, observations = current.read_callback_current, []
+
+        def changed(attempt, *, expected=None):
+            observations.append(expected)
+            if expected is not None:
+                self.select_current()
+            return read(attempt, expected=expected)
+
+        with (
+            patch.object(current, "read_callback_current", changed),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+        ):
+            self.complete_initial_sign_in(allow_refresh=True)
+        self.assertEqual(len(observations), 2)
+        self.assertIsNone(observations[0])
+        self.assertIsNotNone(observations[1])
+        self.assertEqual(len(self.sockets), 2)
 
     def test_protocol_lifetime_check_does_not_read_storage_and_still_expires(self):
         self.select_current()
@@ -504,7 +728,13 @@ class DiscoveryWriterContract(SelectionFixture):
                         if lose[0]:
                             lose[0] = False
                             raise TransactionCommitOutcomeUnknownError("synthetic_ack_lost")
-                    yield SimpleNamespace(observation_phase=phase)
+                    class FaultedOwner:
+                        observation_phase = staticmethod(phase)
+
+                        def __getattr__(inner, name):
+                            return getattr(owner, name)
+
+                    yield FaultedOwner()
 
             @contextmanager
             def session(inner, **kwargs):

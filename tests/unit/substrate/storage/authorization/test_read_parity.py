@@ -468,6 +468,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
             "CREATE TABLE events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,"
             "event_type TEXT,actor_id TEXT,source TEXT,payload_json TEXT,created_at TEXT "
             "DEFAULT '2026-10-27T10:00:00.000Z');"
+            "CREATE TABLE dual(dummy TEXT); INSERT INTO dual VALUES('X');"
         )
         migrations = Path("branespace/data_layer/sqlite/migrations/oauth")
         for migration in ("0015_oauth_recipient_index.sql", "0021_oauth_resource_current.sql"):
@@ -483,6 +484,29 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                 source="kernel.agent_tools",
                 payload=payload,
             )
+
+        def bounded_selects(sql):
+            # Translate this fixture's finite SELECTs, including bounded CTEs.
+            while top := re.search(r"SELECT TOP \((\d+)\) ", sql):
+                depth, quoted, end = 0, False, len(sql)
+                for index in range(top.end(), len(sql)):
+                    char = sql[index]
+                    if char == "'":
+                        quoted = not quoted
+                    elif not quoted:
+                        if char == "(":
+                            depth += 1
+                        elif char == ")":
+                            if depth == 0:
+                                end = index
+                                break
+                            depth -= 1
+                        elif char == ";" and depth == 0:
+                            end = index
+                            break
+                sql = (sql[:top.start()] + "SELECT " + sql[top.end():end]
+                       + " LIMIT " + top[1] + sql[end:])
+            return re.sub(r" FETCH FIRST (:\w+|\d+) ROWS ONLY", r" LIMIT \1", sql)
 
         class Database:
             def __init__(self):
@@ -528,10 +552,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                     raise RuntimeError("projection failure")
                 sql = re.sub(r"%\((\w+)\)s", r":\1", statement).replace("%s", "?")
                 sql = re.sub(r":\d+", "?", sql)
-                top = re.match(r"SELECT TOP \((\d+)\) ", sql)
-                if top:
-                    sql = "SELECT " + sql[top.end() :] + " LIMIT " + top[1]
-                sql = re.sub(r" FETCH FIRST (\d+) ROWS ONLY", r" LIMIT \1", sql)
+                sql = bounded_selects(sql)
                 # SQL Server returns the trigger's persisted row in one native batch.
                 for part in sql.split(";"):
                     if part.strip():
@@ -556,6 +577,10 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                 finally:
                     relational.execute("RELEASE SAVEPOINT native_event_projection")
 
+        def read_rows(db, sql, args, *, clob_parameters=()):
+            self.assertEqual(clob_parameters, ())
+            return [dict(row) for row in db.execute(sql, args).fetchall()]
+
         with ExitStack() as stack:
             if engine != "postgresql":
                 statements = importlib.import_module(
@@ -565,12 +590,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                     for key, call in (
                         ("execute", lambda db, sql, args: db.execute(sql, args).rowcount),
                         ("row", lambda db, sql, args: db.execute(sql, args).fetchone()),
-                        (
-                            "rows",
-                            lambda db, sql, args: [
-                                dict(row) for row in db.execute(sql, args).fetchall()
-                            ],
-                        ),
+                        ("rows", read_rows),
                     ):
                         stack.enter_context(patch.object(target, key, side_effect=call))
                 if engine == "oracle":

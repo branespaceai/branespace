@@ -4,7 +4,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agents.conversations.messages.content import MessageContentReader
+from branespace.app.services.agents.conversations.messages.content import (
+    MessageContentReader,
+    message_content_batch,
+)
 from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_AUTHORITY_ID
 from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
@@ -90,31 +93,34 @@ class RelevanceQuerySourceAccess:
             items = []
             total_bytes = 0
             consumed = ""
-            for message in page:
-                item = {
-                    "reference": message.reference,
-                    "content_object_id": message.content_object_id,
-                }
-                if include_text:
-                    raw = MessageContentReader(
-                        owner.session.structured_content, message.message_id
-                    ).get_bounded(ObjectId(message.content_object_id), max_bytes=1_048_576)
-                    if raw is None:
-                        raise ValueError("relevance focus content is unavailable")
-                    content = message_content_payload_from_bytes(raw)
-                    text = "\n\n".join(block["text"] for block in content["blocks"])
-                    size = len(text.encode("utf-8"))
-                    if (
-                        len(text) > MAX_RELEVANCE_QUERY_TEXT_CHARACTERS
-                        or size > MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES
-                    ):
-                        raise ValueError("relevance focus message exceeds the material bound")
-                    if items and total_bytes + size > MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES:
-                        break
-                    item["text"] = text
-                    total_bytes += size
-                items.append(item)
-                consumed = message.message_id
+            selectors = (tuple((message.message_id, message.content_object_id) for message in page)
+                         if include_text else ())
+            with message_content_batch(owner.session.structured_content, selectors) as objects:
+                for message in page:
+                    item = {
+                        "reference": message.reference,
+                        "content_object_id": message.content_object_id,
+                    }
+                    if include_text:
+                        raw = MessageContentReader(objects, message.message_id).get_bounded(
+                            ObjectId(message.content_object_id), max_bytes=1_048_576,
+                        )
+                        if raw is None:
+                            raise ValueError("relevance focus content is unavailable")
+                        content = message_content_payload_from_bytes(raw)
+                        text = "\n\n".join(block["text"] for block in content["blocks"])
+                        size = len(text.encode("utf-8"))
+                        if (
+                            len(text) > MAX_RELEVANCE_QUERY_TEXT_CHARACTERS
+                            or size > MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES
+                        ):
+                            raise ValueError("relevance focus message exceeds the material bound")
+                        if items and total_bytes + size > MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES:
+                            break
+                        item["text"] = text
+                        total_bytes += size
+                    items.append(item)
+                    consumed = message.message_id
             has_more = self._continuation_in_snapshot(owner, consumed)
         if has_more is None:
             with self._storage() as owner, owner.snapshot():

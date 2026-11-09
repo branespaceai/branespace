@@ -160,3 +160,13 @@ def decode_parents(records, request, *, dialect, include_moves):
             **{**row, "last_move_state": None if state is None else MoveState(state)}
         )
     return decoded["job"], decoded["run"], decoded["delegation"], moves, prefix
+
+
+def acquire_model_prefix(session, request, *, dialect):
+    """Keep the complete canonical prefix while the claim owns its parent rows."""
+    session.require_coherent_read()
+    bound = request.prefix_read_limit + 1
+    query, parameters = statement(_parts(request, dialect, include_moves=True)[3:],
+                                  dialect=dialect, maximum_rows=bound)
+    records = _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+    return decode_parents(records, request, dialect=dialect, include_moves=True)[3:]

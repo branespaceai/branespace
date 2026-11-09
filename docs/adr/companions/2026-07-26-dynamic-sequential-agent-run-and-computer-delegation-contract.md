@@ -3399,6 +3399,18 @@ already terminal Run and never rewrites it; if cancellation wins, success is
 forbidden for the outer Run, although one already-admitted effect may still
 reach its known durable terminal under the rules below.
 
+Under the 2026-11-05 cancellation-authority amendment, the original function-tool
+Run owner completing an exact durable turn cancellation request selects its
+reason in this same writer: ready currentness selects `operator_cancelled`;
+known denied currentness selects `outer_authority_revoked`. It first validates
+the private turn request against its retained invocation. Unavailable or malformed
+facts admit neither reason. Explicit cancellation callers still prove the
+currentness required by their supplied reason. Once revocation wins, the sealed
+handoff retains that reason through closure. Later known denial or reapproval
+cannot undo cancellation; closure accepts either ready or denied authority while
+still requiring exact private custody, known effects, frozen callbacks and proven
+termination. Unavailable evidence permits no closure, effect replay or retry.
+
 The same transaction invalidates any prepared or approved computer-operation
 approval as `run_cancelled`. It consumes no operation approval, allowance, Move,
 intent, or provider effect. An already consumed approval means computer T1 won

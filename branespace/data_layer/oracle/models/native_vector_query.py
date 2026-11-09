@@ -21,6 +21,9 @@ from branespace.data_layer.oracle.models.native_vector_publication import (
 from branespace.data_layer.oracle.models.native_vector_values import to_native
 from branespace.data_layer.relevance.vectors.artifact_values import digest
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
@@ -74,7 +77,7 @@ def projection_query_session(
     """Acquire before the snapshot; physical cleanup releases shared custody last."""
     if (
         type(generation) is not RelevanceHostProjectionBaseGeneration
-        or type(vector_space) is not ModelEmbeddingVectorSpace
+        or type(vector_space) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or type(expected_history) is not CoreHistoryAdmission
         or type(authorization_digest) is not str
         or len(authorization_digest) != 71
@@ -87,6 +90,8 @@ def projection_query_session(
         transactions = owner._session.transactions
         binding = _binding(connection, generation)
         if binding is not None:
+            if type(vector_space) is not ModelEmbeddingVectorSpace:
+                raise MessageVectorStorageError("Native vector space is unsupported.")
             _require_binding(binding, generation)
             key = _lock_id(
                 provider.destination.namespace,

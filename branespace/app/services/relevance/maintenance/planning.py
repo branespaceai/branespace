@@ -275,6 +275,9 @@ class RelevanceHostProjectionPlanner:
 
         retained = None
         if self._revalidate_provider_plan is not None:
+            from ..runtime.planner_facts import owned_planning_request
+
+            fixed = owned_planning_request(self, record, None, None)
             retained = self._revalidate_provider_plan(
                 read_authorization=lambda observation: self._prepare_record_authorization(
                     record,
@@ -283,6 +286,7 @@ class RelevanceHostProjectionPlanner:
                 ),
                 require_maintenance_authorization=require_maintenance_authorization,
                 **({} if consume_prepared is None else {"consume_retained": consume}),
+                **({} if fixed is None else {"planning_request": fixed}),
             )
         if retained is None:
             authorization = self._prepare_record_authorization(
@@ -471,7 +475,7 @@ class RelevanceHostProjectionPlanner:
                 "relevance projection generation is exhausted"
             )
         reuse_record = promoted_source_generation(
-            storage.projections, sealed_route=sealed, source_coordinate=coordinate
+            storage.projections, sealed_route=sealed, source_coordinate=coordinate, storage=storage
         )
         reuse_source_proof = None
         if reuse_record is not None and reuse_record.maintenance_route_digest != (
@@ -708,10 +712,14 @@ class RelevanceHostProjectionPlanner:
         if self._revalidate_provider_plan is not None and (
             prepared.embedding_preplan.compatible_promoted_generation is None
         ):
+            from ..runtime.planner_facts import owned_planning_request
+
+            fixed = owned_planning_request(self, record, prepared, current_request)
             retained = self._revalidate_provider_plan(
                 read_authorization=read_current,
                 require_maintenance_authorization=require_maintenance_authorization,
                 **({} if current_request is None else {"current_request": current_request}),
+                **({} if fixed is None else {"planning_request": fixed}),
             )
         if retained is None:
             authorization = self._prepare_record_authorization(
@@ -944,15 +952,22 @@ def require_prepared_execution(
         )
 
 
-def promoted_source_generation(store, *, sealed_route, source_coordinate):
+def promoted_source_generation(store, *, sealed_route, source_coordinate, storage=None):
     """Read the latest promoted owner generation, including a previous release route."""
-    return store.get_promoted_for_source(
+    from ..persistence.projections import ProjectionStorageSession
+
+    identity = dict(
         source_plugin_id=sealed_route.dataset.source_plugin_id,
         source_authority_id=source_coordinate.source_authority_id,
         source_corpus_id=source_coordinate.source_corpus_id,
         provider_id=sealed_route.provider.provider_id,
         provider_plugin_id=sealed_route.provider.provider_plugin_id,
     )
+    if type(storage) is ProjectionStorageSession:
+        promoted = storage.planning_promoted(**identity)
+        if promoted is not NotImplemented:
+            return promoted
+    return store.get_promoted_for_source(**identity)
 
 
 __all__ = ("RelevanceHostProjectionPlanner",)

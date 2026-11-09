@@ -37,6 +37,10 @@ export interface StorageSetupIntent {
 export type StorageSetupErrorCode = "setup_busy" | "setup_conflict" | "setup_recovery_required" |
   "credential_unavailable" | "credential_outcome_unknown" | "credential_ownership_conflict" |
   "target_unavailable" | "operator_permissions_required" | "runtime_permissions_required" | "runtime_permissions_excessive" | "namespace_not_empty" | "storage_outcome_unknown" | "maintenance_required" | "setup_capacity";
+export interface StorageSetupNativeIndexFact {
+  readonly state: "ready" | "configuration_required" | "unavailable";
+  readonly guidance: "oracle_vector_pool";
+}
 export interface StorageSetupSnapshot {
   readonly schema: "branespace.storage_setup.snapshot.v1";
   readonly generation_id: string;
@@ -45,7 +49,7 @@ export interface StorageSetupSnapshot {
   readonly intent: StorageSetupIntent | null;
   readonly retained_intents: readonly StorageSetupIntent[];
   readonly recovery: { readonly profile: StorageSetupProfile; readonly engine: StorageSetupEngine; readonly provider_id: string; readonly artifact_digest: string; readonly binding_digest: string } | null;
-  readonly operation: { readonly state: "idle" | "running" | "completed" | "unavailable" | "outcome_unknown"; readonly error_code: StorageSetupErrorCode | null; readonly connection_test_id?: string | null };
+  readonly operation: { readonly state: "idle" | "running" | "completed" | "unavailable" | "outcome_unknown"; readonly error_code: StorageSetupErrorCode | null; readonly connection_test_id?: string | null; readonly native_index?: StorageSetupNativeIndexFact | null };
 }
 export interface StorageSetupOperations {
   readonly expiresAt: string;

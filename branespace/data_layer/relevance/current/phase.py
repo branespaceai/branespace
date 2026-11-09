@@ -1,6 +1,6 @@
-"""One closed acquisition and exact independent confirmation per owned phase."""
+"""Exact projection facts and confirmation under the selected phase owner."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from threading import get_ident
 
 from branespace.data_layer.transactions.fact_readers import decode_heads, identity_value
@@ -151,13 +151,14 @@ class CurrentOperationReader(_CurrentFactsReader):
 class CurrentOperationObservation:
     """Detached facts with one exact native lifetime; never a grant decision."""
 
-    def __init__(self, session, scope, reader, facts):
+    def __init__(self, session, scope, reader, facts, planning_readers=None):
         self.request = reader.request
         self._session, self._scope, self._reader = session, scope, reader
         self._phase = session.transactions._storage_phase
         self._facts_witness = self._phase._accepted
         self._facts = facts
         self._thread, self._active, self._completed = get_ident(), True, False
+        self._planning_readers = planning_readers
 
     def _require_current(self):
         if (
@@ -191,11 +192,42 @@ class CurrentOperationObservation:
     def unchanged(self):
         return self._completed
 
+    def planning_facts(self, request):
+        """Compose fixed raw dependencies without changing this phase's lifetime."""
+        from branespace.data_layer.relevance.planning.owned import original_planning_readers
+        from branespace.kernel.ports.relevance.planning_current import (
+            ProjectionPlanningCurrentRequest,
+        )
+
+        self._require_current()
+        if not original_planning_readers(
+            self._session, self._planning_readers,
+        ):
+            return NotImplemented
+        if (type(request) is not ProjectionPlanningCurrentRequest
+                or request.operation != self.request or request.history != self._reader.pins[2]
+                or request.messages is not None or request.connection_type_id is not None):
+            raise ValueError("Planning facts differ from their projection read owner.")
+        request.__post_init__()
+        fixed = self._session.projection_planning_fixed_facts(
+            request, **({} if self._scope is None else {"scope": self._scope}),
+        )
+        if fixed is NotImplemented:
+            return fixed
+        self._require_current()
+        current = self.read()
+        if any(getattr(fixed, name) != getattr(current, name)
+               for name in ("durable", "frozen", "job", "abandoned")):
+            raise CoreStorageUnavailable("Planning facts changed their operation dependencies.")
+        return fixed
+
 
 @contextmanager
 def projection_operation_session(provider, request, *, dialect, confirmation_factory,
-                                 readonly=False, expected_history=None):
+                                 readonly=False, expected_history=None, planning_readers=None):
     """Adapter-selected entry point; no consumer supplies SQL or driver callbacks."""
+    if readonly and confirmation_factory is None:
+        raise ValueError("Projection read completion requires independent confirmation.")
     observation = None
     acquired_observation = confirmed_observation = None
     with provider.phase_session(readonly=readonly, expected_history=expected_history) as owner:
@@ -208,14 +240,29 @@ def projection_operation_session(provider, request, *, dialect, confirmation_fac
             acquired_observation = current
             return current, acquired
 
-        with closing(confirmation_factory(reader.pins[2])) as confirmation:
+        with (
+            nullcontext(None) if confirmation_factory is None
+            else closing(confirmation_factory(reader.pins[2]))
+        ) as confirmation:
             def confirm(cursor):
                 nonlocal confirmed_observation
                 retained = reader.retention
-                pending = None if retained is None else retained.owner.scope(retained.namespace, readonly=True)
+                pending = (
+                    None if confirmation is None or retained is None
+                    else retained.owner.scope(retained.namespace, readonly=True)
+                )
                 reader.confirmation_retention = pending
                 try:
-                    current, facts = confirmation.observe_phase(reader.confirmation, cursor=cursor)
+                    # Serialized writers already exclude competing Core writes.
+                    # Reacquire their complete dependencies inside that writer;
+                    # native guards bracket this read and commit/cleanup still
+                    # precede release. Reads and explicitly supplied confirmations
+                    # retain their separate observation.
+                    current, facts = (
+                        reader.read(owner._session._connection, cursor=cursor)
+                        if confirmation is None else
+                        confirmation.observe_phase(reader.confirmation, cursor=cursor)
+                    )
                     if facts != acquired:
                         raise CoreStorageUnavailable("Projection operation dependencies changed.")
                     if pending is not None:
@@ -229,7 +276,7 @@ def projection_operation_session(provider, request, *, dialect, confirmation_fac
 
             with owner.observation_phase(acquire, confirm, writer=not readonly) as result:
                 session, scope, facts = result
-                observation = CurrentOperationObservation(session, scope, reader, facts)
+                observation = CurrentOperationObservation(session, scope, reader, facts, planning_readers)
                 try:
                     yield session, scope, observation
                     if observation.read() != acquired:

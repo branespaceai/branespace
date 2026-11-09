@@ -13,6 +13,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import get_ident
+from types import FunctionType
 from typing import Any
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import (
@@ -326,11 +327,21 @@ class FunctionToolRunAdmission:
         self._requirements = requirements
         return requirements
 
+    def require_initial_disclosure(self, *, phase: RunStoragePhase, scope: TransactionScope) -> None:
+        """Revalidate the bound definitions after callbacks, before the first worker frame."""
+        if self._requirements is None:
+            raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
+        self._check(phase=phase, scope=scope, selected=None, initial=True)
+
     def require_current(
-        self, scope: TransactionScope, approval: ToolOperationApproval, *, phase: RunStoragePhase
+        self, scope: TransactionScope, approval: ToolOperationApproval, *, phase: RunStoragePhase,
+        _pending_sources=None,
     ) -> None:
         """Journal hook, before reservation and again before the dispatch marker."""
-        return self._require_approval_current(phase, scope, approval, settlement=False)
+        return self._require_approval_current(
+            phase, scope, approval, settlement=False,
+            **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
+        )
 
     def require_settlement_current(
         self, scope: TransactionScope, approval: ToolOperationApproval, *, phase: RunStoragePhase
@@ -338,7 +349,7 @@ class FunctionToolRunAdmission:
         """Post-marker settlement only; this never authorizes another effect."""
         return self._require_approval_current(phase, scope, approval, settlement=True)
 
-    def _require_approval_current(self, phase, scope, approval, *, settlement):
+    def _require_approval_current(self, phase, scope, approval, *, settlement, _pending_sources=None):
         self._require_persistence(phase, scope)
         if type(approval) is not ToolOperationApproval or self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
@@ -370,7 +381,8 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_run_admission_binding_stale")
         selected = value["saved_profile_tool_binding_digest"]
         requirements = self._check(
-            phase=phase, scope=scope, selected=selected, settlement=settlement
+            phase=phase, scope=scope, selected=selected, settlement=settlement,
+            **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
         )
         matches = [
             item
@@ -477,6 +489,7 @@ class FunctionToolRunAdmission:
         settlement: bool = False,
         result_release: bool = False,
         initial: bool = False,
+        _pending_sources=None,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -511,7 +524,8 @@ class FunctionToolRunAdmission:
             from .binding_observation import binding_observation_transfer
 
             with binding_observation_transfer(
-                self, boundary, phase, scope, selected_bindings, result_release=result_release
+                self, boundary, phase, scope, selected_bindings, result_release=result_release,
+                pending_sources=_pending_sources,
             ) as transfer:
                 evidence = boundary(scope, selected_bindings, phase=phase, **({}
                         if transfer is None else {"_remote_observations": transfer.acquired}))
@@ -661,8 +675,16 @@ class FunctionToolRunAdmission:
         return resolved.provider.risk_class
 
     def _require_live_parents(self, phase) -> None:
-        store = phase.session.runtime
-        run, job = store.get_run(self._run_id), store.get_job(self._job_id)
+        from branespace.app.services.agents.tools.execution.model_claim_inputs import (
+            current_claim_inputs,
+        )
+
+        inputs = current_claim_inputs(phase)
+        if inputs is None:
+            store = phase.session.runtime
+            run, job = store.get_run(self._run_id), store.get_job(self._job_id)
+        else:
+            job, run = inputs.parents(self)
         if (
             run is None
             or job is None
@@ -962,3 +984,9 @@ _REVALIDATION_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunAdmission, n
 
 _GRANT_FACT_CHECK = FunctionToolRunAdmission._require_grant_facts
 _GRANT_SCOPE_CHECK = FunctionToolRunAdmission._require_grant
+
+_PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunAdmission).items()
+                               if callable(value) or isinstance(value, (property, staticmethod, classmethod)))
+
+_MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunAdmission).items()
+                              if type(value) in (FunctionType, staticmethod, classmethod, property))

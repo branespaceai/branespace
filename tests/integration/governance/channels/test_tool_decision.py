@@ -236,7 +236,7 @@ class RemoteToolDecisionTests(unittest.TestCase):
             result = self.f.executor.invoke(**self.command, approval=approved)
         self.assertEqual(len(seen), 1)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
-        current = self.owner._store.get_by_id(approved.payload["approval_id"])
+        current = self.owner._read_approval(approved.payload["approval_id"])
         self.assertEqual(current.payload["state"], "consumed")
         events = [
             e
@@ -318,8 +318,8 @@ class RemoteToolDecisionTests(unittest.TestCase):
         with self.phone():
             approved = self.approve()
         self.pause()
-        with self.assertRaises(FunctionToolAdmissionError), self.h.transactions.transaction() as s:
-            self.h.admission.require_current(s, approved)
+        with self.assertRaises(FunctionToolAdmissionError), self.f.journal._transaction() as phase:
+            self.h.admission.require_current(phase.scope, approved, phase=phase)
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
 
     def test_route_revocation_after_dispatch_preserves_the_effect_receipt(self):

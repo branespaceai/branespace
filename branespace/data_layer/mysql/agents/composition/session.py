@@ -7,7 +7,19 @@ from contextlib import contextmanager
 from pymysql import Connection
 
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.context_journal import (
+    begin as context_begin,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
 from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
+from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.mysql.agents.conversations.debugging import MySQLProfileHistoryReader
 from branespace.data_layer.mysql.agents.conversations.deletions import (
@@ -40,6 +52,8 @@ from branespace.data_layer.mysql.computer.approvals import MySQLSequentialComput
 from branespace.data_layer.mysql.computer.direct_store import MySQLComputerExecutionStore
 from branespace.data_layer.mysql.computer.operations import MySQLSequentialComputerOperationStore
 from branespace.data_layer.mysql.computer.quarantine import MySQLComputerQuarantineReader
+from branespace.data_layer.mysql.database import mutations as terminal_mutations
+from branespace.data_layer.mysql.database import statements as terminal_statements
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.extensions.agent_activity import (
     MySQLPluginLifecycleActivityReader,
@@ -338,6 +352,7 @@ class MySQLConversationSession:
             branes=self.branes,
             relations=self.relations,
             challenges=self.sequential_challenges,
+            consent_reader=(self, _CONSENT_READS),
         )
         self.runtime = MySQLRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
@@ -762,23 +777,16 @@ class MySQLConversationSession:
                                          graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
-
-        return apply_context_begin(self, command, scope=scope, dialect="mysql")
+        return context_begin.apply_context_begin(self, command, scope=scope, dialect="mysql")
 
     def prepare_context_publication(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            prepare_publication,
-        )
-
-        return prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope)
 
     def apply_context_publication(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            apply_publication,
-        )
+        return context_publication.apply_publication(self, command, scope=scope, dialect="mysql")
 
-        return apply_publication(self, command, scope=scope, dialect="mysql")
+    def apply_context_tool_sources(self, command, *, scope):
+        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="mysql")
 
     def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
                                     expected_move_count, scope):
@@ -789,9 +797,7 @@ class MySQLConversationSession:
             scope=scope, dialect="mysql")
 
     def apply_sequential_terminal(self, command, *, scope):
-        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
-
-        return apply_sequential_terminal(self, command, scope=scope)
+        return _TERMINAL_COMMAND.apply(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
@@ -803,6 +809,9 @@ class MySQLConversationSession:
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(self, command, scope=scope, dialect="mysql")
+
+    def apply_function_tool_model_settlement(self, command, *, scope):
+        return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
@@ -905,4 +914,21 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
 _PERSONAL_READS = PersonalTurnReadAdapter(
     "mysql", MySQLPersonalTurnStore, MySQLAgentSessionTurnStore,
     MySQLLocalIdentityStore, MySQLResourceOwnershipStore, MySQLHistoryReader,
+)
+
+_TERMINAL_COMMAND = TerminalCommandAdapter(
+    MySQLRuntimeStore, MySQLEventStore,
+    MySQLSequentialRunDelegationStore, MySQLUnitOfWork,
+    native_helpers=(terminal_mutations, terminal_statements),
+)
+
+_MODEL_SETTLEMENT = ModelSettlementAdapter(
+    'mysql', MySQLRuntimeStore, MySQLEventStore, MySQLRelationStore, MySQLBraneStore,
+    MySQLUnitOfWork,
+)
+
+
+_CONSENT_READS = ConsentReadAdapter(
+    MySQLConversationSession, MySQLUnitOfWork, _INVOCATION_GRAPH, _PERSONAL_READS,
+    MySQLBraneStore, MySQLEventStore, MySQLRelationStore,
 )

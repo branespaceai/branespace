@@ -112,31 +112,7 @@ class SQLiteConnectionStore:
                 if row is None or row["fact_sequence"] is None
                 else {name: row["fact_" + name] for name in _EVENT_FIELDS}
             )
-        if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
-            raise ConnectionValidationError("active connection event is unavailable.")
-        event = event_from_row(row)
-        if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
-            payload = parse_connection_created_payload(event.payload)
-        elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
-            payload = parse_connection_updated_payload(event.payload)
-        else:
-            raise ConnectionValidationError("active connection event is unavailable.")
-        if event.sequence >= 2**63 or any(
-            getattr(record, name) != payload[name]
-            for name in (
-                "connection_id",
-                "display_name",
-                "connection_type_id",
-                "declaring_plugin_id",
-                "connection_type_digest",
-                "settings",
-                "secret_refs",
-            )
-        ):
-            raise ConnectionValidationError(
-                "connection projection does not match its current event."
-            )
-        return record, event.sequence
+        return _active_record(record, row)
 
     def create(
         self,
@@ -486,3 +462,32 @@ def _normalize_snapshot(
 
 
 _ORIGINAL_GET = SQLiteConnectionStore.get
+
+
+def _active_record(record, row):
+    """Validate detached projection/lifecycle rows with the ordinary getter rules."""
+    if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    event = event_from_row(row)
+    if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
+        payload = parse_connection_created_payload(event.payload)
+    elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
+        payload = parse_connection_updated_payload(event.payload)
+    else:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    if event.sequence >= 2**63 or any(
+        getattr(record, name) != payload[name]
+        for name in (
+            "connection_id",
+            "display_name",
+            "connection_type_id",
+            "declaring_plugin_id",
+            "connection_type_digest",
+            "settings",
+            "secret_refs",
+        )
+    ):
+        raise ConnectionValidationError(
+            "connection projection does not match its current event."
+        )
+    return record, event.sequence

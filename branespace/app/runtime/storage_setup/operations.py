@@ -22,6 +22,15 @@ from .credentials import SetupMutation, SetupOperationFailure
 from .profiles import binding_profile, binding_view, intent_view, setup_catalog, setup_profile
 
 
+def _probe_failure_code(failure):
+    code = getattr(failure, "code", None) if type(failure) is StorageSetupProbeFailure else None
+    return (
+        code
+        if type(code) is str and code in StorageSetupProbeFailure.CODES
+        else "target_unavailable"
+    )
+
+
 class StorageSetupOwner:
     def __init__(self, home: Path, *, generation_id: str, owned_vault=None, fallback_vault=None):
         if str(UUID(generation_id)) != generation_id:
@@ -71,7 +80,7 @@ class StorageSetupOwner:
                 if item.state == "abandoned"
             ],
             "recovery": copy.copy(self._recovery),
-            "operation": copy.copy(self._operation),
+            "operation": copy.deepcopy(self._operation),
         }
 
     def _changed(self, record):
@@ -186,8 +195,11 @@ class StorageSetupOwner:
                     read_setup_custody(self.home),
                     changed=self._changed,
                 )
-                self._perform(operation, payload, mutation)
+                native_index = self._perform(operation, payload, mutation)
                 self._refresh()
+            # A read observation is released only after all setup custody exits.
+            if native_index is not None:
+                outcome["native_index"] = native_index.to_payload()
         except SetupOperationFailure as failure:
             outcome = {
                 "state": "outcome_unknown" if failure.unknown else "unavailable",
@@ -245,23 +257,16 @@ class StorageSetupOwner:
                 try:
                     intent = profile.prepare(payload["destination"])
                     credentials = ConnectionTestCredentials(self.home, intent, payload["passwords"])
-                    profile.probe(intent, credentials)
+                    native_index = profile.probe(intent, credentials)
                 except StorageSetupProbeFailure as failure:
-                    code = (
-                        getattr(failure, "code", None)
-                        if type(failure) is StorageSetupProbeFailure
-                        else None
-                    )
-                    if type(code) is not str or code not in StorageSetupProbeFailure.CODES:
-                        code = "target_unavailable"
-                    raise SetupOperationFailure(code) from None
+                    raise SetupOperationFailure(_probe_failure_code(failure)) from None
                 except Exception:
                     raise SetupOperationFailure("target_unavailable") from None
                 finally:
                     if credentials is not None:
                         credentials.clear()
                 # The transient intent is never appended, adopted or published.
-                return
+                return native_index
             intent = profile.prepare(payload["destination"])
             try:
                 mutation.append(intent)
@@ -304,6 +309,7 @@ class StorageSetupOwner:
         if intent.state == "abandoned":
             raise SetupOperationFailure("setup_conflict")
         profile = binding_profile(self.home, intent.binding)
+        native_index = None
         if operation == "reconcile":
             if intent.state in {"planned", "writing", "credentials_verified"}:
                 mutation.reconcile_credentials(
@@ -323,7 +329,9 @@ class StorageSetupOwner:
                 self._owned_vault() if intent.credentials else None,
             )
             try:
-                profile.probe(intent, self._vault(intent.intent_id))
+                native_index = profile.probe(intent, self._vault(intent.intent_id))
+            except StorageSetupProbeFailure as failure:
+                raise SetupOperationFailure(_probe_failure_code(failure)) from None
             except Exception:
                 raise SetupOperationFailure("target_unavailable") from None
             intent = mutation.save(intent.advance(state="storage_entered"))
@@ -333,6 +341,7 @@ class StorageSetupOwner:
             mutation.save(intent.advance(state="published"))
         except Exception:
             raise SetupOperationFailure("storage_outcome_unknown", unknown=True) from None
+        return native_index
 
     def request_continue(self, payload):
         with self._lock:

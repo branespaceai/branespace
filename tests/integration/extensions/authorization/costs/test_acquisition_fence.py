@@ -61,6 +61,34 @@ class AcquisitionFenceTests(unittest.TestCase):
         self.assertEqual(report["observer_errors"], {})
         self.assertEqual(report["acquisitions"][0]["operation"], 1)
 
+    def test_python_return_values_are_not_inspected_as_native_calls(self):
+        class OpaqueResult:
+            def __getattribute__(self, name):
+                if name == "__self__":
+                    raise AssertionError("Observer inspected a Python return value")
+                return super().__getattribute__(name)
+
+        result = OpaqueResult()
+
+        def work(meter, owner, provider):
+            def returned():
+                return result
+
+            self.assertIs(returned(), result)
+            with (
+                meter.operation("worker.admission", owner=self, provider=provider,
+                                budget_row="worker.admission"),
+                owner.connection(readonly=True) as db,
+            ):
+                db.execute("BEGIN")
+                self.assertEqual(db.execute("SELECT value FROM sample").fetchone()[0], 1)
+                db.execute("ROLLBACK")
+
+        report = self.run_fence(work)
+        self.assertEqual(report["observer_errors"], {})
+        self.assertEqual(report["counts"]["cuts"], 1)
+        self.assertEqual(report["counts"]["acquisitions"], 1)
+
     def test_a_phase_name_alone_cannot_authorize_a_borrow(self):
         def work(meter, owner, _):
             with meter.phase("worker.admission"), owner.connection(readonly=True):

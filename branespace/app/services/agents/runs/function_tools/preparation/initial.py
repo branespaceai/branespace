@@ -8,6 +8,7 @@ and transfer the prepared custody before creating a worker or dispatching effect
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
@@ -39,6 +40,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.preparat
 from branespace.app.services.agents.tools.authority.execution_facts import (
     FunctionToolExecutionFacts,
     admit_function_tool_execution_facts,
+    function_tool_profile_binding_payload,
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
@@ -123,8 +125,13 @@ class PreparedFunctionToolInitialConsent:
             self.prepare_result.plan.payload["agent_run_policy"]
         )
 
-    def require_current(self, *, now: datetime | None = None) -> None:
+    def require_current(
+        self, *, now: datetime | None = None, _storage_session=None, _transaction_scope=None,
+        _readiness=None,
+    ) -> None:
         try:
+            if _transaction_scope is not None and _storage_session is None:
+                raise ValueError
             issued = _instant(now)
             plan = self.prepare_result.plan.payload
             agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
@@ -139,7 +146,10 @@ class PreparedFunctionToolInitialConsent:
             ):
                 raise ValueError
             self.profile.require_binding_current(
-                self.binding, computer=self.computer, memory=self.memory
+                self.binding, computer=self.computer, memory=self.memory,
+                **({} if _storage_session is None else {"storage_session": _storage_session}),
+                **({} if _transaction_scope is None else {"transaction_scope": _transaction_scope}),
+                **({} if _readiness is None else {"_readiness": _readiness}),
             )
             if self.execution_facts is not None and (
                 type(self.execution_facts) is not FunctionToolExecutionFacts
@@ -211,6 +221,26 @@ class PreparedFunctionToolInitialConsent:
             raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
 
 
+def _require_current_in_writer(consent, *, storage, scope, provider, now):
+    """Fresh consent validation stays in its existing serialized writer."""
+    from .initial_observation import _consumption_provider
+
+    transactions = storage.transactions
+    if (scope is None
+            or not callable(getattr(transactions, "phase_checkpoint", None))
+            or not callable(getattr(transactions, "require_phase_unchanged", None))
+            or _consumption_provider(consent) is not provider):
+        consent.require_current(now=now)
+        return
+    storage.require_participant_lifetime(scope)
+    checkpoint = transactions.phase_checkpoint(scope)
+    consent.require_current(now=now, _storage_session=storage, _transaction_scope=scope)
+    if (storage.transactions is not transactions or _consumption_provider(consent) is not provider):
+        raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE)
+    storage.require_participant_lifetime(scope)
+    transactions.require_phase_unchanged(scope, checkpoint)
+
+
 def prepare_function_tool_initial_consent(**inputs) -> PreparedFunctionToolInitialConsent:
     """Prepare controlling-terminal consent; never substitute a Web presenter."""
     return _prepare_initial_consent(require_web_presenter=False, **inputs)
@@ -227,7 +257,22 @@ def prepare_function_tool_remote_initial_consent(**inputs):
     )
 
 
-def _prepare_initial_consent(
+def _prepare_initial_consent(**inputs):
+    """One callback-free host preparation owns its policy and binding reads."""
+    from .initial_observation import owned_initial_observation
+
+    try:
+        with owned_initial_observation(inputs) as (session, readiness):
+            return _prepare_initial_consent_in_storage(
+                **inputs, _storage_session=session,
+                **({} if readiness is None else {"_readiness": readiness}),
+            )
+    except Exception:
+        raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
+
+
+
+def _prepare_initial_consent_in_storage(
     *,
     require_web_presenter: bool,
     profile: PreparedFunctionToolProfile,
@@ -242,6 +287,8 @@ def _prepare_initial_consent(
     function_tool_delegations=(),
     response_construction=None,
     require_remote_presenter=False,
+    _storage_session=None,
+    _readiness=None,
 ) -> PreparedFunctionToolInitialConsent:
     """The entrypoint selects a surface; actual computer custody must agree."""
     memory_owner = None
@@ -272,9 +319,19 @@ def _prepare_initial_consent(
             else "local.cli"
         )
         issued = _instant(now)
-        with profile_read_session(profile.home, profile.agent.generation) as session:
+        with (
+            profile_read_session(profile.home, profile.agent.generation)
+            if _storage_session is None else nullcontext(_storage_session)
+        ) as session:
             model_policy = session.agent_run_policy.inspect()
-        binding = profile.bind(computer=computer, memory=memory)
+        if _storage_session is None:
+            binding = profile.bind(computer=computer, memory=memory)
+        else:
+            # The closed owner constructs detached candidates, then validates
+            # their complete current authority once before releasing the result.
+            binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
+                profile, computer, profile._binding_fields(computer, memory),
+            ))
         value, policy = binding.payload, computer.policy.payload
         artifact_inputs = _contextual_artifact_inputs(artifact_inputs)
         if not function_tool_profile_accepts_artifacts(
@@ -474,7 +531,11 @@ def _prepare_initial_consent(
             ),
             remote=remote,
         )
-        result.require_current(now=issued)
+        result.require_current(
+            now=issued,
+            **({} if _storage_session is None else {"_storage_session": _storage_session}),
+            **({} if _readiness is None else {"_readiness": _readiness}),
+        )
         return result
     except Exception:
         if memory_owner is not None:
@@ -514,3 +575,19 @@ def _computer_plan(prepare_result: SequentialRunPrepareResult) -> AgentRunSequen
             "agent_worker_containment": "none",
         }
     )
+
+
+# Code identities only; no captured permission or currentness outcome.
+_INITIAL_PREPARATION_DISPATCH = tuple(
+    (name, value) for name, value in PreparedFunctionToolInitialConsent.__dict__.items()
+    if name not in ("__dict__", "__weakref__")
+)
+
+_INITIAL_READERS = tuple((name, globals()[name]) for name in (
+    "prepare_function_tool_delegations", "prepare_function_tool_construction", "_contextual_artifact_inputs",
+    "function_tool_profile_binding_payload", "admit_function_tool_execution_facts", "_require_initial_composition",
+    "build_sequential_run_prepare_result", "generate_sequential_run_presenter_nonce",
+    "new_sequential_run_challenge_packet", "function_tool_initial_schemas", "function_tool_request_schema_id",
+    "function_tool_profile_accepts_artifacts", "sequential_agent_run_authority_scope",
+    "_instant", "_timestamp", "_computer_plan",
+))

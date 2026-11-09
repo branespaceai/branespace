@@ -5,7 +5,8 @@ callbacks and prepared-operation revalidation consume the same exact facts.
 """
 
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from types import NotImplementedType
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from branespace.kernel.domain.extensions.runtime import Job
 from branespace.kernel.domain.governance.identity import (
@@ -24,6 +25,12 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
+
+if TYPE_CHECKING:
+    from branespace.kernel.ports.relevance.planning_current import (
+        ProjectionPlanningCurrentRequest,
+        ProjectionPlanningFixedFacts,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,11 +57,12 @@ class ProjectionTextMaterialRequest:
 
 @dataclass(frozen=True, slots=True)
 class ProjectionTextMaterialFact:
-    """Raw source/ownership coordinates, with no permission decision or payload."""
+    """Raw source/ownership facts, with no permission decision or payload."""
 
     message_id: str
     conversation_id: str | None
     ownership: ResourceOwnership | None
+    eligible: bool | None
 
     def __post_init__(self):
         from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
@@ -62,6 +70,11 @@ class ProjectionTextMaterialFact:
         validate_uuid("message_id", self.message_id)
         if self.conversation_id is not None:
             validate_uuid("conversation_id", self.conversation_id)
+        if (
+            self.conversation_id is None and self.eligible is not None
+            or self.conversation_id is not None and type(self.eligible) is not bool
+        ):
+            raise ValueError("Projection text material eligibility is inconsistent.")
         if self.ownership is not None and (
             type(self.ownership) is not ResourceOwnership
             or self.ownership.resource_id != self.conversation_id
@@ -158,6 +171,17 @@ class ProjectionOperationObservation(Protocol):
     def refresh(self) -> ProjectionOperationCurrentFacts:
         """Reacquire the complete bounded dependency bundle at a real boundary."""
         ...
+
+    def planning_facts(
+        self, request: ProjectionPlanningCurrentRequest,
+    ) -> ProjectionPlanningFixedFacts | NotImplementedType:
+        """Optional fixed raw planning inputs in this original live read phase.
+
+        NotImplemented retains ordinary readers before any composite acquisition.
+        No source rows, callback, authority verdict or new observation lifetime
+        is included; original scope, confirmation and cleanup remain required.
+        """
+        return NotImplemented
 
     def unchanged(self) -> bool:
         """True only after independent confirmation and physical read cleanup."""

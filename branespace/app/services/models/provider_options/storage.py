@@ -133,3 +133,37 @@ def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted
             publication, runtime, app_home, tuple(source_roots)
         ),
     }
+
+
+def captured_model_provider(
+    *, provider, resolver_reference, resolver_callable, authority, activation,
+    sidecar, provider_artifact_digest,
+):
+    """Materialize the exact captured resolver inputs; acquire no authority."""
+    from branespace.app.services.extensions.runtime import (
+        ActivatedPluginManifestDigest,
+        ModelEmbeddingProviderAuthorityDescriptor,
+        ModelProviderOptionsResolverReference,
+        ProviderContractSidecarResult,
+    )
+    from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
+
+    from .queries import _SelectedModelProvider
+
+    if (
+        type(provider) is not ActiveCapabilityProviderDescriptor
+        or type(resolver_reference) is not ModelProviderOptionsResolverReference
+        or type(authority) is not ModelEmbeddingProviderAuthorityDescriptor
+        or type(activation) is not ActivatedPluginManifestDigest
+        or type(sidecar) is not ProviderContractSidecarResult
+        or object.__getattribute__(resolver_reference, "resolver") is not resolver_callable
+    ):
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+    return _SelectedModelProvider(
+        provider=provider,
+        resolver=resolver_reference,
+        authority=authority,
+        activation=activation,
+        sidecars=(sidecar,),
+        provider_artifact_digest=provider_artifact_digest,
+    )

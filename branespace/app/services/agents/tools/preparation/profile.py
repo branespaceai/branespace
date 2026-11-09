@@ -240,6 +240,7 @@ class PreparedFunctionToolProfile:
 
     def require_binding_current(
         self, binding, *, computer, memory=None, storage_session=None, transaction_scope=None,
+        _readiness=None,
     ):
         """Recheck live inputs against existing facts without reconstructing the binding."""
         if type(binding) is not SequentialAgentRunBinding:
@@ -257,6 +258,8 @@ class PreparedFunctionToolProfile:
                         tool._require_current_with_observations(
                             observations, _storage_session=storage_session, _transaction_scope=transaction_scope,
                         )
+                    if _readiness is not None:
+                        _readiness.extend(observations.values())
                     self._require_captured_binding(binding, computer=computer, memory=memory)
                     _require_computer_source(
                         self, computer, storage_session=storage_session,
@@ -993,3 +996,5 @@ def _projections(
 
 _TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in PreparedFunctionToolProfile.__dict__.items()
     if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))
+
+_INITIAL_READERS = tuple((name, value) for name, value in globals().copy().items() if type(value) is _FunctionType)

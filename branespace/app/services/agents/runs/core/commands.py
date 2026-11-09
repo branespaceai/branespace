@@ -41,6 +41,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.agent_runs import (
@@ -390,6 +391,20 @@ def _invoke_prepared_agent_run(
                 prepared=prepared, runtime_loading_result=preparation.runtime_loading_result,
                 storage_session=session,
             )
+    except PermissionGrantReadError:
+        # Initialization committed, but no provider has been entered. The
+        # closure writer must independently prove the exact running prefix;
+        # unavailable authority is not evidence of a revoked grant or an effect.
+        return close_failed_agent_run(
+            app_home=app_home,
+            decision=decision,
+            prepared=prepared,
+            lifecycle=lifecycle,
+            agent_run_invocation_id=agent_run_invocation_id,
+            failure_reason="bound_model_not_attempted",
+            attempt=None,
+            storage_provider=storage_provider,
+        )
     except Exception:
         initialized_facts = None
     if initialized_facts is None or initialized_facts.validation_state == "unavailable":

@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import get_ident
+from types import FunctionType
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -15,6 +16,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
+from branespace.kernel.ports.tools.catalog_operations import PublicSavedBindingFacts
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
@@ -141,6 +143,13 @@ class RunStorage:
         ):
             raise TransactionScopeError("Run storage callback is unavailable or already active.")
 
+    def public_catalog_composition_supported(self):
+        from branespace.data_layer.agent_custody.currentness.read import (
+            public_catalog_composition_supported,
+        )
+
+        return public_catalog_composition_supported(self._provider)
+
     def currentness_facts(self, request):
         """One closed acquisition; no fake phase or participant escapes cleanup."""
         self._require_available("model_currentness_facts")
@@ -153,12 +162,18 @@ class RunStorage:
         try:
             with plugin_runtime_callback_gate():
                 facts = self._provider.function_tool_currentness_facts(request)
+            catalogs = request.public_catalogs if type(request) is FunctionToolCurrentnessRequest else ()
             if (
                 type(facts) is not FunctionToolCurrentnessFacts
                 or type(facts.request) is not type(request)
                 or facts.request != request
                 or facts.request.acquisition_id != request.acquisition_id
                 or facts.history != self._history
+                or type(facts.public_catalogs) is not tuple
+                or len(facts.public_catalogs) != len(catalogs)
+                or any(type(value) is not PublicSavedBindingFacts
+                       or value.readiness_revision != selector.readiness_revision
+                       for selector, value in zip(catalogs, facts.public_catalogs, strict=True))
                 or (
                     facts.context is not None if request.context is None else
                     type(facts.context) is not ContextCurrentnessFacts
@@ -364,3 +379,9 @@ def open_function_tool_execution_storage(resources, prepared):
     # Construction grants no access. The first real phase owns fresh admission;
     # an empty preliminary snapshot proves nothing about that later operation.
     return FunctionToolExecutionStorage(provider, storage, history)
+
+
+_PUBLIC_CURRENTNESS_DISPATCH = tuple(
+    (name, value) for name, value in vars(RunStorage).items()
+    if type(value) in (FunctionType, staticmethod, classmethod, property)
+)

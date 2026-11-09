@@ -12,6 +12,7 @@ import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from inspect import getattr_static
 from pathlib import Path
 from threading import get_ident
 
@@ -26,6 +27,7 @@ from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_DRIVER_CODE = re.compile(r"(?:ORA-[0-9]{5}|(?:DPY|DPI)-[0-9]{4})\Z")
 _RECORD_FIELD_TABLES = frozenset(
     (
         "PLUGIN_RECORD_FIELD_LAYOUTS",
@@ -391,6 +393,20 @@ def _resolve_binding(destination, selection=()):
     return _OracleBinding(key, parameters)
 
 
+def _log_driver_code(error):
+    """Keep only inert driver codes; diagnostics cannot replace the original failure."""
+    with suppress(BaseException):
+        arguments = BaseException.args.__get__(error)
+        if not arguments:
+            return
+        code = getattr_static(arguments[0], "full_code", None)
+        if type(code) is not str or len(code) not in (8, 9) or not _DRIVER_CODE.fullmatch(code):
+            return
+        logging.getLogger(__name__).warning(
+            "Oracle storage driver failure: %s", code, exc_info=False, stack_info=False
+        )
+
+
 class OracleConnectionOwner:
     """One lazy selected-runtime owner; every borrower renews private binding and guards."""
 
@@ -429,7 +445,8 @@ class OracleConnectionOwner:
     def _open_transport(self, profile, binding):
         try:
             connection = oracledb.connect(**binding.parameters)
-        except oracledb.Error:
+        except oracledb.Error as error:
+            _log_driver_code(error)
             raise ConversationStorageError("Oracle storage is unavailable.") from None
         try:
             yield connection
@@ -478,8 +495,9 @@ class OracleConnectionOwner:
             # publish table-presence evidence for a later checkout.
             if state is not None:
                 self._prepared_tables = candidate if not self.state().cleanup_failures else None
-        except oracledb.Error:
+        except oracledb.Error as error:
             self._prepared_tables = self._structural_profile = None
+            _log_driver_code(error)
             raise ConversationStorageError("Oracle storage is unavailable.") from None
         except BaseException:
             self._prepared_tables = self._structural_profile = None
@@ -757,8 +775,9 @@ def open_connection(
             required_tables=required_tables if namespace_required else None,
         )
         yield connection
-    except oracledb.Error:
+    except oracledb.Error as error:
         primary = ConversationStorageError("Oracle storage is unavailable.")
+        _log_driver_code(error)
         raise primary from None
     except BaseException as error:
         primary = error

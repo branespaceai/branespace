@@ -86,7 +86,7 @@ class SQLiteProfilePreparationSessionReader:
                 scope is not None or observation is not None and observation.cursor != cursor
             ):
                 observation, changes = read_current_preparation_frontier(
-                    self._connection, dialect="sqlite", cursor=cursor, runtime_only=runtime_only,
+                    self._connection, dialect="sqlite", cursor=cursor, runtime_only=runtime_only, reader=self,
                     expected_identity=self._expected_identity, expected_revision=self._expected_revision,
                     expected_history=self._expected_history, observation=observation,
                 )
@@ -519,3 +519,7 @@ def _cursor_head(connection, sequence):
 
 
 _ORIGINAL_OBSERVE_CURRENT = SQLiteProfilePreparationChangeReader.observe_current
+
+_OAUTH_SOURCE_CONFIRMATION_DISPATCH = (
+    SQLiteProfilePreparationChangeReader, tuple(vars(SQLiteProfilePreparationChangeReader).items()),
+)

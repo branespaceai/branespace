@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123's 2026-11-05 cancellation-authority amendment assigns an original Run
+owner's durable turn request to its cancellation writer. That writer selects
+operator cancellation or known authority revocation from fresh facts. Once its
+delegation CAS wins, later known denial or reapproval cannot erase cancellation;
+unavailable evidence, uncertain effects and unproven termination still forbid closure.
+
 ADR-125/175's 2026-11-05 initial-consent clarification applies the same admitted
 writer and acknowledged native receipt to the distinct construction challenge.
 Its v2 identity, construction authority and disclosure boundaries remain separate;
@@ -1198,6 +1204,18 @@ ADR-156/161's 2026-09-10 amendments admit immutable message sources, whole-focus
 retrieval and the existing durable maintenance workflow. The active message
 surface supersedes ADR-140/155's lexical path; ADR-133/140's corresponding
 onboarding amendment selects the local vector provider and inert message source.
+
+ADR-161's 2026-11-08 clarification permits prospective exact live no-entry proof
+after acknowledged child settlement and complete worker retirement. The existing
+provider-owned recovery writer persists the terminal tombstone with historical
+bookkeeping retained; failures, lost cleanup and restart supply no such proof.
+Existing unresolved terminals remain immutable. No canonical child association,
+new event/state, or normative companion is introduced.
+
+ADR-161's owner-approved 2026-11-07 amendment requires current eligibility of immutable
+message sources alongside live access after callbacks and acknowledged read cleanup, before
+new embedding dispatch. Archival stops new model calls; restoration permits fresh
+admission. Tombstone cleanup, truthful already-sent outcomes and no replay remain.
 
 ADR-161/167's owner-approved 2026-09-22 amendment admits explicit retirement of
 an unfinished host-local index and separately authorized rebuilding. A durable

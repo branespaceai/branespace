@@ -51,6 +51,15 @@ def _read_exclusions(connection, transactions):
     """
     current = OracleHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
+        orphan = row(
+            connection,
+            "SELECT 1 AS present FROM dual WHERE EXISTS "
+            "(SELECT 1 FROM core_history_deletion_exclusions) "
+            "OR EXISTS (SELECT 1 FROM events WHERE event_type=:kind)",
+            {"kind": RESTORED_DELETION_EVENT},
+        )
+        if orphan is not None:
+            raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
         return ()
     events = OracleEventStore(connection, transactions)
     transition = events.get_event(current.transition_event_id)

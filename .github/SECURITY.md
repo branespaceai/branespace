@@ -1605,7 +1605,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   receipts, history, and checkpoint; never replay the closed operation or revive
   a revoked grant. Successors require fresh identities and current authority.
   A fresh authorized generation may recompute confirmed embedding work, but
-  cannot replay the exact closed operation or an uncertain effect.
+  cannot replay the exact closed operation or an uncertain effect. Prospective live custody may prove
+  no provider entry only after acknowledged child settlement and complete worker
+  retirement; preserve historical dispatch bookkeeping in the terminal tombstone.
+  Generic failures, lost cleanup and restart cannot supply that proof, and old
+  `effect_unresolved` terminals remain immutable.
 - A bundled provider manager may inspect only whether one exact declared
   required credential is configured and may submit a replacement through the
   trusted local command boundary. It receives no connection id, secret ref,

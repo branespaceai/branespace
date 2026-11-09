@@ -33,7 +33,11 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionCommittedCleanupError,
+    TransactionRollbackOutcomeUnknownError,
+)
 from tests.integration.agents.function_tool_approval.review import test_cli_review as cli_review
 from tests.integration.agents.function_tool_approval.review import test_remote_review as web_review
 from tests.integration.agents.function_tools.storage import test_typed as typed
@@ -332,6 +336,179 @@ class SelectedReviewContract(SelectedReviewFixture):
             result = self.presenter.present(**self.command)
         self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
         self.assertEqual(self.owner._last_acknowledged.payload["state"], "denied")
+        self.assert_no_tool_move()
+
+    def test_cli_decision_owns_one_fresh_writer_after_human_reentry(self):
+        self.arrange(cli=True)
+        write, reentered, phases = RunStorage.write, [], []
+
+        def approve():
+            reentered.append(True)
+            return True
+
+        @contextmanager
+        def observe(owner, operation):
+            with write(owner, operation) as phase:
+                if reentered:
+                    phases.append(phase)
+                yield phase
+
+        with self.terminal(approve), patch.object(RunStorage, "write", observe):
+            self.approved = self.presenter.present(**self.command)
+        self.assertEqual(len(phases), 1)
+        self.assertEqual(self.approved.payload["state"], "approved")
+        self.assertIsNone(self.run_storage._phase)
+        self.assert_no_tool_move()
+        self.invoke()
+        self.assertEqual(len(self.provider_calls), 1)
+        self.assertEqual(self.release()[-1]["kind"], "success")
+
+    def assert_cli_reentry_refusal(self, change, state, diagnostic):
+        self.arrange(cli=True)
+
+        def approve():
+            change()
+            return True
+
+        with self.terminal(approve):
+            result = self.presenter.present(**self.command)
+        self.assertEqual(result.observation.payload["diagnostic_code"], diagnostic)
+        self.assertEqual(self.owner._last_acknowledged.payload["state"], state)
+        self.assertIsNone(self.run_storage._phase)
+        self.assert_no_tool_move()
+
+    def test_cli_decision_observes_expiry_after_human_reentry(self):
+        def expire():
+            self.now += timedelta(minutes=3)
+
+        self.assert_cli_reentry_refusal(expire, "expired", "approval_expired")
+
+    def test_cli_decision_observes_presenter_loss_after_human_reentry(self):
+        def retire():
+            self.owner._cli_session = None
+
+        self.assert_cli_reentry_refusal(retire, "invalidated", "presenter_unavailable")
+
+    def test_cli_decision_observes_revocation_after_human_reentry(self):
+        self.assert_cli_reentry_refusal(self.revoke_leaf, "invalidated", "binding_drifted")
+
+    def assert_cli_decision_completion_failure(self, error):
+        self.arrange(cli=True)
+        write, reentered, failed = RunStorage.write, [], []
+
+        def approve():
+            reentered.append(True)
+            return True
+
+        @contextmanager
+        def lose_completion(owner, operation):
+            with write(owner, operation) as phase:
+                yield phase
+            if reentered:
+                failed.append(True)
+                raise error("synthetic decision completion unavailable")
+
+        with (
+            self.terminal(approve),
+            patch.object(RunStorage, "write", lose_completion),
+            self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
+        ):
+            self.presenter.present(**self.command)
+        self.assertEqual(failed, [True])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_approvals.list_for_run(self.parents["run_id"])
+        self.assertEqual(record.payload["state"], "approved")
+        self.assertIsNone(self.owner._approved)
+        self.assertIsNone(self.run_storage._phase)
+        self.assertTrue(self.owner._closed.is_set())
+        with self.assertRaises(FunctionToolOperationApprovalUnavailable):
+            self.owner.decide_from_controlling_terminal()
+        self.assert_no_tool_move()
+
+    def test_cli_decision_lost_commit_ack_never_replays_or_grants_dispatch(self):
+        self.assert_cli_decision_completion_failure(TransactionCommitOutcomeUnknownError)
+
+    def test_cli_decision_failed_cleanup_never_replays_or_grants_dispatch(self):
+        self.assert_cli_decision_completion_failure(TransactionCommittedCleanupError)
+
+    def test_cli_decision_failed_rollback_preserves_pending_record_without_refusal(self):
+        from branespace.app.services.agents.tools.authority.operation_observation import (
+            _ApprovalObservationInvalidated,
+        )
+
+        self.arrange(cli=True)
+        write = RunStorage.write
+
+        def approve():
+            self.revoke_leaf()
+            return True
+
+        @contextmanager
+        def lose_rollback(owner, operation):
+            try:
+                with write(owner, operation) as phase:
+                    yield phase
+            except _ApprovalObservationInvalidated:
+                raise TransactionRollbackOutcomeUnknownError("synthetic rollback unavailable") from None
+
+        with (
+            self.terminal(approve),
+            patch.object(RunStorage, "write", lose_rollback),
+            self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
+        ):
+            self.presenter.present(**self.command)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_approvals.list_for_run(self.parents["run_id"])
+        self.assertEqual(record.payload["state"], "prepared")
+        self.assertIsNone(self.run_storage._phase)
+        self.assertTrue(self.owner._closed.is_set())
+        with self.assertRaises(FunctionToolOperationApprovalUnavailable):
+            self.owner.decide_from_controlling_terminal()
+        self.assert_no_tool_move()
+
+    def test_cli_decision_unavailable_pending_read_never_attempts_cas(self):
+        self.arrange(cli=True)
+        read = self.owner._read_approval
+
+        def unavailable(identity, *, phase=None):
+            if phase is not None:
+                raise OSError("synthetic pending read unavailable")
+            return read(identity)
+
+        with (
+            self.terminal(True),
+            patch.object(self.owner, "_read_approval", unavailable),
+            self.assertRaises(FunctionToolApprovalObservationUnavailable),
+        ):
+            self.presenter.present(**self.command)
+        expected = self.owner._pending.review.approval
+        self.assertEqual(self.approval_row(expected.payload["approval_id"]), expected)
+        self.assertEqual(expected.payload["state"], "prepared")
+        self.assertFalse(self.owner._closed.is_set())
+        self.assertIsNone(self.run_storage._phase)
+        self.assert_no_tool_move()
+
+    def test_cli_decision_rejects_changed_exact_pending_record(self):
+        self.arrange(cli=True)
+        approvals = []
+
+        def approve():
+            expected = self.owner._pending.review.approval
+            approvals.append(expected)
+            now = self.journal._now()
+            replacement = expected.transition("denied", expected_revision=1, now=now)
+            with self.reopen().session() as writer, writer.transaction() as scope:
+                writer.tool_approvals.compare_and_set(
+                    scope=scope, expected=expected, replacement=replacement, transitioned_at=now,
+                )
+            return True
+
+        with self.terminal(approve), self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown):
+            self.presenter.present(**self.command)
+        (expected,) = approvals
+        self.assertEqual(self.approval_row(expected.payload["approval_id"]).payload["state"], "denied")
+        self.assertTrue(self.owner._closed.is_set())
+        self.assertIsNone(self.run_storage._phase)
         self.assert_no_tool_move()
 
     def test_signed_denial_is_durable_before_known_no_move_result(self):

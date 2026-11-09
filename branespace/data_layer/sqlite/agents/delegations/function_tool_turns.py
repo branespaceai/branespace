@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from branespace.data_layer.agent_custody.turns.consent_reads import read_turn_consent
 from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
@@ -53,8 +54,13 @@ def function_tool_turn_context_events(connection, *, turn_id):
 
 
 class SQLiteFunctionToolTurnStore:
-    def __init__(self, connection, transactions):
+    def __init__(self, connection, transactions, *, consent_reader=None):
         self._connection, self._transactions = connection, transactions
+
+        self._consent_reader = consent_reader
+
+    def consent_facts(self, turn_id, *, caller_session):
+        return read_turn_consent(self, turn_id, caller_session=caller_session)
 
     def by_id(self, turn_id):
         return function_tool_turn_by_id(self._connection, turn_id=turn_id)

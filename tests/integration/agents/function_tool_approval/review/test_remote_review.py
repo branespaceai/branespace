@@ -28,8 +28,9 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovalUnavailable,
     FunctionToolOperationReview,
 )
-from branespace.app.services.agents.tools.execution.local import (
-    ToolInvocationOutcomeUnknown,
+from branespace.app.services.governance.connections.execution.tools import (
+    RemoteToolExecutionUnavailable,
+    RemoteToolSettlementUnavailable,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -167,7 +168,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             "sha256:" + hashlib.sha256(review.rendering.encode()).hexdigest(),
         )
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]), review.approval
+            self.owner._read_approval(review.approval.payload["approval_id"]), review.approval
         )
         self.assert_no_tool_move()
         approved = self.owner.decide(self.proof(review))
@@ -210,7 +211,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
         self.assertIsNone(result.result)
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
             "denied",
         )
         self.assert_no_tool_move()
@@ -247,7 +248,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
             "invalidated",
         )
         self.assert_no_tool_move()
@@ -262,7 +263,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
             "expired",
         )
         self.assert_no_tool_move()
@@ -282,7 +283,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
     def test_lost_approved_readback_cannot_publish_consent_or_retry(self):
         review = self.owner.prepare(**self.command)
-        original = self.owner._store.get_by_id
+        original = self.owner._read_approval
 
         def read(identity):
             value = original(identity)
@@ -291,7 +292,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             return value
 
         with (
-            patch.object(self.owner._store, "get_by_id", side_effect=read),
+            patch.object(self.owner, "_read_approval", side_effect=read),
             self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
         ):
             self.owner.decide(self.proof(review))
@@ -310,11 +311,11 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         )
         with self.assertRaises(FunctionToolAdmissionError):
             self.base.journal.reserve(approval=approved, arguments=self.command["arguments"])
-        self.assertEqual(self.owner._store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assertEqual(self.owner._read_approval(approved.payload["approval_id"]), approved)
         refused = self.owner.refresh()
         self.assertEqual(refused.observation.payload["diagnostic_code"], "presenter_unavailable")
         self.assertEqual(
-            self.owner._store.get_by_id(approved.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(approved.payload["approval_id"]).payload["state"],
             "invalidated",
         )
         self.assert_no_tool_move()
@@ -361,15 +362,18 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
         with (
             fault_server(self.base.base.http, behavior) as seen,
-            self.assertRaises(ToolInvocationOutcomeUnknown),
+            self.assertRaises(RemoteToolSettlementUnavailable),
         ):
             self.base.executor.invoke(**self.command, approval=approved)
         self.assertEqual(len(seen), 1)
         self.assertIs(self.h.store.list_moves_for_run(self.h.run.id)[-1].state, MoveState.RUNNING)
         self.assertEqual(
-            self.owner._store.get_by_id(approved.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(approved.payload["approval_id"]).payload["state"],
             "consumed",
         )
+        with self.assertRaises(RemoteToolExecutionUnavailable):
+            self.base.executor.invoke(**self.command, approval=approved)
+        self.assertEqual(len(seen), 1)
 
     def test_identity_affinity_and_closed_owner_cannot_be_bypassed(self):
         for copier in (copy.copy, copy.deepcopy, pickle.dumps):
@@ -391,7 +395,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
             "invalidated",
         )
         self.assert_no_tool_move()

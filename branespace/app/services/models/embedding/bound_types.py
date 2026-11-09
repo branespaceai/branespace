@@ -100,11 +100,34 @@ class _PresealedModelEmbeddingChild:
             raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON) from None
 
 
+class _AcknowledgedSourceRefusal(StrEnum):
+    INELIGIBLE = "relevance projection operation is no longer current"
+
+
+_CLEAN_PARENT_REFUSAL = _AcknowledgedSourceRefusal.INELIGIBLE
+_NO_ENTRY_SEAL = object()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _EmbeddingNoEntryProof:
+    """Ephemeral exact child evidence, released only by its acknowledged owner."""
+
+    invocation_id: str
+    binding_digest: str
+    history: object = field(repr=False)
+    seal: object = field(repr=False)
+
+    def __post_init__(self):
+        if self.seal is not _NO_ENTRY_SEAL:
+            raise ValueError("Embedding non-entry proof is unavailable.")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _BoundModelEmbeddingInvocationResult:
     invocation_state: str
     invocation_reason: str
     response: ModelEmbeddingResponse | ModelMultimodalEmbeddingResponse | None = field(repr=False)
+    no_entry: _EmbeddingNoEntryProof | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         expected_reason = (
@@ -122,6 +145,8 @@ class _BoundModelEmbeddingInvocationResult:
                 not in (ModelEmbeddingResponse, ModelMultimodalEmbeddingResponse)
             )
             or (self.invocation_state != "succeeded" and self.response is not None)
+            or (self.no_entry is not None and (type(self.no_entry) is not _EmbeddingNoEntryProof
+                                              or self.invocation_state != "unavailable"))
         ):
             raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
 

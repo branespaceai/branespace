@@ -62,6 +62,32 @@ class StorageSetupProbeFailure(CoreStorageUnavailable):
         self.code = code
 
 
+@dataclass(frozen=True, slots=True)
+class StorageSetupNativeIndexFact:
+    """Optional configuration observation, never storage or execution authority.
+
+    Release only after the explicit setup probe and its resource cleanup finish.
+    Absence means unreported; a ready fact does not promise a future index build.
+    Guidance is an adapter-owned closed identifier, never native error prose.
+    """
+
+    state: str
+    guidance: str = "oracle_vector_pool"
+
+    def __post_init__(self):
+        if (
+            type(self.state) is not str
+            or self.state not in {"ready", "configuration_required", "unavailable"}
+            or type(self.guidance) is not str
+            or self.guidance != "oracle_vector_pool"
+        ):
+            raise CoreStorageUnavailable("Storage setup native-index fact is invalid.")
+
+    def to_payload(self):
+        self.__post_init__()
+        return {"state": self.state, "guidance": self.guidance}
+
+
 class CoreStorageCredentials(Protocol):
     """Read a provisioned reference; ownership and vault mutation remain with the host."""
 
@@ -106,7 +132,7 @@ class CoreStorageServices:
     configuration: PluginConfigurationProvider
     statistics: NativeStatsRepository
     browser_bindings: LocalShellBrowserBindingStore
-    probe_initialization: Callable[[], None]
+    probe_initialization: Callable[[], StorageSetupNativeIndexFact | None]
     require_revision: Callable[[], None]
     migration_digest: Callable[[], str]
     require_maintenance_target: Callable[[], None]
@@ -147,4 +173,5 @@ __all__ = (
     "CoreStorageFactory",
     "CoreStorageServices",
     "StorageSetupProbeFailure",
+    "StorageSetupNativeIndexFact",
 )

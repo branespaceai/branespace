@@ -28,12 +28,12 @@ def binding(connection, job_id):
 
 
 def slot_binding(connection, record):
-    from branespace.data_layer.relevance.vectors.artifact_values import scope_coordinates
+    from branespace.data_layer.oracle.models.projection_generations import OracleVectorArtifacts
 
     value = binding(connection, record.job_id)
     if (
         value is None
-        or value["scope_digest"] != scope_coordinates(record)[0]
+        or value["scope_digest"] != OracleVectorArtifacts(connection).coordinates(record)[0]
         or value["slot"] not in (0, 1)
         or value["serving_revision"] < 1
         or value["current_job_id"] != record.job_id
@@ -234,14 +234,17 @@ def retain_artifacts(connection, artifacts, *, record, vector_space, vectors):
         require_operation_outputs,
     )
 
-    values = tuple(artifact_value(record, vector_space, value) for value in vectors)
+    generation = artifacts.ensure(record)
+    values = tuple(
+        artifact_value(record, vector_space, value, scope_digest=generation["scope_digest"])
+        for value in vectors
+    )
     if (
         not values
         or len(values) > 64
         or len({value.artifact_digest for value in values}) != len(values)
     ):
         raise MessageVectorStorageError("Vector artifact batch is invalid.")
-    artifacts.ensure(record)
     key_markers = ",".join(f"(:{2 + i * 2},:{3 + i * 2})" for i in range(len(values)))
     private = rows(
         connection,
@@ -296,7 +299,7 @@ def retain_artifacts(connection, artifacts, *, record, vector_space, vectors):
     if headers:
         with connection.cursor() as cursor:
             cursor.executemany(
-                "INSERT INTO relevance_vector_artifacts VALUES (:1,:2,:3,:4,:5,:6,:7,:8)",
+                "INSERT INTO relevance_vector_artifacts VALUES (:1,:2,:3,:4,:5,:6,:7,:8,:9)",
                 [value.metadata for value in headers],
             )
     if payloads:

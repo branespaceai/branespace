@@ -24,6 +24,7 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
     FunctionToolOperationApprovalUnavailable,
 )
+from branespace.app.services.agents.tools.authority.pending_facts import _capture
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
     FunctionToolPresenterUnavailable,
@@ -115,6 +116,24 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         self.assertNotEqual(moves[0].move_type, "agent.run.tool_invocation.v1")
         self.assertEqual(self.f.journal._records, {})
 
+    def test_supplied_callable_is_not_inspected_before_ordinary_history(self):
+        calls = []
+
+        class SuppliedBoundary:
+            @property
+            def __self__(self):
+                calls.append('descriptor_entered')
+                raise RuntimeError('supplied boundary descriptor entered before history')
+
+            def __call__(self, *args, **kwargs):
+                calls.append('ordinary_callback')
+                raise RuntimeError('ordinary supplied refusal')
+
+        self.owner._admission._read_current_boundary = SuppliedBoundary()
+        self.assertIsNone(_capture(self.owner, None))
+        self.assertEqual(calls, [])
+
+
     def test_denial_is_recorded_before_a_known_no_move_observation(self):
         with self.terminal(False):
             result = self.presenter.present(**self.command)
@@ -122,7 +141,7 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         self.assertIsNone(result.result)
         approval = self.owner._last_acknowledged
         self.assertEqual(approval.payload["state"], "denied")
-        self.assertEqual(self.owner._store.get_by_id(approval.payload["approval_id"]), approval)
+        self.assertEqual(self.owner._read_approval(approval.payload["approval_id"]), approval)
         self.assert_no_tool_call()
         self.h.set_response(
             {
@@ -181,24 +200,25 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         self.assert_no_tool_call()
 
     def test_lost_approved_readback_is_unknown_and_not_reusable(self):
-        original = self.owner._store.get_by_id
+        original = self.owner._read_approval
 
-        def lost_ack(identity):
-            value = original(identity)
-            if not self.h.connection.in_transaction and value.payload["state"] == "approved":
+        def lost_ack(identity, *, phase=None):
+            value = original(identity, phase=phase)
+            if phase is None and value.payload["state"] == "approved":
                 raise OSError("synthetic private readback failure")
             return value
 
         with (
             self.terminal(True),
-            patch.object(self.owner._store, "get_by_id", side_effect=lost_ack),
+            patch.object(self.owner, "_read_approval", side_effect=lost_ack),
             self.assertRaisesRegex(
                 FunctionToolOperationApprovalOutcomeUnknown,
                 "^tool_operation_approval_outcome_unknown$",
             ),
         ):
             self.presenter.present(**self.command)
-        rows = self.owner._store.list_for_run(self.h.run.id)
+        with self.owner._snapshot() as phase:
+            rows = phase.session.tool_approvals.list_for_run(self.h.run.id)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].payload["state"], "approved")
         with self.assertRaises(FunctionToolOperationApprovalUnavailable):

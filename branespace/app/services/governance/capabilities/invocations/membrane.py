@@ -37,6 +37,7 @@ from .dtos import (
 from .native_stats import invocation_native_stats
 from .prepared_checks import (
     _pre_handler_revalidation_result,
+    _ProviderEntryObservation,
 )
 from .results import (
     _close_escaped_provider_return,
@@ -70,6 +71,7 @@ def _invoke_provider_handler_membrane(
     compaction_context=None,
     native_model_request=None,
     native_stats_repository=None,
+    _entry_observation=None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -105,6 +107,10 @@ def _invoke_provider_handler_membrane(
 
             def operation_authority_guard():
                 return native_model_request.require_authority(original_authority_guard)
+    if _entry_observation is not None:
+        if type(_entry_observation) is not _ProviderEntryObservation:
+            raise ValueError("Provider entry observation is unavailable.")
+        _entry_observation.require(request_envelope, operation_binding_context)
     activity_guard = _ProviderActivitySecretGuard(activity_sink)
     phase, handler_entered = "context_setup", False
     try:
@@ -142,8 +148,12 @@ def _invoke_provider_handler_membrane(
                         pre_handler_check=pre_handler_check,
                     )
                     if pre_handler_result is not None:
+                        if _entry_observation is not None:
+                            _entry_observation.refused = True
                         return pre_handler_result
                     phase, handler_entered = "provider_handler", True
+                    if _entry_observation is not None:
+                        _entry_observation.entered = True
                     provider_return = handler_ref.handler(request_envelope, context)
                     if native_model_request is not None:
                         native_model_request.require_consumed()
@@ -160,10 +170,16 @@ def _invoke_provider_handler_membrane(
                     pre_handler_check=pre_handler_check,
                 )
                 if pre_handler_result is not None:
+                    if _entry_observation is not None:
+                        _entry_observation.refused = True
                     return pre_handler_result
                 phase, handler_entered = "provider_handler", True
+                if _entry_observation is not None:
+                    _entry_observation.entered = True
                 provider_return = handler_ref.handler(request_envelope)
     except Exception:
+        if _entry_observation is not None:
+            _entry_observation.failed = True
         activity_guard.discard()
         if (phase == "provider_handler" and native_model_request is not None
                 and native_model_request.authority_denied and not native_model_request.consumed):

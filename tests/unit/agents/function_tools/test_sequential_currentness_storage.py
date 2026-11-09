@@ -94,6 +94,48 @@ class SequentialCurrentnessStorageTests(unittest.TestCase):
             worker_generation_id=self.h.custody.worker_generation_id,
         )
 
+    def test_native_effect_owner_acquires_and_retires_its_exact_read(self):
+        phases = []
+
+        def durable(**values):
+            phase = values["storage_phase"]
+            self.storage.require_phase(phase, scope=None)
+            self.assertEqual(self.active, 1)
+            phases.append(phase)
+            return SEQUENTIAL_EXECUTION_CURRENT
+
+        with (
+            patch.object(self.h.custody, "_image_generation", object()),
+            patch("branespace.app.services.agents.runs.sequential.execution.currentness.currentness."
+                  "_inspect_native_tool_effect_durable_currentness", side_effect=durable),
+        ):
+            result = self.h.custody.native_tool_effect_currentness(
+                storage=self.storage, role=SequentialMoveRole.IMAGE_GENERATION,
+                **self.effect_arguments(SimpleNamespace(id="fixture.native.move")),
+            )
+        self.assertIsNone(result)
+        self.assertEqual((self.opened, self.active, len(phases)), (1, 0, 1))
+        self.assertIsNone(self.storage._phase)
+        with self.assertRaises(TransactionScopeError):
+            self.storage.require_phase(phases[0])
+
+    def test_native_effect_refuses_foreign_or_already_active_owner(self):
+        foreign = RunStorage(SimpleNamespace(session=self.provider.session,
+                                            phase_session=self.provider.phase_session), self.storage.history)
+        self.addCleanup(foreign.close)
+        arguments = self.effect_arguments(SimpleNamespace(id="fixture.native.move"))
+        with patch.object(self.h.custody, "_image_generation", object()):
+            self.assertEqual(self.h.custody.native_tool_effect_currentness(
+                storage=foreign, role=SequentialMoveRole.IMAGE_GENERATION, **arguments,
+            ), "outcome_unknown")
+            self.assertEqual((self.opened, self.active), (0, 0))
+            with self.storage.read("fixture.active.native.owner"):
+                self.assertEqual(self.h.custody.native_tool_effect_currentness(
+                    storage=self.storage, role=SequentialMoveRole.IMAGE_GENERATION, **arguments,
+                ), "outcome_unknown")
+                self.assertEqual((self.opened, self.active), (1, 1))
+        self.assertEqual(self.active, 0)
+
     def test_committed_handoff_is_local_and_actual_frame_owns_its_phase(self):
         predicate = self.h.claim.bind_move_session_predicate(
             storage=self.storage, currentness=self.h.custody

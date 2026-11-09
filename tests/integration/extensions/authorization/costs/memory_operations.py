@@ -27,18 +27,20 @@ BUDGET_ROWS = (
 _RUN_ROWS = {
     "run.initialize": "worker.admission",
     "move.intent": "recall.claim",
+    "move.terminal": "recall.settle",
     "model_move_start_command": "model.claim",
     "model_move_settle": "model.settle",
     "run_terminal_commit": "worker.terminal",
     "memory_observation_claim": "observe.claim",
     "memory_observation_terminal": "observe.settle",
 }
-# 2026-11-05: native release owns one fresh read, without repeating role callbacks.
-# Full capture 30/614/6; the independent 19-operation target stays open.
+# 2026-11-06: publication validates its new canonical turn in the original writer.
+# Full capture 30/597/6 after the combined personal-turn receipt acquisition;
+# the independent 19-operation target stays open.
 BEST_DATABASE_UNITS = 30
 BEST_ACQUISITIONS = 30
 BEST_CUTS = 30
-BEST_EXECUTES = 614
+BEST_EXECUTES = 597
 BEST_BATCHES = 6
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -261,7 +263,7 @@ def assert_ratchet(case, report):
                          "memory_observe_provider_readback", "run.terminal.delegation",
                          "run_terminal_readback", "model_move_readback",
                          "model_move_receipt", "model_context_terminal"})
-        if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
+        if (row["budget_row"] in {"recall.claim", "recall.settle", "observe.claim", "observe.settle",
                                   "recall.generation", "recall.page",
                                   "observe.generation", "observe.reserve_decline",
                                   "context.begin", "context.publish", "worker.terminal",

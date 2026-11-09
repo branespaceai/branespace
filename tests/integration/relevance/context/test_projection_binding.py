@@ -12,6 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
 
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeRegistry,
+)
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingBindingError,
     resolve_model_embedding_binding,
@@ -134,10 +137,17 @@ class ProjectionEmbeddingBindingTests(unittest.TestCase):
 class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
     def setUp(self):
         self.plans = ProjectionEmbeddingPlanBindings()
+        self.scopes = PluginRuntimeOperationScopeRegistry()
+        self.addCleanup(self.scopes.stop)
+        changes = SimpleNamespace(cursor=object(), invalidate_all=False, changed_keys=())
+        self.configuration = SimpleNamespace(
+            storage=object(),
+            session=SimpleNamespace(preparation_changes=SimpleNamespace(read=lambda **_: changes)),
+        )
         self.resolver = SimpleNamespace(
             _app_home=Path("/unused"),
             _plugin_source_roots=(),
-            _mounted_runtime=object(),
+            _mounted_runtime=SimpleNamespace(open_operation_scope=self.scopes.open_scope),
             _storage=SimpleNamespace(_provider=None),
         )
         self.facts = SimpleNamespace(
@@ -150,7 +160,9 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.metadata = self.enterContext(
             patch(
                 prefix + "resolve_projection_embedding_binding",
-                return_value=SimpleNamespace(binding=object()),
+                return_value=SimpleNamespace(binding=SimpleNamespace(
+                    provider_plugin_id="example.model", connection_type_id=None,
+                )),
             )
         )
         self.dependencies = self.enterContext(
@@ -162,12 +174,14 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
 
     def resolve(self, **changes):
         values = {"resolver": self.resolver, "facts": self.facts, "target": self.target, **changes}
+        if not self.plans.has_retained_binding():
+            self.plans.prepare_resolution(self.configuration)
         resolution = self.plans.resolve(**values)
         if not self.plans.has_retained_binding() and self.plans._active_attempt() is not None:
             with (
                 patch(
                     "branespace.app.services.relevance.runtime.embedding_plans.planner_configuration",
-                    return_value=nullcontext(SimpleNamespace(storage=object())),
+                    return_value=nullcontext(self.configuration),
                 ),
                 self.plans.observe_binding(**values, resolution=resolution),
             ):
@@ -180,11 +194,12 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         @contextmanager
         def observation(resolver):
             self.assertIs(resolver, self.resolver)
-            yield SimpleNamespace(storage=object())
+            yield self.configuration
             raise RuntimeError("snapshot confirmation failed")
 
         for failure in ("permission", "confirmation"):
             with self.subTest(failure=failure), self.plans.scope():
+                self.plans.prepare_resolution(self.configuration)
                 resolution = self.plans.resolve(**values)
                 self.assertFalse(self.plans.has_retained_binding())
                 with (
@@ -256,7 +271,7 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.assertEqual(self.metadata.call_count, 4, "outside attempts metadata stays fresh")
 
     def test_selection_cannot_escape_attempt_or_move_to_another_thread(self):
-        self.metadata.return_value.binding = SimpleNamespace(digest="binding")
+        self.metadata.return_value.binding.digest = "binding"
         values = dict(
             resolver=self.resolver,
             facts=self.facts,
@@ -266,7 +281,8 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         with (
             self.plans.scope(),
             patch(
-                "branespace.app.services.relevance.runtime.embedding_plans.require_embedding_grant"
+                "branespace.app.services.relevance.runtime.embedding_plans."
+                "require_configuration_embedding_grant"
             ) as grant,
         ):
             resolution = self.resolve()

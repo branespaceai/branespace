@@ -12,10 +12,12 @@ from pymysql.constants.SERVER_STATUS import SERVER_STATUS_IN_TRANS
 from branespace.data_layer.mysql.database.change_tracking import (
     MutationProfile,
     capture_mutation_profile,
+    writer_profile_dependencies,
 )
 from branespace.data_layer.mysql.database.statements import execute, row
-from branespace.data_layer.mysql.transactions.observations import begin_custody, observe
+from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
 from branespace.data_layer.transactions.observations import TransactionObservations
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -24,6 +26,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
     TransactionScopeError,
 )
+
+_WRITER_PROFILE_READERS = capture_mutation_profile, writer_profile_dependencies
 
 
 class _MySQLScope(TransactionScope):
@@ -48,6 +52,7 @@ class MySQLUnitOfWork:
         self._storage_phase = None
         self._read_token = None
         self._observation_retired = False
+        self._native_observations = NativeCustodyObservations(connection)
         self.observations = TransactionObservations(self._observation_witness)
         self._readonly, self._wait_for_locks = readonly, wait_for_locks
         self._scope: _MySQLScope | None = None
@@ -152,6 +157,7 @@ class MySQLUnitOfWork:
 
     def _retire_observation(self):
         self._observation_retired = True
+        self._native_observations.clear()
         self.observations.invalidate()
 
     def _observation_witness(self):
@@ -163,7 +169,7 @@ class MySQLUnitOfWork:
             token, native = self._read_token
             try:
                 self.require_readable(self._connection)
-                unchanged = observe(self._connection) == native
+                unchanged = self._native_observations.observe(self._connection) == native
             except BaseException:
                 self._retire_observation()
                 raise
@@ -180,7 +186,7 @@ class MySQLUnitOfWork:
         if self._observation_retired or scope.native_transaction_replaced:
             raise TransactionScopeError("The MySQL observation participant has been retired.")
         try:
-            current = observe(self._connection)
+            current = self._native_observations.observe(self._connection)
         except BaseException:
             current = None
         if current is None or current.identity != scope.native_observation.identity:
@@ -212,11 +218,7 @@ class MySQLUnitOfWork:
         if scope.native_context_changed or current.context != scope.native_observation.context:
             return None
         if scope.mutation_profile is None:
-            # The scope is never reused across COMMIT. The writer gate prevents
-            # cooperative schema/grant publication while these exact audited
-            # inputs are retained; native context and mutation evidence remain
-            # fresh at every callback boundary.
-            profile = capture_mutation_profile(self._connection)
+            profile = self._acquire_writer_profile(current.context)
             if type(profile) is not MutationProfile or profile.context != current.context:
                 return None
             scope.mutation_profile = profile
@@ -226,6 +228,42 @@ class MySQLUnitOfWork:
             if type(profile) is MutationProfile and profile.context == current.context
             else None
         )
+
+    def _acquire_writer_profile(self, context):
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+        owner = self._structural_profile_owner
+        connection = self._connection
+        if (type(self) is not MySQLUnitOfWork or type(owner) is not MySQLRuntimeConnections
+                or owner._revision is None or type(connection) is not LeaseConnection
+                or type(owner._history) is not CoreHistoryAdmission
+                or connection._lease._owner is not owner._owner
+                or type(self._native_observations) is not NativeCustodyObservations
+                or self._native_observations._key(connection) is None
+                or any(actual is not original for actual, original in zip(
+                    (capture_mutation_profile, writer_profile_dependencies),
+                    _WRITER_PROFILE_READERS, strict=True))):
+            return capture_mutation_profile(connection)
+        # The original scope/native checks precede this fresh first snapshot
+        # under the writer gate. No profile reuses native activity or authority.
+        dependencies = writer_profile_dependencies(connection)
+        if dependencies is None or dependencies[1] != context:
+            return None
+        head, _, namespace_revision = dependencies
+        key = owner._revision, owner._history, context, tuple(sorted(head.items()))
+        entry = owner._structural_profile_entry
+        if (entry is not None and entry[0] == key and type(entry[1]) is MutationProfile
+                and entry[1].context == context and entry[1].namespace_revision == namespace_revision):
+            return entry[1]
+        profile = capture_mutation_profile(connection)
+        if (type(profile) is not MutationProfile or profile.context != context
+                or profile.namespace_revision != namespace_revision):
+            return None
+        # Existing reset/reusable-lease acknowledgement publishes this same
+        # candidate slot. Unknown outcomes and failed cleanup still clear it.
+        self._structural_profile_candidate = key, profile
+        return profile
 
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
@@ -265,7 +303,7 @@ class MySQLUnitOfWork:
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()
-            scope.native_observation = begin_custody(self._connection)
+            scope.native_observation = self._native_observations.begin(self._connection)
             if scope.native_observation is None:
                 raise TransactionError("Native MySQL writer custody is unavailable.")
             yield scope
@@ -404,7 +442,7 @@ class MySQLUnitOfWork:
         self._read_thread = get_ident()
         self.observations.clear()
         try:
-            native = begin_custody(self._connection)
+            native = self._native_observations.begin(self._connection)
             if native is None or not native.readonly or native.isolation != "REPEATABLE-READ":
                 self._retire_observation()
                 raise TransactionScopeError("Native MySQL read evidence is unavailable.")
@@ -455,7 +493,8 @@ class MySQLUnitOfWork:
             or self._scope is not scope
         ):
             raise TransactionScopeError("Transaction scope is no longer active.")
-        if not self._connection.get_autocommit() or not in_transaction(self._connection):
+        if (not self._native_observations.autocommit(self._connection)
+                or not in_transaction(self._connection)):
             raise TransactionScopeError("Transaction scope has no active MySQL transaction.")
 
     def require_active_for_connection(
@@ -479,7 +518,7 @@ class MySQLUnitOfWork:
             or self._observation_retired
             or not self._reading
             or self._read_thread != get_ident()
-            or not self._connection.get_autocommit()
+            or not self._native_observations.autocommit(self._connection)
             or not in_transaction(self._connection)
         ):
             raise TransactionScopeError("An owned MySQL snapshot is required.")

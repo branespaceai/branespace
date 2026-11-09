@@ -33,7 +33,15 @@ from branespace.kernel.ports.tools.catalog_operations import (
     CatalogObservationChanged,
     CatalogPersistenceUnavailable,
 )
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.integration.extensions.catalogs import test_selected_catalog_grants as grants
+from tests.integration.extensions.catalogs.test_selected_client_selections import (
+    graph_acquisitions,
+    write_graph_fixture,
+)
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class SelectedCatalogJournalContract:
@@ -385,6 +393,66 @@ class SelectedCatalogJournalContract:
         with self.assertRaises(CatalogPersistenceUnavailable):
             self.mutate("rebuild", operation_id=identity)
         self.assertEqual(self.events(), before)
+
+    def test_owned_catalog_reads_retain_only_readonly_graphs_on_mysql(self):
+        self.prepare()
+        expected, revision = self.observe()
+        identity = expected.record.payload["operation_id"]
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        for readonly in (True, False):
+            with self.reopen().phase_session(readonly=readonly) as owner:
+                phase = owner.admitted_read() if readonly else owner.admitted_transaction()
+                with phase as values, meter.enabled():
+                    storage = values[0]
+                    dialect = type(storage.transactions).__module__.split(".")[2]
+                    for method, argument, result in (
+                        ("get_many", (identity,), (expected,)),
+                        ("historical_observation_at", revision, expected),
+                    ):
+                        previous = None
+                        for index in range(2):
+                            window = f"{readonly}:{method}:{index}"
+                            with meter.measure(window):
+                                actual = getattr(storage.catalog_operations, method)(argument)
+                            self.assertEqual(actual, result)
+                            self.assertIsNot(actual, result)
+                            self.assertIsNot(actual, previous)
+                            previous = actual
+                            expected_reads = int(index == 0 or not readonly and dialect == "mysql")
+                            self.assertEqual(graph_acquisitions(
+                                meter, window, "/graph_sets/catalogs.py:", "_acquire",
+                            ), expected_reads)
+        self.assertTrue(meter.report()["valid"])
+
+    def test_owned_catalog_writer_refuses_same_head_projection_damage(self):
+        self.prepare()
+        expected, revision = self.observe()
+        identity = expected.record.payload["operation_id"]
+
+        class RollbackFixture(Exception):
+            pass
+
+        with (self.assertRaises(RollbackFixture), self.reopen().phase_session() as owner,
+              owner.admitted_transaction() as (storage, scope, _)):
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            head = storage.events.head_sequence()
+            self.assertEqual(storage.catalog_operations.get_many((identity,)), (expected,))
+            self.assertEqual(storage.catalog_operations.historical_observation_at(revision), expected)
+            write_graph_fixture(storage,
+                "DELETE FROM relation_participants WHERE relation_id=?", (identity,),
+            )
+            self.assertEqual(storage.events.head_sequence(), head)
+            for method, argument in (("get_many", (identity,)), ("historical_observation_at", revision)):
+                with self.subTest(method=method), self.assertRaises(CatalogPersistenceUnavailable):
+                    getattr(storage.catalog_operations, method)(argument)
+            with self.assertRaises(TransactionScopeError):
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+            raise RollbackFixture
+        storage.transactions.require_rolled_back(scope)
+        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+            self.assertEqual(storage.events.head_sequence(), head)
+            self.assertEqual(storage.catalog_operations.get_many((identity,)), (expected,))
+            self.assertEqual(storage.catalog_operations.historical_observation_at(revision), expected)
 
     def test_parent_projection_locators_cannot_replace_canonical_revisions(self):
         self.prepare()

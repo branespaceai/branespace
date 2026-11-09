@@ -31,8 +31,8 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
+from branespace.app.services.agents.sequential_presets.function_tool_grant_storage import (
+    _prepare_cli_grant_review,
 )
 from branespace.app.services.agents.sessions.context.function_tool_context import (
     prepare_function_tool_cli_turn,
@@ -273,11 +273,8 @@ def _run(args, *, selected_storage):
 
 
 def _review_missing_grants(resources, roles):
-    authority = FunctionToolProfileAuthority(
-        profile=roles.profile, computer=roles.computer, memory=roles.memory
-    )
+    authority, review = _prepare_cli_grant_review(roles)
     resources.callback(authority.close)
-    review = authority.inspect()
     if all(item.grant_status == "active" for item in review.requirements):
         return
     phrase = ("AUTHORIZE PROFILE " + review.grant_requirements_snapshot_id).encode("ascii")

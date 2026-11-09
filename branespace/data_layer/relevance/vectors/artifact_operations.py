@@ -1,6 +1,9 @@
 """Finite selected-vector operation checks shared across native adapters."""
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionOperation,
@@ -48,13 +51,23 @@ def require_inheritance(
         type(base) is not RelevanceHostProjectionBaseGeneration
         or parent.base_generation != base
         or operation.base_generation_digest != base.digest
-        or type(vector_space) is not ModelEmbeddingVectorSpace
+        or type(vector_space)
+        not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or parent.ranking_descriptor.vector_space_digest != vector_space.digest
         or parent.ranking_descriptor.dimensions != vector_space.dimensions
         or publication is None
         or publication.base_job_id != base.job_id
         or publication.state is not Publication.BUILDING
         or publication.base_inheritance_complete
+    ):
+        raise ProjectionGenerationError("Exact published vector base is unavailable.")
+    require_published_base(base=base, base_parent=base_parent, base_publication=base_publication)
+
+
+def require_published_base(*, base, base_parent, base_publication):
+    """Validate published facts without admitting an inheritance operation."""
+    if (
+        type(base) is not RelevanceHostProjectionBaseGeneration
         or base_parent is None
         or base_parent.lifecycle_state is not Lifecycle.PROMOTED
         or base_parent.as_promoted_base_generation() != base
@@ -91,10 +104,12 @@ def batch_inputs(*, parent, operation, journal, message_sources, record_sources,
         text = tuple(key for key, value in facets.items() if value == "message.text")
         if record_sources or (message_sources and len(text) != 1):
             raise ProjectionGenerationError("Message completion sources differ.")
-        positive = [
-            (item.message_id, item.message_id, text[0], item.content_object_id.value)
-            for item in message_sources
-        ]
+        for item in message_sources:
+            image = item.image_facet
+            facet = text[0] if image is None else image.facet_declaration_digest
+            if image is not None and facets.get(facet) != image.facet_id:
+                raise ProjectionGenerationError("Message completion facet differs.")
+            positive.append((item.message_id, item.message_id, facet, item.content_object_id.value))
     else:
         if message_sources:
             raise ProjectionGenerationError("Record completion sources differ.")
@@ -129,6 +144,11 @@ def batch_inputs(*, parent, operation, journal, message_sources, record_sources,
             (item.source_id, item.version_id, item.facet_declaration_digest) for item in tombstones
         )
     )
-    return family, positive, negative, digest(
-        [operation.digest, [list(item) for item in positive], [list(item) for item in negative]]
+    return (
+        family,
+        positive,
+        negative,
+        digest(
+            [operation.digest, [list(item) for item in positive], [list(item) for item in negative]]
+        ),
     )

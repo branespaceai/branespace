@@ -132,11 +132,19 @@ npm ci
 clearest way to rehearse first-run onboarding. Never remove an existing home
 merely to retry a failed command; inspect its state first.
 
-After pulling Core source that adds a database migration, stop every Core
-process using the home and rerun `branespace init` for that home before
-restarting. `serve` never migrates a live or unrecognized database: it fails
-closed and prints the exact stopped-node upgrade command only when the existing
-ledger is a recognized prefix missing packaged tail migrations.
+After changing Core code or updating its artifact for an existing personal
+home, stop Core, its Web Shell supervisor and other commands using that home.
+From the updated Core environment, run:
+
+```sh
+branespace storage-maintain --home "$BRANESPACE_DEV_HOME"
+```
+
+This admits the updated artifact and applies checksummed forward migrations
+while preserving the existing store and data. `serve` does not perform that
+upgrade. If maintenance is interrupted, retain the exact target artifact and
+rerun the same command. Managed namespaces use their separate
+[drain and maintenance workflow](../design/platforms/managed-core-storage-rd.md#run-and-maintain).
 
 ### Existing OAuth or MCP installations after source extraction
 

@@ -48,6 +48,7 @@ from branespace.app.services.governance.capabilities.invocation_traces.commands 
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationTerminalMetadata,
     _started_event_payload,
+    _terminal_event_payload,
     record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
@@ -93,6 +94,10 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
 )
 from branespace.kernel.ports.tools.currentness import ModelMoveReceiptRequest
+from branespace.kernel.ports.tools.model_settlement import (
+    FunctionToolModelSettlementCommand,
+    FunctionToolModelSettlementResult,
+)
 from branespace.kernel.ports.tools.model_start import (
     FunctionToolModelStartCommand,
 )
@@ -328,9 +333,13 @@ class FunctionToolModelMoves:
 
     def _start(self, layout, context):
         """Check and claim in the same serialized writer for every Run profile."""
+        from .model_claim_inputs import capture_claim_inputs, owned_claim_inputs
+
+        captured_inputs = capture_claim_inputs(self._bound)
         phase = None
         try:
-            with self._storage.model_start_writer() as phase:
+            with (self._storage.model_start_writer() as phase,
+                  owned_claim_inputs(captured_inputs, phase) as claim_inputs):
                 self._require_storage(phase)
                 self._bound.require_current(phase)
                 identity = self._bound.identity
@@ -365,6 +374,8 @@ class FunctionToolModelMoves:
                 current_policy = facts.current_policy
                 current_policy.policy.require_permits(model_round_ordinal=ordinal)
                 steering_pending = self._bound.model_steering_pending(phase)
+                if claim_inputs is not None:
+                    claim_inputs.retire()
                 command = FunctionToolModelStartCommand(
                     self._history, *parents, delegation, prefix, captured, current_policy,
                     ordinal, identity.agent_provider_plugin_id, model_move_metadata(identity),
@@ -505,92 +516,121 @@ class FunctionToolModelMoves:
         ):
             raise ValueError("function_tool_model_prefix_changed")
 
+    def _settlement_writes(self, phase, move, prefix, parents, context, started, intent,
+                           result, response, reason):
+        apply = getattr(phase.session, "apply_function_tool_model_settlement", None)
+        if response is not None and result is not None and started is not None and callable(apply):
+            metadata = terminal_metadata_from_result(result, terminal_reason=reason)
+            if metadata.terminal_state == "completed":
+                command = FunctionToolModelSettlementCommand(
+                    history=self._history, job=parents[0], run=parents[1], prefix=prefix + (move,),
+                    actor_id=context.caller_plugin_id, intent_id=intent.id, started_id=started.id,
+                    terminal_payload=_terminal_event_payload(context=context,
+                        terminal_state=metadata.terminal_state, terminal_reason=metadata.terminal_reason,
+                        provider_error_type=metadata.provider_error_type,
+                        provider_error_reason=metadata.provider_error_reason,
+                        response_error=metadata.response_error),
+                    trace_payload=trace_payload_from_result(result),
+                )
+                settled = apply(command, scope=phase.scope)
+                if settled is not None:
+                    if type(settled) is not FunctionToolModelSettlementResult or settled.command is not command:
+                        raise ValueError("function_tool_model_settlement_command_invalid")
+                    self._require_storage(phase)
+                    return settled.move, (settled.terminal, settled.trace), settled.relation
+        # Only a pre-write decline takes the ordinary path. A failed or uncertain
+        # command is never retried, and substituted participants keep their guards.
+        self._require_snapshot(phase, prefix + (move,), parents)
+        events, relation = (), None
+        if started is not None:
+            metadata = (
+                terminal_metadata_from_result(result, terminal_reason=reason)
+                if result is not None
+                else ModelInvocationTerminalMetadata(
+                    "failed",
+                    reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
+                    None,
+                    None,
+                    None,
+                )
+            )
+            event = record_model_invocation_terminal_event_in_current_transaction(
+                events=self._ledger(phase),
+                context=context,
+                terminal_state=metadata.terminal_state,
+                terminal_reason=metadata.terminal_reason,
+                provider_error_type=metadata.provider_error_type,
+                provider_error_reason=metadata.provider_error_reason,
+                response_error=metadata.response_error,
+            )
+            events = (event,)
+        if result is not None or started is not None:
+            # A known rejection before provider dispatch still closes
+            # the admitted child with its exact trace identity. Do not
+            # weaken inspection's terminal/trace pairing requirement.
+            payload = (
+                trace_payload_from_result(result)
+                if result is not None
+                else (
+                    capability_invocation_trace_payload(
+                        invocation_id=context.invocation_id,
+                        command_name=context.command_name,
+                        command_origin=context.command_origin,
+                        caller_plugin_id=context.caller_plugin_id,
+                        capability_name="model.infer",
+                        requested_provider_id=context.selected_provider_id,
+                        selected_provider_id=context.selected_provider_id,
+                        selected_provider_plugin_id=context.selected_provider_plugin_id,
+                        selected_capability_name="model.infer",
+                        selected_risk_class="high",
+                        invocation_state="unavailable",
+                        invocation_reason=reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
+                        provider_error_type=None,
+                        provider_error_reason=None,
+                        response_error=None,
+                    )
+                )
+            )
+            trace = phase.session.events.append_in_current_transaction(
+                scope=phase.scope,
+                event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                actor_id=context.caller_plugin_id,
+                source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                payload=payload,
+            )
+            events += (trace,)
+        if response is not None:
+            if started is None or len(events) != 2:
+                raise ValueError
+            participants = agent_run_model_inference_relation_participants(
+                move_id=move.id,
+                model_inference_intent_event_id=intent.id,
+                model_invocation_started_event_id=started.id,
+                model_invocation_terminal_event_id=events[0].id,
+                model_inference_trace_event_id=events[1].id,
+            )
+            require_relation_targets_unused(self._ledger(phase), participants)
+            relation = self._ledger(phase).create_relation_in_current_transaction(
+                scope=phase.scope,
+                relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+                participants=participants,
+                actor_id=context.caller_plugin_id,
+            )
+        terminal = self._runtime(phase).transition_move_in_current_transaction(
+            scope=phase.scope,
+            move_id=move.id,
+            state=MoveState.COMPLETED if response is not None else MoveState.FAILED,
+            actor_id=context.caller_plugin_id,
+        )
+        return terminal, events, relation
+
     def _settle(self, move, prefix, parents, context, started, intent, result, response, reason):
         try:
             with self._storage.write("model_move_settle") as phase:
                 scope = phase.scope
                 self._require_storage(phase)
-                self._require_snapshot(phase, prefix + (move,), parents)
-                events, relation = (), None
-                if started is not None:
-                    metadata = (
-                        terminal_metadata_from_result(result, terminal_reason=reason)
-                        if result is not None
-                        else ModelInvocationTerminalMetadata(
-                            "failed",
-                            reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
-                            None,
-                            None,
-                            None,
-                        )
-                    )
-                    event = record_model_invocation_terminal_event_in_current_transaction(
-                        events=self._ledger(phase),
-                        context=context,
-                        terminal_state=metadata.terminal_state,
-                        terminal_reason=metadata.terminal_reason,
-                        provider_error_type=metadata.provider_error_type,
-                        provider_error_reason=metadata.provider_error_reason,
-                        response_error=metadata.response_error,
-                    )
-                    events = (event,)
-                if result is not None or started is not None:
-                    # A known rejection before provider dispatch still closes
-                    # the admitted child with its exact trace identity. Do not
-                    # weaken inspection's terminal/trace pairing requirement.
-                    payload = (
-                        trace_payload_from_result(result)
-                        if result is not None
-                        else (
-                            capability_invocation_trace_payload(
-                                invocation_id=context.invocation_id,
-                                command_name=context.command_name,
-                                command_origin=context.command_origin,
-                                caller_plugin_id=context.caller_plugin_id,
-                                capability_name="model.infer",
-                                requested_provider_id=context.selected_provider_id,
-                                selected_provider_id=context.selected_provider_id,
-                                selected_provider_plugin_id=context.selected_provider_plugin_id,
-                                selected_capability_name="model.infer",
-                                selected_risk_class="high",
-                                invocation_state="unavailable",
-                                invocation_reason=reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
-                                provider_error_type=None,
-                                provider_error_reason=None,
-                                response_error=None,
-                            )
-                        )
-                    )
-                    trace = phase.session.events.append_in_current_transaction(
-                        scope=scope,
-                        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-                        actor_id=context.caller_plugin_id,
-                        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                        payload=payload,
-                    )
-                    events += (trace,)
-                if response is not None:
-                    if started is None or len(events) != 2:
-                        raise ValueError
-                    participants = agent_run_model_inference_relation_participants(
-                        move_id=move.id,
-                        model_inference_intent_event_id=intent.id,
-                        model_invocation_started_event_id=started.id,
-                        model_invocation_terminal_event_id=events[0].id,
-                        model_inference_trace_event_id=events[1].id,
-                    )
-                    require_relation_targets_unused(self._ledger(phase), participants)
-                    relation = self._ledger(phase).create_relation_in_current_transaction(
-                        scope=scope,
-                        relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-                        participants=participants,
-                        actor_id=context.caller_plugin_id,
-                    )
-                terminal = self._runtime(phase).transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=move.id,
-                    state=MoveState.COMPLETED if response is not None else MoveState.FAILED,
-                    actor_id=context.caller_plugin_id,
+                terminal, events, relation = self._settlement_writes(
+                    phase, move, prefix, parents, context, started, intent, result, response, reason,
                 )
                 self._bound.record_context_use(context, terminal=events[0] if events else None, phase=phase)
                 self._require_storage(phase)

@@ -207,7 +207,7 @@ class SequentialNativeToolSessionCustody(Protocol):
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
-        storage_phase,
+        storage: RunStorage,
     ) -> str | None: ...
 
 
@@ -438,16 +438,17 @@ class SequentialNativeToolMoveFacts:
 
     def _effect_currentness(self, move: Move) -> str | None:
         try:
-            with self._storage.read("sequential_native_effect_current") as phase:
-                state = self._session.native_tool_effect_currentness(
-                    role=self._identity.role,
-                    storage_phase=phase,
-                    run_id=self._identity.run_id,
-                    move_id=move.id,
-                    callback_ordinal=move.sequence,
-                    binding_digest=self._identity.binding_digest,
-                    worker_generation_id=self._identity.worker_generation_id,
-                )
+            # The custody owner controls acquisition around its participant
+            # callbacks. Lending it an already-open phase prevents fresh reads.
+            state = self._session.native_tool_effect_currentness(
+                role=self._identity.role,
+                storage=self._storage,
+                run_id=self._identity.run_id,
+                move_id=move.id,
+                callback_ordinal=move.sequence,
+                binding_digest=self._identity.binding_digest,
+                worker_generation_id=self._identity.worker_generation_id,
+            )
         except Exception:
             return "outcome_unknown"
         if state is None or state in _KNOWN_FAILURE_STATES | {"outcome_unknown"}:

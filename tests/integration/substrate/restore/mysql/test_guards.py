@@ -4,6 +4,161 @@ from tests.integration.substrate.restore.mysql import fixture as native_fixture
 from tests.integration.substrate.restore.mysql.test_relevance_contracts import SelectedMySQLFixture
 
 
+class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
+    """Run only in the root-owned native fixture; no synthetic writer admission."""
+
+    def owner(self, *, cleanup=True, history_pinned=True):
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+        history = None
+        if history_pinned:
+            with self.provider().session(readonly=True) as session, session.read_snapshot():
+                history = session.history.current()
+        owner = MySQLRuntimeConnections(self.runtime, expected_revision=self.revision,
+            expected_history=history)
+        if cleanup:
+            self.addCleanup(owner.close)
+        return owner
+
+    def checkpoint(self, owner):
+        with owner.session() as (_, manager), manager.transaction() as scope:
+            checkpoint = manager.phase_checkpoint(scope)
+            manager.require_phase_unchanged(scope, checkpoint)
+            profile = scope.mutation_profile
+            self.assertIsNotNone(profile)
+        self.assertEqual(scope.outcome, "committed")
+        return profile
+
+    def test_revision_only_selected_owner_keeps_full_per_writer_auditing(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.runtime import privileges
+
+        owner = self.owner(history_pinned=False)
+        with patch.object(privileges, "_grants", wraps=privileges._grants) as audit:
+            first, second = self.checkpoint(owner), self.checkpoint(owner)
+        self.assertEqual(audit.call_count, 2)
+        self.assertIsNot(first, second)
+        self.assertEqual(first, second)
+        self.assertIsNone(owner._structural_profile_entry)
+
+    def test_selected_writer_reuses_only_a_clean_audit_and_reaudits_equal_grant_maintenance(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.runtime import privileges
+
+        owner = self.owner()
+        with patch.object(privileges, "_grants", wraps=privileges._grants) as audit:
+            first = self.checkpoint(owner)
+            key = owner._structural_profile
+            self.assertIsNotNone(key)
+            self.assertEqual(audit.call_count, 1)
+            self.assertIs(self.checkpoint(owner), first)
+            self.assertEqual(audit.call_count, 1)
+            self.namespace.provision_runtime_access()
+            before = audit.call_count
+            changed = self.checkpoint(owner)
+            self.assertEqual(audit.call_count, before + 1)
+            self.assertNotEqual(owner._structural_profile, key)
+            self.assertIsNot(changed, first)
+            self.assertEqual(changed.grants_digest, first.grants_digest)
+
+    def test_namespace_drain_with_equal_schema_head_refuses_a_warm_selected_writer(self):
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        owner = self.owner()
+        self.checkpoint(owner)
+        with open_connection(self.operator) as connection:
+            before = _head(connection, "mysql")
+            self.namespace.drain()
+            self.assertEqual(_head(connection, "mysql"), before)
+        with (self.assertRaises(TransactionScopeError), owner.session() as (_, manager),
+              manager.transaction() as scope):
+            manager.phase_checkpoint(scope)
+        self.assertEqual(scope.outcome, "rolled_back")
+        self.assertIsNone(owner._structural_profile_entry)
+
+    def test_independent_selected_owners_each_observe_the_changed_generation(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.runtime import privileges
+
+        first, second = self.owner(), self.owner()
+        with patch.object(privileges, "_grants", wraps=privileges._grants) as audit:
+            self.checkpoint(first)
+            self.checkpoint(second)
+            self.assertEqual(audit.call_count, 2)
+            previous = (first._structural_profile, second._structural_profile)
+            self.namespace.provision_runtime_access()
+            before = audit.call_count
+            self.checkpoint(first)
+            self.checkpoint(second)
+            self.assertEqual(audit.call_count, before + 2)
+            self.assertNotEqual(first._structural_profile, previous[0])
+            self.assertNotEqual(second._structural_profile, previous[1])
+
+    def test_failed_reset_cannot_publish_a_committed_writer_profile(self):
+        from contextlib import suppress
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.transactions import connections
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        owner = self.owner(cleanup=False)
+        try:
+            with patch.object(connections, "reset_runtime_connection",
+                              side_effect=OSError("synthetic lost reset acknowledgement")):
+                profile = self.checkpoint(owner)
+            self.assertIsNotNone(profile)
+            self.assertIsNone(owner._structural_profile_entry)
+            with self.assertRaises(CoreStorageUnavailable), owner.session():
+                self.fail("Failed cleanup admitted a later writer")
+            with self.assertRaises(CoreStorageUnavailable):
+                owner.close()
+        finally:
+            with suppress(CoreStorageUnavailable):
+                owner.close()
+
+    def test_partial_record_layout_cannot_reuse_the_warm_writer_profile(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.mysql.extensions import record_preparation
+        from branespace.data_layer.transactions.schema_maintenance import _head
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        owner = self.owner()
+        self.checkpoint(owner)
+        request = RecordSchemaRequest(PLUGIN, "1.0.0", "sha256:" + "a" * 64, None,
+            (record_declaration("entry"),))
+        execute = record_preparation.execute
+        attempted = []
+
+        def lose_acknowledgement(connection, statement, parameters=None, **kwargs):
+            result = execute(connection, statement, parameters, **kwargs)
+            if statement.startswith("CREATE TABLE") and not attempted:
+                attempted.append(True)
+                raise TimeoutError("synthetic lost record DDL acknowledgement")
+            return result
+
+        self.namespace.drain()
+        with (patch.object(record_preparation, "execute", lose_acknowledgement),
+              self.assertRaises(TimeoutError), self.namespace.maintenance() as custody):
+            custody.prepare_record_schema(request)
+        self.assertEqual(attempted, [True])
+        with open_connection(self.operator) as connection:
+            self.assertEqual(_head(connection, "mysql")["complete"], 0)
+        with (self.assertRaises(TransactionScopeError), owner.session() as (_, manager),
+              manager.transaction() as scope):
+            manager.phase_checkpoint(scope)
+        self.assertEqual(scope.outcome, "rolled_back")
+        self.assertIsNone(owner._structural_profile_entry)
+
+
 class MySQLRuntimeResetTests(native_fixture.MySQLRestoreFixture):
     def test_one_reset_statement_restores_all_settings_on_the_same_native_connection(self):
         from unittest.mock import patch
@@ -230,8 +385,8 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
             execute(reader, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             manager = unit_of_work.MySQLUnitOfWork(reader, readonly=True)
             with (
-                patch.object(unit_of_work, "observe", side_effect=AssertionError("generic witness")),
-                patch.object(unit_of_work, "begin_custody", side_effect=AssertionError("generic custody")),
+                patch.object(manager._native_observations, "observe", side_effect=AssertionError("generic witness")),
+                patch.object(manager._native_observations, "begin", side_effect=AssertionError("generic custody")),
                 _snapshot(manager),
             ):
                 self.assertEqual(row(reader, "SELECT value FROM fixed_read_evidence")["value"], 1)
@@ -527,3 +682,280 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
             self.assertEqual(
                 row(connection, "SELECT revision FROM mysql_storage_changes")["revision"], original
             )
+
+
+class MySQLLeasedCustodyTests(native_fixture.MySQLRestoreFixture):
+    def _execute_count(self, action):
+        """Count actual driver calls without replacing pinned methods/readers."""
+        import sys
+
+        from pymysql.cursors import Cursor
+
+        code, count = Cursor.execute.__code__, 0
+
+        def observed(frame, event, _argument):
+            nonlocal count
+            if event == "call" and frame.f_code is code:
+                count += 1
+
+        self.assertIsNone(sys.getprofile(), "Native custody control needs an unprofiled thread.")
+        sys.setprofile(observed)
+        try:
+            action()
+        finally:
+            sys.setprofile(None)
+        return count
+
+    def _assert_retained(self, connection, witness):
+        from branespace.data_layer.mysql.database.statements import row
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+        self.assertIs(type(connection), LeaseConnection)
+        self.assertEqual(row(connection, "SELECT 1 AS value")["value"], 1)
+        # Positive control: actual activity requires the two native queries.
+        # The identical next boundary must use custody retained by this lease.
+        self.assertEqual(self._execute_count(witness), 2)
+        self.assertEqual(self._execute_count(witness), 0)
+
+    def test_tracked_dml_and_savepoint_rollback_reject_retained_checkpoint(self):
+        from functools import partial
+
+        from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.substrate.events import MySQLEventStore
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        resources, receipt = MySQLRuntimeConnections(self.runtime), MySQLCleanupReceipt()
+        self.addCleanup(resources.close)
+        with resources.session(cleanup_receipt=receipt) as (connection, manager):
+            original = row(connection, "SELECT revision FROM mysql_storage_changes")["revision"]
+            with self.assertRaises(TransactionScopeError), manager.transaction() as scope:
+                checkpoint = manager.phase_checkpoint(scope)
+                unchanged = partial(manager.require_phase_unchanged, scope, checkpoint)
+                self._assert_retained(connection, unchanged)
+                execute(connection, "SAVEPOINT hidden_write")
+                event = MySQLEventStore(connection, manager).append(
+                    event_type="fixture.leased.custody", actor_id=None, source="fixture", payload={}
+                )
+                execute(connection, "ROLLBACK TO SAVEPOINT hidden_write")
+                # Check before any further caller SQL: restored durable values
+                # must not hide this same writer's non-rollback mutation evidence.
+                unchanged()
+            self.assertEqual(scope.outcome, "rolled_back")
+            manager.require_rolled_back(scope)
+            self.assertIsNone(row(connection, "SELECT id FROM events WHERE id=%s", (event.id,)))
+            self.assertEqual(
+                row(connection, "SELECT revision FROM mysql_storage_changes")["revision"], original
+            )
+        self.assertTrue(receipt.confirmed)
+
+    def test_context_and_role_change_back_reject_retained_checkpoint(self):
+        from functools import partial
+
+        from branespace.data_layer.mysql.database.statements import execute
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        resources = MySQLRuntimeConnections(self.runtime)
+        self.addCleanup(resources.close)
+        for statements in (
+            ("USE information_schema", f"USE `{self.runtime.database}`"),
+            ("SET ROLE NONE",),
+        ):
+            with self.subTest(statements=statements), resources.session() as (connection, manager):
+                with self.assertRaises(TransactionScopeError), manager.transaction() as scope:
+                    checkpoint = manager.phase_checkpoint(scope)
+                    unchanged = partial(manager.require_phase_unchanged, scope, checkpoint)
+                    self._assert_retained(connection, unchanged)
+                    for statement in statements:
+                        execute(connection, statement)
+                    with self.assertRaises(TransactionScopeError):
+                        unchanged()
+                    unchanged()
+                self.assertEqual(scope.outcome, "rolled_back")
+                manager.require_rolled_back(scope)
+
+    def test_native_read_replacement_permanently_retires_retained_owner(self):
+        from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt
+        from branespace.data_layer.mysql.database.statements import execute
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        resources, receipt = MySQLRuntimeConnections(self.runtime), MySQLCleanupReceipt()
+        self.addCleanup(resources.close)
+        with (
+            self.assertRaises(TransactionScopeError),
+            resources.session(readonly=True, cleanup_receipt=receipt) as (connection, manager),
+            manager.read_snapshot(),
+        ):
+            self._assert_retained(connection, manager._observation_witness)
+            connection.commit()
+            execute(connection, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            for _ in range(2):
+                with self.assertRaises(TransactionScopeError):
+                    manager._observation_witness()
+        self.assertFalse(receipt.confirmed)
+        with self.assertRaises(TransactionScopeError), manager.read_snapshot():
+            self.fail("Replaced read custody was admitted again.")
+
+    def test_committed_writer_replacement_preserves_unknown_outcome(self):
+        from branespace.data_layer.mysql.database.connection import (
+            MySQLCleanupReceipt,
+            open_connection,
+        )
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.substrate.events import MySQLEventStore
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+            TransactionScopeError,
+        )
+
+        resources, receipt = MySQLRuntimeConnections(self.runtime), MySQLCleanupReceipt()
+        self.addCleanup(resources.close)
+        with (
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+            resources.session(cleanup_receipt=receipt) as (connection, manager),
+            manager.transaction() as scope,
+        ):
+            event = MySQLEventStore(connection, manager).append(
+                event_type="fixture.leased.committed", actor_id=None, source="fixture", payload={}
+            )
+            checkpoint = manager.phase_checkpoint(scope)
+            self._assert_retained(
+                connection, lambda: manager.require_phase_unchanged(scope, checkpoint)
+            )
+            connection.commit()
+            execute(connection, "START TRANSACTION")
+            # No later caller check: exit still has to identify the original
+            # owner before assigning an acknowledged transaction outcome.
+        self.assertEqual(scope.outcome, "unknown")
+        self.assertFalse(receipt.confirmed)
+        with self.assertRaises(TransactionScopeError):
+            manager.require_rolled_back(scope)
+        with open_connection(self.runtime) as reader:
+            self.assertEqual(row(reader, "SELECT id FROM events WHERE id=%s", (event.id,))["id"], event.id)
+
+    def test_raw_alias_from_returned_borrower_forces_fresh_checks_after_reset(self):
+        from pymysql.cursors import Cursor
+
+        from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        for escape in ("native_handle", "cursor_factory"):
+            with self.subTest(escape=escape):
+                resources = MySQLRuntimeConnections(self.runtime)
+                self.addCleanup(resources.close)
+                first, second = MySQLCleanupReceipt(), MySQLCleanupReceipt()
+                with resources.session(readonly=True, cleanup_receipt=first) as (connection, manager):
+                    identity = row(connection, "SELECT CONNECTION_ID() AS id")["id"]
+                    with manager.read_snapshot():
+                        self._assert_retained(connection, manager._observation_witness)
+                    if escape == "native_handle":
+                        raw = connection.native_for_validation()
+                    else:
+                        captured = []
+
+                        def factory(native, captured=captured):
+                            captured.append(native)
+                            return Cursor(native)
+
+                        with connection.cursor(factory):
+                            pass
+                        raw = captured[0]
+                    # No observation-key request after escape in borrower A.
+                self.assertTrue(first.confirmed)
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    resources.session(readonly=True, cleanup_receipt=second) as (connection, manager),
+                ):
+                    self.assertEqual(row(connection, "SELECT CONNECTION_ID() AS id")["id"], identity)
+                    with manager.read_snapshot():
+                        for _ in range(2):
+                            self.assertEqual(self._execute_count(manager._observation_witness), 2)
+                        # A's original handle mutates B's exact physical session
+                        # without calling anything through B's lease facade.
+                        execute(raw, "SET ROLE NONE")
+                        manager._observation_witness()
+                self.assertFalse(second.confirmed)
+
+    def test_killed_session_cannot_release_facts_using_retained_custody(self):
+        from contextlib import suppress
+        from dataclasses import replace
+        from time import monotonic, sleep
+
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        resources = MySQLRuntimeConnections(self.runtime)
+        provider, released = replace(self.provider(), resources=resources), []
+        try:
+            # MySQL 8.4 permits an account to kill its own sessions without
+            # CONNECTION_ADMIN: dev.mysql.com/doc/refman/8.4/en/kill.html.
+            with (
+                open_connection(self.runtime) as killer,
+                self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            ):
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    connection, manager = session._connection, session.transactions
+                    identity = row(connection, "SELECT CONNECTION_ID() AS id")["id"]
+                    self._assert_retained(connection, manager._observation_witness)
+                    execute(killer, "KILL CONNECTION %s", (identity,))
+                    # KILL dispatch is asynchronous. Confirm disappearance
+                    # on the independent connection before checking custody.
+                    deadline = monotonic() + 5
+                    while row(killer, "SELECT COUNT(*) AS value FROM information_schema.PROCESSLIST "
+                               "WHERE ID=%s", (identity,))["value"]:
+                        self.assertLess(monotonic(), deadline, "Killed session did not terminate.")
+                        sleep(0.01)
+                    self.assertEqual(self._execute_count(manager._observation_witness), 0)
+                released.append("read_result")
+            self.assertEqual(released, [])
+            self.assertFalse(session._fact_cleanup_receipt.confirmed)
+            self.assertTrue(manager._uncertain)
+        finally:
+            with suppress(CoreStorageUnavailable):
+                resources.close()
+
+    def test_failed_native_reset_withholds_release_after_retained_read(self):
+        from contextlib import suppress
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.transactions import connections
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        resources = connections.MySQLRuntimeConnections(self.runtime)
+        provider = replace(self.provider(), resources=resources)
+        original, attempts, released = connections.execute, [], []
+
+        def reject_reset(connection, sql, parameters):
+            attempts.append("native_reset")
+            # Execute a real invalid assignment on the reset native handle.
+            return original(connection, sql, ("not_a_mysql_sql_mode",))
+
+        try:
+            with (
+                patch.object(connections, "execute", reject_reset),
+                self.assertRaises(TransactionScopeError),
+            ):
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    self._assert_retained(session._connection, session.transactions._observation_witness)
+                released.append("read_result")
+            self.assertEqual(attempts, ["native_reset"])
+            self.assertEqual(released, [])
+            self.assertFalse(session._fact_cleanup_receipt.confirmed)
+            with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
+                self.fail("Unacknowledged reset admitted another borrower.")
+        finally:
+            with suppress(CoreStorageUnavailable):
+                resources.close()

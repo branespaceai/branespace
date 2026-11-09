@@ -80,6 +80,7 @@ class _Transport:
     manager: object = None
     connection: object = None
     state: str = "opening"
+    observation_exposed: bool = False
 
 
 class ConnectionLease:

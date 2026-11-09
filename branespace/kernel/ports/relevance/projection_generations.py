@@ -6,6 +6,9 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionBaseGeneration,
@@ -176,7 +179,7 @@ class RelevanceProjectionGenerationStore(Protocol):
         job_id: str,
         base: RelevanceHostProjectionBaseGeneration,
         operation: RelevanceHostProjectionOperation,
-        vector_space: ModelEmbeddingVectorSpace,
+        vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
         scope: TransactionScope,
     ) -> ProjectionBaseInheritance:
         """Record exact base membership in constant work in the caller's writer.

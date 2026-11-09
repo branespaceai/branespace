@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.mysql.agents.composition import session as _submission_native
 from branespace.data_layer.mysql.agents.composition.session import MySQLConversationSession
 from branespace.data_layer.mysql.database.connection import (
     MySQLCleanupReceipt,
@@ -192,7 +194,7 @@ class MySQLConversationProofProvider:
             dialect="mysql",
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=lambda history: MySQLProfilePreparationChangeReader(
+            confirmation_factory=None if not readonly else lambda history: MySQLProfilePreparationChangeReader(
                 self.destination,
                 self.expected_store_id,
                 expected_revision=self.expected_revision,
@@ -362,3 +364,31 @@ class MySQLConversationProofProvider:
             expected_history=self.expected_history,
             resources=self.resources,
         )
+
+
+# Original selected provider dispatch for one closed initial-preparation read.
+_INITIAL_PREPARATION_PROVIDER = (
+    MySQLConversationProofProvider,
+    tuple((name, value) for name, value in vars(MySQLConversationProofProvider).items()
+          if name not in ("__dict__", "__weakref__")),
+)
+
+
+# One shared complete submission over this provider's original participants.
+_PERSONAL_SUBMISSION = SubmissionAdapter("mysql", MySQLConversationSession,
+    personal_reads=_submission_native._PERSONAL_READS,
+    events=_submission_native.MySQLEventStore,
+    branes=_submission_native.MySQLBraneStore,
+    relations=_submission_native.MySQLRelationStore,
+    structured_content=_submission_native.MySQLStructuredContentStore,
+    turns=_submission_native.MySQLAgentSessionTurnStore,
+    personal_turns=_submission_native.MySQLPersonalTurnStore,
+    idempotency=_submission_native.MySQLCommandIdempotencyRegistry,
+    transactions=_submission_native.MySQLUnitOfWork,
+    conversations=_submission_native.MySQLConversationMetadataStore,
+    ownership=_submission_native.MySQLResourceOwnershipStore,
+    local_identity=_submission_native.MySQLLocalIdentityStore,
+    history=_submission_native.MySQLHistoryReader,
+    intake=_submission_native.MySQLDirectIntakeGuard,
+    agent_profile_presets=_submission_native.MySQLSequentialAgentRunCompositionPresetStore,
+)

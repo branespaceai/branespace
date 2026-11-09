@@ -8,13 +8,25 @@ from branespace.app.services.agents.tools.authority.remembered_consent import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
-def render_operation_review(owner, binding, arguments, ordinal):
+def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
     remote = owner._admission._remote_tools.get(binding.digest)
     read_only = binding.payload["effective_policy"]["effect_floor"] == "read_only"
     if remote is None:
         endpoint, arguments = owner._read_typed_review(binding, arguments)
     else:
-        observation = remote._binding_observation(admitted_run=True)
+        # Review publication and revalidation own this fresh metadata read.
+        # A writer's exact selected history is also the rendering's observation
+        # point; constructing the first review still owns its independent read.
+        if phase is not None:
+            owner._journal._require_storage(phase, scope=phase.scope)
+        observation = remote._binding_observation(
+            admitted_run=True,
+            **({} if phase is None else {
+                "_storage_session": phase.session, "_transaction_scope": phase.scope,
+            }),
+        )
+        if phase is not None:
+            owner._journal._require_storage(phase, scope=phase.scope)
         endpoint = observation.selection.endpoint_projection.payload["endpoint"]
     model = owner._admission.model_scope.payload
     if owner._remote is not None:

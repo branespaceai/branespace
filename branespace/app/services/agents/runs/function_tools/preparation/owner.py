@@ -36,7 +36,6 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
     apply_cli_sequential_run_challenge_decision_with_receipt,
     apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
     prepare_durable_sequential_run_challenge,
-    read_durable_sequential_run_challenge,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     LocalSequentialRunInitialChallengePresenter,
@@ -491,13 +490,10 @@ class FunctionToolInitialRunOwner:
             )
         # Everything after initialization is post-commit, even a failed read or
         # loss of local custody. No exception here can authorize another Run.
-        consumed = read_durable_sequential_run_challenge(
-            app_home=prepared.profile.home, **self._storage, challenge_id=current.challenge_id
-        )
+        consumed = initialized.consumed_challenge
         if (
             consumed is None
             or consumed.state is not _ChallengeState.CONSUMED
-            or consumed != initialized.consumed_challenge
             or initialized.custody is None
         ):
             raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN)

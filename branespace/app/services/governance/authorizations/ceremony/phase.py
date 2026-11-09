@@ -1,6 +1,8 @@
 """Own each short sign-in observation; no database transaction spans an effect."""
 
 from contextlib import contextmanager
+from inspect import getattr_static
+from types import FunctionType
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_observed_runtime_sources,
@@ -32,11 +34,13 @@ def discovery_storage(attempt, *, readonly, live):
     if not live or selectors is None:
         # The first options lookup has not chosen exact source coordinates.
         # Non-live cleanup must not depend on a still-active source or plugin.
-        with (
-            attempt._provider.session(readonly=readonly) as storage,
-            storage.read_snapshot() if readonly else storage.transaction() as scope,
-        ):
-            yield storage, None if readonly else scope, None, None
+        with attempt._provider.phase_session(readonly=readonly) as owner:
+            if readonly:
+                with owner.admitted_read() as (storage, _):
+                    yield storage, None, None, None
+            else:
+                with owner.transaction() as (storage, scope):
+                    yield storage, scope, None, None
         return
     if attempt._source_confirmation is None:
         attempt._source_confirmation = attempt._provider.oauth_source_confirmation_reader()
@@ -48,12 +52,21 @@ def discovery_storage(attempt, *, readonly, live):
             mounted_runtime=attempt._mounted, runtime=attempt._runtime,
         ) as borrowed,
     ):
-        facts = None
+        facts = writer_participants = None
+        writer_confirmation = NotImplemented
 
         def acquire(storage, scope):
-            nonlocal facts
+            nonlocal facts, writer_confirmation, writer_participants
             if attempt._source_reader is None:
                 attempt._source_reader = storage.oauth_source_reader()
+            if not readonly:
+                confirmation = attempt._source_confirmation
+                prepare = getattr_static(confirmation, "writer_confirmation", None)
+                if type(prepare) is FunctionType:
+                    writer_confirmation = prepare(
+                        confirmation, attempt._source_reader, attempt._provider,
+                    )
+                    writer_participants = confirmation, attempt._source_reader, attempt._provider
             observation, facts = attempt._source_reader.acquire(
                 storage, **selectors, plugin_ids=borrowed.plugin_ids, runtime_cursor=borrowed.cursor,
             )
@@ -63,7 +76,16 @@ def discovery_storage(attempt, *, readonly, live):
             from .discovery import OAuthDiscoveryUnavailable
 
             borrowed.require_current()
-            current = attempt._source_confirmation.observe_phase(facts.confirmation, cursor=cursor)
+            current = NotImplemented
+            if (
+                writer_confirmation is not NotImplemented
+                and attempt._source_confirmation is writer_participants[0]
+                and attempt._source_reader is writer_participants[1]
+                and attempt._provider is writer_participants[2]
+            ):
+                current = writer_confirmation(storage, scope, facts.confirmation, cursor=cursor)
+            if current is NotImplemented:
+                current = attempt._source_confirmation.observe_phase(facts.confirmation, cursor=cursor)
             if not facts.same_dependencies(current):
                 raise OAuthDiscoveryUnavailable
             borrowed.require_current()

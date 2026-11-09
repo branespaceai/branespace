@@ -10,6 +10,10 @@ from typing import Any
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.tool_invocations.pending_history import (
+    capture_history_readers,
+    pending_history_inputs,
+)
 from branespace.data_layer.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
@@ -584,6 +588,10 @@ class PostgreSQLToolInvocationStore:
             nullcontext()
             if self._connection.info.transaction_status != TransactionStatus.IDLE
             else postgresql_read_snapshot(self._connection),
+            pending_history_inputs(
+                self, dialect="postgresql", implementations=_PENDING_HISTORY_READERS,
+                reservations_query=_PENDING_RESERVATIONS_QUERY,
+            ) as inputs,
         ):
             return self._available_call_ordinal(
                 job_id=job_id,
@@ -595,6 +603,7 @@ class PostgreSQLToolInvocationStore:
                 limits=limits,
                 argument_bytes=argument_bytes,
                 result_limit_bytes=result_limit_bytes,
+                **({} if inputs is None else {"_history_inputs": inputs}),
             )
 
     def _available_call_ordinal(
@@ -611,6 +620,7 @@ class PostgreSQLToolInvocationStore:
         result_limit_bytes,
         pending_move_id=None,
         nonce=None,
+        _history_inputs=None,
     ):
         for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
             require_correlation_id(identity)
@@ -633,17 +643,19 @@ class PostgreSQLToolInvocationStore:
         ):
             raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
         limits = limits.payload
-        rows = self._connection.execute(
-            """SELECT (payload_json::jsonb ->> 'invocation_id') AS invocation_id FROM events
-               WHERE source = %s AND event_type = %s AND (payload_json::jsonb ->> 'run_id') = %s
-               ORDER BY sequence LIMIT %s""",
-            (
-                TOOL_INVOCATION_EVENT_SOURCE,
-                TOOL_INVOCATION_RESERVED_EVENT,
-                run_id,
-                MAX_TOOL_CALLS + 1,
-            ),
-        ).fetchall()
+        rows = (
+            _history_inputs.acquire(run_id=run_id, job_id=job_id)
+            if _history_inputs is not None else
+            self._connection.execute(
+                _PENDING_RESERVATIONS_QUERY,
+                (
+                    TOOL_INVOCATION_EVENT_SOURCE,
+                    TOOL_INVOCATION_RESERVED_EVENT,
+                    run_id,
+                    MAX_TOOL_CALLS + 1,
+                ),
+            ).fetchall()
+        )
         if len(rows) >= MAX_TOOL_CALLS:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
         previous = [self._read(row["invocation_id"]) for row in rows]
@@ -665,9 +677,11 @@ class PostgreSQLToolInvocationStore:
         expected_moves = {record.reservation.payload["move_id"] for record in previous}
         if pending_move_id is not None:
             expected_moves.add(pending_move_id)
-        moves = self._runtime.list_moves_for_run(run_id)
+        moves = (self._runtime.list_moves_for_run(run_id) if _history_inputs is None
+                 else _history_inputs.moves())
         completed_prefix = moves if pending_move_id is None else moves[:-1]
-        run, job = self._runtime.get_run(run_id), self._runtime.get_job(job_id)
+        run, job = ((self._runtime.get_run(run_id), self._runtime.get_job(job_id))
+                    if _history_inputs is None else _history_inputs.parents())
         if (
             run is None
             or job is None
@@ -775,4 +789,15 @@ _READBACK_READERS = graph_reader_implementations(
     PostgreSQLBraneStore, PostgreSQLRelationStore, PostgreSQLRuntimeStore,
     PostgreSQLToolDelegationStore, PostgreSQLRememberedToolApprovalStore,
     PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLBraneStore,
+)
+
+
+_PENDING_RESERVATIONS_QUERY = (
+    "SELECT (payload_json::jsonb ->> 'invocation_id') AS invocation_id FROM events\n"
+    '               WHERE source = %s AND event_type = %s AND (payload_json::jsonb ->> '
+    "'run_id') = %s\n"
+    '               ORDER BY sequence LIMIT %s'
+)
+_PENDING_HISTORY_READERS = capture_history_readers(
+    PostgreSQLToolInvocationStore, PostgreSQLRuntimeStore, _READBACK_READERS,
 )

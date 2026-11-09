@@ -2,6 +2,7 @@
 
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.mysql.database.statements import execute, execute_many, row, rows
+from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class MySQLMemoryCorpusStore(SelectedMemoryCorpusStore):
@@ -101,12 +102,11 @@ class MySQLMemoryCorpusStore(SelectedMemoryCorpusStore):
 
     def _insert_space(self, values):
         self._execute(
-            (
-                "INSERT INTO relevance_vector_spaces(space_digest, provider_id, provider_plugin_id, "
-                "provider_artifact_digest, model_id, revision_kind, revision_id, dimensions, "
-                "query_preprocessing_id, document_preprocessing_id, normalization) VALUES (%(1)s, %(2)s, %(3)s, "
-                "%(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s)"
-            ),
+            "INSERT INTO relevance_vector_spaces(space_digest,"
+            + ",".join(SPACE_COLUMNS)
+            + ") VALUES ("
+            + ",".join(f"%({index})s" for index in range(1, len(SPACE_COLUMNS) + 2))
+            + ")",
             values,
         )
 

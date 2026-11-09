@@ -31,7 +31,10 @@ from branespace.data_layer.transactions.observations import (
 )
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
-from branespace.kernel.domain.agents.sessions.personal_turns import require_turn_facts
+from branespace.kernel.domain.agents.sessions.personal_turns import (
+    require_local_scope,
+    require_turn_facts,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
     AgentSessionTurnAttachment,
@@ -207,3 +210,27 @@ class PersonalTurnReadAdapter:
             elif witness[0]["ptr_attachment_graph"]:
                 raise AgentSessionTurnValidationError("Accepted turn attachment projection is unavailable.")
         return record
+
+
+def acknowledge_personal_write(personal, result, principal, current):
+    """Validate the new canonical turn in its original writer, never a later read."""
+    adapter = personal._read_adapter
+    if type(adapter) is PersonalTurnReadAdapter and type(result) is AgentSessionTurnRecord:
+        observed = adapter.acquire(
+            personal,
+            result.turn_id,
+            principal,
+            current,
+            before_sequence=None,
+            ownership=None,
+        )
+        if observed is not NotImplemented:
+            # The writer may have changed canonical facts since _snapshot.
+            # Its earlier operator check cannot authorize this new receipt.
+            require_local_scope(personal._identities.read(), principal)
+            if type(observed) is not AgentSessionTurnRecord or observed != result:
+                raise AgentSessionTurnValidationError(
+                    "Personal turn write has no exact canonical receipt."
+                )
+            return result
+    return personal._validate(result, personal._facts(result.turn_id), principal, current)

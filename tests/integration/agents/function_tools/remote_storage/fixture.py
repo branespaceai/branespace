@@ -11,9 +11,6 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
@@ -234,7 +231,7 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
         return FunctionToolRunAdmission(
             **(
                 dict(
-                    storage=self.storage,
+                    storage=self.run_storage,
                     expected_history=self.history,
                     binding=self.outer,
                     job_id=self.parents["job_id"],
@@ -249,9 +246,8 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
             )
         )
 
-    def current_boundary(self, scope, selected):
-        self.storage.require_participants(scope)
-        self.storage.history.require_current(self.history, scope=scope)
+    def current_boundary(self, scope, selected, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         return FunctionToolRuntimeEvidence(self.profile.agent.generation, self.profile._manifests)
 
     def grant_rows(self):
@@ -263,23 +259,25 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
         )
 
     def prepare_execution(self, *, approve=True):
-        grants = ScopedPermissionGrantService(
-            grants=self.storage.scoped_permissions,
-            events=self.storage.events,
-            transactions=self.storage,
-        )
-        for capability, risk, scope in self.grant_rows():
-            grants.grant(
-                caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
-                capability_name=capability,
-                risk_class=risk,
-                authority_scope_schema_id=scope.schema_id,
-                authority_scope_digest=scope.digest,
-                authority_scope=scope.payload,
-                actor_id="fixture.operator",
+        with self.provider.session() as storage, storage.transaction() as transaction_scope:
+            grants = ScopedPermissionGrantService(
+                grants=storage.scoped_permissions,
+                events=storage.events,
+                transactions=storage.transactions,
             )
-        with runtime_currentness_transaction(self.storage) as scope:
-            requirements = self.gate.derive_requirements(scope=scope)
+            for capability, risk, scope in self.grant_rows():
+                grants.grant_in_current_transaction(
+                    scope=transaction_scope,
+                    caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
+                    capability_name=capability,
+                    risk_class=risk,
+                    authority_scope_schema_id=scope.schema_id,
+                    authority_scope_digest=scope.digest,
+                    authority_scope=scope.payload,
+                    actor_id="fixture.operator",
+                )
+        with self.run_storage.write("derive_tool_requirements") as phase:
+            requirements = self.gate.derive_requirements(scope=phase.scope, phase=phase)
         self.now = datetime.now(UTC).replace(microsecond=0)
         self.issued = self.now.strftime("%Y-%m-%dT%H:%M:%SZ")
         self.deadline = (self.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -302,7 +300,7 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
         if approve:
             self._approve_initial_proposal(requirements)
         self.journal = FunctionToolInvocationJournal(
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(
@@ -368,10 +366,10 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
             now=self.issued,
             presenter_decision_proof_digest=DIGEST,
         )
-        with self.storage.transaction() as scope:
-            self.storage.tool_approvals.create_prepared(scope=scope, approval=prepared)
-            self.storage.tool_approvals.compare_and_set(
-                scope=scope,
+        with self.run_storage.write("fixture_approve_proposal") as phase:
+            phase.session.tool_approvals.create_prepared(scope=phase.scope, approval=prepared)
+            phase.session.tool_approvals.compare_and_set(
+                scope=phase.scope,
                 expected=prepared,
                 replacement=self.approved,
                 transitioned_at=self.issued,

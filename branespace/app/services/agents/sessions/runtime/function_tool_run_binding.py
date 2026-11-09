@@ -6,6 +6,8 @@ canonical turn state, exact saved selection and approved request must agree.
 
 from __future__ import annotations
 
+from types import FunctionType
+
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
@@ -44,6 +46,7 @@ from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
     validate_function_tool_turn_run_bound,
 )
+from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnConsentFacts
 
 
 class FunctionToolTurnBindingUnavailable(RuntimeError):
@@ -141,11 +144,30 @@ def _turn_for_consent(connection, consent, *, storage):
     if consent.remote is not None:
         consent.remote.require_in_session(storage)
     metadata = plan["request"]["metadata"]["branespace.conversation_turn.v1"]
-    rows = storage.function_tool_turns.by_id(metadata["turn_id"])
+    store = storage.function_tool_turns
+    reader = None
+    if type(store).__getattribute__ is object.__getattribute__:
+        descriptor = vars(type(store)).get("consent_facts")
+        if type(descriptor) is FunctionType and "consent_facts" not in vars(store):
+            reader = descriptor.__get__(store, type(store))
+    facts = NotImplemented if reader is None else reader(
+        metadata["turn_id"], caller_session=storage,
+    )
+    if facts is NotImplemented:
+        rows = store.by_id(metadata["turn_id"])
+    elif facts is None:
+        rows = None
+    elif type(facts) is FunctionToolTurnConsentFacts:
+        rows = facts.rows
+    else:
+        raise ValueError
     if rows is None:
         raise ValueError
     turn = require_function_tool_turn(rows)
-    require_private_turn_in_session(storage, turn)
+    if facts is NotImplemented:
+        require_private_turn_in_session(storage, turn)
+    elif facts.private_turns != (turn,):
+        raise ValueError
     profile, binding = consent.profile.record, consent.binding.payload
     if (
         turn.state is not AgentSessionTurnState.RUNNING
@@ -189,6 +211,7 @@ def _turn_for_consent(connection, consent, *, storage):
         text_blocks=request.text_goals,
         actor=plan["actor_id"],
         storage=storage,
+        facts=None if facts is NotImplemented else facts,
     )
     from branespace.app.services.agents.sessions.context.function_tool_context import (
         require_function_tool_turn_context,
@@ -198,18 +221,41 @@ def _turn_for_consent(connection, consent, *, storage):
     return rows
 
 
+def require_function_tool_initial_input(*, consent, turn, storage):
+    """Refresh exact submitted content in the existing initial disclosure read."""
+    try:
+        storage.require_coherent_read()
+        plan = consent.prepare_result.plan.payload
+        request = AgentRunRequest.from_sequential_payload(plan["request"])
+        _require_submitted_input(
+            None, home=consent.profile.home, turn=turn, text_blocks=request.text_goals,
+            actor=plan["actor_id"], storage=storage,
+        )
+    except Exception:
+        raise FunctionToolTurnBindingUnavailable() from None
+
+
 def _require_submitted_input(
-    connection, *, home, turn, text_blocks, actor="local.node.operator", storage
+    connection, *, home, turn, text_blocks, actor="local.node.operator", storage, facts=None
 ):
     if connection is not None:
         raise ValueError
     events, branes, relations = storage.events, storage.branes, storage.relations
-    for identity, kind in (
+    if facts is not None and (
+        type(facts) is not FunctionToolTurnConsentFacts
+        or facts.rows.turn != turn or len(facts.branes) != 2 or len(facts.brane_events) != 2
+        or len(facts.relations) != 3 or len(facts.relation_events) != 2
+    ):
+        raise ValueError
+    for index, (identity, kind) in enumerate((
         (turn.conversation_id, CORE_CONVERSATION_BRANE_TYPE),
         (turn.submitted_message_id, CORE_MESSAGE_BRANE_TYPE),
-    ):
-        brane = branes.get_brane(identity)
-        event = None if brane is None else events.get_event(brane.source_event_id)
+    )):
+        if facts is None:
+            brane = branes.get_brane(identity)
+            event = None if brane is None else events.get_event(brane.source_event_id)
+        else:
+            brane, event = facts.branes[index], facts.brane_events[index]
         if (
             brane is None
             or brane.brane_type != kind
@@ -227,10 +273,10 @@ def _require_submitted_input(
         target_id=turn.submitted_message_id,
         relation_types=(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
         limit=2,
-    )
+    ) if facts is None else facts.relations[0]
     if len(contents) != 1:
         raise ValueError
-    for kind, members in (
+    for index, (kind, members) in enumerate((
         (
             CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
             (
@@ -245,15 +291,22 @@ def _require_submitted_input(
                 ("content", RelationTargetType.OBJECT, turn.submitted_content_object_id),
             ),
         ),
-    ):
+    )):
         participants = tuple(
             RelationParticipant(role=role, target_type=target, target_id=identity, position=index)
             for index, (role, target, identity) in enumerate(members, 1)
         )
-        relation = relations.find_relation_by_type_and_participants(
-            relation_type=kind, participants=participants
-        )
-        event = None if relation is None else events.get_event(relation.source_event_id)
+        if facts is None:
+            relation = relations.find_relation_by_type_and_participants(
+                relation_type=kind, participants=participants
+            )
+            event = None if relation is None else events.get_event(relation.source_event_id)
+        else:
+            found = facts.relations[index + 1]
+            if len(found) > 1:
+                raise ValueError
+            relation = found[0] if found else None
+            event = facts.relation_events[index]
         if (
             relation is None
             or relation.weight != 1

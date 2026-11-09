@@ -82,6 +82,44 @@ def _provenance(artifact):
     }
 
 
+def require_message_image_evidence(
+    storage, *, source, facet, evidence, source_plugin_id, semantic_facets
+):
+    """Validate retained raster provenance before vectors or claims leave their owner.
+
+    Rebuild the sealed material identity from canonical graph facts in the
+    caller's snapshot. No file read, model call or retained authority answer.
+    """
+    candidates = tuple(item for item in semantic_facets if item.facet_id == facet["facet_id"])
+    if len(candidates) != 1 or (position := generated_image_position(candidates[0])) is None:
+        raise ValueError("message image facet is unavailable")
+    expected_facet = {
+        "source_plugin_id": source_plugin_id,
+        "facet_id": candidates[0].facet_id,
+        "facet_declaration_digest": semantic_facet_declaration_digest(
+            source_plugin_id, candidates[0]
+        ),
+    }
+    if facet != expected_facet:
+        raise ValueError("message image facet changed")
+    artifact = _message_image_artifact(storage, source=source, position=position)
+    if artifact is None or not artifact.media_type.startswith("image/"):
+        raise ValueError("message image source is unavailable")
+    digest = (
+        "sha256:"
+        + hashlib.sha256(
+            canonical_json_bytes(
+                {"target": source.reference, "facet": facet, **_provenance(artifact)}
+            )
+        ).hexdigest()
+    )
+    if evidence != {
+        "evidence_type_id": "relevance.material.raster_image.v1",
+        "evidence_digest": digest,
+    }:
+        raise ValueError("message image evidence changed")
+
+
 def _message_image_artifact(storage, *, source, position):
     if type(position) is not int or not 1 <= position <= 4:
         raise ValueError("message image position is unavailable")

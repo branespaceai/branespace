@@ -66,7 +66,7 @@ def _lineage_query(identity, dialect):
     return query, parameters, event
 
 
-def _selection_query(identity, dialect):
+def _selection_query(identity, dialect, *, catalog_parts=None):
     def bind(name):
         return _bind(dialect, name)
 
@@ -91,7 +91,18 @@ def _selection_query(identity, dialect):
             "peer_role,peer_target_type,peer_target_id) AS ordinal FROM relation_adjacency "
             f"WHERE relation_id IN (SELECT id FROM cs_relation WHERE relation_type={bind('cs_relation_kind')})"
         )
+    fields = _FIELDS
     ctes, owners, columns = [], [], []
+    if catalog_parts is not None:
+        # The saved-catalog owner adds its one current connection/conflict row.
+        # Selection history remains complete and streamed in canonical order.
+        prefix, query, catalog_fields, bindings = catalog_parts
+        if set(parameters).intersection(bindings):
+            raise ValueError
+        parameters.update(bindings)
+        ctes.append(prefix)
+        queries["catalog"] = query
+        fields = {**_FIELDS, "catalog": catalog_fields}
     for kind, query in queries.items():
         name, alias = "cs_" + kind, "v_" + kind
         key = "e_id" if kind == "lineage" else (
@@ -99,7 +110,7 @@ def _selection_query(identity, dialect):
         position = {"lineage": "e_sequence", "participant": "position", "adjacency": "ordinal"}.get(kind, "0")
         ctes.append(name + " AS (" + query + ")")
         keys = f"SELECT '{name}' AS record_role,{key} AS record_key,{position} AS record_position FROM {name}"
-        selected = {name + "_" + field: alias + "." + field for field in _FIELDS[kind]}
+        selected = {name + "_" + field: alias + "." + field for field in fields[kind]}
         join = f"LEFT JOIN {name} {alias} ON k.record_role='{name}' AND {alias}.{key}=k.record_key"
         if position != "0":
             join += f" AND {alias}.{position}=k.record_position"
@@ -113,10 +124,10 @@ def _selection_query(identity, dialect):
             name = "cs_" + kind
             key = "e_id" if kind == "lineage" else "relation_id" if kind == "participant" else "id"
             position = {"lineage": "v.e_sequence", "participant": "v.position"}.get(kind, "0")
-            selected = {name + "_" + field: "v." + field for field in _FIELDS[kind]}
-            fields = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
+            selected = {name + "_" + field: "v." + field for field in fields[kind]}
+            projection = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
             branches.append(f"SELECT '{name}' AS record_role,v.{key} AS record_key,"
-                            f"{position} AS record_position," + fields + " FROM " + name + " v")
+                            f"{position} AS record_position," + projection + " FROM " + name + " v")
         result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
     elif dialect in ("oracle", "sqlserver"):
         # Independent owner branches avoid expanding native CLOB join plans.
@@ -163,31 +174,36 @@ def read_selection_snapshot(store, identity, *, dialect, implementations):
     reader = (store._connection.execute(query, parameters) if dialect in ("sqlite", "postgresql") else
               import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
                   store._connection, query, parameters))
+    with closing(reader):
+        return _decode_selection_rows(store, identity, reader, dialect=dialect, event=event)
+
+
+def _decode_selection_rows(store, identity, reader, *, dialect, event):
+    """Replay the complete ordinary stream; the caller owns its native cursor."""
     groups = {kind: [] for kind in _FIELDS if kind != "lineage"}
     current = first = relation_event = None
-    with closing(reader):
-        for row in reader:
-            kind = row["record_role"].removeprefix("cs_")
-            value = {field: row[f"cs_{kind}_{field}"] for field in _FIELDS[kind]}
-            if kind != "lineage":
-                groups[kind].append(value)
-                continue
-            item = event({field: value[f"e_{field}"] for field in _EVENT})
-            if (item.source, item.actor_id) != (REMOTE_CLIENT_SELECTION_EVENT_SOURCE, "local.node.operator"):
-                raise ValueError("remote_client_selection_source_invalid")
-            current = replay_remote_client_selection(
-                current, item.event_type, parse_bounded_json(value["e_payload_json"], maximum_bytes=65_536),
-            )
-            if current.payload["selection_id"] != identity:
-                raise ValueError("remote_client_selection_identity_invalid")
-            parent = None if value["p_id"] is None else event(
-                {field: value[f"p_{field}"] for field in _EVENT},
-            )
-            store._require_connection_event(current, before_sequence=item.sequence, event=parent)
-            if first is None:
-                first = item
-            if item.event_type == REMOTE_CLIENT_SELECTION_EVENTS[0]:
-                relation_event = item
+    for row in reader:
+        kind = row["record_role"].removeprefix("cs_")
+        value = {field: row[f"cs_{kind}_{field}"] for field in _FIELDS[kind]}
+        if kind != "lineage":
+            groups[kind].append(value)
+            continue
+        item = event({field: value[f"e_{field}"] for field in _EVENT})
+        if (item.source, item.actor_id) != (REMOTE_CLIENT_SELECTION_EVENT_SOURCE, "local.node.operator"):
+            raise ValueError("remote_client_selection_source_invalid")
+        current = replay_remote_client_selection(
+            current, item.event_type, parse_bounded_json(value["e_payload_json"], maximum_bytes=65_536),
+        )
+        if current.payload["selection_id"] != identity:
+            raise ValueError("remote_client_selection_identity_invalid")
+        parent = None if value["p_id"] is None else event(
+            {field: value[f"p_{field}"] for field in _EVENT},
+        )
+        store._require_connection_event(current, before_sequence=item.sequence, event=parent)
+        if first is None:
+            first = item
+        if item.event_type == REMOTE_CLIENT_SELECTION_EVENTS[0]:
+            relation_event = item
     if current is None:
         if groups["brane"]:
             raise RemoteClientSelectionPersistenceError("remote_client_selection_lineage_missing")

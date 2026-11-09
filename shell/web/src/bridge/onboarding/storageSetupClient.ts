@@ -142,7 +142,10 @@ export function parseStorageSetupSnapshot(value: unknown, generationId: string):
   if (retained.some(row => row.state !== "abandoned") || retained.length + (intent ? 1 : 0) > 8 ||
     new Set([...retained, ...(intent ? [intent] : [])].map(row => row.intent_id)).size !== retained.length + (intent ? 1 : 0)) invalid();
   const testKeys = v.operation && typeof v.operation === "object" && "connection_test_id" in v.operation ? ["connection_test_id"] : [];
-  const operation = record(v.operation, ["state", "error_code", ...testKeys]);
+  const indexKeys = v.operation && typeof v.operation === "object" && "native_index" in v.operation ? ["native_index"] : [];
+  const operation = record(v.operation, ["state", "error_code", ...testKeys, ...indexKeys]);
+  const nativeIndex = operation.native_index == null ? null : record(operation.native_index, ["state", "guidance"]);
+  if (nativeIndex !== null && (operation.state !== "completed" || operation.error_code !== null)) invalid();
   const recovery = v.recovery === null ? null : record(v.recovery, ["profile", "engine", "provider_id", "artifact_digest", "binding_digest"]);
   return Object.freeze({ schema: "branespace.storage_setup.snapshot.v1", generation_id: generationId,
     state: choice(v.state, ["blank", "setup", "personal_ready", "managed_storage_ready", "recovery_required"] as const),
@@ -153,6 +156,10 @@ export function parseStorageSetupSnapshot(value: unknown, generationId: string):
       state: choice(operation.state, ["idle", "running", "completed", "unavailable", "outcome_unknown"] as const),
       error_code: operation.error_code === null ? null : choice(operation.error_code, ERRORS),
       ...(operation.connection_test_id == null ? {} : { connection_test_id: uuid(operation.connection_test_id) }),
+      ...(nativeIndex === null ? {} : { native_index: Object.freeze({
+        state: choice(nativeIndex.state, ["ready", "configuration_required", "unavailable"] as const),
+        guidance: choice(nativeIndex.guidance, ["oracle_vector_pool"] as const),
+      }) }),
     }) });
 }
 export function createStorageSetupOperations(authority: StorageSetupAuthority): StorageSetupOperations {

@@ -7,6 +7,7 @@ Lifecycle publication and cross-thread cancellation have separate owners.
 from contextlib import contextmanager
 from dataclasses import replace
 from threading import get_ident
+from types import FunctionType
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
@@ -30,6 +31,7 @@ from branespace.app.services.agents.sessions.personal.artifacts import (
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
 from branespace.app.services.agents.tools.preparation.profile import _require_typed_authorizations
+from branespace.app.services.agents.tools.preparation.services import require_profile_tool_services
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_BRANE_TYPE,
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
@@ -69,6 +71,7 @@ from branespace.kernel.ports.tools.currentness import (
     FunctionToolInvocationCurrentnessFacts,
     FunctionToolInvocationCurrentnessRequest,
     FunctionToolMoveCurrentnessRequest,
+    PublicCatalogCompositionUnsupported,
 )
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -129,6 +132,11 @@ class SelectedFunctionToolCurrentness:
         live._require_live_worker(allow_ready=False)
 
     def require_profile_configuration(self, live, *, cancellation=False, phase=None):
+        with self.observe_profile_configuration(live, cancellation=cancellation, phase=phase):
+            pass
+
+    @contextmanager
+    def observe_profile_configuration(self, live, *, cancellation=False, phase=None):
         """Host metadata joins a serialized writer, never a plugin callback."""
         from branespace.app.services.agents.tools.preparation.profile import (
             FunctionToolProfileConfigurationChanged,
@@ -146,11 +154,13 @@ class SelectedFunctionToolCurrentness:
                 with live._profile._configuration_in_storage(
                     phase.session, scope=phase.scope, cancellation=cancellation,
                 ):
-                    pass
+                    yield
             elif cancellation:
                 live._profile._require_configuration_metadata_current()
+                yield
             else:
                 live._profile._require_configuration_current()
+                yield
         except FunctionToolProfileConfigurationChanged:
             raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
         except FunctionToolProfileUnavailable:
@@ -193,8 +203,10 @@ class SelectedFunctionToolCurrentness:
         result_release=False,
         persistence=None,
         _remote_observations=None,
-        resolve_computer=True,
+        resolve_computer=False,
     ):
+        # Owned metadata phases inspect the captured Computer identity. Actual
+        # effect admission resolves it outside storage, then reads authority again.
         from branespace.app.services.agents.tools.authority.admission import (
             FunctionToolRuntimeEvidence,
         )
@@ -298,7 +310,7 @@ class SelectedFunctionToolCurrentness:
         require_private_attachments(self._home, session, principal, owned.attachments, record=owned)
         return rows
 
-    def lifecycle(self, live, *, phase, scope, job, run, delegation, storage_phase):
+    def lifecycle(self, live, *, phase, scope, job, run, delegation, storage_phase, row_read=None):
         """Acquire the terminal parents and private turn together, then validate.
 
         The returned rows belong only to this lifecycle inspection. Receipt
@@ -336,7 +348,12 @@ class SelectedFunctionToolCurrentness:
             turn.turn_id, turn.conversation_id, turn.accepted_event_sequence,
             turn.execution_profile,
         )
-        facts = session.read_function_tool_invocation_currentness(request, scope=scope)
+        if row_read is None:
+            facts = session.read_function_tool_invocation_currentness(request, scope=scope)
+        else:
+            from .terminal_facts import read_terminal_parent_rows
+
+            facts = read_terminal_parent_rows(row_read, live=live, phase=storage_phase)
         _require_private_invocation_facts(facts, request, self._execution_profile)
         if (facts.job, facts.run, facts.delegation) != (job, run, delegation):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED, None
@@ -445,6 +462,9 @@ class SelectedFunctionToolCurrentness:
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _borrow_observed_runtime_sources,
         )
+        from branespace.app.services.governance.connections.catalog.bindings import (
+            prepare_public_context_sources,
+        )
 
         profile = live._profile
         native = tuple((name, capability, getattr(profile, name)) for name, capability in (
@@ -472,65 +492,76 @@ class SelectedFunctionToolCurrentness:
             mounted_runtime=profile.mounted_runtime, runtime=profile.agent.generation,
             include_source_inputs=False,
         ) as runtime:
-            # Pure Context checks share fresh model/Run/Memory/Context facts.
-            # They do not resolve a Computer resource. Retained tool sources
-            # and remote parents still own real callbacks; actual model
-            # admission also resolves participants before its final read.
-            pure_context = (context_request is not None and not provider_entry
-                            and not sources and self._remote_context is None)
-            boundaries = (1,) if pure_context else (0, 1)
-            for boundary in boundaries:
-                runtime.require_current()
-                live._require_live_worker(allow_ready=False)
-                memory_request = self._memory_request(live)
-                observation = profile._capture_configuration_observation()
-                try:
-                    request = FunctionToolCurrentnessRequest(
-                        acquisition_id=str(uuid4()), history=self.history,
-                        job_id=live._job.id, run_id=live._run.id,
-                        delegation_id=live._delegation.delegation_id,
-                        expected_profile=profile.record, expected_turn=live._turn,
-                        expected_principal=live._principal, expected_moves=moves,
-                        model_policy=model_policy, model_round_ordinal=model_round_ordinal,
-                        grants=tuple(dict.fromkeys((*selectors, *(
-                            () if memory_request is None else memory_request.scoped_grants
-                        )))), profile_cursor=observation.cursor,
-                        profile_dependencies=observation.dependency_keys,
-                        runtime_cursor=self._runtime_cursor(runtime, memory_request),
-                        read_steering_inputs=read_steering_inputs and boundary == 1,
-                        context=context_request if boundary == 1 else None,
+            # Only original warm public metadata joins the callback-free cut.
+            plan = (prepare_public_context_sources(live, self, sources)
+                    if context_request is not None and not provider_entry and sources else None)
+            for public in ((plan, None) if plan is not None else (None,)):
+                pure_context = (context_request is not None and not provider_entry
+                                and not sources and self._remote_context is None) or public is not None
+                boundaries = (1,) if pure_context else (0, 1)
+                for boundary in boundaries:
+                    runtime.require_current()
+                    live._require_live_worker(allow_ready=False)
+                    memory_request = self._memory_request(live)
+                    observation = profile._capture_configuration_observation()
+                    try:
+                        request = FunctionToolCurrentnessRequest(
+                            acquisition_id=str(uuid4()), history=self.history,
+                            job_id=live._job.id, run_id=live._run.id,
+                            delegation_id=live._delegation.delegation_id,
+                            expected_profile=profile.record, expected_turn=live._turn,
+                            expected_principal=live._principal, expected_moves=moves,
+                            model_policy=model_policy, model_round_ordinal=model_round_ordinal,
+                            grants=tuple(dict.fromkeys((*selectors, *(
+                                () if memory_request is None else memory_request.scoped_grants
+                            )))), profile_cursor=observation.cursor,
+                            profile_dependencies=observation.dependency_keys,
+                            runtime_cursor=self._runtime_cursor(runtime, memory_request),
+                            read_steering_inputs=read_steering_inputs and boundary == 1,
+                            context=context_request if boundary == 1 else None,
+                            public_catalogs=() if public is None else public.selectors,
+                        )
+                    except BaseException:
+                        profile._configuration.lease.fail_observation(observation)
+                        raise
+                    facts = self._acquire_configuration_facts(profile, runtime, observation, request)
+                    if facts is NotImplemented:
+                        break
+                    rows = self.require_closed_facts(facts, request=request)
+                    self._require_memory_facts(live, memory_request, facts)
+                    live._require_parent_facts(facts.job, facts.run, facts.delegation)
+                    if (facts.job, facts.run) != parents or live._require_turn_claim_rows(rows) != live._turn:
+                        raise ValueError("function_tool_session_lineage_changed")
+                    move = moves[-1]
+                    live._require_model_move_facts(
+                        move, facts.move_prefix, move.id, move.sequence, MoveState.RUNNING,
                     )
-                except BaseException:
-                    profile._configuration.lease.fail_observation(observation)
-                    raise
-                facts = self._acquire_configuration_facts(profile, runtime, observation, request)
-                rows = self.require_closed_facts(facts, request=request)
-                self._require_memory_facts(live, memory_request, facts)
-                live._require_parent_facts(facts.job, facts.run, facts.delegation)
-                if (facts.job, facts.run) != parents or live._require_turn_claim_rows(rows) != live._turn:
-                    raise ValueError("function_tool_session_lineage_changed")
-                move = moves[-1]
-                live._require_model_move_facts(
-                    move, facts.move_prefix, move.id, move.sequence, MoveState.RUNNING,
-                )
-                require_model_release_facts(admission, facts, evidence, sources)
-                for _, capability, prepared in native:
-                    authority = prepared.authority_scope
-                    require_grant_facts(
-                        facts, caller, capability, RiskClass.HIGH, authority.schema_id,
-                        authority.digest, canonical_json_bytes(authority.payload),
-                    )
-                live._require_live_worker(allow_ready=False)
-                if boundary == 0:
-                    self._require_callbacks_with_runtime(
-                        live, facts, sources, runtime=runtime,
-                        resolve_computer=context_request is None or provider_entry,
-                    )
-            return facts
+                    require_model_release_facts(admission, facts, evidence, sources)
+                    for _, capability, prepared in native:
+                        authority = prepared.authority_scope
+                        require_grant_facts(
+                            facts, caller, capability, RiskClass.HIGH, authority.schema_id,
+                            authority.digest, canonical_json_bytes(authority.payload),
+                        )
+                    live._require_live_worker(allow_ready=False)
+                    if boundary == 0:
+                        self._require_callbacks_with_runtime(
+                            live, facts, sources, runtime=runtime,
+                            resolve_computer=context_request is None or provider_entry,
+                        )
+                    elif public is not None and public.apply(facts, runtime) is NotImplemented:
+                        break
+                else:
+                    return facts
 
     def _acquire_configuration_facts(self, profile, runtime, observation, request):
         try:
             facts = self.storage.currentness_facts(request)
+        except PublicCatalogCompositionUnsupported:
+            if not getattr(request, "public_catalogs", ()):
+                profile._configuration.lease.fail_observation(observation)
+                raise
+            return NotImplemented
         except BaseException:
             profile._configuration.lease.fail_observation(observation)
             raise
@@ -701,7 +732,7 @@ class SelectedFunctionToolCurrentness:
             callback(live, facts.delegation, sources, resolve_computer=resolve_computer)
 
     def _require_participant_callbacks(
-        self, live, delegation, sources, *, runtime_observation=None, resolve_computer=True,
+        self, live, delegation, sources, *, runtime_observation=None, resolve_computer=True, public_catalogs=None,
     ):
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolSessionUnavailable,
@@ -727,7 +758,7 @@ class SelectedFunctionToolCurrentness:
         if computer is not SEQUENTIAL_EXECUTION_CURRENT:
             raise _FunctionToolCurrentnessReadUnavailable("function_tool_session_computer_unavailable")
         _require_typed_authorizations(live._profile, selected=sources)
-        observations = {}
+        observations = {} if public_catalogs is None else public_catalogs[0].observations(*public_catalogs[1:])
         for tool in live._profile.remote_tools:
             if tool.binding.digest in sources:
                 tool._require_result_release_with_observations(observations)
@@ -793,9 +824,16 @@ def _require_attachment_facts(facts, request):
 
 _ORIGINAL_COMPOSITION_READERS = tuple(
     (name, getattr(SelectedFunctionToolCurrentness, name))
-    for name in ("turn", "initial_composition", "composition")
+    for name in ("turn", "initial_composition", "composition",
+                 "require_profile_configuration", "observe_profile_configuration")
 )
 _ORIGINAL_PARTICIPANT_CALLBACKS = SelectedFunctionToolCurrentness._require_participant_callbacks
+_PUBLIC_CONTEXT_AUTHORIZATION = (_require_typed_authorizations, require_profile_tool_services)
+_PUBLIC_CONTEXT_DISPATCH = tuple(
+    (name, value) for name, value in vars(SelectedFunctionToolCurrentness).items()
+    if type(value) in (FunctionType, staticmethod, classmethod, property)
+)
+_ORIGINAL_TERMINAL_LIFECYCLE = SelectedFunctionToolCurrentness.lifecycle
 
 
 def uses_original_invocation_currentness(live):
@@ -830,6 +868,15 @@ def uses_original_invocation_currentness(live):
 @contextmanager
 def invocation_parent_rows(live, phase):
     """Share one set of raw rows within a native-guarded callback interval."""
+    from branespace.app.services.agents.tools.execution.model_claim_inputs import (
+        current_claim_inputs,
+    )
+
+    claim = current_claim_inputs(phase)
+    if claim is not None and claim.rows.live is live:
+        yield claim.rows
+        claim.require()
+        return
     turn = live._turn
     if (turn is None or turn.attachments
             or not uses_original_invocation_currentness(live)):

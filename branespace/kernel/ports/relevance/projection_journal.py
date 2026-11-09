@@ -89,7 +89,7 @@ class ProjectionOperationRecord:
             or recovery != (self.recovery_request_digest is not None)
             or (not recovery and self.execute_request_digest is None)
             or (
-                self.state in {ProjectionOperationState.RESERVED, ProjectionOperationState.ABORTED}
+                self.state is ProjectionOperationState.RESERVED
                 and self.embedding_was_dispatched
             )
             or (

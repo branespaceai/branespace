@@ -442,7 +442,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 self.assertFalse(transfer.retired)
                 transfer.close()
 
-    def test_independent_publication_fence_stays_on_both_sides(self):
+    def test_publication_fence_uses_the_admitted_owner_and_keeps_its_lifetime(self):
         self.arrange_runtime()
         calls = []
         with self.run_storage.write("fixture.transfer") as phase:
@@ -450,7 +450,9 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             sample.close()
 
             @contextmanager
-            def publication(**_):
+            def publication(**options):
+                self.assertIs(options.get("storage_session"), phase.session)
+                self.assertIs(options.get("transaction_scope"), phase.scope)
                 calls.append("fresh-before")
                 yield object()
                 calls.append("fresh-after")
@@ -595,6 +597,56 @@ class InvocationParentObservationTests(
     setUp = currentness_fixture.SQLiteWorkerCurrentnessTests.setUp
     reopen = currentness_fixture.SQLiteWorkerCurrentnessTests.reopen
 
+    def test_writer_composition_owns_one_configuration_observation(self):
+        from contextlib import nullcontext
+
+        self.arrange()
+        selected = self.outer._selected
+        for custom in (False, True):
+            with self.subTest(custom=custom), self.storage.write("fixture_configuration") as phase:
+                reader = phase.session.preparation_changes
+                with (
+                    patch.object(type(selected), "composition", wraps=selected.composition)
+                    if custom else nullcontext(),
+                    patch.object(reader, "read", wraps=reader.read) as reads,
+                ):
+                    self.outer._read_composition(self.claim.delegation, (), phase=phase)
+                profile_reads = [call for call in reads.call_args_list
+                                 if not call.kwargs.get("runtime_only", False)]
+                self.assertEqual(len(profile_reads), 2 if custom else 1)
+
+    def test_owned_configuration_rejects_callback_writes_even_after_savepoint_rollback(self):
+        from branespace.app.services.agents.runs.function_tools.execution import (
+            selected_currentness,
+        )
+
+        self.arrange()
+        original = selected_currentness._require_typed_authorizations
+        for rollback in (False, True):
+            with (
+                self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
+                self.storage.write("fixture_configuration_mutation") as phase,
+            ):
+                def mutate(*args, rollback=rollback, **kwargs):
+                    original(*args, **kwargs)
+                    connection = phase.session._connection
+                    if rollback:
+                        connection.execute("SAVEPOINT configuration_callback")
+                    phase.session.events.append(
+                        event_type="fixture.configuration_callback", source="fixture",
+                        actor_id=None, payload={},
+                    )
+                    if rollback:
+                        connection.execute("ROLLBACK TO configuration_callback")
+                        connection.execute("RELEASE configuration_callback")
+
+                with patch.object(selected_currentness, "_require_typed_authorizations", mutate):
+                    self.outer._read_composition(self.claim.delegation, (), phase=phase)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.list_events_by_type(
+                event_types=("fixture.configuration_callback",),
+            ), ())
+
     def request(self):
         turn = self.outer._turn
         return FunctionToolInvocationCurrentnessRequest(
@@ -640,36 +692,31 @@ class InvocationParentObservationTests(
                     with self.assertRaises(ValueError):
                         rows.require_facts(bad)
 
-    def test_valid_clock_change_discards_rows_invalid_proof_denies(self):
+    def test_parent_rows_share_the_owner_cut_without_an_independent_clock_read(self):
         self.arrange()
         with self.storage.write("fixture_change") as phase:
             session = phase.session
-            observe = session.observe_core_writer_reads
             with invocation_parent_rows(self.outer, phase) as rows:
                 original = self.outer._rows(phase=phase, row_read=rows)
-                current = observe(scope=phase.scope)
-                changed = replace(
-                    current,
-                    committed_facts_digest="0" * 64
-                    if current.committed_facts_digest != "0" * 64
-                    else "1" * 64,
-                )
                 with (
-                    patch.object(type(session), "observe_core_writer_reads", return_value=changed),
                     patch.object(
-                        type(self.outer._selected), "turn", wraps=self.outer._selected.turn
-                    ) as old,
+                        type(session), "observe_core_writer_reads",
+                        side_effect=AssertionError("Parent facts opened a second observation"),
+                    ),
+                    patch.object(
+                        type(session), "read_function_tool_invocation_currentness",
+                        wraps=session.read_function_tool_invocation_currentness,
+                    ) as read,
+                ):
+                    # Substituting the acquired reader must still fail closed.
+                    with self.assertRaises(TransactionScopeError):
+                        rows.read()
+                    read.assert_not_called()
+                with patch.object(
+                    type(session), "observe_core_writer_reads",
+                    side_effect=AssertionError("Parent facts opened a second observation"),
                 ):
                     self.assertEqual(self.outer._rows(phase=phase, row_read=rows), original)
-                    self.assertEqual(old.call_count, 1)
-                self.assertTrue(rows.retired)
-                self.assertIsNone(rows.facts)
-            with (
-                invocation_parent_rows(self.outer, phase) as rows,
-                patch.object(type(session), "observe_core_writer_reads", return_value=None),
-                self.assertRaises(TransactionScopeError),
-            ):
-                rows.read()
 
     def test_mutation_and_rolled_back_savepoint_in_callback_interval_deny(self):
         self.arrange()
@@ -741,12 +788,13 @@ class InvocationParentObservationTests(
                 patch.object(self.outer, "_memory", object()),
                 invocation_parent_rows(self.outer, phase) as rows,
             ):
-                self.assertIsNone(rows)
+                # Parent rows carry no Memory authority. Its separate composition
+                # validator still owns pair/grant checks in this same phase.
+                self.assertIsNotNone(rows)
             for name in (
                 "inspect_fixture_computer_currentness",
                 "_inspect_mounted_resource",
                 "_prepare_mounted_resource",
-                "_quarantine_snapshot",
             ):
                 with (
                     self.subTest(computer=name),

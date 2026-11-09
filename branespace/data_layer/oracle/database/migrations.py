@@ -53,6 +53,9 @@ _SOURCES = (
     "agents/0031_current_intake_heads",
     "substrate/0032_notification_projection_state",
     "relevance/0033_projection_plugin_latest",
+    "relevance/0034_multimodal_vector_spaces",
+    "relevance/0035_message_raster_facets",
+    "relevance/0036_projection_no_entry",
 )
 
 

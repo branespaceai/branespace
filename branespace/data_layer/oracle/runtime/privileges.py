@@ -4,6 +4,7 @@ from branespace.data_layer.oracle.database.connection import (
     _NAME,
     _RECORD_FIELD_TABLES,
     _SUBSTRATE_TABLES,
+    OracleCleanupReceipt,
     OracleDestination,
     open_connection,
 )
@@ -91,7 +92,7 @@ def fact_routine_inventory(tables, columns):
     return frozenset(expected)
 
 
-def probe_initialization_credentials(operator, runtime):
+def probe_initialization_credentials(operator, runtime, *, inspect_native_index=False):
     """Authenticate the exact preprovisioned users without creating or granting anything."""
     if type(operator) is not OracleDestination or type(runtime) is not OracleDestination:
         raise CoreStorageUnavailable("Oracle setup target is invalid.")
@@ -112,12 +113,47 @@ def probe_initialization_credentials(operator, runtime):
         or any(getattr(operator, name) != getattr(runtime, name) for name in coordinates)
     ):
         raise CoreStorageUnavailable("Oracle setup requires separate exact-target users.")
-    with open_connection(operator, namespace_required=False) as connection:
+    native_index = None
+    operator_cleanup = OracleCleanupReceipt() if inspect_native_index else None
+    with open_connection(
+        operator, namespace_required=False, cleanup_receipt=operator_cleanup
+    ) as connection:
         if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
             raise StorageSetupProbeFailure("namespace_not_empty")
         require_maintenance_privileges(connection, runtime)
-    with open_connection(runtime, namespace_required=False) as connection:
+        if inspect_native_index:
+            from branespace.data_layer.oracle.models.native_vector_indexes import (
+                hnsw_resource_configuration_ready,
+            )
+            from branespace.data_layer.oracle.models.native_vector_layout import (
+                admitted_index_version,
+            )
+            from branespace.kernel.ports.relevance.native_vector_layouts import (
+                NativeVectorLayoutPreconditionUnavailable,
+            )
+            from branespace.plugin_api.infrastructure.core_storage_v1 import (
+                StorageSetupNativeIndexFact,
+            )
+
+            if admitted_index_version(connection.version):
+                try:
+                    ready = hnsw_resource_configuration_ready(connection)
+                except NativeVectorLayoutPreconditionUnavailable:
+                    native_index = StorageSetupNativeIndexFact("unavailable")
+                else:
+                    native_index = StorageSetupNativeIndexFact(
+                        "ready" if ready else "configuration_required"
+                    )
+    if operator_cleanup is not None and operator_cleanup.confirmed is not True:
+        raise CoreStorageUnavailable("Oracle setup connection cleanup is unconfirmed.")
+    runtime_cleanup = OracleCleanupReceipt() if inspect_native_index else None
+    with open_connection(
+        runtime, namespace_required=False, cleanup_receipt=runtime_cleanup
+    ) as connection:
         require_runtime_privileges(connection, runtime)
+    if runtime_cleanup is not None and runtime_cleanup.confirmed is not True:
+        raise CoreStorageUnavailable("Oracle setup connection cleanup is unconfirmed.")
+    return native_index
 
 
 def _identity(connection):

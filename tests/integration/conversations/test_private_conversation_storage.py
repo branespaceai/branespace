@@ -305,10 +305,10 @@ class ResourceOwnershipEvidenceContract:
                 exclusion = patch.object(
                     module, "excluded_conversation_ids", return_value=(ordered[0].conversation_id,)
                 )
-            proof = session.ownership._require_ownership_fact
+            proof = session.ownership._require_ownership_records
             with (
                 exclusion,
-                patch.object(session.ownership, "_require_ownership_fact", wraps=proof) as checked,
+                patch.object(session.ownership, "_require_ownership_records", wraps=proof) as checked,
             ):
                 self.assertIsNone(
                     metadata.get_private_session(ordered[0].conversation_id, principal)
@@ -319,6 +319,7 @@ class ResourceOwnershipEvidenceContract:
                     ordered[1:2],
                 )
                 self.assertEqual(checked.call_count, 1)
+                self.assertEqual(checked.call_args.args[0].resource_id, ordered[1].conversation_id)
             self.assertEqual(
                 metadata.list_private_sessions(principal, limit=1, order_by="created_asc"),
                 ordered[:1],
@@ -498,8 +499,8 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
 
     def test_private_metadata_read_budget_does_not_repeat_history_for_each_row(self):
         provider, principal, records = self.owned_conversations(20)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            for size in (1, 20):
+        for size in (1, 20):
+            with self.subTest(size=size), provider.session(readonly=True) as session, session.read_snapshot():
                 statements = []
                 session._connection.set_trace_callback(statements.append)
                 try:
@@ -510,9 +511,9 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
                 reads = [
                     sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
                 ]
-                # One private-scope proof, four history/exclusion reads, one
-                # joined metadata query, then one canonical proof per result.
-                self.assertEqual(len(reads), 6 + size, reads)
+                # Each fresh snapshot reads scope, four history/exclusion
+                # facts, metadata and one bounded canonical ownership batch.
+                self.assertEqual(len(reads), 7, reads)
 
     def test_owned_resource_read_budget_is_independent_of_unrelated_graph_size(self):
         provider, principal, resource, ownership = self.owned_resource()
@@ -534,9 +535,9 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
                 reads = [
                     sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
                 ]
-                # Four current history/exclusion reads, one ownership lookup,
-                # and one bounded graph/evidence join. No fixture setup counted.
-                self.assertEqual(len(reads), 6, reads)
+                # Four current history/exclusion reads and one bounded joined
+                # ownership proof. No fixture setup counted.
+                self.assertEqual(len(reads), 5, reads)
 
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

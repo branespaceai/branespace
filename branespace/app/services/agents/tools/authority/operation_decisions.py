@@ -1,10 +1,11 @@
-"""Human decision acquisition; the original Run owner retains the atomic CAS."""
+"""Human decision acquisition and the original Run owner's atomic decision CAS."""
 
 from threading import Event, Timer
 
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolInvocationResult
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 def decide_from_controlling_terminal(self):
@@ -19,6 +20,9 @@ def decide_from_controlling_terminal(self):
     )
     from branespace.app.services.agents.tools.authority.operation_approval import (
         FunctionToolOperationApprovalUnavailable,
+    )
+    from branespace.app.services.agents.tools.authority.operation_observation import (
+        _ApprovalObservationInvalidated,
     )
 
     self._check()
@@ -61,24 +65,21 @@ def decide_from_controlling_terminal(self):
             "deny",
         ):
             return self._terminate("invalidated", "presenter_unavailable")
-        current = self._refresh()
-        if type(current) is ToolInvocationResult:
-            return current
-        now = self._journal._now()
-        replacement = current.approval.transition(
-            "denied" if approved is False or approved == "deny" else "approved",
-            expected_revision=current.approval.payload["revision"],
-            now=now,
-        )
         try:
             decided = self._decide_cas(
                 current.approval,
-                replacement,
-                now,
+                None,
+                None,
                 remember_scope=approved if approved in ("conversation", "profile") else "once",
+                cli_decision="denied" if approved is False or approved == "deny" else "approved",
             )
+        except _ApprovalObservationInvalidated as refused:
+            return self._terminate(refused.state, refused.diagnostic)
         except FunctionToolAdmissionError:
-            return self._terminate("invalidated", "binding_drifted")
+            expiry = self._pending_expiry(self._pending)
+            return self._terminate(
+                expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
+            )
         return self._acknowledge_decision(decided)
     finally:
         self._busy = False
@@ -121,3 +122,112 @@ def decide_from_remote_channel(self):
         return self._acknowledge_decision(decided)
     finally:
         self._busy = False
+
+
+def decide_cas(
+    self,
+    expected,
+    replacement,
+    timestamp,
+    *,
+    remember_scope="once",
+    remote_decision=None,
+    cli_decision=None,
+):
+    from .operation_approval import (
+        FunctionToolOperationApprovalUnavailable,
+    )
+    from .operation_observation import (
+        _ApprovalObservationInvalidated,
+        require_pending_observation,
+    )
+    from .remembered_consent import publish_remembered_consent
+
+    # The presenter already acquired the human decision. No human wait,
+    # remote presentation or dispatch is allowed inside this transaction.
+    pending = self._pending
+    if pending is None or expected != pending.review.approval:
+        raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
+    if (cli_decision is None and remember_scope != "once"
+            and remember_scope not in pending.review.remember_scopes):
+        raise FunctionToolAdmissionError("remembered_consent_unavailable")
+    attempted = False
+    try:
+        with self._journal._transaction() as phase:
+            scope = phase.scope
+            if cli_decision is None:
+                self._require_pending(pending, phase=phase, scope=scope)
+            else:
+                if (self._presenter_origin != "local.cli" or replacement is not None
+                        or remote_decision is not None or cli_decision not in {"approved", "denied"}):
+                    raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
+                # After human reentry, this writer owns the same exact record,
+                # presenter, deadline, rendering and authority checks as refresh.
+                # No human callback or decision proof verification runs in this branch.
+                require_pending_observation(self, phase=phase)
+                if remember_scope != "once" and remember_scope not in pending.review.remember_scopes:
+                    raise FunctionToolAdmissionError("remembered_consent_unavailable")
+                timestamp = self._journal._now()
+                if expiry := self._pending_expiry(pending):
+                    raise _ApprovalObservationInvalidated(expiry, "approval_expired")
+                replacement = expected.transition(
+                    cli_decision, expected_revision=expected.payload["revision"], now=timestamp,
+                )
+            if expected.remote:
+                if (
+                    self._remote is None
+                    or remote_decision is not self._remote._decision
+                    or remote_decision is None
+                    or replacement is not None
+                    or remember_scope != "once"
+                ):
+                    raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
+                proof = self._remote.decision_proof(
+                    phase.session,
+                    scope,
+                    approval=expected,
+                )
+                replacement = expected.transition(
+                    "approved" if remote_decision.decision == "approve" else "denied",
+                    expected_revision=expected.payload["revision"],
+                    now=timestamp,
+                    presenter_decision_proof_digest=proof,
+                )
+            elif remote_decision is not None:
+                raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
+            attempted = True
+            result = phase.session.tool_approvals.compare_and_set(
+                scope=scope,
+                expected=expected,
+                replacement=replacement,
+                transitioned_at=timestamp,
+            )
+            if result != replacement:
+                raise ValueError
+            remembered = publish_remembered_consent(
+                self,
+                pending,
+                replacement,
+                choice=remember_scope,
+                phase=phase,
+                scope=scope,
+                timestamp=timestamp,
+            )
+    except Exception as error:
+        if attempted or cli_decision is not None and isinstance(error, TransactionOutcomeUnknownError):
+            self._uncertain()
+        raise
+    self._readback(replacement)
+    if remembered is not None:
+        try:
+            with self._snapshot() as phase:
+                if (
+                    phase.session.tool_approvals.remembered.get(
+                        remembered.payload["consent_id"]
+                    )
+                    != remembered
+                ):
+                    raise ValueError
+        except Exception:
+            self._uncertain()
+    return replacement

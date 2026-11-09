@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import sys
 import unittest
 from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.agent_worker import session as worker_session
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
+    execute_function_tool_cli_launch,
+)
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
@@ -63,6 +68,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(self.sessions.close)
 
     def events(self):
         return self.f.owner.harness.events.list_events()
@@ -151,10 +157,11 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         authority = capture_function_tool_initial_authority(self.f.prepared)
         with patch.object(
             binding,
-            "read_bound_function_tool_turn",
+            "read_bound_function_tool_turn_in_session",
             side_effect=binding.FunctionToolTurnBindingUnavailable(),
-        ):
+        ) as readback:
             result = self.f.consume(approved, authority)
+        readback.assert_called_once()
         self.assertEqual(result.state, "outcome_unknown")
         self.assertIsNone(result.custody)
         consumed = read_durable_sequential_run_challenge(
@@ -187,7 +194,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         self.assertEqual(self.events(), before_retry)
         self.assertEqual(self.f.owner.harness.requests(), [])
 
-    def test_cancellation_after_consumption_refuses_the_managed_launch_claim(self):
+    def test_cancellation_after_consumption_refuses_initial_disclosure(self):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
@@ -196,14 +203,41 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         ):
             initialized = owner.present_and_consume()
         self.assertEqual(initialized.state.value, "initialized")
-        self.addCleanup(initialized.custody.close)
-        self.assertEqual(initialized.custody._turn.revision, 3)
+        custody = initialized.custody
+        self.addCleanup(custody.close)
+        self.assertEqual(custody._turn.revision, 3)
         self.cancel()
-        with self.assertRaisesRegex(RuntimeError, "^function_tool_initial_launch_unavailable$"):
-            initialized.custody._claim_for_worker_launch()
+        before = self.inspect(initialized.challenge)
+        self.assertEqual(before["record"]["turn_state"], "cancellation_requested")
+        refused = []
+        original = FunctionToolRunCurrentness._require_turn_claim_rows
+
+        def observe(live, rows, *, allow_cancellation=False):
+            try:
+                return original(live, rows, allow_cancellation=allow_cancellation)
+            except FunctionToolSessionUnavailable as error:
+                refused.append((allow_cancellation, str(error)))
+                raise
+
+        with (
+            patch.object(FunctionToolRunCurrentness, "_require_turn_claim_rows", observe),
+            patch.object(
+                worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start,
+            ) as semantic,
+        ):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(refused, [(False, "function_tool_session_turn_changed")])
+        semantic.assert_not_called()
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertEqual(result.reason_code, "function_tool_coordinator_unavailable")
+        self.assertIsNone(result.terminalization)
+        self.assertEqual(result.run_id, before["record"]["run_id"])
+        self.assertTrue(custody._closed)
         inspection = self.inspect(initialized.challenge)
         self.assertEqual(inspection["classification"], "running")
         self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
+        self.assertEqual(inspection["record"]["job_state"], "running")
+        self.assertEqual(inspection["record"]["run_state"], "running")
         self.assertEqual(inspection["record"]["move_count"], 0)
         self.assertEqual(self.f.owner.harness.requests(), [])
 
@@ -278,4 +312,66 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         inspection = self.inspect(initialized.challenge)
         self.assertEqual(inspection["record"]["move_count"], 0)
         self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_turn_facts_reacquire_current_checkpoint_after_initialization_writes(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        acquisitions = []
+        previous = sys.getprofile()
+
+        def observe(frame, event, result):
+            if (event == "call" and frame.f_code.co_name == "_acquire"
+                    and frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+                owner = frame.f_back.f_locals
+                acquisitions.append((owner["scope"], owner["phase"], owner["checkpoint"]))
+
+        try:
+            sys.setprofile(observe)
+            result = self.f.consume(approved, authority)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(result.state, "initialized")
+        writers = [item for item in acquisitions if item[0] is not None]
+        readers = [item for item in acquisitions if item[0] is None]
+        self.assertEqual(len(writers), 2)
+        self.assertIs(writers[0][0], writers[1][0])
+        self.assertIs(writers[0][1], writers[1][1])
+        self.assertNotEqual(writers[0][2], writers[1][2])
+        self.assertEqual(len(readers), 1)
+        self.assertIsNot(readers[0][1], writers[0][1])
+        self.assertEqual(self.inspect(result.consumed_challenge)["record"]["move_count"], 0)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_rolled_back_mutation_inside_turn_facts_refuses_initialization(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        before = self.events()
+        completed = []
+        previous = sys.getprofile()
+
+        def mutate(frame, event, result):
+            if (event != "call" or frame.f_code.co_name != "_acquire" or completed
+                    or not frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
+                return
+            session = frame.f_locals["session"]
+            self.assertIsNotNone(session.transactions._scope)
+            connection = session._connection
+            connection.execute("SAVEPOINT turn_consent_mutation_control")
+            session.events.append(
+                event_type="fixture.turn_consent_callback", source="fixture", actor_id=None, payload={},
+            )
+            connection.execute("ROLLBACK TO turn_consent_mutation_control")
+            connection.execute("RELEASE turn_consent_mutation_control")
+            completed.append(True)
+
+        try:
+            sys.setprofile(mutate)
+            result = self.f.consume(approved, authority)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(completed, [True])
+        self.assertEqual(result.state, "unavailable")
+        self.assertIsNone(result.custody)
+        self.assertEqual(self.events(), before)
         self.assertEqual(self.f.owner.harness.requests(), [])

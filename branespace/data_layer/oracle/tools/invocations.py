@@ -9,6 +9,10 @@ from typing import Any
 
 from oracledb import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.pending_history import (
+    capture_history_readers,
+    pending_history_inputs,
+)
 from branespace.data_layer.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
@@ -553,7 +557,13 @@ class OracleToolInvocationStore:
         proposals, unsettled effects, and exhausted/disabled lanes are not a
         safe empty prefix.
         """
-        with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
+        with (
+            self._read_boundary(), authority_snapshot(self._connection, self._transactions),
+            pending_history_inputs(
+                self, dialect="oracle", implementations=_PENDING_HISTORY_READERS,
+                reservations_query=_PENDING_RESERVATIONS_QUERY,
+            ) as inputs,
+        ):
             return self._available_call_ordinal(
                 job_id=job_id,
                 run_id=run_id,
@@ -564,6 +574,7 @@ class OracleToolInvocationStore:
                 limits=limits,
                 argument_bytes=argument_bytes,
                 result_limit_bytes=result_limit_bytes,
+                **({} if inputs is None else {"_history_inputs": inputs}),
             )
 
     def _available_call_ordinal(
@@ -580,6 +591,7 @@ class OracleToolInvocationStore:
         result_limit_bytes,
         pending_move_id=None,
         nonce=None,
+        _history_inputs=None,
     ):
         for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
             require_correlation_id(identity)
@@ -603,18 +615,19 @@ class OracleToolInvocationStore:
         ):
             raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
         limits = limits.payload
-        rows = native_rows(
-            self._connection,
-            "SELECT (JSON_VALUE(payload_json, '$.invocation_id.stringOnly()' RETURNING VARCHAR2(4000))) AS "
-            "invocation_id FROM events WHERE source = :1 AND event_type = :2 AND (JSON_VALUE(payload_json, "
-            "'$.run_id.stringOnly()' RETURNING VARCHAR2(4000))) = :3 ORDER BY sequence FETCH FIRST :4 ROWS "
-            "ONLY",
-            (
-                TOOL_INVOCATION_EVENT_SOURCE,
-                TOOL_INVOCATION_RESERVED_EVENT,
-                run_id,
-                MAX_TOOL_CALLS + 1,
-            ),
+        rows = (
+            _history_inputs.acquire(run_id=run_id, job_id=job_id)
+            if _history_inputs is not None else
+            native_rows(
+                self._connection,
+                _PENDING_RESERVATIONS_QUERY,
+                (
+                    TOOL_INVOCATION_EVENT_SOURCE,
+                    TOOL_INVOCATION_RESERVED_EVENT,
+                    run_id,
+                    MAX_TOOL_CALLS + 1,
+                ),
+            )
         )
         if len(rows) >= MAX_TOOL_CALLS:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
@@ -639,9 +652,11 @@ class OracleToolInvocationStore:
         expected_moves = {record.reservation.payload["move_id"] for record in previous}
         if pending_move_id is not None:
             expected_moves.add(pending_move_id)
-        moves = self._runtime.list_moves_for_run(run_id)
+        moves = (self._runtime.list_moves_for_run(run_id) if _history_inputs is None
+                 else _history_inputs.moves())
         completed_prefix = moves if pending_move_id is None else moves[:-1]
-        run, job = (self._runtime.get_run(run_id), self._runtime.get_job(job_id))
+        run, job = ((self._runtime.get_run(run_id), self._runtime.get_job(job_id))
+                    if _history_inputs is None else _history_inputs.parents())
         if (
             run is None
             or job is None
@@ -743,4 +758,15 @@ _READBACK_READERS = graph_reader_implementations(
     OracleBraneStore, OracleRelationStore, OracleRuntimeStore,
     OracleToolDelegationStore, OracleRememberedToolApprovalStore,
     OracleEventStore, OracleBraneStore, OracleEventStore, OracleBraneStore,
+)
+
+
+_PENDING_RESERVATIONS_QUERY = (
+    "SELECT (JSON_VALUE(payload_json, '$.invocation_id.stringOnly()' RETURNING "
+    'VARCHAR2(4000))) AS invocation_id FROM events WHERE source = :1 AND event_type = :2 '
+    "AND (JSON_VALUE(payload_json, '$.run_id.stringOnly()' RETURNING VARCHAR2(4000))) = :3"
+    ' ORDER BY sequence FETCH FIRST :4 ROWS ONLY'
+)
+_PENDING_HISTORY_READERS = capture_history_readers(
+    OracleToolInvocationStore, OracleRuntimeStore, _READBACK_READERS,
 )

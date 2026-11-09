@@ -223,18 +223,20 @@ class SelectedChannelApprovalContract(RemoteExecutionFixture):
 
         def revoke():
             leaf = self.leaves[0]
-            ScopedPermissionGrantService(
-                grants=self.storage.scoped_permissions,
-                events=self.storage.events,
-                transactions=self.storage,
-            ).revoke(
-                caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
-                capability_name="mcp.tool.invoke",
-                risk_class=RiskClass.CRITICAL,
-                authority_scope_schema_id=leaf.schema_id,
-                authority_scope_digest=leaf.digest,
-                actor_id="fixture.operator",
-            )
+            with self.provider.session() as storage, storage.transaction() as scope:
+                ScopedPermissionGrantService(
+                    grants=storage.scoped_permissions,
+                    events=storage.events,
+                    transactions=storage.transactions,
+                ).revoke_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
+                    capability_name="mcp.tool.invoke",
+                    risk_class=RiskClass.CRITICAL,
+                    authority_scope_schema_id=leaf.schema_id,
+                    authority_scope_digest=leaf.digest,
+                    actor_id="fixture.operator",
+                )
 
         with self.phone(after=revoke):
             result = self.approve()
@@ -296,15 +298,17 @@ class SelectedChannelApprovalContract(RemoteExecutionFixture):
 
     def test_approval_publication_failure_rolls_back_before_any_dispatch(self):
         self.arrange_channel()
-        compare_and_set = self.storage.tool_approvals.compare_and_set
+        with self.run_storage.read("fixture_repository_type") as phase:
+            approval_type = type(phase.session.tool_approvals)
+        compare_and_set = approval_type.compare_and_set
 
-        def failed(**arguments):
-            compare_and_set(**arguments)
+        def failed(store, **arguments):
+            compare_and_set(store, **arguments)
             raise ToolApprovalPersistenceError("fixture_approval_write_failed")
 
         with (
             self.phone(),
-            patch.object(self.storage.tool_approvals, "compare_and_set", side_effect=failed),
+            patch.object(approval_type, "compare_and_set", failed),
             self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
         ):
             self.approve()

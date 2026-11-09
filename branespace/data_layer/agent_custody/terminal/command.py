@@ -1,15 +1,26 @@
 """Exactly the existing terminal event, delegation CAS and Run/Job transitions."""
 
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from sys import modules as loaded_modules
+from types import FunctionType
 
-from branespace.data_layer.transactions.observations import same_canonical_facts
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+    same_canonical_facts,
+)
 from branespace.data_layer.transactions.phase import (
     StorageObservationPhase,
+    _ClosedWriterExit,
     poison_failed_fragment,
     repository_write,
 )
-from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+)
+from branespace.kernel.domain.extensions.runtime import Job, Run, RunState
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunTerminalCommand,
@@ -73,7 +84,61 @@ class _TerminalWrites:
         return self._run
 
 
-def apply_sequential_terminal(session, command, *, scope):
+@dataclass(frozen=True, init=False)
+class TerminalCommandAdapter:
+    """Import-time native participants for this one callback-free command.
+
+    Substituted repositories, methods and native helpers retain their ordinary
+    per-fragment guards. No writer lifetime extends into a receipt validator.
+    """
+
+    participants: tuple
+    functions: tuple
+
+    def __init__(self, runtime, events, delegations, transactions, *, native_helpers=()):
+        classes = runtime, events, delegations, transactions
+        object.__setattr__(self, "participants", graph_reader_implementations(*classes))
+        modules = {loaded_modules[cls.__module__] for cls in (*classes, RuntimeService)}
+        modules.update(native_helpers)
+        object.__setattr__(self, "functions", tuple(
+            (module, name, value) for module in modules for name, value in vars(module).items()
+            if type(value) is FunctionType
+        ))
+
+    def matches(self, session):
+        owners = session.runtime, session.events, session.sequential_delegations, session.transactions
+        return (
+            _TerminalWrites is _FIXED_IMPLEMENTATIONS[0][0]
+            and RuntimeService is _FIXED_IMPLEMENTATIONS[1][0]
+            and native_readers_match(owners, self.participants, session._connection)
+            and all(owner._transactions is session.transactions for owner in owners[:3])
+            and all(getattr(module, name) is value for module, name, value in self.functions)
+            and all(vars(cls).get(name) is value for cls, methods in _FIXED_IMPLEMENTATIONS
+                    for name, value in methods)
+        )
+
+    def apply(self, session, command, *, scope):
+        return apply_sequential_terminal(session, command, scope=scope, _native_adapter=self)
+
+
+def _apply_fixed_writes(session, phase, command, adapter):
+    if (type(adapter) is not TerminalCommandAdapter or not adapter.matches(session)
+            or (command.run_state, command.event_type, command.event_source) not in _FIXED_TERMINALS
+            or getattr(session.transactions, "_closed_writer_lifetime", None) is not None):
+        return _TerminalWrites(session, phase).apply(command)
+    phase.finish()
+    owner = _ClosedWriterExit(session.transactions, phase.scope, command_phase=phase)
+    try:
+        result = _TerminalWrites(session, phase).apply(command)
+        if not adapter.matches(session):
+            raise TransactionScopeError("Terminal command changed its native participants.")
+        owner.observe_command(phase.checkpoint(phase.scope))
+        return result
+    finally:
+        owner.close()
+
+
+def apply_sequential_terminal(session, command, *, scope, _native_adapter=None):
     phase = session.transactions._storage_phase
     if (
         type(phase) is not StorageObservationPhase or phase.session is not session
@@ -97,7 +162,7 @@ def apply_sequential_terminal(session, command, *, scope):
             raise TransactionScopeError("Terminal command differs from its original writer facts.")
         phase._terminal_facts = None
         phase.require_unchanged(scope, phase._initial)
-        result = _TerminalWrites(session, phase).apply(command)
+        result = _apply_fixed_writes(session, phase, command, _native_adapter)
         _require_result(command, result)
         session._require_read_participants()
         phase.finish()
@@ -120,3 +185,11 @@ def _require_result(command, result):
          command.event_actor_id, command.event_source, command.event_payload),
     ):
         raise TransactionScopeError("Terminal command results differ from its fixed writes.")
+
+
+_FIXED_IMPLEMENTATIONS = graph_reader_implementations(_TerminalWrites, RuntimeService)
+_FIXED_TERMINALS = (
+    (RunState.COMPLETED, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE),
+    (RunState.FAILED, "kernel.agent.run.sequential.failure_closed", "kernel.agent.runtime"),
+    (RunState.CANCELLED, "kernel.agent.run.sequential.cancellation_closed", "kernel.agent.runtime"),
+)

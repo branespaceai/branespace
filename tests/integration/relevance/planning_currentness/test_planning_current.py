@@ -129,35 +129,27 @@ class PlanningCurrentnessContract:
         self.assertEqual(settled.fixed.promoted.job_id, self.request.record.job_id)
 
     def test_operation_material_bundle_preserves_actual_worker_callback_custody(self):
-        from branespace.app.services.relevance.persistence.vector_sources import (
-            text_material_request,
-        )
+        from branespace.app.services.relevance.maintenance import worker_protocol
 
-        invoker = self.service._worker_invoker
-        original, captured = invoker.invoke, []
+        original, captured = worker_protocol.require_material_sources_current, []
 
-        def invoke(**values):
-            request = values["request"]
-            material = text_material_request(
-                source=values["prepared"].source, items=request.payload.get("items", ()),
-                tombstones=request.payload.get("tombstones", ()),
-                principal=invoker._storage._principal, history=invoker._storage.history,
-            )
-            selected = invoker._current_operation_request
-
-            def current(*args, **kwargs):
-                result = selected(*args, **kwargs)
-                return result if material is None else replace(result, material=material)
-
-            captured.append(material)
-            with patch.object(invoker, "_current_operation_request", current):
+        def current(**values):
+            if not values["items"]:
+                return original(**values)
+            storage = values["storage"]
+            self.assertIsNotNone(storage.current_operation)
+            self.assertIsNotNone(storage.current_operation.request.material)
+            captured.append(storage.current_operation.request.material)
+            with patch.object(
+                type(storage.source.messages), "get",
+                side_effect=AssertionError("material authority reread individual messages"),
+            ):
                 return original(**values)
 
-        with patch.object(invoker, "invoke", invoke):
+        with patch.object(worker_protocol, "require_material_sources_current", current):
             self.case.finish(self.service, self.authorization)
-        self.assertEqual(len(captured), 2)
-        self.assertIsNotNone(captured[0])
-        self.assertIsNone(captured[1])
+        self.assertTrue(captured)
+        self.assertEqual(len(set(captured)), 1)
 
     def test_closed_postreceipt_plan_matches_original_after_confirmed_commit(self):
         from branespace.app.services.relevance.runtime.planner_facts import (

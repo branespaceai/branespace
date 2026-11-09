@@ -99,10 +99,12 @@ class MySQLScopedPermissionGrantStore:
         try:
             native_reader = (
                 type(self) is MySQLScopedPermissionGrantStore
-                and all(getattr(getattr(self, method), "__func__", None) is original
+                and all(getattr(reader := getattr(self, method), "__self__", None) is self
+                        and getattr(reader, "__func__", None) is original
                         for method, original in _CURRENT_SET_READERS)
                 and type(self._rows) is PermissionRows
-                and getattr(self._rows.validate, "__func__", None) is _SET_ROWS_VALIDATE
+                and getattr(validate := self._rows.validate, "__self__", None) is self._rows
+                and getattr(validate, "__func__", None) is _SET_ROWS_VALIDATE
                 and self._rows.connection is self._connection
                 and self._rows.transactions is self._transactions
                 and self._rows.keys == SCOPED_KEYS

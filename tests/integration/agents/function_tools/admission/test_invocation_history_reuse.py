@@ -2,7 +2,7 @@
 
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -376,3 +376,193 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         self.store._approvals = SimpleNamespace(get_by_id=read)
         self.assertEqual(self.store.get(self.identity), self.record)
         self.assertEqual(calls, [self.record.reservation.approval.payload["approval_id"]])
+
+
+class PendingReviewRawInputsTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.ToolInvocationJournalTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+
+    @contextmanager
+    def inputs(self, phase, *, grants=None):
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+        if grants is None:
+            grants = (ScopedPermissionGrant(
+                "fixture.agent", "model.infer", RiskClass.HIGH, "fixture.pending.v1", "sha256:" + "0" * 64,
+            ),)
+        cursor = phase.session.transactions._storage_phase.observation.cursor
+        with phase.session.pending_tool_approval_inputs(
+            scope=phase.scope, job_id=self.f.parents["job_id"], run_id=self.f.parents["run_id"],
+            profile_cursor=cursor, runtime_cursor=cursor, grants=grants,
+        ) as inputs:
+            yield inputs
+
+    def available(self, store):
+        value = self.f.prepared.payload
+        return store.available_call_ordinal(
+            **{name: value[name] for name in (
+                "job_id", "run_id", "worker_generation", "source_model_move_id", "proposal_id",
+            )},
+            binding_digest=self.f.bindings.bindings[0].digest, limits=self.f.limits,
+            argument_bytes=len(fixture.canonical_json_bytes(fixture.ARGUMENTS)), result_limit_bytes=65_536,
+        )
+
+    def test_unsettled_history_refuses_before_malformed_later_parent(self):
+        self.f.reserve()
+        # Valid SQL JSON can still violate the original duplicate-key decoder.
+        # The earlier unsettled invocation must remain the first refusal.
+        self.f.connection.execute("UPDATE jobs SET payload_json=? WHERE id=?",
+                                  ('{"duplicate":1,"duplicate":2}', self.f.parents["job_id"]))
+        expected = "tool_run_budget_binding_changed"
+        with self.assertRaisesRegex(ToolInvocationPersistenceError, expected):
+            self.f.available_call_ordinal()
+        with (self.assertRaisesRegex(ToolInvocationPersistenceError, expected),
+              self.f.run_storage.write("fixture.pending.history") as phase,
+              self.inputs(phase) as inputs):
+            self.assertIsNotNone(inputs)
+            self.available(phase.session.tool_invocations)
+
+    def test_complete_model_prefix_is_not_truncated_at_the_raw_page_size(self):
+        from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+
+        with self.f.transactions.transaction() as scope:
+            for _ in range(65):
+                move = self.f.runtime.create_move_in_current_transaction(
+                    scope=scope, run_id=self.f.parents["run_id"], move_type="agent.run.model_inference.v1",
+                    payload={"schema_version": 1}, actor_id="fixture.operator",
+                )
+                for state in (MoveState.RUNNING, MoveState.COMPLETED):
+                    self.f.runtime.transition_move_in_current_transaction(
+                        scope=scope, move_id=move.id, state=state, actor_id="fixture.operator",
+                    )
+        self.f.prepared = ToolOperationApproval(self.f.prepared.payload | {"source_model_move_id": move.id})
+        expected = self.f.available_call_ordinal()
+        with self.f.run_storage.write("fixture.pending.long_prefix") as phase, self.inputs(phase) as inputs:
+            self.assertIsNotNone(inputs)
+            self.assertEqual(self.available(phase.session.tool_invocations), expected)
+            self.assertEqual(len(inputs.history.moves()), 66)
+
+    def test_first_grant_refusal_does_not_decode_a_later_malformed_grant(self):
+        from dataclasses import asdict
+
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            ScopedPermissionGrantStatus,
+            scoped_authority_scope_digest,
+        )
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        grants = []
+        with self.f.provider.session() as writer:
+            service = ScopedPermissionGrantService(
+                grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+            )
+            for name in ("first", "later"):
+                payload = {"fixture": name}
+                grants.append(service.grant(
+                    caller_plugin_id="fixture.agent", capability_name="model.infer", risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id="fixture.pending.v1", authority_scope=payload,
+                    authority_scope_digest=scoped_authority_scope_digest(payload), actor_id="fixture.operator",
+                ).to_grant())
+            service.revoke(**asdict(grants[0]), actor_id="fixture.operator")
+        self.f.connection.execute(
+            "UPDATE scoped_permission_grants SET authority_scope_json=? WHERE authority_scope_digest=?",
+            ('{"duplicate":1,"duplicate":2}', grants[1].authority_scope_digest),
+        )
+        with self.f.run_storage.write("fixture.pending.first_grant") as phase, self.inputs(
+            phase, grants=tuple(grants),
+        ) as inputs:
+            self.assertIsNotNone(inputs)
+            ((record, _),) = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=(grants[0],))
+            self.assertIs(record.status, ScopedPermissionGrantStatus.REVOKED)
+        with (self.assertRaises(ScopedPermissionGrantReadError),
+              self.f.run_storage.write("fixture.pending.later_grant") as phase,
+              self.inputs(phase, grants=tuple(grants)) as inputs):
+            self.assertIsNotNone(inputs)
+            phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=(grants[1],))
+
+    def test_savepoint_rollback_cannot_release_pending_inputs(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        before = self.f.events.list_events()
+        with (self.assertRaises(TransactionScopeError), self.f.run_storage.write("fixture.pending.mutation") as phase,
+              self.inputs(phase) as inputs):
+            self.assertIsNotNone(inputs)
+            self.assertEqual(self.available(phase.session.tool_invocations), 1)
+            phase.session._connection.execute("SAVEPOINT pending_mutation")
+            phase.session.events.append(event_type="fixture.pending", source="fixture", payload={}, actor_id=None)
+            phase.session._connection.execute("ROLLBACK TO pending_mutation")
+            phase.session._connection.execute("RELEASE pending_mutation")
+        self.assertEqual(self.f.events.list_events(), before)
+        with self.assertRaises(TransactionScopeError):
+            inputs.require()
+
+    def test_raw_runtime_keeps_original_canonical_command_ownership(self):
+        from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+        from branespace.data_layer.transactions.canonical_commands import ObservedRuntimeCommands
+
+        with self.f.run_storage.write("fixture.raw_runtime") as phase:
+            raw = SQLiteRuntimeStore(phase.session._connection)
+            self.assertFalse(hasattr(raw, "_transactions"))
+            commands = ObservedRuntimeCommands(
+                runtime=raw, events=phase.session.events, transactions=phase.session.transactions,
+            )
+            job = commands.create_job_in_current_transaction(
+                scope=phase.scope, job_type="fixture.pending", payload={}, actor_id="fixture.operator",
+            )
+            self.assertEqual(raw.get_job(job.id), job)
+
+    def test_custom_snapshot_callback_keeps_ordinary_refusal_before_fact_acquisition(self):
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangesUnavailable,
+        )
+
+        calls = []
+
+        def refused():
+            calls.append(True)
+            raise ValueError("fixture snapshot refused")
+
+        with (self.assertRaises(ProfilePreparationChangesUnavailable),
+              self.f.run_storage.write("fixture.pending.custom_snapshot") as phase):
+            phase.session.preparation_changes._is_snapshot_active = refused
+            with self.inputs(phase) as inputs:
+                self.assertIsNone(inputs)
+                self.assertEqual(calls, [])
+                phase.session.preparation_changes.read(scope=phase.scope)
+        self.assertEqual(calls, [True])
+
+    def test_foreign_runtime_reader_declines_before_any_raw_input(self):
+        from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+
+        connection = sqlite3.connect(":memory:")
+        foreign = SQLiteRuntimeStore(connection)
+        connection.close()
+        with (self.assertRaises(ToolInvocationPersistenceError),
+              self.f.run_storage.write("fixture.pending.foreign") as phase):
+            store = phase.session.tool_invocations
+            store._runtime.list_moves_for_run = foreign.list_moves_for_run
+            with self.inputs(phase) as inputs:
+                self.assertIsNone(inputs)
+                self.available(store)
+
+    def test_later_phase_does_not_reuse_an_earlier_parent(self):
+        from branespace.kernel.domain.extensions.runtime import JobState
+
+        with self.f.run_storage.write("fixture.pending.before") as phase, self.inputs(phase) as inputs:
+            self.assertIsNotNone(inputs)
+            self.assertEqual(self.available(phase.session.tool_invocations), 1)
+        with self.f.transactions.transaction() as scope:
+            self.f.runtime.transition_job_in_current_transaction(
+                scope=scope, job_id=self.f.parents["job_id"], state=JobState.CANCELLED, actor_id="fixture.operator",
+            )
+        with (self.assertRaisesRegex(ToolInvocationPersistenceError, "tool_invocation_parent_not_live"),
+              self.f.run_storage.write("fixture.pending.after") as phase, self.inputs(phase) as inputs):
+            self.assertIsNotNone(inputs)
+            self.available(phase.session.tool_invocations)

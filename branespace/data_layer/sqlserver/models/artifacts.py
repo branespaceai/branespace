@@ -2,6 +2,7 @@
 
 from branespace.data_layer.relevance.vectors.artifact_values import (
     artifact_value,
+    inherited_scope_coordinates,
     require_operation_outputs,
     scope_coordinates,
 )
@@ -27,9 +28,23 @@ class SQLServerVectorArtifacts:
             "SELECT * FROM relevance_artifact_generations WHERE job_id=%(1)s", (job_id,)
         )
 
+    def coordinates(self, parent):
+        if parent.base_generation is None:
+            return scope_coordinates(parent)
+        base = self.generation(parent.base_generation.job_id)
+        scope = (
+            None
+            if base is None
+            else self.row(
+                "SELECT * FROM relevance_artifact_scopes WHERE scope_digest=%(1)s",
+                (base["scope_digest"],),
+            )
+        )
+        return inherited_scope_coordinates(parent, base, scope)
+
     def ensure(self, parent):
         # All callers own the selected writer's cross-process serialization lock.
-        coordinates = scope_coordinates(parent)
+        coordinates = self.coordinates(parent)
         current = self.generation(parent.job_id)
         base_id = None if parent.base_generation is None else parent.base_generation.job_id
         epoch = parent.authorization.target_generation.generation
@@ -74,8 +89,11 @@ class SQLServerVectorArtifacts:
 
     def retain(self, parent, space, vectors):
         """Retain bounded new outputs; never read or copy the base payload corpus."""
-        artifacts = tuple(artifact_value(parent, space, item) for item in vectors)
-        self.ensure(parent)
+        generation = self.ensure(parent)
+        artifacts = tuple(
+            artifact_value(parent, space, item, scope_digest=generation["scope_digest"])
+            for item in vectors
+        )
         keys = tuple(value for item in artifacts for value in (item.source_id, item.facet_digest))
         predicate = " OR ".join(
             f"(source_id=%({2 * i + 3})s AND facet_digest=%({2 * i + 4})s)"
@@ -157,7 +175,7 @@ class SQLServerVectorArtifacts:
                 raise ProjectionGenerationError("Vector artifact payload conflicts.")
         execute_many(
             self.db,
-            "INSERT INTO relevance_vector_artifacts VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s)",
+            "INSERT INTO relevance_vector_artifacts VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s)",
             (item.metadata for item in artifacts if item.artifact_digest not in old_metadata),
         )
         missing = tuple(item for item in artifacts if item.artifact_digest not in old_payload)

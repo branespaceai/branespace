@@ -11,15 +11,186 @@ from tests.integration.relevance.runtime import test_selected_worker as workers
 
 
 class WarmBatchObservationTests(unittest.TestCase):
-    def fixture(self):
+    def fixture(self, *, texts=()):
         case = workers.SQLiteSelectedWorkerTests()
         self.addCleanup(case.doCleanups)
         case.setUp()
         case.prepare(text_only_source=True)
+        for text in texts:
+            case.message(case.focus, text=text)
         self.authorization = case.authorize()
         service = case.composition.maintenance_runtime.service
         self.assertEqual(service.reconcile().created, 1)
         return case, service
+
+    def prepared_text(self, *, texts=()):
+        case, service = self.fixture(texts=texts)
+        route = self.authorization.source_coordinate.maintenance_route_digest(self.authorization.sealed_route)
+        with service._read_storage() as storage:
+            record = storage.projections.get_build_for_route(route)
+        prepared = service._planner.prepare_for_record(
+            record, require_maintenance_authorization=service._require_authorization
+        )
+        return case, service, record, prepared
+
+    def test_text_materialization_owns_one_source_set_and_keeps_legacy_adapter_fallback(self):
+        from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+        from branespace.data_layer.sqlite.relevance.projections.message_source import (
+            SQLiteMessageRelevanceSource,
+        )
+
+        case, service, record, prepared = self.prepared_text(
+            texts=tuple(f"Additional bounded input {index}" for index in range(7))
+        )
+        original = SQLiteMessageRelevanceSource.get_many
+        with (
+            patch.object(SQLiteMessageRelevanceSource, "get_many", autospec=True, side_effect=original) as sets,
+            patch.object(SQLiteMessageRelevanceSource, "get", side_effect=AssertionError("singleton source")),
+            patch.object(RelevanceSourceStorage, "require_message_material_authority",
+                         side_effect=AssertionError("per-message authority")),
+        ):
+            batch = service._build_batch(record=record, prepared=prepared)
+        self.assertEqual(len(batch.items), 8)
+        self.assertEqual(sets.call_count, 1)
+        self.assertEqual(len(sets.call_args.args[1]), 8)
+        with patch.object(SQLiteMessageRelevanceSource, "get_many", None):
+            fallback = service._build_batch(record=record, prepared=prepared)
+        self.assertEqual(fallback, batch)
+        self.assertFalse(case.call_log.exists())
+
+    def test_text_content_probes_keep_batch_digest_and_scalar_fallback(self):
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+
+        case, service, record, prepared = self.prepared_text(
+            texts=tuple(f"Batched canonical input {index}" for index in range(32))
+        )
+        calls = []
+        original = SQLiteStructuredContentStore.read_batch
+
+        def bounded(store, requests, *, max_bytes):
+            calls.append((len(requests), max_bytes))
+            return original(store, requests, max_bytes=max_bytes)
+
+        with patch.object(SQLiteStructuredContentStore, "read_batch", bounded):
+            batch = service._build_batch(record=record, prepared=prepared)
+        self.assertEqual(len(batch.items), 33)
+        self.assertEqual(calls, [(16, 65_536), (16, 65_536)])
+        with patch.object(SQLiteStructuredContentStore, "read_batch", None):
+            self.assertEqual(service._build_batch(record=record, prepared=prepared), batch)
+        self.assertFalse(case.call_log.exists())
+
+    def test_consumed_lookahead_error_is_preserved_but_unconsumed_suffix_is_lazy(self):
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+        from branespace.kernel.domain.substrate.objects import (
+            ObjectStoreIntegrityError,
+            StructuredContentReadResult,
+            StructuredContentReadState,
+        )
+
+        case, service, record, prepared = self.prepared_text(
+            texts=tuple(f"Lookahead input {index}" for index in range(65))
+        )
+        with service._read_storage() as storage:
+            changes = materialization._read_batch_changes(service, record, prepared, storage)
+        self.assertEqual(len(changes), 66)
+        original, scalar = SQLiteStructuredContentStore.read_batch, SQLiteStructuredContentStore.read
+        clean = service._build_batch(record=record, prepared=prepared)
+        self.assertEqual(len(clean.items), 64)
+        self.assertEqual(clean.through_revision, changes[63].corpus_revision)
+        for position in (65, 64):
+            selected = changes[position].source.message_id
+
+            def fail_batch(store, requests, *, max_bytes, selected=selected):
+                for result in original(store, requests, max_bytes=max_bytes):
+                    yield (StructuredContentReadResult(result.request, StructuredContentReadState.INVALID)
+                           if result.request.brane_id == selected else result)
+
+            def fail_scalar(store, *, brane_id, selected=selected, **values):
+                if brane_id == selected:
+                    raise ObjectStoreIntegrityError("Synthetic canonical payload mismatch")
+                return scalar(store, brane_id=brane_id, **values)
+
+            for batched in (True, False):
+                with self.subTest(position=position, batched=batched), patch.object(
+                    SQLiteStructuredContentStore, "read_batch", fail_batch if batched else None,
+                ), patch.object(SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar):
+                    if position == 64:
+                        with self.assertRaises(ObjectStoreIntegrityError):
+                            service._build_batch(record=record, prepared=prepared)
+                    else:
+                        self.assertEqual(service._build_batch(record=record, prepared=prepared), clean)
+        self.assertFalse(case.call_log.exists())
+
+    def test_text_batch_rejects_missing_misaligned_or_changed_source_before_content(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlite.relevance.projections.message_source import (
+            SQLiteMessageRelevanceSource,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        case, service, record, prepared = self.prepared_text(texts=("Second selected message",))
+        original = SQLiteMessageRelevanceSource.get_many
+        for mode in ("missing", "misaligned", "changed_content"):
+            def malformed(store, identities, *, mode=mode):
+                values = original(store, identities)
+                self.assertEqual(len(values), 2)
+                if mode == "missing":
+                    return (None, *values[1:])
+                if mode == "misaligned":
+                    return values[::-1]
+                return (replace(values[0], content_object_id="sha256:" + "0" * 64), *values[1:])
+
+            with (
+                self.subTest(mode=mode),
+                patch.object(SQLiteMessageRelevanceSource, "get_many", malformed),
+                patch.object(materialization.MessageContentReader, "get_bounded",
+                             side_effect=AssertionError("unvalidated body read")),
+                self.assertRaises((CoreStorageUnavailable,
+                                   materialization.RelevanceHostProjectionMaintenanceUnavailable)),
+            ):
+                service._build_batch(record=record, prepared=prepared)
+        self.assertFalse(case.call_log.exists())
+
+    def test_text_source_set_rechecks_archive_restore_and_canonical_exclusions(self):
+        from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        case, service, record, prepared = self.prepared_text()
+        with service._read_storage() as storage:
+            changes = materialization._read_batch_changes(service, record, prepared, storage)
+            self.assertTrue(materialization._text_message_sources(storage.source, changes))
+        for action in ("archive", "restore"):
+            workers.SelectedSourcesContract.mutate(case, case.focus, action)
+            with service._read_storage() as storage, self.assertRaises(
+                materialization.RelevanceHostProjectionMaintenanceUnavailable
+            ):
+                materialization._text_message_sources(storage.source, changes)
+        with service._read_storage() as storage:
+            revision = storage.source.messages.current_revision()[0]
+            current = storage.source.messages.list_changes(
+                after_revision=revision - 1, through_revision=revision, limit=1
+            )
+            self.assertTrue(materialization._text_message_sources(storage.source, current))
+        # A canonical exclusion without a valid admitted transition is not an
+        # empty exclusion set, even when message metadata remains unchanged.
+        with case.storage.session() as session, session.transaction():
+            session.events.append(event_type=RESTORED_DELETION_EVENT, source="kernel.storage",
+                                  actor_id="local.node.operator", payload={})
+        with service._read_storage() as storage, self.assertRaises(CoreStorageUnavailable):
+            materialization._text_message_sources(storage.source, current)
+        self.assertFalse(case.call_log.exists())
+
+    def test_text_source_batch_keeps_per_message_content_size_bound(self):
+        case, service, record, prepared = self.prepared_text(texts=("x" * 32_769,))
+        with self.assertRaisesRegex(materialization.RelevanceHostProjectionMaintenanceUnavailable,
+                                    "message exceeds embedding bounds"):
+            service._build_batch(record=record, prepared=prepared)
+        self.assertFalse(case.call_log.exists())
 
     def check_path(self, *, cold=False, native=False):
         case, service = self.fixture()

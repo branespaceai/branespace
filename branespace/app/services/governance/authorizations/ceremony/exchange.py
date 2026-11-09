@@ -55,18 +55,21 @@ def _client_secret(attempt, approval):
     return value.reveal()
 
 
+def _candidate_item(attempt, snapshot):
+    entries = tuple(
+        c for c in snapshot.custody
+        if c.record["operation_id"] == attempt.operation_id
+        and c.record["bundle_kind"] == "credential"
+    )
+    if len(entries) != 1:
+        raise OAuthTokenAttemptUnavailable
+    return entries[0]
+
+
 def _candidate_entry(attempt, *, inspect):
     def current(store, effects, admission, scope, resolve):
         snapshot, _, _ = attempt._current(store)
-        entries = tuple(
-            c
-            for c in snapshot.custody
-            if c.record["operation_id"] == attempt.operation_id
-            and c.record["bundle_kind"] == "credential"
-        )
-        if len(entries) != 1:
-            raise OAuthTokenAttemptUnavailable
-        return entries[0]
+        return _candidate_item(attempt, snapshot)
 
     return inspect(current, live=False)
 
@@ -218,13 +221,18 @@ def exchange_authorization_code(attempt, validated):
             OAuthCodeExchangeResponse(getattr(response, "payload", response))
         )
         attempt._validated_result = (attempt._invocation.digest, commitment)
-        attempt._effect = attempt._writer(
-            lambda store, effects, admission, scope, resolve: effects.trace(
-                scope=scope,
-                expected=attempt._effect,
+
+        def traced(store, effects, admission, scope, resolve):
+            effect = effects.trace(
+                scope=scope, expected=attempt._effect,
                 trace=trace_record(attempt._effect, result_commitment_digest=commitment),
             )
-        )
+            snapshot, _, _ = attempt._current(store)
+            return effect, _candidate_item(attempt, snapshot)
+
+        # Only the acknowledged trace releases this inventory expectation.
+        # Vault entry/exit reacquire authority and the later custody CAS is fresh.
+        attempt._effect, entry = attempt._writer(traced)
         observation = private.consume_for(request)
         if observation["response_kind"] == "error":
             return _settle_failure(
@@ -234,7 +242,6 @@ def exchange_authorization_code(attempt, validated):
                 protocol_error_code=observation["diagnostic_code"],
             )
         material = _candidate_material(attempt, observation, custody.dispatched_at_epoch_ms)
-        entry = _candidate_entry(attempt, inspect=attempt._reader)
         evidence = vault.write_candidate(
             connection_id=attempt._operation.payload["connection_id"],
             material=material,
@@ -263,12 +270,12 @@ def exchange_authorization_code(attempt, validated):
             )
 
         validation = attempt._writer(validate)
-        attempt._writer(
+        published = attempt._writer(
             lambda store, effects, admission, scope, resolve: store.publish_candidate(
                 scope=scope, validation=validation, require_evidence=candidate_proved
             )
         )
-        attempt._cleanup_pending()
+        attempt._cleanup_pending(published=published)
 
         def settle(store, effects, admission, scope, resolve):
             _, operation, _ = attempt._current(store)
@@ -311,6 +318,10 @@ def exchange_authorization_code(attempt, validated):
                 )
             except Exception:
                 pass  # Retain the original writer/inventory when local settlement is uncertain.
+        if attempt._uncertain:
+            from .discovery import OAuthDiscoveryOutcomeUnknown
+
+            raise OAuthDiscoveryOutcomeUnknown(attempt.operation_id) from None
         raise OAuthTokenAttemptUnavailable from None
     finally:
         validated.close()

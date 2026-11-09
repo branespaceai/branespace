@@ -40,7 +40,7 @@ from tests.integration.relevance.storage.test_message_vectors import MessageVect
 class NativeMessageVectorFixture:
     fixture = MessageVectorContract.fixture
 
-    def successor(self, base, space, *, generation=None):
+    def successor(self, base, space, *, generation=None, transform_metadata=None):
         if generation is None:
             generation = base.authorization.target_generation.generation + 1
         selected = RelevanceHostProjectionJobMetadata.from_parts(
@@ -73,6 +73,8 @@ class NativeMessageVectorFixture:
                 "base_generation": base.as_promoted_base_generation(),
             }
         )
+        if transform_metadata is not None:
+            selected = transform_metadata(selected)
         with self.provider.session() as session, session.transaction() as scope:
             job = session.runtime.create_job(
                 job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload

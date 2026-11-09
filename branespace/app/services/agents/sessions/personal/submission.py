@@ -115,7 +115,7 @@ def submit_turn(
         service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES
     ) as context:
         session, transaction_scope = context.session, context.scope
-        require_session(context, session_id)
+        conversation = require_session(context, session_id)
         selection = current_selection(
             session, preset_id=preset_id, preset_revision=preset_revision, model_id=model_id
         )
@@ -230,6 +230,8 @@ def submit_turn(
             raise AgentSessionConflict("idempotency key was already used for another turn.")
         if reservation.state is not CommandIdempotencyReservationState.RESERVED:
             raise AgentSessionUnavailable("turn submission idempotency is unavailable.")
+        if conversation.archived:
+            raise AgentSessionConflict("archived sessions cannot accept new turns.")
         if scheduled is not None:
             session.intake.require_scheduled_submission_available(
                 scheduled, route=route, scope=transaction_scope

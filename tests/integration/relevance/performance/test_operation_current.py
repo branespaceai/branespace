@@ -1,15 +1,22 @@
 """Actual SQLite acquisition costs and exact authority dependency fences."""
 
 import unittest
+from contextlib import contextmanager
 from dataclasses import asdict, replace
+from functools import wraps
 from unittest.mock import patch
 
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
+from branespace.data_layer.relevance.current.phase import (
+    CurrentOperationReader,
+    projection_operation_session,
+)
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     SQLiteProfilePreparationChangeReader,
 )
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
@@ -669,7 +676,7 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
             patch.object(
                 SQLiteProfilePreparationChangeReader, "observe_current", mutate_before_confirmation
             ),
-            self.storage.read() as selected,
+            self.storage.read(confirm_completion=True) as selected,
         ):
             self.assertIsNotNone(
                 selected.grants.get_current_with_event_revision(**asdict(self.grant))[0]
@@ -762,6 +769,130 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
         # of VM instructions. The old WHERE gate added >7,000 per 512 unrelated rows.
         self.assertLessEqual(sum(work), before + 100)
         self.assertEqual(len(work), 2)
+
+
+class SQLiteProjectionWriterConfirmationTests(unittest.TestCase):
+    def setUp(self):
+        self.case = SQLiteProjectionCurrentTests("runTest")
+        self.addCleanup(self.case.doCleanups)
+        self.case.setUp()
+        self.case._use_selected_retention()
+
+    def journal(self):
+        record = self.case.record
+        return ProjectionOperationRecord(
+            record.job_id, record.inflight_operation, "sha256:" + "a" * 64,
+            None, ProjectionOperationState.RESERVED, False, 0, None,
+        )
+
+    @contextmanager
+    def acquisitions(self):
+        acquired = []
+        original = ConnectionOwner.lease
+
+        @contextmanager
+        @wraps(original)
+        def observed(owner, *args, **kwargs):
+            acquired.append(owner)
+            with original(owner, *args, **kwargs) as connection:
+                yield connection
+
+        with patch.object(ConnectionOwner, "lease", observed):
+            yield acquired
+
+    def test_writer_confirms_on_one_connection_and_releases_committed_journal(self):
+        case, journal = self.case, self.journal()
+        original, reads = CurrentOperationReader.read, []
+
+        def observe(reader, connection, *, cursor=None, retention=None):
+            reads.append((connection, cursor))
+            return original(reader, connection, cursor=cursor, retention=retention)
+
+        with patch.object(CurrentOperationReader, "read", observe), self.acquisitions() as acquired:
+            with case.storage.provider.projection_operation_session(
+                case.request, expected_history=case.storage.history,
+            ) as (session, scope, current):
+                session.relevance_journal.save(record=journal, previous=None, scope=scope)
+                self.assertEqual(current.refresh().durable, case.record)
+            self.assertEqual(len(acquired), 1)
+        self.assertEqual(len(reads), 3)
+        self.assertTrue(all(connection is reads[0][0] for connection, _ in reads))
+        self.assertIsNotNone(reads[-1][1])
+        with case.storage.read() as selected:
+            self.assertEqual(selected.source.session.relevance_journal.get(
+                job_id=case.record.job_id,
+                operation_id=case.record.inflight_operation.operation_id,
+            ), journal)
+        with self.assertRaises(TransactionScopeError):
+            current.read()
+        self.assertFalse(current.unchanged())
+
+    def test_confirmation_rolled_back_dml_rejects_and_rolls_back_journal(self):
+        case, original, mutations = self.case, CurrentOperationReader.read, []
+
+        def mutate(reader, connection, *, cursor=None, retention=None):
+            if cursor is not None:
+                connection.execute("SAVEPOINT projection_confirmation_probe").close()
+                changed = connection.execute(
+                    "UPDATE scoped_permission_grants SET granted_at=granted_at "
+                    "WHERE authority_scope_digest=?",
+                    (case.grant.authority_scope_digest,),
+                )
+                try:
+                    self.assertEqual(changed.rowcount, 1)
+                finally:
+                    changed.close()
+                connection.execute("ROLLBACK TO projection_confirmation_probe").close()
+                connection.execute("RELEASE projection_confirmation_probe").close()
+                mutations.append(True)
+            return original(reader, connection, cursor=cursor, retention=retention)
+
+        with (
+            patch.object(CurrentOperationReader, "read", mutate),
+            self.assertRaises(TransactionScopeError),
+            case.storage.provider.projection_operation_session(
+                case.request, expected_history=case.storage.history,
+            ) as (session, scope, _),
+        ):
+            session.relevance_journal.save(record=self.journal(), previous=None, scope=scope)
+        self.assertEqual(mutations, [True])
+        with case.storage.read() as selected:
+            self.assertIsNone(selected.source.session.relevance_journal.get(
+                job_id=case.record.job_id,
+                operation_id=case.record.inflight_operation.operation_id,
+            ))
+
+    def test_explicit_independent_confirmation_keeps_its_separate_lease(self):
+        case = self.case
+        provider = case.storage.provider
+
+        def confirmation(history):
+            return SQLiteProfilePreparationChangeReader(
+                provider.path, expected_identity=provider.expected_identity,
+                expected_revision=provider.expected_revision, expected_history=history,
+                connection_owner=provider.connection_owner, confirmation=True,
+            )
+
+        with self.acquisitions() as acquired:
+            with projection_operation_session(
+                provider, case.request, dialect="sqlite", confirmation_factory=confirmation,
+                expected_history=case.storage.history,
+            ) as (_, _, current):
+                self.assertEqual(current.read().durable, case.record)
+            self.assertEqual(len(acquired), 2)
+
+    def test_read_requires_independent_confirmation_before_opening_a_phase(self):
+        case = self.case
+        with (
+            patch.object(type(case.storage.provider), "phase_session") as phase,
+            self.assertRaisesRegex(ValueError, "requires independent confirmation"),
+            projection_operation_session(
+                case.storage.provider, case.request, dialect="sqlite", readonly=True,
+                confirmation_factory=None, expected_history=case.storage.history,
+            ),
+        ):
+            self.fail("A read phase without independent confirmation must be refused.")
+        phase.assert_not_called()
 
 
 class SQLiteAdmissionWorkTests(unittest.TestCase):

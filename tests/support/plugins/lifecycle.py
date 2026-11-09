@@ -83,6 +83,8 @@ def install_enable_activate_plugin(
     app_home: Path,
     plugin_id: str,
     plugin_source_root: Path = PLUGIN_SOURCE_ROOT,
+    *,
+    require_activated: bool = False,
 ) -> None:
     install_plugin(
         home=app_home,
@@ -106,23 +108,24 @@ def install_enable_activate_plugin(
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
     result = activate_plugin(**arguments)
-    if result.failure_code != ACTIVATION_RECORD_SCHEMA_REQUIRED:
-        return
-    from branespace.app.services.extensions.management.lifecycle.record_preparation import (
-        prepare_record_schema_under_maintenance,
-    )
-    from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-
-    with personal_storage_maintenance(app_home) as custody:
-        prepare_record_schema_under_maintenance(
-            home=app_home,
-            plugin_id=plugin_id,
-            plugin_source_roots=(plugin_source_root,),
-            custody=custody,
+    prepare_schema = result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED
+    if prepare_schema:
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
         )
-    result = activate_plugin(**arguments)
-    if not result.activated:
-        raise AssertionError(result.failure_detail)
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        with personal_storage_maintenance(app_home) as custody:
+            prepare_record_schema_under_maintenance(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+                custody=custody,
+            )
+        result = activate_plugin(**arguments)
+    if not result.activated and (require_activated or prepare_schema):
+        detail = (result.failure_detail or "")[:600]
+        raise AssertionError(f"{plugin_id}: {result.failure_code}: {detail}")
 
 
 def write_manifest(

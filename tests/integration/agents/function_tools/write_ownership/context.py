@@ -373,10 +373,20 @@ class ContextWriteOwnershipContract:
 
     def test_turn_publication_owns_one_acquisition_and_one_run_proof(self):
         from branespace.app.services.agents.runs.function_tools.inspection import runs
+        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 
         custody = self.consume()
+        turn_id = custody._turn.turn_id
         complete, inspect = completion.complete_sequential_turn, runs._inspect_rows
-        active, acquisitions, proofs = [], [], []
+        active, acquisitions, proofs, turn_receipts = [], [], [], []
+        acquire_turn = PersonalTurnReadAdapter.acquire
+
+        def canonical_turn(adapter, personal, *args, **kwargs):
+            record = acquire_turn(adapter, personal, *args, **kwargs)
+            if active and getattr(record, "state", None) is AgentSessionTurnState.COMPLETED:
+                self.assertIsNotNone(personal._transactions._scope)
+                turn_receipts.append(record.turn_id)
+            return record
 
         def counted(acquire):
             @contextmanager
@@ -406,10 +416,75 @@ class ContextWriteOwnershipContract:
                     patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
             patches.enter_context(patch.object(completion, "complete_sequential_turn", publish))
             patches.enter_context(patch.object(runs, "_inspect_rows", inspect_once))
+            patches.enter_context(patch.object(PersonalTurnReadAdapter, "acquire", canonical_turn))
             patches.enter_context(patch.object(function_tool_execution, "inspect_function_tool_run",
                 side_effect=AssertionError("Publication opened another Run inspection")))
             self.assert_published(self.execute(custody))
         self.assertEqual((acquisitions, proofs), ([True], [True]))
+        self.assertEqual(turn_receipts, [turn_id])
+
+    def test_turn_publication_rejects_a_different_canonical_receipt(self):
+        self._canonical_turn_receipt_failure("different_receipt")
+
+    def test_turn_publication_receipt_rechecks_the_operator(self):
+        self._canonical_turn_receipt_failure("operator_unavailable")
+
+    def _canonical_turn_receipt_failure(self, failure):
+        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+
+        custody = self.consume()
+        complete, acquire = completion.complete_sequential_turn, PersonalTurnReadAdapter.acquire
+        active, attempts, errors = [], [], []
+
+        def publish(**kwargs):
+            active.append(True)
+            try:
+                return complete(**kwargs)
+            except AgentSessionError as error:
+                errors.append(error)
+                raise
+            finally:
+                active.pop()
+
+        def observed(adapter, personal, *args, **kwargs):
+            record = acquire(adapter, personal, *args, **kwargs)
+            if active and getattr(record, "state", None) is AgentSessionTurnState.COMPLETED:
+                attempts.append(failure)
+                self.assertIsNotNone(personal._transactions._scope)
+                if failure == "different_receipt":
+                    return replace(record, output_message_id=str(uuid4()))
+                # Invalidate operator proof after the canonical turn acquisition.
+                # The receipt must not reuse the pre-write identity observation.
+                patches.enter_context(patch.object(personal._identities, "read", return_value=None))
+            return record
+
+        with ExitStack() as patches:
+            patches.enter_context(patch.object(completion, "complete_sequential_turn", publish))
+            patches.enter_context(patch.object(PersonalTurnReadAdapter, "acquire", observed))
+            turn = self.execute(custody)
+        self.assertEqual(attempts, [failure])
+        self.assertEqual(len(errors), 1)
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self._assert_turn_publication(turn, published=False)
+
+    def test_turn_publication_keeps_the_ordinary_reader_fallback(self):
+        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+
+        custody, complete = self.consume(), completion.complete_sequential_turn
+        fallbacks = []
+
+        def publish(**kwargs):
+            with patch.object(
+                PersonalTurnReadAdapter, "acquire", return_value=NotImplemented
+            ) as read:
+                result = complete(**kwargs)
+                fallbacks.append(read.call_count)
+                return result
+
+        with patch.object(completion, "complete_sequential_turn", publish):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(len(fallbacks), 1)
+        self.assertGreaterEqual(fallbacks[0], 2)
 
     def test_turn_publication_receipt_mutation_rolls_back_output(self):
         self._turn_publication_failure("receipt_mutation")

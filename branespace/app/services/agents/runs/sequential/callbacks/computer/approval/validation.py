@@ -162,7 +162,7 @@ def create_operation_approval(
 def validate_operation_approval_for_t1(
     value: object,
     *,
-    transactions=None,
+    session=None,
     scope=None,
     **kwargs: object,
 ) -> None:
@@ -176,7 +176,7 @@ def validate_operation_approval_for_t1(
 
         require_remote_computer_approval(
             value,
-            transactions=transactions,
+            session=session,
             scope=scope,
             approval=kwargs["approval"],
             packet=kwargs["packet"],

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.oracle.agents.composition import session as _submission_native
 from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
 from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
@@ -30,6 +32,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
+
+from .session import _PLANNING_READERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,9 +201,10 @@ class OracleConversationProofProvider:
             self,
             request,
             dialect="oracle",
+            planning_readers=_PLANNING_READERS,
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=lambda history: OracleProfilePreparationChangeReader(
+            confirmation_factory=None if not readonly else lambda history: OracleProfilePreparationChangeReader(
                 self.destination,
                 self.expected_store_id,
                 expected_revision=self.expected_revision,
@@ -370,3 +375,31 @@ class OracleConversationProofProvider:
             expected_revision=self.expected_revision,
             expected_history=self.expected_history,
         )
+
+
+# Original selected provider dispatch for one closed initial-preparation read.
+_INITIAL_PREPARATION_PROVIDER = (
+    OracleConversationProofProvider,
+    tuple((name, value) for name, value in vars(OracleConversationProofProvider).items()
+          if name not in ("__dict__", "__weakref__")),
+)
+
+
+# One shared complete submission over this provider's original participants.
+_PERSONAL_SUBMISSION = SubmissionAdapter("oracle", OracleConversationSession,
+    personal_reads=_submission_native._PERSONAL_READS,
+    events=_submission_native.OracleEventStore,
+    branes=_submission_native.OracleBraneStore,
+    relations=_submission_native.OracleRelationStore,
+    structured_content=_submission_native.OracleStructuredContentStore,
+    turns=_submission_native.OracleAgentSessionTurnStore,
+    personal_turns=_submission_native.OraclePersonalTurnStore,
+    idempotency=_submission_native.OracleCommandIdempotencyRegistry,
+    transactions=_submission_native.OracleUnitOfWork,
+    conversations=_submission_native.OracleConversationMetadataStore,
+    ownership=_submission_native.OracleResourceOwnershipStore,
+    local_identity=_submission_native.OracleLocalIdentityStore,
+    history=_submission_native.OracleHistoryReader,
+    intake=_submission_native.OracleDirectIntakeGuard,
+    agent_profile_presets=_submission_native.OracleSequentialAgentRunCompositionPresetStore,
+)

@@ -168,10 +168,10 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
         with catalog_age(self.source) as expired:
             expired.set()
             with (
-                self.f.h.transactions.transaction() as scope,
+                self.f.base.journal._transaction() as phase,
                 self.assertRaises(FunctionToolAdmissionError),
             ):
-                new.derive_requirements(scope=scope)
+                new.derive_requirements(scope=phase.scope, phase=phase)
         self.assertIsNone(new._requirements)
         self.f.assert_no_tool_move()
 
@@ -181,8 +181,8 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
         admission = self.f.h.admission
         with catalog_age(self.source) as expired:
             expired.set()
-            with self.f.h.transactions.transaction() as scope:
-                admission.require_current(scope, approved)
+            with self.f.base.journal._transaction() as phase:
+                admission.require_current(phase.scope, approved, phase=phase)
             for changes in (
                 {"_operation_id": str(uuid4())},
                 {"_readiness_revision": self.source._readiness_revision + 1},
@@ -193,10 +193,10 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
                     )
                     try:
                         with (
-                            self.f.h.transactions.transaction() as scope,
+                            self.f.base.journal._transaction() as phase,
                             self.assertRaises(FunctionToolAdmissionError),
                         ):
-                            admission.require_current(scope, approved)
+                            admission.require_current(phase.scope, approved, phase=phase)
                     finally:
                         admission._remote_tools[self.source.binding.digest] = self.source
 
@@ -207,10 +207,10 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
         with catalog_age(self.source) as expired:
             expired.set()
             with (
-                self.f.h.transactions.transaction() as scope,
+                self.f.base.journal._transaction() as phase,
                 self.assertRaises(FunctionToolAdmissionError),
             ):
-                self.f.h.admission.require_current(scope, approved)
+                self.f.h.admission.require_current(phase.scope, approved, phase=phase)
         self.f.assert_no_tool_move()
 
     def test_catalog_age_never_extends_the_original_run_deadline(self):
@@ -238,10 +238,10 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
             with catalog_age(self.source) as expired:
                 expired.set()
                 with (
-                    self.f.h.transactions.transaction() as scope,
+                    self.f.base.journal._transaction() as phase,
                     self.assertRaises(FunctionToolAdmissionError),
                 ):
-                    self.f.h.admission.require_current(scope, approved)
+                    self.f.h.admission.require_current(phase.scope, approved, phase=phase)
         self.f.assert_no_tool_move()
 
 

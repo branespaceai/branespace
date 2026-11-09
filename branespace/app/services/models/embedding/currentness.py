@@ -277,3 +277,144 @@ def _seal_profile_scoped_model_embedding_operation_binding(
         raise
     except AttributeError, OSError, RuntimeError, TypeError, ValueError:
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
+
+def _require_embedding_handler_admission(runtime, roots, child):
+    """Validate the exact local handler metadata without opening storage."""
+    from branespace.app.services.extensions.runtime import (
+        ActiveProviderInspectionResult,
+        handler_ready_active_capabilities,
+        runtime_inspection_from_loading_result,
+    )
+    from branespace.kernel.domain.models.model_embedding import (
+        MODEL_EMBED_CAPABILITY_NAME,
+        MODEL_EMBED_REQUIRED_RISK_CLASS,
+    )
+
+    ready = handler_ready_active_capabilities(runtime, capability_name=MODEL_EMBED_CAPABILITY_NAME)
+    descriptors = tuple(
+        item for item in ready.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
+        if item.provider_id == child.binding.provider_id
+        and item.provider_plugin_id == child.binding.provider_plugin_id
+    )
+    inspection = runtime_inspection_from_loading_result(runtime, source_roots=roots)
+    providers = tuple(
+        item for item in inspection.active_providers
+        if item.provider_id == child.binding.provider_id
+        and item.provider_plugin_id == child.binding.provider_plugin_id
+        and item.capability_name == MODEL_EMBED_CAPABILITY_NAME
+    )
+    if (
+        len(descriptors) != 1 or len(providers) != 1
+        or type(providers[0]) is not ActiveProviderInspectionResult
+        or providers[0].risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
+        or providers[0].handler_registered is not True
+        or providers[0].handler_accepts_context is not True
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+
+def _prepare_published_embedding_inputs(*, home, roots, child, mounted, parent):
+    """Resolve one owned text child's metadata between two fresh observations.
+
+    No parent callback is invoked here. The existing exact parent owner selects
+    this composition; arbitrary parent callbacks retain their original path.
+    The resolver runs after pre-read cleanup and before the fresh post-read.
+    Returned grant state remains preflight evidence, never the later claim.
+    """
+    from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+    from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+        _require_mounted_runtime_current,
+    )
+    from branespace.app.services.models.provider_options.queries import (
+        _query_selected_model_provider_options,
+        _resolved_model_provider_option,
+    )
+    from branespace.app.services.models.provider_options.storage import captured_model_provider
+
+    from . import bindings
+    from .bound_storage import _EmbeddingParentRead, _exact_grant_state
+    from .bound_types import _scope_from_binding
+
+    if (
+        type(parent) is not _EmbeddingParentRead
+        or parent.before_read is not None or not callable(parent.acquire_writer)
+        or type(mounted) is not MountedPluginRuntime
+        or type(child.binding) is not ModelEmbeddingOperationBindingContext
+        or child.binding.connection_type_id is not None
+    ):
+        return None
+    runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
+    if type(runtime) is not PluginRuntimeLoadingResult or runtime._publication_metadata is None:
+        return None
+    try:
+        with _route_preparation_read(home, runtime) as session:
+            if _require_mounted_runtime_current(
+                home=home, plugin_source_roots=roots, mounted_runtime=mounted,
+                selected_plugin_ids=(child.binding.caller_plugin_id, child.binding.provider_plugin_id),
+                storage_session=session,
+            ) is not runtime:
+                raise ValueError("Embedding runtime changed.")
+            route = bindings._resolve_profile_scoped_model_embedding_route_currentness(
+                app_home=home, plugin_source_roots=roots, runtime_snapshot=runtime,
+                caller_plugin_id=child.binding.caller_plugin_id,
+                provider_id=child.binding.provider_id, model_id=child.binding.model_id,
+                mounted_runtime=mounted, storage_session=session,
+            )
+            route._metadata_observation.require_current(session, route)
+        _require_preparation_owner(route, runtime, roots)
+        if route._static.authority_snapshot.connection_type_id is not None:
+            # Connection selection has its own read boundary. Keep its original
+            # composition; no resolver has run and no grant was released here.
+            return None
+        selected = captured_model_provider(
+            provider=route._static.provider_descriptor,
+            resolver_reference=route.options_resolver,
+            resolver_callable=route.options_resolver_callable,
+            authority=route._static.authority_snapshot,
+            activation=route._static.provider_activation,
+            sidecar=route._static.sidecar,
+            provider_artifact_digest=route._static.provider_artifact_facet.provider_artifact_digest,
+        )
+
+        def require_local_owner():
+            # These checks fence the callback's local lifetime. Database facts
+            # are owned by the acknowledged read above and the fresh read below.
+            _require_preparation_owner(route, runtime, roots)
+
+        result = _query_selected_model_provider_options(
+            app_home=home, plugin_source_roots=roots, selected=selected,
+            requested_model_id=route.model_id, max_options=1,
+            resolver_callable=route.options_resolver_callable,
+            revalidate=require_local_owner,
+            storage_provider=runtime._publication_metadata.storage_provider,
+        )
+        option = _resolved_model_provider_option(result, model_id=route.model_id)
+        vector_space = bindings._model_embedding_vector_space_from_option(
+            option=option, model_id=route.model_id, static=route._static,
+        )
+        binding = bindings._binding_from_profile_route(route, vector_space)
+        grant = None
+        with _route_preparation_read(home, runtime, participant=route._publication) as session:
+            bindings._revalidate_profile_scoped_model_embedding_route_currentness(
+                plugin_source_roots=roots, runtime_snapshot=runtime, route=route,
+                storage_session=session,
+            )
+            route._metadata_observation.require_current(session, route)
+            bindings._require_profile_scoped_model_embedding_binding_matches_route(
+                binding=binding, route=route,
+            )
+            seal = _ProfileScopedModelEmbeddingBindingCurrentness(binding, route, binding.digest)
+            _require_embedding_handler_admission(runtime, roots, child)
+            if binding == child.binding and _scope_from_binding(binding) == child.authority_scope:
+                grant = _exact_grant_state(
+                    app_home=home, child=child, runtime_snapshot=runtime, _session=session,
+                )
+        _require_preparation_owner(route, runtime, roots)
+        # Compatibility, if needed, still owns its historical checks and its
+        # later fresh grant read. Never run the options resolver a second time.
+        return runtime, binding, seal, grant
+    except ModelEmbeddingBindingError:
+        raise
+    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None

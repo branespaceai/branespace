@@ -6,9 +6,14 @@ from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event, get_ident
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from branespace.app.services.memory.provider_databases.commands import (
+    _MemoryProviderSessionAuthority,
+)
 from branespace.app.services.memory.provider_databases.corpus_controller import (
     SelectedMemoryCorpusController,
+    _ReadCompletion,
 )
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionOutcome as Outcome,
@@ -16,11 +21,18 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
+    TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
-from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
+from tests.integration.relevance.storage.fixture import (
+    SelectedMySQLRecordFixture,
+    SelectedOracleRecordFixture,
+    SelectedPostgreSQLRecordFixture,
+    SelectedSQLServerRecordFixture,
+    SQLiteVectorFixture,
+)
 
 
 class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
@@ -705,6 +717,7 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         ):
             operation.provider_context.with_transaction(work)
         self.assertEqual(called, [True])
+
         snapshot = operation.freeze_and_revoke()
         self.assertEqual(snapshot.sessions[0].outcome,
                          Outcome.KNOWN_COMMITTED if purpose == 'observe' else Outcome.KNOWN_READ)
@@ -712,3 +725,147 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         with self.assertRaises(MemoryCorpusUnavailable):
             operation.provider_context.with_transaction(work)
         self.assertEqual(called, [True])
+
+
+class AdmittedReadCleanupContract:
+    """Use real native read/transport owners; isolate the already-tested binding gate."""
+
+    def read_authority(self):
+        provider = self.storage if hasattr(self, "storage") else self.provider
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        publication = SimpleNamespace(storage_provider=provider, history=history)
+        runtime = SimpleNamespace(_publication_metadata=publication)
+        authority = object.__new__(_MemoryProviderSessionAuthority)
+        authority._runtime, authority._publication = runtime, publication
+        authority._prepared = SimpleNamespace(
+            _mounted_runtime=SimpleNamespace(loading_result=runtime),
+        )
+        self.enterContext(
+            patch.object(
+                _MemoryProviderSessionAuthority,
+                "require_selected_provider",
+                return_value=None,
+            )
+        )
+        return authority, provider
+
+    def test_failed_callback_retains_confirmed_native_cleanup(self):
+        for family in (RuntimeError, BaseException):
+            with self.subTest(family=family.__name__):
+                self.failed_read(family("private callback failure"), cleanup="confirmed")
+
+    def test_failed_callback_requires_an_affirmative_cleanup_receipt(self):
+        for cleanup in ("unconfirmed", "missing"):
+            with self.subTest(cleanup=cleanup):
+                self.failed_read(RuntimeError("private callback failure"), cleanup=cleanup)
+
+    def test_transport_cleanup_failure_preserves_original_callback(self):
+        for family in (RuntimeError, BaseException):
+            with self.subTest(family=family.__name__):
+                self.failed_read(RuntimeError("private callback failure"), cleanup=family())
+
+    def test_phase_cleanup_failure_preserves_original_callback(self):
+        self.failed_read(RuntimeError("private callback failure"), cleanup="phase_error")
+
+    def failed_read(self, primary, *, cleanup):
+        authority, provider = self.read_authority()
+        completion, calls = _ReadCompletion(), []
+        acquire = authority.session_owner
+
+        @contextmanager
+        def selected(_authority, selected_provider, **values):
+            with acquire(selected_provider, **values) as owner:
+                if cleanup == "phase_error":
+                    read = type(owner).admitted_read
+
+                    @contextmanager
+                    def failed_phase(current):
+                        try:
+                            with read(current) as value:
+                                yield value
+                        finally:
+                            raise RuntimeError("private phase cleanup failure")
+
+                    with patch.object(type(owner), "admitted_read", failed_phase):
+                        yield owner
+                else:
+                    yield owner
+            if cleanup == "unconfirmed":
+                owner._session._fact_cleanup_receipt.confirmed = False
+            elif cleanup == "missing":
+                del owner._session._fact_cleanup_receipt
+            elif isinstance(cleanup, BaseException):
+                raise cleanup
+
+        with (
+            patch.object(_MemoryProviderSessionAuthority, "session_owner", selected),
+            self.assertRaises(type(primary)) as raised,
+            authority.read_session(provider, completion=completion) as session,
+        ):
+            session.require_coherent_read()
+            calls.append(True)
+            raise primary
+        self.assertIs(raised.exception, primary)
+        self.assertEqual(calls, [True])
+        self.assertIs(completion.owner_closed, cleanup == "confirmed")
+
+    def test_successful_callback_cannot_hide_transport_cleanup_failure(self):
+        authority, provider = self.read_authority()
+        acquire = authority.session_owner
+        completion, calls = _ReadCompletion(), []
+
+        @contextmanager
+        def broken(_authority, selected_provider, **values):
+            with acquire(selected_provider, **values) as owner:
+                yield owner
+            raise RuntimeError("private cleanup failure")
+
+        with (
+            patch.object(_MemoryProviderSessionAuthority, "session_owner", broken),
+            self.assertRaises(TransactionOutcomeUnknownError),
+            authority.read_session(provider, completion=completion),
+        ):
+            calls.append(True)
+        self.assertEqual(calls, [True])
+        self.assertFalse(completion.owner_closed)
+
+
+class SQLiteAdmittedReadCleanupTests(
+    AdmittedReadCleanupContract,
+    SQLiteVectorFixture,
+    unittest.TestCase,
+):
+    pass
+
+
+class PostgreSQLAdmittedReadCleanupTests(
+    AdmittedReadCleanupContract,
+    SelectedPostgreSQLRecordFixture,
+    unittest.TestCase,
+):
+    pass
+
+
+class MySQLAdmittedReadCleanupTests(
+    AdmittedReadCleanupContract,
+    SelectedMySQLRecordFixture,
+    unittest.TestCase,
+):
+    pass
+
+
+class OracleAdmittedReadCleanupTests(
+    AdmittedReadCleanupContract,
+    SelectedOracleRecordFixture,
+    unittest.TestCase,
+):
+    pass
+
+
+class SQLServerAdmittedReadCleanupTests(
+    AdmittedReadCleanupContract,
+    SelectedSQLServerRecordFixture,
+    unittest.TestCase,
+):
+    pass

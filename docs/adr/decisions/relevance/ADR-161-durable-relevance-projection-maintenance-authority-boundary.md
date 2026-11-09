@@ -6,62 +6,36 @@ Date: 2026-09-04
 
 Accepted
 
-Owner-approved 2026-10-31, coordinated with ADR-175: exact immutable logical base
-inheritance replaces physical seed copying in the unreleased v1 storage API.
-Bounded serving-slot reuse preserves current-only query authority, callback
-custody and unresolved effects; no legacy compatibility layer is required.
-
-Amended by ADR-175 on 2026-10-16: instance-owned projection vectors, generations,
-tombstones, receipts and recovery records use the selected database with logical
-owner isolation. Separate private SQLite files are no longer the storage boundary.
-Maintenance grants, model effects, checkpoints, promotion and uncertainty retain
-their existing semantics; changing location does not authorize replay or rebuild.
-
-Amended by ADR-175 on 2026-10-17 with owner approval: the pure planner may consume
-bounded storage capabilities, and the selected trusted adapter may provision
-exact native vector objects online under separate operator authority. No planner
-or ordinary feature plugin receives DDL or database credentials.
-
-Amended by ADR-167 on 2026-09-17 for registered recovery through the existing
-host-local owner. Private workers, read-only status, authority and uncertainty fences remain.
-
-In-place amended with ADR-167 on 2026-09-22 for owner-approved discard-and-rebuild preserving uncertain attempt history.
-
-In-place amended on 2026-09-27 with owner approval: exact current-operation non-dispatch plus completed earlier receipts
-replaces whole-generation non-dispatch, avoiding false uncertainty when source growth interrupts later work.
-
-Clarified with ADR-157 on 2026-09-23: model modalities select facets; images need
-separate model, source and Job authority with unchanged custody/recovery fences.
-Amended that day with owner approval for explicit, target-fenced operator reindexing.
-
-Accepted on 2026-09-04 with provider-pure planning and Core custody, without per-client backfill or ambient database/worker authority.
-
-In-place amended on 2026-09-30 with owner approval: completed projection reuse
-depends on proved semantic compatibility, not release-byte equality alone.
-Current execution authority, historical custody and unresolved effects stay exact.
-In-place amended on 2026-10-01 with owner approval: proved semantically neutral
-source-settings revisions may reuse a completed Core-local base under fresh authority.
+| Amendment | Scope |
+| --- | --- |
+| Clarified 2026-11-08 | Prospective live no-entry custody; provider-owned terminal proof and uncertainty fences. |
+| In-place amended on 2026-11-07 with owner approval | Immutable-message eligibility before new embedding dispatch closes the archive-during-preparation gap. |
+| Owner-approved 2026-10-31, coordinated with ADR-175 | Immutable logical base inheritance replaces physical seed copying in unreleased v1; bounded serving-slot reuse. |
+| Amended by ADR-175 on 2026-10-17 with owner approval | Bounded planner storage capabilities; separate operator authority for trusted-adapter online vector provisioning, never planner or feature-plugin DDL or credentials. |
+| Amended by ADR-175 on 2026-10-16 | Instance-owned vectors, generations, tombstones, receipts and recovery records move from separate SQLite files to the selected database with logical owner isolation; location grants no replay or rebuild. |
+| In-place amended on 2026-10-01 with owner approval | Proved neutral source-settings revisions permit completed Core-local base reuse under fresh authority. |
+| In-place amended on 2026-09-30 with owner approval | Proved semantic compatibility replaces release-byte equality for completed projection reuse. |
+| In-place amended on 2026-09-27 with owner approval | Exact current-operation non-dispatch plus completed earlier receipts replaces whole-generation non-dispatch when source growth interrupts later work. |
+| Clarified with ADR-157 on 2026-09-23 | Model modalities select facets; images require separate model, source and Job authority. Owner-approved amendment that day admits target-fenced operator reindexing. |
+| In-place amended with ADR-167 on 2026-09-22 | Owner-approved discard-and-rebuild preserves uncertain attempt history. |
+| Amended by ADR-167 on 2026-09-17 | Registered recovery stays with the host-local owner. |
+| In-place amended on 2026-09-10 | Immutable messages and eligibility changes join maintenance; source adapters materialize, providers own indexes and model-free compaction. |
 
 Amends: ADR-013, ADR-118, ADR-121, ADR-156, ADR-157, ADR-158
 
 Builds on ADR-008, ADR-010, ADR-016, ADR-023, ADR-028, ADR-034, ADR-040, ADR-064,
 ADR-074, ADR-079, ADR-117, ADR-118, ADR-121, ADR-150, ADR-154, and ADR-157.
 
-In-place amended on 2026-09-10 for immutable messages and eligibility changes;
-source adapters own materialization, providers own indexes and model-free compaction.
-
 ## Context
 
 ADR-156/158 leave maintenance ownership open. Core-local data needs one host projection; shared and plugin-local sources index beside canonical authority.
-Job truth, restart custody and transactions require these distinct owners.
 
 ## Decision
 
-In-place amendment on 2026-09-10: Core-owned immutable message sources use the same host
-projection Jobs, generation custody, embedding authority, and worker contract as domain-record
-sources. Their rebuildable, contiguous mutation feed includes accepted input, published output,
-and archive/restore/deletion eligibility changes. A source adapter supplies canonical material
-and validates references; it does not select a scoring algorithm or own another vector index.
+Core-owned immutable message sources share domain-record Jobs, generation custody,
+embedding authority and worker contract. Their rebuildable contiguous feed covers
+accepted input, published output and archive/restore/deletion eligibility changes.
+Source adapters supply canonical material and validate references; providers own scoring and indexes.
 
 Relevance projection maintenance follows the effective ADR-156 placement. It has exactly two ownership regimes:
 
@@ -73,7 +47,8 @@ Relevance projection maintenance follows the effective ADR-156 placement. It has
 
 In both regimes the relevance provider owns features, embeddings, index and ranking
 implementation, private projections and score meaning. Canonical truth keeps its
-existing owner; slow or unavailable maintenance never changes route kind.
+existing owner; slow or unavailable maintenance changes neither route kind nor authority and never revives an older dataset.
+Neither owner guesses the other's terminal state; dormant generations cannot answer.
 
 Jobs, queues, leases, checkpoints, embeddings, indexes, receipts and generations
 are derived state, not branes, relations, canonical records, durable similarity or read/presentation permission.
@@ -98,6 +73,7 @@ Plugin activation, route selection, and a generic or exact `model.embed` grant d
 
 An application worker may acquire an exact nonterminal Job for new work only after proving the current route, active exact maintenance grant, persisted Job authorization, provider handler, source authority, separately required model grant, and target generation.
 Core revalidates the maintenance grant before each source materialization, embedding/model dispatch, ordinary provider execution, checkpoint advance, reservation or promotion, and query-result release. Revocation or an unreadable grant registry fails closed at each boundary; it does not rely on a process-local decision made when the Job was created.
+Before every new embedding dispatch of immutable message source material, Core also proves exact current semantic eligibility of every live message item alongside its live scoped access. Ownership of an archived conversation does not make its messages eligible. This check follows metadata, bookkeeping and other callbacks and must complete with acknowledged read cleanup before provider entry. Archival stops new calls; restoration permits fresh admission under all current grants and fences. Tombstone-only cleanup retains its existing authority. Already-sent effects keep their truthful outcomes and uncertainty without replay; later ineligibility still withholds vector publication and result release.
 The worker, not plugin code, chooses bounded batches, materializes the declared facet through its authorized source surface, and coordinates any separately authorized embedding call. Installation, activation, runtime loading, source writes, ordinary Shell traffic, and `relevance.query.v1` never acquire maintenance work. A separately confirmed local-owner reindex command may create one exact durable maintenance Job; only the worker acquires it. Read-only inspection reports the provider-selected target, affected source, saved Job and source-revision progress without invoking maintenance. A proved incompatible target/binding or route requires this confirmation before a full rebuild; compatible reuse follows the separate rule below; saving settings, inspecting status, or choosing Later does not supply consent. Initial authorized indexing and incremental source updates retain their existing worker admission. Confirmation is fenced to the inspected target and latest generation, retains the promoted index until replacement, and cannot bypass grants or an unresolved effect. Shells project this same owner-scoped operation beside declared module settings and after saved changes, without interpreting plugin-specific fields.
 
 The worker facet selects one dedicated context-accepting callable owned by the
@@ -114,23 +90,27 @@ migration-current private projection database and bounded idempotent receipt.
 It exposes no source store, arbitrary brane query, Job mutator, scheduler, grant service,
 provider selector, model router, connection resolver, path, raw connection or cross-plugin transaction.
 
-Under ADR-175's bounded online provisioning amendment, the host supplies a
-validated, content-free description of the selected adapter's native vector and
-index capabilities to construction and revalidation. The pure planner receives
-no database handle, DDL callback or credential. Its ranking descriptor seals the
-chosen dimensions, representation, metric and algorithm/version; an unavailable
-HNSW recipe cannot silently become IVF or an exact scan under the same descriptor.
-Only the trusted adapter provisions the resulting exact space/generation objects,
-through ADR-175's independent operator boundary and durable custody. Query-time
-validation is read-only. Existing model and maintenance grants, incompatible
-rebuild confirmation, effect receipts and promotion rules remain required.
-Old promoted generations continue serving while replacement storage is prepared.
+Under ADR-175, construction and revalidation may consume host-validated,
+content-free native vector/index capabilities. The planner remains pure: no
+handle, DDL callback or credential. Its descriptor seals dimensions,
+representation, metric and algorithm/version; unavailable HNSW cannot silently
+become IVF or an exact scan. Only the trusted adapter provisions exact
+space/generation objects under independent operator authority and durable custody.
+Query validation stays read-only; grants, rebuild confirmation, receipts and
+promotion rules above still apply. Old promoted generations serve during preparation.
 
 Before dispatch, Core durably opens exactly one `seed`, `apply`, or `finalize` operation with acquisition, checkpoint, target, generation, revision-range, and batch-digest fences but no source payload.
 Core advances the checkpoint only after validating the receipt against every fence. A provider commit followed by a lost Core update is recovered through the same operation identity and durable provider receipt, never a rebuilt changed payload or a second logical application.
 A recovery-only terminal `not_committed`/`aborted` proof bound to the exact recovery-request and operation digests permits invalidation only when the provider proves the exact current operation never crossed model dispatch, every earlier dispatch in the building generation has an exact completed receipt, and no unresolved operation or effect remains.
 Before returning that proof, the provider atomically persists a terminal tombstone and excludes late execution or model entry for that exact operation; absence of an operation row alone is not proof. Core persists its code and digest, preserves earlier completed receipts, history, and checkpoint, never advances the checkpoint for the unstarted operation, and never redispatches that operation.
 Successors require fresh identities and current maintenance and model grants; a fresh authorized generation may recompute previously confirmed embedding work. This proof grants no authority, revives no revoked grant, and permits no replay of the closed operation or an uncertain effect. Provider-private proof construction remains provider-owned; missing or inconsistent dispatch or receipt evidence fails closed.
+A live, exact child refusal after confirmed read cleanup, settlement and worker
+retirement may prove that dispatch bookkeeping never reached provider entry. The
+recovery writer must bind that proof to the same operation, exclude competing or late
+entry, and preserve the historical bookkeeping marker in its terminal `aborted`
+tombstone. The proof grants no authority and cannot be inferred from a failure code,
+reconstructed after restart, or used to rewrite an existing `effect_unresolved`
+terminal. Lost commit, cleanup or retirement acknowledgement retains uncertainty.
 Any current or prior model dispatch whose effect cannot be proved instead returns `outcome_unknown`/`effect_unresolved`; Core durably freezes the exact generation as `outcome_unknown`, retains the operation and proof, and blocks automatic recovery, successors, or re-embedding for that source authority, corpus, and plugin across route or provider drift until explicit operator resolution exists.
 
 Explicit registered operator recovery may retire the exact unfinished generation only after
@@ -185,14 +165,13 @@ Resource exhaustion defers maintenance through the existing worker/status path w
 canonical source mutation. Authority-local applications retain their own maintenance and query
 contracts; this host-local representation does not restrict their historical-query features.
 
-Ordinary source mutation never waits for embedding, index construction, or promotion. It may
-only advance canonical revision and coalesce bounded derived work. A tombstone, permission loss,
-semantic disablement, authority switch, or facet drift fences release immediately even if
-physical index cleanup lags.
+Ordinary source mutation never waits for embedding, index construction or promotion;
+maintenance failure never disables CRUD. Mutation may only advance canonical revision
+and coalesce bounded derived work. Tombstones, permission loss, semantic disablement,
+authority switch or facet drift fence release immediately despite physical cleanup lag.
 
 ### Authority-Local Maintenance
 
-The connection-backed authority owns its durable ledger, lease, retries, projection, checkpoints and promotion.
 A canonical write may atomically enqueue a bounded identity/revision marker, never run embedding, ranking or index construction.
 Branespace clients never independently scan, mirror, queue, or rebuild that corpus.
 
@@ -205,8 +184,7 @@ or downstream model use; each requires separately explicit configuration and aut
 
 ### Plugin-Local Authority-Owned Worker
 
-ADR-158's connectionless `plugin_local_provider + authority_local_provider` route
-is now eligible for persistent maintenance through these distinct runtime identities:
+The connectionless `plugin_local_provider + authority_local_provider` route (ADR-158) uses these maintenance facets:
 
 ```text
 worker facet             relevance.projection.plugin_local.worker.v1
@@ -240,16 +218,6 @@ never a host-local or external dataset fallback.
 Only a ready route with complete coverage through its reported canonical revision may return an
 authoritative zero-result answer. Indexing, lag, degradation, denial, timeout, malformed status,
 lost runtime, or unresolved work remains explicit partial or unavailable coverage under ADR-156.
-
-Host-local recovery reacquires only a matching nonterminal Job and authorization;
-authority-local recovery follows its own ledger/claim rules. Neither guesses the
-other's terminal state. A provider commit without proved coordination stays
-reconcilable, never blindly reapplied under a new operation identity.
-
-Unproved route, authority, release, facet, recipe, vector space, privacy, permission
-or settings drift fences new attempts and result release. Only the completed-base
-compatibility rule below admits proved neutral drift. Dormant generations cannot answer;
-maintenance failure never disables CRUD, changes authority or revives an older dataset.
 
 ### Completed Projection Compatibility
 
@@ -299,39 +267,20 @@ that rebuilding is necessary. Authority-local owners retain their own maintenanc
 
 ### Ownership And Boundary
 
-| Owner | Durable responsibility |
-| --- | --- |
-| Kernel | Provider-neutral Job, route, generation, checkpoint, authority, and validation values |
-| Application services | Host-local plan sealing, Job acquisition, bounded batching, contexts, recovery, and federation coordination |
-| Data layer | Core Job/checkpoint persistence and isolated plugin-database custody |
-| Host-local relevance provider | Pure target/ranking planning, private index representation, idempotent batch application, query, and score semantics |
-| Authority-local provider | Its own durable work, lease, projection, checkpoint, promotion, query, and score semantics |
-| Source authority | Canonical branes/records, revisions, eligibility, permission, and tombstones |
+The source authority retains canonical branes/records, revisions, eligibility,
+permission and tombstones; provider responsibilities follow the two regimes above.
+Kernel owns provider-neutral Job, route, generation, checkpoint, authority and validation values.
+Application services own host-local plan sealing, acquisition, bounded batches, contexts, recovery and federation.
+The data layer owns Core Job/checkpoint persistence and isolated plugin-database custody.
 
 These two paths admit no generic scheduler, worker pool, outbox, database service, event subscriber, model router, vector store or cross-authority transaction.
 
-### Amendments To Existing Boundaries
-
-ADR-156's open maintenance placement becomes exhaustive: Core Jobs only for
-host-local projections; authority-local work stays authority-owned. Route currentness
-admits only the proved completed-base release or neutral-settings handoff above.
-
-ADR-158's deferral becomes the exact plugin-local worker/database contexts above;
-record and read-only query contexts stay distinct and require actual implementation
-and current registration. ADR-118/121/157 separate verified execution provenance
-from compatible retained vector semantics only as bounded above.
-
-ADR-013 is amended only to permit the selected relevance provider's derived projection, idempotency receipts, and durable work state in its own private
-database through the exact operation-scoped maintenance facets above. This
-creates no new canonical shared truth and no ambient database authority.
-
-### Explicit Non-Goals
-
-This decision chooses no index/ranking algorithm, model, database, queue, trigger, scheduler, batch size, endpoint, UI, deployment, benchmark or provider. It admits
-no global vector store, plugin vector injection, client remote backfill/mirror,
-synchronous indexing requirement, generic background API, provider-written Core
-checkpoint, Core-written remote checkpoint, query-time maintenance, Agent context,
-presentation authority or automatic fallback.
+No index/ranking algorithm, model, database, queue, trigger, scheduler, batch size,
+endpoint, UI, deployment, benchmark or provider is chosen. The boundaries above
+exclude remote client backfill/mirroring, synchronous indexing, query-time
+maintenance and foreign checkpoint writes (provider-written Core or Core-written
+remote). No global vector store, plugin vector injection, generic background API,
+Agent context, presentation authority or automatic fallback is admitted.
 
 ## Alternatives Considered
 

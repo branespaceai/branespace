@@ -3,12 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SEQUENTIAL_HTTP_START_COMMAND_NAME,
     SequentialHttpFreshRowDisposition,
@@ -50,8 +51,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 
 NOW = "2026-08-02T12:00:00Z"
 LATER = "2026-08-02T12:00:01Z"
@@ -60,6 +60,14 @@ AFTER_EXPIRY_LATER = "2026-08-03T12:00:02Z"
 AUTHORITY_SCOPE = "app_home:/tmp/brane"
 CHALLENGE_ID = "00000000-0000-4000-8000-000000000001"
 INVOCATION_ID = "00000000-0000-4000-8000-000000000002"
+
+
+@contextmanager
+def selected_storage():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = initialized_home(Path(tmpdir))
+        with select_core_storage(home) as selected:
+            yield home, selected.conversation_storage()
 
 
 def construction_input(
@@ -124,10 +132,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             traceback = traceback.tb_next
 
     def test_v2_reservation_error_is_fixed_and_has_no_retained_inner_context(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             with (
                 patch(
@@ -153,10 +160,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_PATH_CANARY", repr(captured.exception))
 
     def test_poisoned_reservation_result_is_fixed_without_authority_path_retention(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             with (
                 patch(
@@ -179,10 +185,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             traceback = traceback.tb_next
 
     def test_exact_v2_reservation_digest_scope_duplicates_and_conflict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             value = construction_input()
             fresh = coordinator.reserve_construction_start(
@@ -223,10 +228,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertNotIn(value.response_construction_display_digest, repr(fresh))
 
     def test_release_claim_requires_completed_cas_and_fresh_exact_readback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -259,13 +263,12 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             replace(evidence, disposition=SequentialHttpFreshRowDisposition.FAILED)
 
     def test_reservation_is_bound_to_its_exact_coordinator(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             other = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -288,10 +291,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertTrue(released.release_claim_proven)
 
     def test_known_failure_cas_is_strictly_read_and_cannot_follow_release(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -329,10 +331,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_FAILED,
             AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_FAILED,
         ):
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmpdir:
-                home = initialize_home(tmpdir)
+            with self.subTest(state=state), selected_storage() as (home, storage_provider):
                 coordinator = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(home)
+                    storage_provider=storage_provider
                 )
                 reservation = coordinator.reserve_construction_start(
                     value=construction_input(),
@@ -355,10 +356,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 self.assertTrue(released.release_claim_proven)
 
     def test_commit_outcome_unknown_burns_attempt_and_never_reads_or_falls_back(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -405,10 +405,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         fail.assert_not_called()
 
     def test_readback_error_after_completed_cas_is_unproven_and_burns_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -438,10 +437,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
 
     def test_returning_or_fresh_readback_drift_is_never_proven(self) -> None:
         for drift_point in ("returning", "readback"):
-            with self.subTest(drift_point=drift_point), tempfile.TemporaryDirectory() as tmpdir:
-                home = initialize_home(tmpdir)
+            with self.subTest(drift_point=drift_point), selected_storage() as (home, storage_provider):
                 coordinator = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(home)
+                    storage_provider=storage_provider
                 )
                 reservation = coordinator.reserve_construction_start(
                     value=construction_input(),
@@ -482,10 +480,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 self.assertEqual(persisted.state, CommandIdempotencyRecordState.COMPLETED)
 
     def test_concurrent_terminal_attempts_have_one_proven_winner(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -538,10 +535,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         )
 
     def test_pruned_and_replaced_row_makes_stale_release_unproven(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             stale = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -567,10 +563,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertEqual(persisted.created_at, AFTER_EXPIRY)
 
     def test_mutated_evidence_rejects_before_registry_write(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_construction_start(
                 value=construction_input(),
@@ -605,10 +600,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             traceback = traceback.tb_next
 
     def test_uninitialized_exact_type_is_fixed_error_before_any_write(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             forged = object.__new__(SequentialHttpConstructionIdempotencyReservationEvidence)
             with (
@@ -630,10 +624,9 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertIsNone(captured.exception.__context__)
 
     def test_v1_finalization_remains_unchanged_and_does_not_use_v2_readback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+        with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
+                storage_provider=storage_provider
             )
             reservation = coordinator.reserve_start(
                 value=v1_start_input(),

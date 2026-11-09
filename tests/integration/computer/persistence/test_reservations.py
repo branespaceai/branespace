@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
@@ -17,8 +18,8 @@ from branespace.data_layer.sqlite.computer_executions import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
@@ -42,8 +43,9 @@ from tests.support.computer.persistence.execution import (
 class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         (
             self.approved,
             self.limits,
@@ -51,9 +53,6 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             self.binding,
         ) = _approved_challenge(self.app_home)
         self.idempotency = _http_idempotency(self.approved)
-
-    def tearDown(self) -> None:
-        self._tmpdir.cleanup()
 
     def _persist_t1_receipt(self) -> persistence.ComputerExecutionT1WriteReceipt:
         result = persistence.persist_t1(
@@ -83,12 +82,17 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
         )
 
     def test_t1_reservation_identity_mismatch_rolls_back_entire_admission(self) -> None:
+        with closing(connect_existing_database(database_path(self.app_home))) as connection:
+            events_before = SQLiteEventStore(connection).list_events()
         exact_read = SQLiteComputerExecutionStore.get_physical_resource_reservation
+        mismatch_injected = False
 
         def mismatched_reservation(store, lock_id):
+            nonlocal mismatch_injected
             reservation = exact_read(store, lock_id)
             if reservation is None:
                 return None
+            mismatch_injected = True
             return (*reservation[:3], "2026-07-22T12:00:59Z")
 
         with (
@@ -112,6 +116,8 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
                 http_idempotency=self.idempotency,
             )
 
+        self.assertTrue(mismatch_injected)
+
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
             store = SQLiteComputerExecutionStore(
                 connection,
@@ -120,7 +126,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             self.assertEqual(store.get_challenge(CHALLENGE_ID), self.approved)
             self.assertIsNone(store.get_authority(AUTHORITY_ID))
             self.assertIsNone(store.get_operation(OPERATION_ID))
-            self.assertEqual(_row_count(connection, "events"), 0)
+            self.assertEqual(SQLiteEventStore(connection).list_events(), events_before)
             self.assertEqual(_row_count(connection, "command_idempotency"), 0)
             self.assertEqual(
                 _row_count(connection, "computer_execution_physical_resource_reservations"),

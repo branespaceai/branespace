@@ -351,6 +351,82 @@ class RetainedProfileContract:
             self.assertEqual(observed, expected)
 
 
+class MySQLWriterProfileOrderingTests(MySQLRestoreFixture):
+    def test_waiting_writer_reads_dependencies_only_after_committed_namespace_drain(self):
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from branespace.data_layer.mysql.database import change_tracking
+        from branespace.data_layer.mysql.transactions import unit_of_work
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        owner = MySQLRuntimeConnections(self.runtime, expected_revision=self.revision,
+            expected_history=history)
+        self.addCleanup(owner.close)
+        with owner.session() as (_, manager), manager.transaction() as scope:
+            manager.phase_checkpoint(scope)
+        retained = owner._structural_profile_entry
+        self.assertIsNotNone(retained[1])
+        appended, dispatched, release = Event(), Event(), Event()
+        dependencies = []
+        append, read = self.namespace._append, unit_of_work.row
+
+        def pause_drain(*args):
+            append(*args)
+            if args[-1] == "draining":
+                appended.set()
+                self.assertTrue(release.wait(5), "Drain release was not signalled")
+
+        def dispatch(connection, statement, *args, **kwargs):
+            if (type(connection) is LeaseConnection and connection._lease._owner is owner._owner
+                    and statement == "CALL core_acquire_writer(%s)"):
+                dispatched.set()
+            return read(connection, statement, *args, **kwargs)
+
+        def waiting_writer():
+            # Profile function entry without replacing any pinned reader/native
+            # method. The trace runs only in this disposable worker thread.
+            previous = sys.getprofile()
+            self.assertIsNone(previous)
+
+            def observe(frame, event, _argument):
+                if event == "call" and frame.f_code is change_tracking.writer_profile_dependencies.__code__:
+                    dependencies.append(True)
+
+            sys.setprofile(observe)
+            try:
+                with self.assertRaises(TransactionScopeError), owner.session() as (connection, unit):
+                    self.assertIs(owner._structural_profile_entry, retained)
+                    self.assertIsNotNone(unit._native_observations._key(connection))
+                    self.assertEqual(unit_of_work._WRITER_PROFILE_READERS,
+                        (unit_of_work.capture_mutation_profile, unit_of_work.writer_profile_dependencies))
+                    with unit.transaction() as scope:
+                        unit.phase_checkpoint(scope)
+                self.assertEqual(scope.outcome, "rolled_back")
+            finally:
+                sys.setprofile(previous)
+
+        with (patch.object(self.namespace, "_append", pause_drain),
+              patch.object(unit_of_work, "row", dispatch), ThreadPoolExecutor(max_workers=2) as executor):
+            drain = executor.submit(self.namespace.drain)
+            try:
+                self.assertTrue(appended.wait(5), "Drain did not hold the writer gate")
+                waiter = executor.submit(waiting_writer)
+                self.assertTrue(dispatched.wait(5), "Waiting writer did not dispatch its gate")
+                self.assertFalse(waiter.done())
+                self.assertEqual(dependencies, [])
+            finally:
+                release.set()
+            drain.result(timeout=5)
+            waiter.result(timeout=5)
+        self.assertEqual(dependencies, [True])
+        self.assertIsNone(owner._structural_profile_entry)
+
+
 class MySQLProfileRetentionTests(FixedProbeContract, PreparationHeadContract,
                                 RetainedProfileContract, MySQLRestoreFixture):
     dialect = "mysql"

@@ -12,7 +12,10 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
+from branespace.app.services.agents.sequential_presets import (
+    function_tool_authority,
+    function_tool_grant_storage,
+)
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
@@ -26,6 +29,8 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_grant_review_resources,
@@ -130,6 +135,54 @@ class AuthorityContract(fixture.ProfileFixture):
             self.assertEqual(phases, [False])
         self.assertEqual(self.states(active)[0][0].status.value, "revoked")
 
+    def test_review_and_mutation_read_fresh_exact_grant_sets(self):
+        owner = self.authority()
+        observations = []
+        acquire = function_tool_authority.read_current_grant_set
+
+        def read_set(store, selectors):
+            result = acquire(store, selectors)
+            observations.append((selectors, result))
+            return result
+
+        with patch.object(function_tool_authority, "read_current_grant_set", read_set):
+            review = owner.inspect()
+            result = owner.authorize_all(**self.command(review))
+            active = owner.inspect()
+            revoked = owner.revoke(**self.revoke_command(active))
+        selectors = tuple(item.grant for item in review.requirements)
+        self.assertEqual([keys for keys, _ in observations],
+                         [selectors] * 4 + [selectors[:1]] * 2)
+        self.assertEqual([[None if record is None else record.status.value for record, _ in rows]
+                          for _, rows in observations],
+                         [[None] * len(selectors)] * 2 + [["active"] * len(selectors)] * 2
+                         + [["active"], ["revoked"]])
+        self.assertEqual(tuple((key, *pair) for key, pair in zip(
+            selectors, observations[2][1], strict=True,
+        )), result.grant_states)
+        self.assertGreater(observations[-1][1][0][1], observations[-2][1][0][1])
+        self.assertEqual(revoked.grant_states[0][1].status.value, "revoked")
+        self.assertEqual(self.states(active)[0], observations[-1][1][0])
+
+    def test_grant_batch_preserves_foreign_scalar_receiver_refusal(self):
+        owner = self.authority()
+        owner.authorize_all(**self.command(owner.inspect()))
+        requirements = owner._requirements
+        wanted = tuple(item.request.grant for item in requirements)
+        with self.provider.session(readonly=True) as other:
+            foreign = other.scoped_permissions
+        refused = (ScopedPermissionGrantReadError, TransactionScopeError)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.scoped_permissions
+            with patch.object(store, "get_current_with_event_revision",
+                              foreign.get_current_with_event_revision):
+                with self.assertRaises(refused):
+                    store.get_current_with_event_revision(**asdict(wanted[0]))
+                with self.assertRaises(refused):
+                    store.get_current_set_with_event_revisions(grants=wanted)
+                with self.assertRaises(refused):
+                    owner._read_states(store, requirements)
+
     def test_receipt_failure_rolls_back_all_grants_and_same_command_can_be_retried(self):
         owner = self.authority()
         review = owner.inspect()
@@ -203,7 +256,7 @@ class AuthorityContract(fixture.ProfileFixture):
         owner.authorize_all(**self.command(owner.inspect()))
         active = owner.inspect()
         review = owner._detach_review(active.grant_requirements_snapshot_id)
-        foreign = select_core_storage(self.source.home).conversation_storage()
+        foreign = self.enterContext(select_core_storage(self.source.home)).conversation_storage()
         substituted = replace(review, storage_provider=foreign)
         detached = FunctionToolProfileAuthority._from_detached_review(
             substituted, monotonic=owner._clock
@@ -260,7 +313,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertTrue(all(record.status.value == "active" for record, _ in self.states(review)))
 
     def test_computer_policy_from_foreign_namespace_cannot_bind_to_this_profile(self):
-        foreign = select_core_storage(self.source.home).conversation_storage()
+        foreign = self.enterContext(select_core_storage(self.source.home)).conversation_storage()
         before = self.events()
         with self.assertRaises(FunctionToolAuthorityUnavailable):
             self.authority(computer_provider=foreign)

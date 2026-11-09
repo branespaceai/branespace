@@ -21,6 +21,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalDocument,
     MessageLexicalTerm,
+    MessageRasterFacet,
     MessageVector,
     MessageVectorCandidate,
 )
@@ -99,6 +100,10 @@ class ProjectionStateTransaction(Protocol):
         Callers cannot choose another base, storage namespace or physical slot.
         """
         ...
+
+    def no_entry_confirmed(self) -> bool:
+        """Host-attested live child non-entry, scoped to this recovery only."""
+        return False
 
     def save_operation(
         self, record: ProjectionOperationRecord, *, previous: ProjectionOperationRecord | None
@@ -208,6 +213,14 @@ class MessageProjectionQuerySnapshot(Protocol):
         """
         ...
 
+    def vector_facets(self, *, after: tuple[str, str] | None = None) -> tuple[MessageVector, ...]:
+        """At most 32 current text/raster facets in exact composite-key order.
+
+        The host validates current source ownership and exact artifact material
+        evidence before release. The same 4,096-facet exact-read bound applies.
+        """
+        ...
+
 
 class MessageProjectionQueryStorage(Protocol):
     def with_snapshot(self, work: Callable[[MessageProjectionQuerySnapshot], _Result]) -> _Result:
@@ -244,6 +257,7 @@ __all__ = (
     "ProjectionQueryGeneration",
     "MessageLexicalDocument",
     "MessageLexicalTerm",
+    "MessageRasterFacet",
     "MessageVector",
     "MessageVectorCandidate",
     "RecordProjectionQuerySnapshot",

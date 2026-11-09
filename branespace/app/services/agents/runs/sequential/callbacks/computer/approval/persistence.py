@@ -8,7 +8,7 @@ from branespace.app.services.agents.runs.function_tools.execution.persistence im
 
 @dataclass(frozen=True, slots=True)
 class ApprovalParticipants:
-    transactions: object
+    session: object
     approvals: object
     delegations: object
 
@@ -23,7 +23,7 @@ class ApprovalPersistence:
         self.storage.require_phase(phase, scope=scope)
         session = phase.session
         return ApprovalParticipants(
-            session.transactions, session.sequential_computer_approvals,
+            session, session.sequential_computer_approvals,
             session.sequential_delegations,
         )
 

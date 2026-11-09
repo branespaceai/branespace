@@ -57,6 +57,26 @@ describe("pre-Core setup protocol", () => {
     const result = parseStorageSetupSnapshot({ ...snapshot, operation: { state: "unavailable", error_code: code } }, id);
     expect(result.operation.error_code).toBe(code);
   });
+  test.each(["ready", "configuration_required", "unavailable"])("preserves optional native indexing fact %s only after settlement", state => {
+    const native_index = { state, guidance: "oracle_vector_pool" };
+    const operation = { state: "completed", error_code: null, connection_test_id: id, native_index };
+    expect(parseStorageSetupSnapshot({ ...snapshot, operation }, id).operation.native_index).toEqual(native_index);
+    for (const unsettled of ["idle", "running", "unavailable", "outcome_unknown"]) {
+      expect(() => parseStorageSetupSnapshot({ ...snapshot, operation: { ...operation, state: unsettled } }, id)).toThrow();
+    }
+    expect(() => parseStorageSetupSnapshot({ ...snapshot, operation: { ...operation, error_code: "setup_recovery_required" } }, id)).toThrow();
+  });
+  test("unreported, unreadable and malformed facts cannot become native readiness", () => {
+    for (const optional of [{}, { native_index: null }]) {
+      expect(parseStorageSetupSnapshot({ ...snapshot, operation: { state: "completed", error_code: null, ...optional } }, id).operation.native_index).toBeUndefined();
+    }
+    for (const native_index of [
+      { state: "unknown", guidance: "oracle_vector_pool" }, { state: "ready", guidance: "execute SQL" },
+      { state: "ready", guidance: "oracle_vector_pool", detail: "private error" }, { state: "ready" }, [],
+    ]) {
+      expect(() => parseStorageSetupSnapshot({ ...snapshot, operation: { state: "completed", error_code: null, native_index } }, id)).toThrow();
+    }
+  });
   test("conditional required fields validate only the active identifier and reject hidden values", () => {
     const fields: StorageSetupChoice["fields"] = [
       { key: "kind", label: "Identifier", kind: "choice", default: "service", choices: [{ value: "service", label: "Service" }, { value: "sid", label: "SID" }] },

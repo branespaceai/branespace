@@ -28,7 +28,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (commands.record_observation, ("storage_provider",)),
             (commands.read_active_failure, ("storage_provider",)),
             (commands.resolve_observation, ("storage_provider",)),
-            (uncertainty.report_unknown_tool, ("storage", "expected_history")),
+            (uncertainty.report_unknown_tool, ("storage_provider", "expected_history")),
             (uncertainty.inspect_tool_outcome, ("journal",)),
             (uncertainty.tool_recovery_binding, ("journal",)),
         ):
@@ -36,6 +36,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 parameters = signature(operation).parameters
                 self.assertNotIn("connection", parameters)
                 for name in required:
+                    self.assertIn(name, parameters)
                     self.assertIs(parameters[name].default, Parameter.empty)
         for filename in ("commands.py", "uncertainty.py"):
             with self.subTest(filename=filename):

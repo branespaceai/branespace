@@ -10,6 +10,7 @@ from branespace.data_layer.agent_custody.turns.candidates import (
     conversation_inventory_query,
 )
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
+from branespace.data_layer.agent_custody.turns.personal_reads import acknowledge_personal_write
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
     first_appearance_attachment_versions,
@@ -602,7 +603,7 @@ class PostgreSQLPersonalTurnStore:
             self._require_selected(previous, allowed_profiles)
             with repository_write(self, scope), self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
-                return self._validate(result, self._facts(result.turn_id), principal_scope, current)
+                return acknowledge_personal_write(self, result, principal_scope, current)
 
     def mark_running(self, **values):
         return self._mutate("mark_running", **values)

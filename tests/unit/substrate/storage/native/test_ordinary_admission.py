@@ -1,5 +1,6 @@
 """Actual ordinary boundaries acquire fresh bounded evidence; audits remain explicit."""
 
+import importlib.util
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -245,35 +246,57 @@ class OrdinaryAdmissionTests(unittest.TestCase):
             require_admission_chain(self.connection, self.revision, migration_digest=manifest)
 
 
+@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleStagedAdmissionTests(unittest.TestCase):
+    """The fresh set preserves raw evidence and rejects an incomplete native result."""
+
     def acquire(self, read):
         from branespace.data_layer.oracle.runtime.history import acquire_current_admission_records
 
         return acquire_current_admission_records(read=read)
 
-    def test_duplicate_locators_survive_two_set_reads_for_decoder_rejection(self):
-        locator = dict(record_role="storage_initialization", record_key=str(uuid4()), record_position=0)
+    @staticmethod
+    def record(role="storage_initialization", key=None, position=0, **values):
+        from branespace.data_layer.oracle.runtime.history import _CURRENT_ADMISSION_COLUMNS
+
+        return {
+            **{column.rpartition(" AS ")[2]: None for column in _CURRENT_ADMISSION_COLUMNS},
+            "record_role": role, "record_key": key, "record_position": position, **values,
+        }
+
+    def audit(self, count, **values):
+        return self.record("storage_locator_audit", position=count, **values)
+
+    def test_duplicate_locators_and_raw_payload_survive_one_read_for_decoder_rejection(self):
+        key = str(uuid4())
+        payload = self.record(key=key, storage_e_id=key, storage_e_payload_json='{"x":1,"x":2}')
+        duplicate = dict(payload)
         calls = []
-        payload = dict(locator, storage_e_id=locator["record_key"])
 
         def read(sql, parameters):
             calls.append((sql, parameters))
-            return (locator, locator) if len(calls) == 1 else (payload, payload)
+            return payload, duplicate, self.audit(2)
 
-        self.assertEqual(self.acquire(read), (payload, payload))
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(sum(value == locator["record_key"] for value in calls[1][1].values()), 2)
+        result = self.acquire(read)
+        self.assertEqual(result, (payload, duplicate))
+        self.assertIs(result[0], payload)
+        self.assertIs(result[1], duplicate)
+        self.assertEqual(result[0]["storage_e_payload_json"], '{"x":1,"x":2}')
+        self.assertEqual(len(calls), 1)
 
-    def test_unbounded_or_malformed_locators_reject_before_payload_read(self):
-        locator = dict(record_role="storage_initialization", record_key=str(uuid4()), record_position=0)
-        for values in (
-            (), (locator,) * 65,
-            (dict(locator, record_role="foreign"),),
-            (dict(locator, record_key="é" * 257),),
-            (dict(locator, record_position=2**63),),
-            (dict(locator, unexpected=1),),
+    def test_missing_duplicate_dirty_or_overflow_audit_refuses_complete_result(self):
+        payload = self.record(key=str(uuid4()))
+        for label, values in (
+            ("missing", (payload,)),
+            ("duplicate", (payload, self.audit(1), self.audit(1))),
+            ("empty", (self.audit(0),)),
+            ("overflow", (*((payload,) * 65), self.audit(65))),
+            ("boolean_count", (payload, self.audit(True))),
+            ("nonintegral_count", (payload, self.audit(1.5))),
+            ("key", (payload, self.audit(1, record_key="unexpected"))),
+            ("payload", (payload, self.audit(1, storage_e_payload_json="{}"))),
         ):
-            with self.subTest(values=len(values)):
+            with self.subTest(case=label):
                 calls = []
 
                 def read(sql, parameters, calls=calls, values=values):
@@ -284,21 +307,65 @@ class OracleStagedAdmissionTests(unittest.TestCase):
                     self.acquire(read)
                 self.assertEqual(len(calls), 1)
 
-    def test_payload_failure_and_missing_row_never_return_partial_evidence(self):
-        locator = dict(record_role="storage_initialization", record_key=str(uuid4()), record_position=0)
-        for failure in (OSError("synthetic payload failure"), None):
+    def test_malformed_columns_and_locator_coordinates_refuse_the_whole_result(self):
+        payload = self.record(key=str(uuid4()))
+        missing = dict(payload)
+        del missing["storage_e_id"]
+        for label, changed in (
+            ("not_record", None),
+            ("missing_column", missing),
+            ("extra_column", dict(payload, unexpected=1)),
+            ("unknown_role", dict(payload, record_role="foreign")),
+            ("nontext_role", dict(payload, record_role=None)),
+            ("key_bytes", dict(payload, record_key="é" * 257)),
+            ("nontext_key", dict(payload, record_key=1)),
+            ("position_overflow", dict(payload, record_position=2**63)),
+            ("position_underflow", dict(payload, record_position=-(2**63) - 1)),
+            ("boolean_position", dict(payload, record_position=True)),
+        ):
             calls = []
 
-            def read(sql, parameters, calls=calls, failure=failure):
+            def read(sql, parameters, calls=calls, changed=changed):
                 calls.append(sql)
-                if len(calls) == 1:
-                    return (locator,)
-                if failure is not None:
-                    raise failure
-                return ()
+                return changed, self.audit(1)
 
-            with self.subTest(failure=failure), self.assertRaises(
-                OSError if failure is not None else CoreStorageUnavailable
-            ):
+            with self.subTest(case=label), self.assertRaises(CoreStorageUnavailable):
                 self.acquire(read)
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 1)
+
+    def test_missing_or_extra_payload_row_never_returns_partial_evidence(self):
+        payload = self.record(key=str(uuid4()))
+        for values in ((self.audit(1),), (payload, self.audit(2)),
+                       (payload, dict(payload), self.audit(1))):
+            calls = []
+
+            def read(sql, parameters, calls=calls, values=values):
+                calls.append(sql)
+                return values
+
+            with self.subTest(rows=len(values)), self.assertRaises(CoreStorageUnavailable):
+                self.acquire(read)
+            self.assertEqual(len(calls), 1)
+
+    def test_absent_target_remains_a_null_payload_row_for_the_original_decoder(self):
+        missing = self.record(key=str(uuid4()))
+        calls = []
+
+        def read(sql, parameters):
+            calls.append(sql)
+            return missing, self.audit(1)
+
+        self.assertEqual(self.acquire(read), (missing,))
+        self.assertEqual(len(calls), 1)
+
+    def test_native_read_failure_propagates_without_retry_or_partial_evidence(self):
+        failure, calls = OSError("synthetic native failure"), []
+
+        def read(sql, parameters):
+            calls.append(sql)
+            raise failure
+
+        with self.assertRaises(OSError) as refused:
+            self.acquire(read)
+        self.assertIs(refused.exception, failure)
+        self.assertEqual(len(calls), 1)

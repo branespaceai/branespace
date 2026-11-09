@@ -132,6 +132,18 @@ for both serving slots per projection scope and other native vector workloads;
 the applicable CDB/PDB settings depend on the Oracle memory-management mode.
 The owner's tablespace quota must also cover Oracle-created auxiliary objects;
 a small vector count does not imply a small initial index allocation.
+The HNSW maintenance owner additionally needs `SELECT ON SYS.V_$SYSTEM_PARAMETER`.
+The runtime account receives no such grant. Before entering a new table or index
+DDL intent, the adapter reads only `vector_memory_size` and `sga_target` through
+the existing operator connection. It rejects a global zero vector setting or
+both local targets at zero. A positive local SGA target permits the documented
+automatic-growth mode even when the PDB vector setting is zero.
+These are necessary configuration checks, not a memory reservation: a PDB view
+can hide a disabled CDB behind a local override, and quota, parent limits or
+concurrent allocation can still reject an index build. Existing unresolved DDL
+is reconciled from its exact catalog without requiring a new preflight or granting
+replay. Basic storage and the independent Memory IVF recipe do not require this
+HNSW check. Core does not grant itself resource-inspection privileges.
 Use Oracle's [Vector Pool sizing guidance](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html).
 The exercised disposable Oracle 23.26.3 profile starts with a fixed 128 MiB pool;
 that is an R&D fixture coordinate, not a deployment sizing recommendation.

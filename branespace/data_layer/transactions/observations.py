@@ -407,11 +407,13 @@ def native_readers_match(owners, implementations, connection):
     return True
 
 
-def read_graph_observation(store, key, read, *, participant, implementations):
+def read_graph_observation(store, key, read, *, participant, implementations, retain_writer=True):
     """Reuse canonical graph facts only in the original unchanged native phase.
 
     This retains no current authority result. Writes, savepoint rollback,
     replacement readers and native phase changes preserve fresh reconstruction.
+    A native adapter may choose fresh writer reads when their bounded acquisition
+    costs less than proving reuse. Its original phase still owns native guards.
     """
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
@@ -427,6 +429,8 @@ def read_graph_observation(store, key, read, *, participant, implementations):
             or phase.session._connection is not store._connection):
         raise TransactionScopeError("Graph facts belong to another native owner.")
     phase.require_scope(phase.scope)
+    if phase.scope is not None and not retain_writer:
+        return read()
     records = phase._read_records if phase.scope is None else transactions.observations
     return records.read((participant, key), read)
 

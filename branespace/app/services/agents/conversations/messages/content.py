@@ -1,5 +1,6 @@
 """Exact message content, scoped to its parent in the selected database."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from branespace.kernel.domain.substrate.message_content import (
@@ -7,11 +8,17 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import (
+    MAX_CONTENT_BATCH_ITEM_BYTES,
+    MAX_CONTENT_BATCH_ITEMS,
     ObjectId,
     ObjectStoreIntegrityError,
     StoredObject,
+    StructuredContentReadRequest,
+    StructuredContentReadResult,
+    StructuredContentReadState,
 )
 from branespace.kernel.ports.substrate.objects import StructuredContentStore
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,3 +67,96 @@ class MessageContentReader:
 
     def inspect(self, object_id: ObjectId) -> StoredObject:
         return StoredObject(object_id, len(self.get(object_id)))
+
+
+_SCALAR_MESSAGE_READ = MessageContentReader.get_bounded
+
+
+def _same_reader(actual, original):
+    return (getattr(actual, "__self__", None) is getattr(original, "__self__", None)
+            and getattr(actual, "__func__", actual) is getattr(original, "__func__", original))
+
+
+class _MessageContentBatch:
+    """One ordered authorized walk; no lookup, replay or lifetime beyond its context."""
+
+    def __init__(self, store, requests):
+        self._store, self._requests = store, requests
+        self._scalar, self._batch = store.read, store.read_batch
+        self._index = self._stop = 0
+        self._pending = None
+        self._disabled = self._closed = False
+
+    def _discard(self):
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            close = getattr(pending, "close", None)
+            if callable(close):
+                close()
+
+    def close(self):
+        self._closed = True
+        self._requests = ()
+        self._discard()
+
+    def read(self, *, brane_id, schema_id, object_id, max_bytes):
+        if self._closed:
+            raise TransactionScopeError("Message content batch is closed.")
+        values = dict(brane_id=brane_id, schema_id=schema_id, object_id=object_id, max_bytes=max_bytes)
+        selected = self._requests[self._index] if self._index < len(self._requests) else None
+        if (self._disabled or selected is None
+                or (brane_id, schema_id, object_id) != (selected.brane_id, selected.schema_id, selected.object_id)
+                or type(max_bytes) is not int or max_bytes < MAX_CONTENT_BATCH_ITEM_BYTES
+                or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
+                or not _same_reader(self._store.read, self._scalar)
+                or not _same_reader(getattr(self._store, "read_batch", None), self._batch)):
+            self._disabled = True
+            self._discard()
+            return self._store.read(**values)
+        if self._pending is None:
+            remaining = self._requests[self._index:self._index + MAX_CONTENT_BATCH_ITEMS]
+            if len(remaining) == 1:
+                self._index += 1
+                return self._store.read(**values)
+            pending = self._batch(remaining, max_bytes=MAX_CONTENT_BATCH_ITEM_BYTES)
+            if pending is None:
+                self._disabled = True
+                return self._store.read(**values)
+            self._pending, self._stop = iter(pending), self._index + len(remaining)
+        result = next(self._pending, None)
+        if type(result) is not StructuredContentReadResult or result.request != selected:
+            raise ObjectStoreIntegrityError("Message content batch differs from its selectors.")
+        self._index += 1
+        if self._index == self._stop:
+            if next(self._pending, None) is not None:
+                raise ObjectStoreIntegrityError("Message content batch exceeds its selectors.")
+            self._discard()
+        if result.state is StructuredContentReadState.TOO_LARGE:
+            return self._store.read(**values)
+        return result.resolve()
+
+
+@contextmanager
+def message_content_batch(store, selectors):
+    """Probe small bodies after caller authorization; preserve scalar reader hooks.
+
+    Each selector is (message_id, object_id). No bytes are read on construction.
+    Large bodies use their original bound only when the consumer reaches them.
+    """
+    if (type(selectors) is not tuple or not 2 <= len(selectors) <= 256
+            or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
+            or not callable(getattr(store, "read_batch", None))):
+        yield store
+        return
+    try:
+        requests = tuple(StructuredContentReadRequest(identity, MESSAGE_CONTENT_SCHEMA_ID, ObjectId(value))
+                         for identity, value in selectors)
+    except TypeError, ValueError:
+        # A malformed later selector must still fail at its original scalar call.
+        yield store
+        return
+    selected = _MessageContentBatch(store, requests)
+    try:
+        yield selected
+    finally:
+        selected.close()

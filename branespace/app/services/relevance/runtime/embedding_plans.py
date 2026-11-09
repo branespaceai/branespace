@@ -1,9 +1,12 @@
 """Retain model metadata and pure planner results within one host maintenance attempt."""
 
+from __future__ import annotations
+
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Lock, get_ident
+from typing import TYPE_CHECKING
 
 from branespace.app.services.models.embedding.multimodal_binding import (
     resolve_projection_embedding_binding,
@@ -13,8 +16,46 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 
 from ..maintenance.contracts import RelevanceHostProjectionRouteDrifted
+from .embedding_handoff import resolution_capture
 from .planner_facts import planner_configuration, require_configuration_embedding_grant
 from .query_recovery import _embedding_provider_state
+
+if TYPE_CHECKING:
+    from branespace.app.services.models.embedding.binding_evidence import (
+        ModelEmbeddingOperationBindingContext,
+    )
+    from branespace.app.services.models.embedding.multimodal_binding import (
+        MultimodalEmbeddingTargetBinding,
+    )
+    from branespace.kernel.domain.models.model_embedding_authority import (
+        ModelEmbeddingAuthorityScope,
+        ModelMultimodalProjectionAuthorityScope,
+    )
+    from branespace.kernel.domain.relevance.host_projection_jobs import (
+        RelevanceHostProjectionBaseGeneration,
+    )
+
+    from ..maintenance.planner_protocol import RelevanceHostProjectionEmbeddingTarget
+    from ..sources.compatibility import RelevancePromotedSourceCompatibility
+    from .production import _CurrentPlannerFacts
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SelectedEmbedding:
+    facts: _CurrentPlannerFacts = field(repr=False)
+    planning_key_digest: str
+    selection_digest: str
+    target: RelevanceHostProjectionEmbeddingTarget
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding = field(
+        repr=False
+    )
+    authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope = field(
+        repr=False
+    )
+    compatible_promoted_generation: RelevanceHostProjectionBaseGeneration | None = None
+    promoted_source_compatibility: RelevancePromotedSourceCompatibility | None = field(
+        default=None, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -23,6 +64,7 @@ class _RetainedBinding:
     target: object
     resolution: object
     provider_state: object
+    embedding_currentness: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True, repr=False)
@@ -35,6 +77,7 @@ class _AttemptBindings:
     seed: object = None
     resolution_cursor: object = None
     planning_fixed: object = None
+    pending_currentness: object = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -88,6 +131,7 @@ class ProjectionEmbeddingPlanBindings:
             attempt.ranking = None
             attempt.seed = None
             attempt.resolution_cursor = None
+            attempt.pending_currentness = None
             self._retained.reset(token)
 
     def _active_attempt(self):
@@ -95,6 +139,16 @@ class ProjectionEmbeddingPlanBindings:
         if attempt is not None and (not attempt.active or attempt.owner_thread_id != get_ident()):
             return None
         return attempt
+
+    def planning_selection(self):
+        """Return only prior exact selectors, never their earlier authority."""
+        attempt = self._active_attempt()
+        if attempt is None:
+            return None
+        selection = attempt.selection
+        if selection is None and type(attempt.seed) is _PreparedPlanInputs:
+            selection = attempt.seed.selection
+        return None if selection is None else selection[1]
 
     def has_retained_binding(self, *, include_prepared=False):
         attempt = self._active_attempt()
@@ -162,7 +216,11 @@ class ProjectionEmbeddingPlanBindings:
             storage=resolver._storage,
             configuration=configuration,
         )
-        return selected
+        scope = resolver._mounted_runtime.open_operation_scope()
+        try:
+            return scope._run_while_active(lambda: selected)
+        finally:
+            scope.revoke()
 
     def retain_selection(self, request, selected):
         attempt = self._active_attempt()
@@ -202,7 +260,8 @@ class ProjectionEmbeddingPlanBindings:
         attempt = self._active_attempt()
         if attempt is not None and attempt.resolution_cursor is None:
             raise RelevanceHostProjectionRouteDrifted("embedding definition observation is missing")
-        return resolve_projection_embedding_binding(
+        capture = None if attempt is None else resolution_capture(resolver, facts, target)
+        result = resolve_projection_embedding_binding(
             home=resolver._app_home,
             plugin_source_roots=resolver._plugin_source_roots,
             runtime_snapshot=facts.runtime_snapshot,
@@ -211,7 +270,14 @@ class ProjectionEmbeddingPlanBindings:
             model_id=target.model_id,
             _mounted_runtime=resolver._mounted_runtime,
             storage_provider=resolver._storage._provider,
+            **({} if capture is None else {
+                "_before_current_read": capture.before_read,
+                "_after_current_read": capture.after_read,
+            }),
         )
+        if attempt is not None and capture is not None:
+            attempt.pending_currentness = result, capture.finish(result)
+        return result
 
     @contextmanager
     def observe_binding(self, *, resolver, facts, target, resolution):
@@ -247,7 +313,13 @@ class ProjectionEmbeddingPlanBindings:
                 state = _embedding_provider_state(
                     resolver, resolution.binding, configuration=observation
                 )
-                candidate = _RetainedBinding(facts, target, resolution, state)
+                currentness = None
+                if attempt.binding is not None and attempt.binding.resolution is resolution:
+                    currentness = attempt.binding.embedding_currentness
+                elif (attempt.pending_currentness is not None
+                      and attempt.pending_currentness[0] is resolution):
+                    currentness = attempt.pending_currentness[1]
+                candidate = _RetainedBinding(facts, target, resolution, state, currentness)
                 if attempt.binding is not None and attempt.binding != candidate:
                     raise RelevanceHostProjectionRouteDrifted(
                         "relevance projection embedding dependencies changed"
@@ -258,3 +330,8 @@ class ProjectionEmbeddingPlanBindings:
                 raise RelevanceHostProjectionRouteDrifted("embedding planning scope changed")
             attempt.binding = candidate
             attempt.resolution_cursor = None
+            attempt.pending_currentness = None
+
+
+_PLANNING_SELECTOR_PROGRAMS = tuple((name, vars(ProjectionEmbeddingPlanBindings)[name])
+    for name in ("planning_selection", "_active_attempt"))

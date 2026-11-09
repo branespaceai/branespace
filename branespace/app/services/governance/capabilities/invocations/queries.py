@@ -623,6 +623,8 @@ def _invoke_typed_model_embedding_provider(
     operation_authority_guard: Callable[[], bool] | None = None,
     before_provider_dispatch: Callable[[], str | None] | None = None,
     claim_dispatch: Callable[[], str | None] | None = None,
+    _after_dispatch_child_check: Callable[[], str | None] | None = None,
+    _entry_observation=None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one fully bound embedding provider through the shared membrane.
 
@@ -692,6 +694,47 @@ def _invoke_typed_model_embedding_provider(
             or handler_ref.accepts_context is not True
         ):
             raise ValueError
+        if _after_dispatch_child_check is not None and claim_dispatch is None:
+            from branespace.app.services.extensions.runtime import (
+                ModelProviderOptionsResolverReference,
+            )
+            from branespace.app.services.models.embedding.binding_evidence import (
+                ModelEmbeddingBindingError,
+                _exact_selected_route_entry,
+            )
+
+            selected_identity = (
+                binding.provider_id, binding.provider_plugin_id, MODEL_EMBED_CAPABILITY_NAME,
+            )
+
+            def selected_entry(entries, expected_type):
+                try:
+                    return _exact_selected_route_entry(
+                        entries, expected_type=expected_type,
+                        identity=lambda item: (
+                            item.provider_id, item.provider_plugin_id, item.capability_name,
+                        ),
+                        identity_fields=("provider_id", "provider_plugin_id", "capability_name"),
+                        selected_identity=selected_identity,
+                    )
+                except ModelEmbeddingBindingError:
+                    raise ValueError("Embedding dispatch route changed.") from None
+
+            resolver_ref = selected_entry(
+                runtime.model_provider_option_resolvers, ModelProviderOptionsResolverReference,
+            )
+            handler_callable, resolver_callable = handler_ref.handler, resolver_ref.resolver
+
+            def dispatch_route_unchanged():
+                return (
+                    selected_entry(runtime.provider_handlers, ProviderHandlerReference) is handler_ref
+                    and selected_entry(
+                        runtime.model_provider_option_resolvers, ModelProviderOptionsResolverReference,
+                    ) is resolver_ref
+                    and handler_ref.handler is handler_callable
+                    and handler_ref.accepts_context is True
+                    and resolver_ref.resolver is resolver_callable
+                )
     except AttributeError, TypeError, ValueError:
         return _typed_model_embedding_denied_result(prepared)
 
@@ -701,7 +744,21 @@ def _invoke_typed_model_embedding_provider(
             return state if state is not None else claim_dispatch()
         if operation_authority_guard is not None and not operation_authority_guard():
             return "authority_denied"
-        return None if before_provider_dispatch is None else before_provider_dispatch()
+        if _after_dispatch_child_check is None:
+            return None if before_provider_dispatch is None else before_provider_dispatch()
+        # The unsealed child inspector may resolve metadata on another runtime.
+        # Keep this entry's exact route before and after every callback instead.
+        if not dispatch_route_unchanged():
+            return "unavailable"
+        state = None if before_provider_dispatch is None else before_provider_dispatch()
+        if state is not None:
+            return state
+        if not dispatch_route_unchanged():
+            return "unavailable"
+        state = _after_dispatch_child_check()
+        if state is not None:
+            return state
+        return None if dispatch_route_unchanged() else "unavailable"
 
     return _invoke_provider_handler_membrane(
         preparation=preparation,
@@ -715,9 +772,11 @@ def _invoke_typed_model_embedding_provider(
         enforce_bound_connection_type=True,
         bound_connection_type_id=binding.connection_type_id,
         provider_exception_is_outcome_unknown=True,
+        _entry_observation=_entry_observation,
         operation_authority_guard=operation_authority_guard,
         pre_handler_check=prepare_dispatch
-        if before_provider_dispatch is not None or claim_dispatch is not None else None,
+        if (before_provider_dispatch is not None or claim_dispatch is not None
+            or _after_dispatch_child_check is not None) else None,
     )
 
 

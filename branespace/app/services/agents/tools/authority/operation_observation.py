@@ -1,5 +1,7 @@
 """Observation of a retained tool review, without retrying a decision or write."""
 
+from contextlib import nullcontext
+
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
     WebShellPresenterVerificationUnavailableError,
@@ -11,13 +13,31 @@ class FunctionToolApprovalObservationUnavailable(RuntimeError):
     """An observation failed; no decision or retry authority is supplied."""
 
 
+class _ApprovalObservationInvalidated(Exception):
+    """A proven refusal, published only after the observation's phase closes."""
+
+    def __init__(self, state, diagnostic):
+        self.state, self.diagnostic = state, diagnostic
+        super().__init__(diagnostic)
+
+
 def refresh_approval(owner):
+    try:
+        return require_pending_observation(owner)
+    except _ApprovalObservationInvalidated as refused:
+        return owner._terminate(refused.state, refused.diagnostic)
+
+
+def require_pending_observation(owner, *, phase=None):
+    """Observe the exact review; a CLI decision may own the complete read and CAS."""
     from .operation_approval import FunctionToolOperationApprovalUnavailable
 
     pending = owner._pending
     approval = pending.review.approval
     try:
-        current = owner._read_approval(approval.payload["approval_id"])
+        current = owner._read_approval(
+            approval.payload["approval_id"], **({} if phase is None else {"phase": phase})
+        )
     except TransactionOutcomeUnknownError:
         owner._uncertain()
     except Exception:
@@ -30,19 +50,19 @@ def refresh_approval(owner):
     except WebShellPresenterVerificationUnavailableError:
         _observation_unavailable(owner, pending)
     if presenter != owner._presenter:
-        return owner._terminate("invalidated", "presenter_unavailable")
+        raise _ApprovalObservationInvalidated("invalidated", "presenter_unavailable")
     if expiry := owner._pending_expiry(pending):
-        return owner._terminate(expiry, "approval_expired")
+        raise _ApprovalObservationInvalidated(expiry, "approval_expired")
     try:
-        with owner._journal._transaction() as phase:
-            owner._require_pending(pending, phase=phase, scope=phase.scope)
+        with owner._journal._transaction() if phase is None else nullcontext(phase) as current:
+            owner._require_pending(pending, phase=current, scope=current.scope)
     except FunctionToolAdmissionError:
         # Revalidation can cross the original deadline. Keep that distinct
         # from a changed binding; neither outcome permits dispatch.
         expiry = owner._pending_expiry(pending)
-        return owner._terminate(
+        raise _ApprovalObservationInvalidated(
             expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
-        )
+        ) from None
     except TransactionOutcomeUnknownError:
         owner._uncertain()
     except FunctionToolOperationApprovalUnavailable:

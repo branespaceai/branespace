@@ -1,14 +1,18 @@
 """Raw saved-catalog facts shared only within one exact admitted host check."""
 
 from contextlib import ExitStack, contextmanager
+from inspect import getattr_static
 from threading import get_ident
-from types import FunctionType
+from types import FunctionType, MemberDescriptorType
 
 from branespace.app.services.agents.tools.preparation.configuration import (
     _TRANSFER_DISPATCH as configuration_dispatch,
 )
 from branespace.app.services.agents.tools.preparation.configuration import (
     _PreparedFunctionToolConfiguration,
+)
+from branespace.app.services.agents.tools.preparation.profile import (
+    _INITIAL_READERS as profile_readers,
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     _TRANSFER_DISPATCH as profile_dispatch,
@@ -59,8 +63,15 @@ def _original_methods(owner, methods):
 def _original_dispatch(owner, expected_type, dispatch):
     if type(owner) is not expected_type:
         return False
+    # Method inspection must not invoke a custom, possibly self-restoring lookup.
+    lookup = next(base.__dict__["__getattribute__"] for base in expected_type.__mro__
+                  if "__getattribute__" in base.__dict__)
+    plain = tuple.__getattribute__ if issubclass(expected_type, tuple) else object.__getattribute__
+    if (lookup is not plain
+            or any("__getattr__" in base.__dict__ for base in expected_type.__mro__)):
+        return False
     for name, descriptor in dispatch:
-        if expected_type.__dict__.get(name) is not descriptor:
+        if getattr_static(expected_type, name, None) is not descriptor:
             return False
         if isinstance(descriptor, property):
             continue
@@ -73,6 +84,50 @@ def _original_dispatch(owner, expected_type, dispatch):
         if getattr(actual, "__func__", actual) is not expected:
             return False
     return True
+
+
+# Field inspection is eligibility only. Built-in slot/tuple getters cannot
+# execute a supplied property; ordinary dictionary fields have no descriptor.
+_TUPLE_FIELD = type(_PreparedFunctionToolConfiguration.lease)
+_ABSENT_FIELD = object()
+
+
+def _plain_fields(owner, names):
+    kind = type(owner)
+    lookup = next(base.__dict__["__getattribute__"] for base in kind.__mro__
+                  if "__getattribute__" in base.__dict__)
+    plain = tuple.__getattribute__ if issubclass(kind, tuple) else object.__getattribute__
+    if lookup is not plain or any("__getattr__" in base.__dict__ for base in kind.__mro__):
+        return False
+    # Non-slotted dataclasses can leave an inert None default on the class;
+    # their live value is an ordinary instance field, not a callback descriptor.
+    return all((descriptor := getattr_static(kind, name, _ABSENT_FIELD)) is _ABSENT_FIELD
+               or descriptor is None
+               or type(descriptor) in (MemberDescriptorType, _TUPLE_FIELD) for name in names)
+
+
+def original_profile_configuration(profile, *, consumer_local=False):
+    from branespace.app.services.agents.tools.preparation.index import original_generation_lease
+
+    return (
+        _original_dispatch(profile, PreparedFunctionToolProfile, profile_dispatch)
+        and all(PreparedFunctionToolProfile.require_current.__globals__.get(name) is original
+                for name, original in profile_readers)
+        and _plain_fields(profile, (
+            "_configuration", "mounted_runtime", "agent", "record", "home", "source_roots",
+            "projections", "image_generation", "web_search", "_host_tool_services", "remote_tools",
+        ))
+        and (not consumer_local or _plain_fields(profile, (
+            "_metadata", "worker_settings", "computer_resource_reference", "_manifests", "owner_thread",
+        )))
+        and _plain_fields(profile._configuration, ("metadata", "dependency_keys", "lease"))
+        and _plain_fields(profile.agent, ("generation", "mounted_runtime", "model", "caller_activation"))
+        and _original_dispatch(profile._configuration, _PreparedFunctionToolConfiguration,
+                               configuration_dispatch)
+        and (profile._configuration.cacheable or consumer_local)
+        and original_generation_lease(profile._configuration, profile.mounted_runtime,
+                                      profile.agent.generation)
+    )
 
 def _eligible(owner, boundary, selected, result_release):
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
@@ -103,10 +158,7 @@ def _eligible(owner, boundary, selected, result_release):
     ):
         return None
     profile = live._profile
-    if (not _original_dispatch(profile, PreparedFunctionToolProfile, profile_dispatch)
-            or not _original_dispatch(profile._configuration, _PreparedFunctionToolConfiguration,
-                                      configuration_dispatch)
-            or not profile._configuration.cacheable):
+    if not original_profile_configuration(profile):
         return None
     tools = tuple(owner._remote_tools[key] for key in selected if key in owner._remote_tools)
     if not tools or any(type(tool) is not PreparedRemoteFunctionTool
@@ -130,7 +182,7 @@ def _eligible(owner, boundary, selected, result_release):
 
 
 @contextmanager
-def binding_observation_transfer(owner, boundary, phase, scope, selected, *, result_release):
+def binding_observation_transfer(owner, boundary, phase, scope, selected, *, result_release, pending_sources=None):
     eligible = _eligible(owner, boundary, selected, result_release)
     if eligible is None:
         yield None
@@ -139,8 +191,8 @@ def binding_observation_transfer(owner, boundary, phase, scope, selected, *, res
     transfer = None
     try:
         with ExitStack() as lifetime:
-            # This fresh publication fence is independent of the writer's RR
-            # visibility. Missing complete inputs keep original preparation.
+            # Publication facts belong to this admitted phase. Its native and
+            # local lifetime guards also cover the immediate pure validators.
             sources = {}
             for tool in tools:
                 catalog, generation = tool._catalog, tool._route._runtime_snapshot
@@ -149,18 +201,20 @@ def binding_observation_transfer(owner, boundary, phase, scope, selected, *, res
                     inputs = lifetime.enter_context(_borrow_published_runtime_sources(
                         home=catalog._authority._home, plugin_source_roots=catalog._authority._roots,
                         mounted_runtime=catalog._mounted, runtime=generation,
+                        storage_session=phase.session, transaction_scope=scope,
                     ))
                     if inputs is None:
                         lifetime.close()
                         yield None
                         return
-                    sources[key] = inputs
+                    sources[key] = (inputs if pending_sources is None else
+                                    pending_sources.wrap(catalog, generation, inputs, lifetime))
             transfer = _BindingObservationTransfer(
                 owner, live, profile, tools, phase, scope, selected, source_inputs=sources,
             )
             yield transfer
             transfer.require_native()
-        # Closing the independent source fence must not alter this owner either.
+        # Closing the source lifetime must not alter this owner either.
         transfer.require_native()
     finally:
         if transfer is not None:
@@ -256,7 +310,7 @@ class _BindingObservationTransfer:
 
 
 class _BindingObservationValues(dict):
-    """Raw metadata plus the exact live owner of its independent source fence."""
+    """Raw metadata plus the exact live owner of its admitted source observation."""
 
     def __init__(self, transfer):
         super().__init__()

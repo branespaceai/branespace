@@ -98,9 +98,15 @@ class _Currentness:
         self.case.storage.require_phase(storage_phase, scope=None)
         return 1
 
-    def native_tool_effect_currentness(self, *, storage_phase, **values):
-        self.case.storage.require_phase(storage_phase)
-        self.case.assertEqual(self.case.counter.active, 1)
+    def native_tool_effect_currentness(
+        self, *, storage, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id,
+    ):
+        self.case.assertIs(storage, self.case.storage)
+        self.case.assertIsNone(storage._phase)
+        self.case.assertEqual(self.case.counter.active, 0)
+        with storage.read("fixture.native.currentness") as phase:
+            storage.require_phase(phase)
+            self.case.assertEqual(self.case.counter.active, 1)
         return None
 
 

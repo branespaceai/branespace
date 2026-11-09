@@ -369,6 +369,78 @@ class CurrentSchemaMaintenanceTests(unittest.TestCase):
                 read_current_admission(self.connection, expected_history=restored).history, restored
             )
 
+    def test_initial_history_inspection_is_one_fresh_acquisition(self):
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        reader = SQLiteHistoryReader(self.connection, self.transactions)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (
+            sqlite_read_snapshot(self.connection, transactions=self.transactions),
+            meter.enabled(),
+            meter.measure("history"),
+        ):
+            actual = reader.current()
+        self.assertEqual(actual, CoreHistoryAdmission(self.identity, self.identity.history_id))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["history"]["product"]["execute"], 1)
+
+    def test_history_inspection_is_unpinned_and_independent_of_schema_readiness(self):
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+
+        reader = SQLiteHistoryReader(self.connection, self.transactions)
+        store, enrolled, transition = self.transition(
+            self.connection, self.identity, self.transactions
+        )
+        self.assertEqual(reader.current(), enrolled)
+        with self.assertRaises(CoreStorageUnavailable):
+            reader.require_current(None)
+        with self.transactions.transaction() as scope:
+            restored = store.publish(transition, scope=scope)
+        invalidate(self.connection, "sqlite")
+        self.assertEqual(self.head()["complete"], 0)
+        self.assertEqual(reader.current(), restored)
+        self.assertEqual(reader.require_current(restored), restored)
+        with self.assertRaises(CoreStorageUnavailable):
+            reader.require_current(None)
+
+    def test_history_identity_batch_retains_missing_and_duplicate_refusals(self):
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+        from branespace.kernel.domain.substrate.storage import CORE_STORE_INITIALIZED_EVENT
+
+        reader = SQLiteHistoryReader(self.connection, self.transactions)
+        expected = reader.current()
+        for statement, parameters in (
+            ("DELETE FROM core_bootstrap_receipt", ()),
+            ("UPDATE core_bootstrap_receipt SET schema_checksum=?", ("0" * 64,)),
+            ("UPDATE events SET event_type='fixture.other' WHERE event_type=?",
+             (CORE_STORE_INITIALIZED_EVENT,)),
+            ("INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
+             "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events "
+             "WHERE event_type=?", (str(uuid4()), CORE_STORE_INITIALIZED_EVENT)),
+        ):
+            with self.subTest(statement=statement):
+                with (
+                    self.assertRaisesRegex(RuntimeError, "undo corruption"),
+                    self.transactions.transaction(),
+                ):
+                    # Disposable metadata faults and trigger changes roll back together.
+                    for row in self.connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='trigger'"
+                    ).fetchall():
+                        self.connection.execute(
+                            'DROP TRIGGER "' + row[0].replace('"', '""') + '"'
+                        )
+                    self.connection.execute(statement, parameters)
+                    with self.assertRaises(CoreStorageUnavailable):
+                        reader.current()
+                    raise RuntimeError("undo corruption")
+                self.assertEqual(reader.current(), expected)
+
     def test_history_heads_do_not_walk_unrelated_events(self):
         from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
 

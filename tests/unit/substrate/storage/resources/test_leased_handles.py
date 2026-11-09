@@ -1,5 +1,6 @@
 """Real SQLite lifetime checks plus explicit native cursor-context differences."""
 
+import asyncio
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -166,6 +167,131 @@ class LeaseConnectionSQLiteTests(unittest.TestCase):
                     with self.assertRaises(TransactionScopeError):
                         executor.submit(action).result(timeout=1)
             self.assertEqual(fetch(), (1,))
+
+    def test_custody_key_changes_for_every_real_native_operation(self):
+        with self.borrow() as view:
+            previous = view.native_observation_key(sqlite3.Connection)
+            for statement in (
+                "CREATE TABLE custody(value)", "BEGIN", "SAVEPOINT changed",
+                "INSERT INTO custody VALUES (1)", "ROLLBACK TO changed",
+                "RELEASE changed", "SELECT * FROM custody", "ROLLBACK",
+            ):
+                with self.subTest(statement=statement), view.cursor() as cursor:
+                    self.assertIsNone(view.native_observation_key(sqlite3.Connection))
+                    cursor.execute(statement)
+                    if cursor.description is not None:
+                        cursor.fetchall()
+                current = view.native_observation_key(sqlite3.Connection)
+                self.assertIsNotNone(current)
+                self.assertNotEqual(current, previous)
+                previous = current
+
+    def test_custody_key_rejects_raw_exposure(self):
+        with self.borrow() as view:
+            self.assertIsNotNone(view.native_observation_key(sqlite3.Connection))
+            view.native_for_validation()
+            self.assertIsNone(view.native_observation_key(sqlite3.Connection))
+
+    def test_custody_key_rejects_failed_calls(self):
+        with self.borrow() as view:
+            self.assertIsNotNone(view.native_observation_key(sqlite3.Connection))
+            with self.assertRaises(sqlite3.OperationalError), view.cursor() as cursor:
+                cursor.execute("SELECT missing FROM missing")
+            self.assertIsNone(view.native_observation_key(sqlite3.Connection))
+
+    def test_custody_key_rejects_unknown_results(self):
+        with self.borrow(resettable_attributes=("row_factory",)) as view:
+            self.assertIsNotNone(view.native_observation_key(sqlite3.Connection))
+            view.row_factory = lambda cursor, row: object()
+            with view.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+            self.assertIsNone(view.native_observation_key(sqlite3.Connection))
+
+    def test_raw_alias_survives_real_reset_and_cannot_gain_custody_in_the_next_borrower(self):
+        with self.owner.lease("runtime", readonly=False) as lease:
+            first = LeaseConnection(lease)
+            self.assertIsNotNone(first.native_observation_key(sqlite3.Connection))
+            raw = first.native_for_validation()
+            raw.execute("CREATE TABLE custody(value INTEGER)").close()
+            raw.execute("BEGIN").close()
+            raw.execute("INSERT INTO custody VALUES (1)").close()
+            first.retire()
+            raw.rollback()  # Real acknowledged return/reset of the old writer.
+            self.assertFalse(raw.in_transaction)
+            lease.mark_reusable()
+        with self.borrow() as later:
+            self.assertEqual(len(self.opened), 1)
+            self.assertIsNone(later.native_observation_key(sqlite3.Connection))
+            with later.cursor() as cursor:
+                cursor.execute("BEGIN")
+                raw.execute("INSERT INTO custody VALUES (2)").close()
+                cursor.execute("SELECT value FROM custody")
+                self.assertEqual(cursor.fetchall(), [(2,)])
+            self.assertIsNone(later.native_observation_key(sqlite3.Connection))
+            later.rollback()
+
+    def test_unregistered_cursor_factory_cannot_leave_a_hidden_alias_for_the_next_borrower(self):
+        captured = []
+
+        def factory(native):
+            captured.append(native)
+            return sqlite3.Cursor(native)
+
+        with self.owner.lease("runtime", readonly=False) as lease:
+            first = LeaseConnection(lease)
+            # This borrower never requests or registers an observation key.
+            with first.cursor(factory=factory) as cursor:
+                cursor.execute("CREATE TABLE custody(value INTEGER)")
+            first.retire()
+            captured[0].rollback()
+            lease.mark_reusable()
+        with self.borrow() as later:
+            self.assertEqual(len(self.opened), 1)
+            self.assertIsNone(later.native_observation_key(sqlite3.Connection))
+            captured[0].execute("INSERT INTO custody VALUES (7)").close()
+            with later.cursor() as cursor:
+                cursor.execute("SELECT value FROM custody")
+                self.assertEqual(cursor.fetchall(), [(7,)])
+            self.assertIsNone(later.native_observation_key(sqlite3.Connection))
+
+    def test_custody_key_does_not_trust_an_unacknowledged_cursor_finalizer(self):
+        with self.borrow() as view:
+            view.execute("SELECT 1")
+            self.assertEqual(len(view._cursors), 0)
+            self.assertIsNone(view.native_observation_key(sqlite3.Connection))
+
+    def test_custody_key_tracks_setters_and_connection_context_completion(self):
+        with self.borrow(resettable_attributes=("row_factory",)) as view:
+            original = view.native_observation_key(sqlite3.Connection)
+            view.row_factory = None
+            assigned = view.native_observation_key(sqlite3.Connection)
+            self.assertNotEqual(assigned, original)
+            with view:
+                entered = view.native_observation_key(sqlite3.Connection)
+                self.assertNotEqual(entered, assigned)
+            self.assertNotEqual(view.native_observation_key(sqlite3.Connection), entered)
+
+    def test_custody_key_has_exact_thread_task_and_borrower_identity(self):
+        with self.borrow() as view:
+            original = view.native_observation_key(sqlite3.Connection)
+            with ThreadPoolExecutor(max_workers=1) as executor, self.assertRaises(TransactionScopeError):
+                executor.submit(view.native_observation_key, sqlite3.Connection).result(timeout=1)
+
+            async def child():
+                return view.native_observation_key(sqlite3.Connection)
+
+            async def compare_tasks():
+                own = view.native_observation_key(sqlite3.Connection)
+                other = await asyncio.create_task(child())
+                self.assertNotEqual(own, other)
+                self.assertNotEqual(own, original)
+
+            asyncio.run(compare_tasks())
+        with self.assertRaises(TransactionScopeError):
+            view.native_observation_key(sqlite3.Connection)
+        with self.borrow() as later:
+            self.assertNotEqual(later.native_observation_key(sqlite3.Connection), original)
 
     def test_metadata_access_and_setters_are_revoked(self):
         with self.borrow() as view:

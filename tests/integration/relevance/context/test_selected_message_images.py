@@ -16,6 +16,7 @@ from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
 )
 from branespace.app.services.relevance.maintenance import worker_protocol
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
+from branespace.app.services.relevance.sources import canonical
 from branespace.app.services.relevance.sources.message_images import read_message_image
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import AgentRunArtifactDraft
@@ -32,10 +33,11 @@ from branespace.kernel.domain.substrate.message_content import (
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.contract.models.embedding.test_model_multimodal_embedding_contract import resolved_target
-from tests.integration.domain_records.test_selected_records import SelectedRecordContract
 from tests.integration.relevance.context.test_multimodal_embedding import image_material
 from tests.integration.relevance.custody import test_selected_sources as selected_sources
 from tests.integration.relevance.runtime.test_selected_planner import SelectedPlannerContract
+from tests.integration.relevance.runtime.test_selected_retrieval import SelectedRetrievalContract
+from tests.integration.relevance.storage.test_message_vectors import MessageVectorContract
 from tests.integration.substrate.artifacts.test_contextual_turn_storage import (
     ContextualTurnContract,
 )
@@ -52,7 +54,10 @@ class SelectedMessageImageContract:
     route = SelectedPlannerContract.route
     authorize = SelectedPlannerContract.authorize
     graph = staticmethod(ContextualTurnContract.graph)
-    edit_projection = SelectedRecordContract.edit_projection
+
+    def edit_projection(self, statement, values):
+        with self.storage.session() as session, session.transaction():
+            MessageVectorContract._native_statement(self, session, statement, values)
 
     def captured_storage(self):
         return RelevanceProjectionStorage(
@@ -197,6 +202,58 @@ class SelectedMessageImageContract:
             self.assertNotIn("data_base64_chunks", repr((started.payload, completed.payload)))
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
+    def test_multimodal_worker_preserves_exact_space_for_text_material(self):
+        self.prepare()
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        self.finish(service, authorization)
+
+    def test_multimodal_text_increment_inherits_and_answers_http_query(self):
+        self.prepare()
+        target = selected_sources.SelectedSourcesContract.conversation(self)
+        self.message(target, text="Synthetic initial related message")
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        self.finish(service, authorization)
+        added, _ = self.message(target, text="Synthetic additional related message")
+        self.assertEqual(service.reconcile().created, 1)
+        invoke = worker_protocol._invoke_presealed_model_embedding
+        disclosed = []
+
+        def observe(**values):
+            disclosed.extend(values["text_inputs"])
+            return invoke(**values)
+
+        with patch.object(worker_protocol, "_invoke_presealed_model_embedding", observe):
+            states = []
+            for _ in range(24):
+                attempt = service.run_once()
+                state = str(attempt.state)
+                states.append(state)
+                self.assertNotIn(state, ("retry", "outcome_unknown"), attempt)
+                if state == "idle":
+                    break
+            self.assertIn("promoted", states)
+            self.assertEqual(states[-1], "idle")
+        self.assertEqual(disclosed, ["Synthetic additional related message"])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            self.assertIsNotNone(record.base_generation)
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.COMPLETED)
+            vectors = session.message_vectors.read_page(job_id=record.job_id)
+            self.assertEqual(len(vectors), 3)
+            self.assertIn(added, [value.message_id for value in vectors])
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called", "called"])
+        SelectedRetrievalContract.bind_client(self)
+        SelectedRetrievalContract.authorize_query(self)
+        response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["results"], response.text)
+
     def test_real_multimodal_worker_indexes_generated_image_from_selected_storage(self):
         self.prepare()
         _, artifact, raw = self.generated_message()
@@ -216,6 +273,211 @@ class SelectedMessageImageContract:
         self.assertEqual(image["sha256"], "sha256:" + artifact.content_object_id)
         self.assertEqual(base64.b64decode(image["data_base64_chunks"][0]), raw)
         self.assertEqual(len(disclosed), 3)
+
+    def test_generated_image_facets_page_exactly_and_answer_http_query(self):
+        self.prepare()
+        target = selected_sources.SelectedSourcesContract.conversation(self)
+        change, _, _ = self.generated_message(conversation=target)
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        self.finish(service, authorization)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            rows, after = [], None
+            while page := session.message_vectors.read_facet_page(
+                job_id=record.job_id, after=after, limit=1
+            ):
+                rows.extend(page)
+                after = page[-1].key
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(len({row.key for row in rows}), 3)
+            (image,) = [row for row in rows if row.image_facet is not None]
+            self.assertEqual(image.message_id, change.source.message_id)
+            self.assertEqual(image.content_object_id.value, change.source.content_object_id)
+            self.assertFalse(image.lexical_terms)
+            self.assertEqual(len(session.message_vectors.read_page(job_id=record.job_id)), 2)
+        SelectedRetrievalContract.bind_client(self)
+        SelectedRetrievalContract.authorize_query(self)
+        claims = []
+        require_material = canonical._require_message_claim_material
+
+        def observe(owner, source, message, claim):
+            require_material(owner, source, message, claim)
+            claims.append(dict(claim))
+
+        with patch.object(canonical, "_require_message_claim_material", observe):
+            response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["results"], response.text)
+        self.assertTrue(
+            any(
+                claim["evidence"]["evidence_type_id"] == "relevance.material.raster_image.v1"
+                for claim in claims
+            )
+        )
+
+    def indexed_related_image(self):
+        self.prepare()
+        target = selected_sources.SelectedSourcesContract.conversation(self)
+        change, artifact, _ = self.generated_message(conversation=target)
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        self.finish(service, authorization)
+        SelectedRetrievalContract.bind_client(self)
+        SelectedRetrievalContract.authorize_query(self)
+        return change, artifact, authorization
+
+    def test_raster_owner_loss_prevents_query_vector_release(self):
+        _, artifact, _ = self.indexed_related_image()
+        self.edit_projection(
+            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
+        )
+        response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("results", response.json())
+
+    def test_raster_owner_loss_after_ranking_prevents_claim_release(self):
+        _, artifact, _ = self.indexed_related_image()
+        owner = self.composition.query_service
+        current = owner._response_is_current
+        observed = []
+
+        def revoke_after_ranking(*args, **values):
+            claims = values["response"].payload["claims"]
+            self.assertTrue(
+                any(
+                    claim["evidence"]["evidence_type_id"] == "relevance.material.raster_image.v1"
+                    for claim in claims
+                )
+            )
+            if not observed:
+                self.edit_projection(
+                    "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
+                )
+            observed.append(True)
+            return current(*args, **values)
+
+        with patch.object(owner, "_response_is_current", revoke_after_ranking):
+            response = SelectedRetrievalContract.query(self)
+        self.assertTrue(observed)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("results", response.json())
+
+    def test_raster_proof_substitution_after_ranking_prevents_claim_release(self):
+        from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+        self.indexed_related_image()
+        owner = self.composition.query_service
+        current = owner._response_is_current
+        observed = []
+
+        def replace_material_proof(*args, **values):
+            original = values["response"]
+            self.assertTrue(current(*args, **values))
+            payload = to_json_compatible(original.payload)
+            image_claims = [
+                claim
+                for claim in payload["claims"]
+                if claim["evidence"]["evidence_type_id"] == "relevance.material.raster_image.v1"
+            ]
+            self.assertTrue(image_claims)
+            for claim in image_claims:
+                claim["evidence"]["evidence_digest"] = "sha256:" + "0" * 64
+            values["response"] = type(original).from_payload(payload)
+            observed.append(True)
+            return current(*args, **values)
+
+        with patch.object(owner, "_response_is_current", replace_material_proof):
+            response = SelectedRetrievalContract.query(self)
+        self.assertTrue(observed)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("results", response.json())
+
+    def test_raster_increment_inherits_exact_evidence_without_reembedding(self):
+        change, _, authorization = self.indexed_related_image()
+        service = self.composition.maintenance_runtime.service
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            old = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            initial = session.message_vectors.read_facet_page(job_id=old.job_id)
+        added, _ = self.message(
+            change.source.conversation_id, text="Only this text needs embedding."
+        )
+        self.assertEqual(service.reconcile().created, 1)
+        invoke = worker_protocol._invoke_presealed_model_embedding
+        disclosed = []
+
+        def observe(**values):
+            disclosed.extend(values["text_inputs"])
+            self.assertIsNone(values.get("material_inputs"))
+            return invoke(**values)
+
+        with patch.object(worker_protocol, "_invoke_presealed_model_embedding", observe):
+            states = []
+            for _ in range(24):
+                attempt = service.run_once()
+                states.append(str(attempt.state))
+                self.assertNotIn(states[-1], ("retry", "outcome_unknown"), attempt)
+                if states[-1] == "idle":
+                    break
+        self.assertIn("promoted", states)
+        self.assertEqual(states[-1], "idle")
+        self.assertEqual(disclosed, ["Only this text needs embedding."])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get_promoted_for_route(
+                old.maintenance_route_digest
+            )
+            self.assertEqual(record.base_generation.job_id, old.job_id)
+            vectors = session.message_vectors.read_facet_page(job_id=record.job_id)
+            self.assertEqual(len(vectors), 4)
+            self.assertEqual(
+                tuple(value for value in vectors if value.message_id != added), initial
+            )
+        response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["results"], response.text)
+
+    def test_archived_image_is_fenced_and_all_its_facets_are_tombstoned(self):
+        change, _, authorization = self.indexed_related_image()
+        selected_sources.SelectedSourcesContract.mutate(
+            self, change.source.conversation_id, "archive"
+        )
+        response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "unavailable")
+        self.assertFalse(response.json()["results"])
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        with patch.object(
+            worker_protocol,
+            "_invoke_presealed_model_embedding",
+            side_effect=AssertionError("reembedded archived image"),
+        ):
+            states = []
+            for _ in range(24):
+                attempt = service.run_once()
+                states.append(str(attempt.state))
+                self.assertNotIn(states[-1], ("retry", "outcome_unknown"), attempt)
+                if states[-1] == "idle":
+                    break
+        self.assertIn("promoted", states)
+        self.assertEqual(states[-1], "idle")
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            self.assertEqual(session.message_vectors.count(job_id=record.job_id), 1)
+            rows = session.message_vectors.read_facet_page(job_id=record.job_id)
+            self.assertEqual(len(rows), 1)
+            self.assertNotEqual(rows[0].message_id, change.source.message_id)
+        response = SelectedRetrievalContract.query(self)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["results"], response.text)
 
     def test_exact_image_read_retains_the_supplied_owner(self):
         self.arrange()
@@ -423,10 +685,13 @@ class SelectedMessageImageContract:
 
 
 class SQLiteSelectedMessageImageTests(SelectedMessageImageContract, unittest.TestCase):
+    engine = "sqlite"
     setUp = selected_sources.SQLiteSelectedSourcesTests.setUp
 
 
 class PostgreSQLSelectedMessageImageTests(SelectedMessageImageContract, PostgreSQLRestoreFixture):
+    engine = "postgresql"
+
     def setUp(self):
         PostgreSQLRestoreFixture.setUp(self)
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"

@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.postgresql.agents.composition import session as _submission_native
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLCleanupReceipt,
     PostgreSQLDestination,
@@ -27,7 +29,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
-from .session import PostgreSQLConversationSession
+from .session import _PLANNING_READERS, PostgreSQLConversationSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,9 +338,10 @@ class PostgreSQLConversationProofProvider:
             self,
             request,
             dialect="postgresql",
+            planning_readers=_PLANNING_READERS,
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=lambda history: PostgreSQLProfilePreparationChangeReader(
+            confirmation_factory=None if not readonly else lambda history: PostgreSQLProfilePreparationChangeReader(
                 self.destination,
                 self.expected_store_id,
                 expected_revision=self.expected_revision,
@@ -362,3 +365,31 @@ class PostgreSQLConversationProofProvider:
             expected_history=self.expected_history,
             connection_owner=self.connection_owner,
         )
+
+
+# Original selected provider dispatch for one closed initial-preparation read.
+_INITIAL_PREPARATION_PROVIDER = (
+    PostgreSQLConversationProofProvider,
+    tuple((name, value) for name, value in vars(PostgreSQLConversationProofProvider).items()
+          if name not in ("__dict__", "__weakref__")),
+)
+
+
+# One shared complete submission over this provider's original participants.
+_PERSONAL_SUBMISSION = SubmissionAdapter("postgresql", PostgreSQLConversationSession,
+    personal_reads=_submission_native._PERSONAL_READS,
+    events=_submission_native.PostgreSQLEventStore,
+    branes=_submission_native.PostgreSQLBraneStore,
+    relations=_submission_native.PostgreSQLRelationStore,
+    structured_content=_submission_native.PostgreSQLStructuredContentStore,
+    turns=_submission_native.PostgreSQLAgentSessionTurnStore,
+    personal_turns=_submission_native.PostgreSQLPersonalTurnStore,
+    idempotency=_submission_native.PostgreSQLCommandIdempotencyRegistry,
+    transactions=_submission_native.PostgreSQLUnitOfWork,
+    conversations=_submission_native.PostgreSQLConversationMetadataStore,
+    ownership=_submission_native.PostgreSQLResourceOwnershipStore,
+    local_identity=_submission_native.PostgreSQLLocalIdentityStore,
+    history=_submission_native.PostgreSQLHistoryReader,
+    intake=_submission_native.PostgreSQLDirectIntakeGuard,
+    agent_profile_presets=_submission_native.PostgreSQLSequentialAgentRunCompositionPresetStore,
+)

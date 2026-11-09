@@ -118,7 +118,8 @@ class SQLiteScopedPermissionGrantStore:
         try:
             native_reader = (
                 type(self) is SQLiteScopedPermissionGrantStore
-                and all(getattr(getattr(self, method), "__func__", None) is original
+                and all(getattr(reader := getattr(self, method), "__self__", None) is self
+                        and getattr(reader, "__func__", None) is original
                         for method, original in _CURRENT_SET_READERS)
             )
             with nullcontext() if self._connection.in_transaction else sqlite_read_snapshot(

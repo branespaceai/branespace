@@ -6,6 +6,9 @@ from threading import Lock, get_ident
 from typing import Literal
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
 )
@@ -61,11 +64,12 @@ class SelectedProjectionStateController:
             [ConversationStorageSession], RelevanceHostProjectionCoordinationRecord
         ],
         retirement_lookup: bool = False,
-        vector_space: ModelEmbeddingVectorSpace | None = None,
+        vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None = None,
         allowed_vectors: tuple[MessageVectorCandidate, ...] = (),
         allowed_records: tuple[RecordVectorReference, ...] = (),
         tombstones: tuple[ProjectionSourceTombstone, ...] = (),
         current_request=None,
+        no_entry_proof=None,
     ):
         if (
             provider is None
@@ -81,11 +85,15 @@ class SelectedProjectionStateController:
             or len(request_digest) != 71
             or not request_digest.startswith("sha256:")
             or any(c not in "0123456789abcdef" for c in request_digest[7:])
-            or (vector_space is not None and type(vector_space) is not ModelEmbeddingVectorSpace)
+            or (
+                vector_space is not None
+                and type(vector_space)
+                not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
+            )
             or type(allowed_vectors) is not tuple
             or len(allowed_vectors) > 64
             or any(type(item) is not MessageVectorCandidate for item in allowed_vectors)
-            or len({item.message_id for item in allowed_vectors}) != len(allowed_vectors)
+            or len({item.key for item in allowed_vectors}) != len(allowed_vectors)
             or (allowed_vectors and (vector_space is None or phase != "execute"))
             or (phase != "execute" and vector_space is not None)
             or type(allowed_records) is not tuple
@@ -100,6 +108,13 @@ class SelectedProjectionStateController:
             or (tombstones and (vector_space is None or phase != "execute"))
         ):
             raise ProjectionStorageUnavailable("Projection storage binding is invalid.")
+        from .current_operation import _ProjectionNoEntryProof
+
+        self._no_entry_confirmed = False
+        if no_entry_proof is not None:
+            if phase != "recover_receipt" or type(no_entry_proof) is not _ProjectionNoEntryProof:
+                raise ProjectionStorageUnavailable("Projection non-entry proof differs.")
+            self._no_entry_confirmed = no_entry_proof.take(record, history)
         self._source_kind = projection_source_kind(record.authorization.payload)
         if (self._source_kind == "record" and allowed_vectors) or (
             self._source_kind == "message" and allowed_records
@@ -111,7 +126,7 @@ class SelectedProjectionStateController:
         self._current_request = current_request
         self._retirement_lookup = retirement_lookup
         self._vector_space = vector_space
-        self._allowed = {item.message_id: item.content_object_id for item in allowed_vectors}
+        self._allowed = {item.key: item for item in allowed_vectors}
         self._allowed_records = {item.key: item for item in allowed_records}
         self._tombstones = tombstones
         self._binding = ProjectionStorageBinding(
@@ -364,6 +379,9 @@ class _ProjectionStateTransaction:
 
         return self.__invoke(inherit, writing=True)
 
+    def no_entry_confirmed(self):
+        return self.__invoke(lambda _session, _scope: self.__owner._no_entry_confirmed, writing=False)
+
     def save_operation(self, record, *, previous):
         def save(session, scope):
             owner = self.__owner
@@ -372,6 +390,9 @@ class _ProjectionStateTransaction:
                 owner._phase == "abandon_generation"
                 or type(record) is not ProjectionOperationRecord
                 or record.job_id != owner._record.job_id
+                or (record.state is ProjectionOperationState.ABORTED and record.embedding_was_dispatched
+                    and (not owner._no_entry_confirmed or previous is None
+                         or previous.state is not ProjectionOperationState.EMBEDDING_DISPATCHED))
                 or record.operation != owner._record.inflight_operation
                 or (record.recovery_request_digest if recovery else record.execute_request_digest)
                 != owner._request_digest
@@ -430,7 +451,12 @@ class _ProjectionStateTransaction:
                     owner._source_kind == "message"
                     and any(
                         type(item) is not MessageVector
-                        or owner._allowed.get(item.message_id) != item.content_object_id
+                        or owner._allowed.get(item.key)
+                        != MessageVectorCandidate(
+                            item.message_id,
+                            item.content_object_id,
+                            item.image_facet,
+                        )
                         for item in vectors
                     )
                 )

@@ -7,11 +7,20 @@ from contextlib import contextmanager
 from pyodbc import Connection
 
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
-from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
-from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
-from branespace.data_layer.sqlserver.agents.composition.provider import (
-    SQLServerConversationProofProvider as SQLServerConversationProofProvider,
+from branespace.data_layer.agent_custody.context_journal import (
+    begin as context_begin,
 )
+from branespace.data_layer.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
+from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
+from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
+from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.sqlserver.agents.conversations.debugging import (
     SQLServerProfileHistoryReader,
 )
@@ -55,6 +64,8 @@ from branespace.data_layer.sqlserver.computer.operations import (
     SQLServerSequentialComputerOperationStore,
 )
 from branespace.data_layer.sqlserver.computer.quarantine import SQLServerComputerQuarantineReader
+from branespace.data_layer.sqlserver.database import mutations as terminal_mutations
+from branespace.data_layer.sqlserver.database import statements as terminal_statements
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.extensions.agent_activity import (
     SQLServerPluginLifecycleActivityReader,
@@ -396,6 +407,7 @@ class SQLServerConversationSession:
             branes=self.branes,
             relations=self.relations,
             challenges=self.sequential_challenges,
+            consent_reader=(self, _CONSENT_READS),
         )
         self.runtime = SQLServerRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
@@ -826,23 +838,16 @@ class SQLServerConversationSession:
                                          graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
-
-        return apply_context_begin(self, command, scope=scope, dialect="sqlserver")
+        return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlserver")
 
     def prepare_context_publication(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            prepare_publication,
-        )
-
-        return prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope)
 
     def apply_context_publication(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            apply_publication,
-        )
+        return context_publication.apply_publication(self, command, scope=scope, dialect="sqlserver")
 
-        return apply_publication(self, command, scope=scope, dialect="sqlserver")
+    def apply_context_tool_sources(self, command, *, scope):
+        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlserver")
 
     def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
                                     expected_move_count, scope):
@@ -853,9 +858,7 @@ class SQLServerConversationSession:
             scope=scope, dialect="sqlserver")
 
     def apply_sequential_terminal(self, command, *, scope):
-        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
-
-        return apply_sequential_terminal(self, command, scope=scope)
+        return _TERMINAL_COMMAND.apply(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
@@ -867,6 +870,9 @@ class SQLServerConversationSession:
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(self, command, scope=scope, dialect="sqlserver")
+
+    def apply_function_tool_model_settlement(self, command, *, scope):
+        return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
@@ -969,4 +975,26 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
 _PERSONAL_READS = PersonalTurnReadAdapter(
     "sqlserver", SQLServerPersonalTurnStore, SQLServerAgentSessionTurnStore,
     SQLServerLocalIdentityStore, SQLServerResourceOwnershipStore, SQLServerHistoryReader,
+)
+
+_TERMINAL_COMMAND = TerminalCommandAdapter(
+    SQLServerRuntimeStore, SQLServerEventStore,
+    SQLServerSequentialRunDelegationStore, SQLServerUnitOfWork,
+    native_helpers=(terminal_mutations, terminal_statements),
+)
+
+_MODEL_SETTLEMENT = ModelSettlementAdapter(
+    'sqlserver', SQLServerRuntimeStore, SQLServerEventStore, SQLServerRelationStore, SQLServerBraneStore,
+    SQLServerUnitOfWork,
+)
+
+
+_CONSENT_READS = ConsentReadAdapter(
+    SQLServerConversationSession, SQLServerUnitOfWork, _INVOCATION_GRAPH, _PERSONAL_READS,
+    SQLServerBraneStore, SQLServerEventStore, SQLServerRelationStore,
+)
+
+# Preserve the public re-export after this session's adapter initialization.
+from branespace.data_layer.sqlserver.agents.composition.provider import (  # noqa: E402
+    SQLServerConversationProofProvider as SQLServerConversationProofProvider,
 )

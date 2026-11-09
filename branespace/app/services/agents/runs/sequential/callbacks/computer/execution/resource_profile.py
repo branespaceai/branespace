@@ -14,8 +14,10 @@ import hmac
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from inspect import getattr_static
 from pathlib import Path
 from threading import RLock, get_ident
+from types import FunctionType
 from typing import Any, NoReturn
 
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
@@ -700,6 +702,18 @@ def sequential_run_computer_resource_matches_profile(
         )
     except Exception:
         return False
+
+
+# Exact host methods used by closed preparation reads, including inherited
+# custody validators. These pins describe code, never retained authority.
+_PREPARATION_DISPATCH = tuple(
+    (kind, tuple((name, value) for name, value in vars(kind).items()
+                 if isinstance(value, (FunctionType, staticmethod, classmethod, property)))
+     + (tuple((name, getattr_static(kind, name)) for name in (
+         "_require_live_preparation_locked", "_require_current_challenge_runtime_identity_locked",
+     )) if kind is MountedComputerResourceCatalog else ()))
+    for kind in (SequentialRunComputerResourcePreparation, MountedComputerResourceCatalog)
+)
 
 
 __all__: tuple[str, ...] = ()

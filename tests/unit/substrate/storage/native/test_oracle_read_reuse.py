@@ -7,6 +7,35 @@ from unittest.mock import Mock, patch
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
+class OracleTextParameterTests(unittest.TestCase):
+    def test_short_nonempty_text_uses_value_binds_without_mutating_parameters(self):
+        from branespace.data_layer.oracle.database.statements import _read_parameters
+
+        for value in ("synthetic   ", "x" * 4000, "🪐" * 1000, None):
+            for parameters, names in (({"text": value}, ("text",)), ([value], ("1",))):
+                with self.subTest(value_length=None if value is None else len(value), names=names):
+                    connection = Mock()
+                    result = _read_parameters(connection, parameters, names)
+                    self.assertEqual(result, parameters)
+                    self.assertIsNot(result, parameters)
+                    connection.createlob.assert_not_called()
+
+    def test_empty_and_long_text_keep_temporary_lob_semantics(self):
+        from oracledb import DB_TYPE_CLOB
+
+        from branespace.data_layer.oracle.database.statements import _read_parameters
+
+        for value in ("", "x" * 4001, "🪐" * 1001):
+            with self.subTest(value_length=len(value)):
+                connection = Mock()
+                parameters = {"text": value}
+                result = _read_parameters(connection, parameters, ("text",))
+                connection.createlob.assert_called_once_with(DB_TYPE_CLOB, value)
+                self.assertIs(result["text"], connection.createlob.return_value)
+                self.assertEqual(parameters, {"text": value})
+
+
+@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleObservedReadTests(unittest.TestCase):
     """Native ownership bridge; real-store behavior is covered by the shared contract."""
 
@@ -126,6 +155,16 @@ class OracleObservedReadTests(unittest.TestCase):
                 self.owner.require_readable(self.connection)
             self.assertEqual(self.witness.call_count, 2)
         self.assertEqual(self.witness.call_count, 3)
+
+    def test_unowned_read_retires_participant_before_any_native_query(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.assertRaises(TransactionScopeError):
+            self.owner.require_readable(self.connection)
+        self.assertTrue(self.owner._observation_retired)
+        with self.assertRaises(TransactionScopeError), self.owner.read_snapshot():
+            self.fail("An unowned read participant was reused.")
+        self.witness.assert_not_called()
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
@@ -489,6 +528,9 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
             self.destination, identity.store_id, connection_owner=self.owner, **pins
         )
         with (
+            # This ownership-only fake has no native cursor. Intercept the
+            # selected-owner preparation path as well as _prepare_connection.
+            patch.object(self.owner, "_prepare_owned", return_value=None),
             patch.object(conversations, "OracleConversationSession", side_effect=session),
             patch.object(conversations, "require_current_session_admission", return_value=pins["expected_history"]),
             patch.object(configuration, "OraclePluginConfigurationSession", side_effect=session),
@@ -496,7 +538,7 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
             patch.object(stats, "_require_identity"),
             patch.object(
                 browser_bindings,
-                "require_session_admission",
+                "require_current_session_admission",
                 return_value=SimpleNamespace(history_id=identity.history_id, identity=identity),
             ),
             patch(

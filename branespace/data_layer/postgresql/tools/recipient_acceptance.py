@@ -22,6 +22,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -367,7 +368,7 @@ class PostgreSQLRecipientAcceptanceStore:
     @contextmanager
     def _mutation(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._boundary():
+        with self._boundary(), repository_write(self, scope):
             self._connection.execute("SAVEPOINT recipient_acceptance_mutation")
             try:
                 yield

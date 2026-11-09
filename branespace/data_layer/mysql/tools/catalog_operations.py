@@ -100,6 +100,7 @@ class MySQLCatalogOperationStore:
             return read_graph_observation(
                 self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
                 participant="catalog_operations", implementations=_GRAPH_READERS,
+                retain_writer=False,
             )
 
     def _get_batch_snapshot(self, identities):
@@ -446,10 +447,10 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             value = expected.record.payload
             authorization = self._require_recipient(expected.record, observation=True)
-            own = native_row(
+            currentness = native_row(
                 self._connection,
                 (
-                    "SELECT sequence FROM events WHERE event_type IN ( "
+                    "WITH selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( "
                     "'kernel.agent_tool.catalog.reserved', "
                     "'kernel.agent_tool.catalog.dispatch_started', "
                     "'kernel.agent_tool.catalog.observed', "
@@ -461,13 +462,7 @@ class MySQLCatalogOperationStore:
                     "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.operation_id')) COLLATE "
                     "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
                     "n, '$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) = %(1)s AND "
-                    "event_type = 'kernel.agent_tool.catalog.observed'"
-                ),
-                (value["operation_id"],),
-            )
-            conflict = native_row(
-                self._connection,
-                (
+                    "event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS ("
                     "SELECT later.payload_json FROM events later JOIN events reserved ON "
                     "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND ((CASE "
                     "WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_js"
@@ -485,8 +480,9 @@ class MySQLCatalogOperationStore:
                     "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
                     "COLLATE utf8mb4_0900_bin)='STRING' THEN "
                     "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin) END END)) WHERE later.event_type = "
-                    "'kernel.agent_tool.catalog.observed' AND later.sequence > %(1)s AND "
+                    "COLLATE utf8mb4_0900_bin) END END)) "
+                    "WHERE later.event_type = 'kernel.agent_tool.catalog.observed' "
+                    "AND later.sequence > (SELECT sequence FROM selected_observation) AND "
                     "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payloa"
                     "d_json, '$.source_binding_digest')) COLLATE "
                     "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.paylo"
@@ -522,23 +518,27 @@ class MySQLCatalogOperationStore:
                     "COLLATE utf8mb4_0900_bin)='STRING' THEN "
                     "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
                     "COLLATE utf8mb4_0900_bin) END END)), CHAR(0)) != %(5)s ORDER BY "
-                    "later.sequence LIMIT 1"
+                    "later.sequence LIMIT 1) SELECT selected_observation.sequence, "
+                    "later_conflict.payload_json AS conflict_payload_json "
+                    "FROM selected_observation LEFT JOIN later_conflict ON 1 = 1"
                 ),
                 (
-                    own["sequence"],
+                    value["operation_id"],
                     value["authority_scope"]["remote_source_binding_digest"],
                     value["authority_scope"]["remote_client_binding_digest"],
                     value["connection_id"],
                     expected.terminal_fact["catalog_digest"],
                 ),
             )
-            if conflict is not None:
-                fact = parse_bounded_json(conflict["payload_json"], maximum_bytes=32768)
+            if currentness is None:
+                raise ValueError
+            if currentness["conflict_payload_json"] is not None:
+                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32768)
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
                 raise CatalogObservationChanged("catalog_observation_changed")
-            return (own["sequence"], authorization)
+            return (currentness["sequence"], authorization)
 
     def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
         """Read the exact still-authorized dispatch before credential use or admission."""

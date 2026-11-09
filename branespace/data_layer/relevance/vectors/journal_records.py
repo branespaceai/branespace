@@ -78,6 +78,7 @@ def require_change(record, previous, parent):
             ProjectionOperationState.EFFECT_UNRESOLVED,
         },
         ProjectionOperationState.EMBEDDING_DISPATCHED: {
+            ProjectionOperationState.ABORTED,
             ProjectionOperationState.COMPLETED,
             ProjectionOperationState.EFFECT_UNRESOLVED,
         },

@@ -155,6 +155,49 @@ describe("native database setup", () => {
     await vi.waitFor(() => expect(button("Test connection").disabled).toBe(false));
     expect(document.body.textContent).not.toContain("Connection test passed");
   });
+  test("optional indexing guidance follows the exact Test then fresh Create result without blocking storage", async () => {
+    const api = operations(); await connectionStep(api);
+    api.prepare.mockResolvedValue(prepared(personalPostgresql));
+    api.testConnection.mockImplementation(async (_choice, _destination, _passwords, id) => ({ ...blank,
+      operation: { state: "completed", error_code: null, connection_test_id: id,
+        native_index: { state: "ready", guidance: "oracle_vector_pool" } } }));
+    api.create.mockResolvedValue({ ...prepared(personalPostgresql), state: "personal_ready",
+      intent: { ...personalPostgresql, state: "published", revision: 4 },
+      operation: { state: "completed", error_code: null,
+        native_index: { state: "configuration_required", guidance: "oracle_vector_pool" } } });
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Test connection").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Indexing memory configuration checked"));
+    expect(document.body.textContent).toContain("does not reserve capacity");
+    expect(document.body.textContent).toContain("Connection test passed");
+    expect(button("Next: Review").disabled).toBe(false);
+    type("Database host", "changed.example.test");
+    expect(document.body.textContent).not.toContain("Indexing memory configuration checked");
+    type("Database host", String(personalPostgresql.destination!.host));
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Next: Review").click();
+    await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledOnce());
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    expect(button("Create database storage").disabled).toBe(false); button("Create database storage").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Indexing needs memory configuration"));
+    expect(document.body.textContent).not.toContain("Indexing memory configuration checked");
+    expect(document.body.textContent).toContain("Personal storage is ready");
+    expect(document.body.textContent).toContain("Ask your database administrator");
+    expect(document.body.textContent).toContain("retry indexing in Branespace");
+    expect(button("Open Branespace").disabled).toBe(false);
+    expect(api.create).toHaveBeenCalledOnce(); expect(api.testConnection).toHaveBeenCalledOnce();
+  });
+  test.each(["unavailable", null, undefined] as const)("unreadable or unreported indexing fact %s is never ready", async state => {
+    const initial: StorageSetupSnapshot = { ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" },
+      operation: { state: "completed", error_code: null,
+        ...(state === undefined ? {} : { native_index: state === null ? null : { state, guidance: "oracle_vector_pool" } }) } };
+    mount(operations(initial));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Personal storage is ready"));
+    expect(document.body.textContent).not.toContain("Indexing memory configuration checked");
+    expect(document.body.textContent).not.toContain("Indexing needs memory configuration");
+    expect(document.body.textContent?.includes("Indexing memory configuration could not be checked")).toBe(state === "unavailable");
+    expect(button("Open Branespace").disabled).toBe(false);
+  });
   test("test credentials disappear when setup authority expires", async () => {
     const api = operations(); api.expiresAt = new Date(Date.now() + 60_000).toISOString();
     vi.useFakeTimers(); await connectionStep(api);

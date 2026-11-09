@@ -91,14 +91,15 @@ class OAuthDiscoveryScenario:
 
     selection_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.selection_patch)
 
-    def open_attempt(self, source, *, replace_existing=False):
+    def captured_provider(self):
         runtime = self.commands._mounted.loading_result_for_host(
             app_home=self.home, source_roots=self.roots
         )
+        return sqlite_storage_provider(self.home, expected_history=runtime._publication_metadata.history)
+
+    def open_attempt(self, source, *, replace_existing=False):
         return discovery.open_oauth_metadata_discovery(
-            storage_provider=sqlite_storage_provider(
-                self.home, expected_history=runtime._publication_metadata.history
-            ),
+            storage_provider=self.captured_provider(),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -373,7 +374,7 @@ class OAuthDiscoveryScenario:
                 self.assertRaises(discovery.OAuthDiscoveryUnavailable),
             ):
                 reconciliation.reconcile_oauth_operation(
-                    storage_provider=sqlite_storage_provider(self.home),
+                    storage_provider=self.captured_provider(),
                     home=self.home,
                     plugin_source_roots=self.roots,
                     mounted_runtime=self.commands._mounted,
@@ -428,7 +429,7 @@ class OAuthDiscoveryScenario:
             patch("socket.getaddrinfo", side_effect=AssertionError("reconciliation did DNS")),
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -447,7 +448,7 @@ class OAuthDiscoveryScenario:
                 side_effect=AssertionError("settled read opened vault"),
             ):
                 again = reconciliation.reconcile_oauth_operation(
-                    storage_provider=sqlite_storage_provider(self.home),
+                    storage_provider=self.captured_provider(),
                     home=self.home,
                     plugin_source_roots=self.roots,
                     mounted_runtime=self.commands._mounted,
@@ -625,7 +626,7 @@ class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
 
         def change(approval):
             update_connection(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_id=self.connection.connection_id,

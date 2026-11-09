@@ -91,30 +91,7 @@ class PostgreSQLConnectionStore:
                     if row is None or row["fact_sequence"] is None
                     else {name: row["fact_" + name] for name in _EVENT_FIELDS}
                 )
-            if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
-                raise ConnectionValidationError("active connection event is unavailable.")
-            event = Event(
-                sequence=row["sequence"],
-                id=row["id"],
-                event_type=row["event_type"],
-                actor_id=row["actor_id"],
-                source=row["source"],
-                payload=decode(row["payload_json"]),
-                created_at=row["created_at"],
-            )
-            if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
-                payload = parse_connection_created_payload(event.payload)
-            elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
-                payload = parse_connection_updated_payload(event.payload)
-            else:
-                raise ConnectionValidationError("active connection event is unavailable.")
-            if event.sequence >= 2**63 or any(
-                getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
-            ):
-                raise ConnectionValidationError(
-                    "connection projection does not match its current event."
-                )
-            return record, event.sequence
+            return _active_record(record, row)
 
     def create(self, **snapshot):
         self._transactions.require_writable(self._connection)
@@ -252,3 +229,31 @@ def _record(row):
 
 
 _ORIGINAL_GET = PostgreSQLConnectionStore.get
+
+
+def _active_record(record, row):
+    """Validate detached projection/lifecycle rows with the ordinary getter rules."""
+    if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    event = Event(
+        sequence=row["sequence"],
+        id=row["id"],
+        event_type=row["event_type"],
+        actor_id=row["actor_id"],
+        source=row["source"],
+        payload=decode(row["payload_json"]),
+        created_at=row["created_at"],
+    )
+    if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
+        payload = parse_connection_created_payload(event.payload)
+    elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
+        payload = parse_connection_updated_payload(event.payload)
+    else:
+        raise ConnectionValidationError("active connection event is unavailable.")
+    if event.sequence >= 2**63 or any(
+        getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
+    ):
+        raise ConnectionValidationError(
+            "connection projection does not match its current event."
+        )
+    return record, event.sequence

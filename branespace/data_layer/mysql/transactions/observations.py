@@ -7,9 +7,15 @@ SQL deliberately forging session variables. It grants no new database access.
 """
 
 from dataclasses import dataclass
+from types import FunctionType
 from uuid import UUID
 
+from pymysql import Connection
+from pymysql.constants.SERVER_STATUS import SERVER_STATUS_AUTOCOMMIT
+from pymysql.cursors import Cursor, DictCursor
+
 from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
 # MySQL's native protocol flag; PyMySQL does not currently name this bit.
 _IN_TRANS_READONLY = 8192
@@ -45,6 +51,11 @@ _MUTATIONS = (
     "Com_replace_select",
     "Com_load",
 )
+_NATIVE_IMPLEMENTATIONS = tuple(
+    (cls, tuple((name, getattr(cls, name)) for name in dir(cls)
+                if type(getattr(cls, name)) is FunctionType))
+    for cls in (Connection, Cursor, DictCursor)
+)
 
 
 @dataclass(frozen=True)
@@ -54,6 +65,61 @@ class NativeObservation:
     readonly: bool
     isolation: str
     context: tuple[str, str, str]
+
+
+class NativeCustodyObservations:
+    """One UOW's typed session evidence between acknowledged native calls.
+
+    This stores no database facts, structural admission or liveness proof.
+    Raw handles and untracked cursors retain the ordinary fresh observations.
+    Enabled roles are excluded because another session may revoke them.
+    Commit, rollback and borrower cleanup still require acknowledgement.
+    """
+
+    def __init__(self, connection):
+        self.clear()
+        self._key(connection)
+
+    def clear(self):
+        self._retained = None
+
+    @staticmethod
+    def _key(connection):
+        if type(connection) is not LeaseConnection or any(
+            actual is not original for actual, original in zip(
+                (begin_custody, observe, execute, row, rows), _NATIVE_READERS, strict=True,
+            )
+        ):
+            return None
+        return connection.native_observation_key(
+            Connection, implementations=_NATIVE_IMPLEMENTATIONS,
+            cursor_factories=(Cursor, DictCursor), default_cursor_factory="cursorclass",
+        )
+
+    def autocommit(self, connection):
+        # The installed PyMySQL getter is exactly this local protocol-bit read.
+        # Substituted/untracked drivers retain their original callable getter.
+        if self._key(connection) is not None:
+            return bool(connection.server_status & SERVER_STATUS_AUTOCOMMIT)
+        return connection.get_autocommit()
+
+    def _remember(self, connection, value):
+        self.clear()
+        key = self._key(connection)
+        if key is not None and type(value) is NativeObservation and value.context[2] == "NONE":
+            self._retained = key, value
+        return value
+
+    def begin(self, connection):
+        self.clear()
+        return self._remember(connection, begin_custody(connection))
+
+    def observe(self, connection):
+        key = self._key(connection)
+        if key is not None and self._retained is not None and self._retained[0] == key:
+            return self._retained[1]
+        self.clear()
+        return self._remember(connection, observe(connection))
 
 
 def begin_custody(connection):
@@ -116,3 +182,6 @@ def observe(connection):
         isolation=record["isolation_level"],
         context=(record["database_name"], record["principal"], record["roles"]),
     )
+
+
+_NATIVE_READERS = begin_custody, observe, execute, row, rows

@@ -144,6 +144,12 @@ class MessageVectorStorageCompositionTests(unittest.TestCase):
 
         from branespace.kernel.ports.relevance.message_vectors import MessageVectorStore
 
+        facet_parameters = (
+            ("self", Parameter.POSITIONAL_OR_KEYWORD, Parameter.empty),
+            ("job_id", Parameter.KEYWORD_ONLY, Parameter.empty),
+            ("after", Parameter.KEYWORD_ONLY, None),
+            ("limit", Parameter.KEYWORD_ONLY, 32),
+        )
         calls = {
             "publish": {"job_id": None, "vector_space": None, "vectors": (), "scope": None},
             "read_page": {"job_id": None, "after_message_id": None, "limit": 32},
@@ -152,6 +158,7 @@ class MessageVectorStorageCompositionTests(unittest.TestCase):
             "count": {"job_id": None},
             "read_candidates": {"job_id": None, "vector_space": None, "candidates": ()},
             "read_lexical_page": {"job_id": None, "after_message_id": None, "limit": 32},
+            "read_facet_page": {"job_id": None, "after": ("message-id", "facet-id"), "limit": 32},
         }
         self.assertEqual(
             {name for name in MessageVectorStore.__dict__ if not name.startswith("_")},
@@ -171,8 +178,17 @@ class MessageVectorStorageCompositionTests(unittest.TestCase):
             )
             for operation, arguments in calls.items():
                 with self.subTest(engine=engine, operation=operation):
-                    signature(getattr(MessageVectorStore, operation)).bind(None, **arguments)
-                    signature(getattr(implementation, operation)).bind(None, **arguments)
+                    for owner in (MessageVectorStore, implementation):
+                        parameters = signature(getattr(owner, operation))
+                        parameters.bind(None, **arguments)
+                        if operation == "read_facet_page":
+                            self.assertEqual(
+                                tuple(
+                                    (item.name, item.kind, item.default)
+                                    for item in parameters.parameters.values()
+                                ),
+                                facet_parameters,
+                            )
 
 
 class ProjectionJournalStorageCompositionTests(unittest.TestCase):

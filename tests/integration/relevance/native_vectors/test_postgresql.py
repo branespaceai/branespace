@@ -28,7 +28,10 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorSearch,
     MessageVectorStorageError,
 )
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorLayoutOutcomeUnknown,
+    NativeVectorLayoutUnavailable,
+)
 from tests.integration.relevance.native_vectors.postgresql_fixture import (
     NativePostgreSQLVectorFixture,
 )
@@ -115,9 +118,10 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
 
         with (
             patch.object(provisioning, "execute_ddl", side_effect=lose),
-            self.assertRaises(TimeoutError),
+            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
         ):
             self.provisioner.prepare_message_layout(request)
+        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
         bootstrap._provision_runtime(self.initialization_identity)
         with (
             open_connection(self.runtime) as connection,
@@ -203,9 +207,10 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
 
         with (
             patch.object(provisioning, "execute_ddl", side_effect=lose),
-            self.assertRaises(TimeoutError),
+            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
         ):
             self.provisioner.prepare_message_layout(request)
+        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
         self.assertIsNone(self.steps(request)[0]["completion_event_id"])
         statements = []
 
@@ -222,12 +227,13 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
         request, _, _ = self.prepared_request()
         with (
             patch.object(provisioning, "execute_ddl", side_effect=TimeoutError("synthetic loss")),
-            self.assertRaises(TimeoutError),
+            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
         ):
             self.provisioner.prepare_message_layout(request)
+        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
         with (
             patch.object(provisioning, "execute_ddl", side_effect=AssertionError("DDL replay")),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "unresolved"),
+            self.assertRaisesRegex(NativeVectorLayoutOutcomeUnknown, "unresolved"),
         ):
             self.provisioner.prepare_message_layout(request)
         self.retire_fixture_job(request.job_id)

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionEmbeddingPreplan,
     RelevanceHostProjectionMaintenanceUnavailable,
@@ -66,7 +66,6 @@ from branespace.kernel.services.extensions.plugin_settings.service import Plugin
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance import test_coordination_sqlite as coordination
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
-from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import activated_fixture
 from tests.unit.app.services.relevance._route_fixtures import (
     mounted_runtime,
@@ -87,8 +86,10 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
         initialize_selected_core(self.home)
+        storage_selection = select_core_storage(self.home)
+        self.addCleanup(storage_selection.close)
         self.storage = RelevanceProjectionStorage(
-            self.home, storage_provider=sqlite_storage_provider(self.home)
+            self.home, storage_provider=storage_selection.conversation_storage()
         )
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)

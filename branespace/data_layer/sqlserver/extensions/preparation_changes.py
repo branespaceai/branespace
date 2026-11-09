@@ -513,3 +513,7 @@ def _cursor_head(connection, sequence):
 
 
 _ORIGINAL_OBSERVE_CURRENT = SQLServerProfilePreparationChangeReader.observe_current
+
+_OAUTH_SOURCE_CONFIRMATION_DISPATCH = (
+    SQLServerProfilePreparationChangeReader, tuple(vars(SQLServerProfilePreparationChangeReader).items()),
+)

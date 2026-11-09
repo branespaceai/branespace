@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, NoReturn
@@ -51,6 +52,16 @@ if TYPE_CHECKING:
     from branespace.app.services.agents.tools.preparation.index import (
         ProfilePreparationIndex,
     )
+
+
+def _profile_generation_current(mounted, generation):
+    return mounted.loading_result_for_host(
+        app_home=mounted._host_identity.app_home,
+        source_roots=mounted._host_identity.source_roots,
+    ) is generation
+
+
+_PROFILE_GENERATION_CURRENT = _profile_generation_current
 
 
 class _MountedPluginRuntimeStopBinding:
@@ -258,13 +269,7 @@ class MountedPluginRuntime:
                         if generation._publication_metadata is None
                         else generation._publication_metadata.storage_provider
                     ),
-                    is_current=lambda: (
-                        self.loading_result_for_host(
-                            app_home=self._host_identity.app_home,
-                            source_roots=self._host_identity.source_roots,
-                        )
-                        is generation
-                    ),
+                    is_current=partial(_profile_generation_current, self, generation),
                 )
                 self._profile_preparations = (generation, index)
                 previous = retained
@@ -558,6 +563,12 @@ class MountedPluginRuntime:
                 evidence=existing,
             )
             return existing
+
+
+_PROFILE_GENERATION_DISPATCH = tuple(
+    (name, MountedPluginRuntime.__dict__[name])
+    for name in ("loading_result_for_host", "_matches_host_identity", "open_operation_scope")
+)
 
 
 def _require_mounted_plugin_runtime_stop_binding(

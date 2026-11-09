@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+from branespace.data_layer.sqlite.agents.conversation_turns import composition as _submission_native
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -31,6 +33,8 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStoreIdentity,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+from .composition import _PLANNING_READERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,9 +134,10 @@ class SQLiteConversationStorageProvider:
             self,
             request,
             dialect="sqlite",
+            planning_readers=_PLANNING_READERS,
             readonly=readonly,
             expected_history=expected_history,
-            confirmation_factory=lambda history: SQLiteProfilePreparationChangeReader(
+            confirmation_factory=None if not readonly else lambda history: SQLiteProfilePreparationChangeReader(
                 self.path,
                 expected_identity=self.expected_identity,
                 expected_revision=self.expected_revision,
@@ -383,3 +388,31 @@ class SQLiteConversationStorageProvider:
             connection_owner=self.connection_owner,
             confirmation=confirmation,
         )
+
+
+# Original selected provider dispatch for one closed initial-preparation read.
+_INITIAL_PREPARATION_PROVIDER = (
+    SQLiteConversationStorageProvider,
+    tuple((name, value) for name, value in vars(SQLiteConversationStorageProvider).items()
+          if name not in ("__dict__", "__weakref__")),
+)
+
+
+# One shared complete submission over this provider's original participants.
+_PERSONAL_SUBMISSION = SubmissionAdapter("sqlite", SQLiteConversationSession,
+    personal_reads=_submission_native._PERSONAL_READS,
+    events=_submission_native.SQLiteEventStore,
+    branes=_submission_native.SQLiteBraneStore,
+    relations=_submission_native.SQLiteRelationStore,
+    structured_content=_submission_native.SQLiteStructuredContentStore,
+    turns=_submission_native.SQLiteAgentSessionTurnStore,
+    personal_turns=_submission_native.SQLitePersonalTurnStore,
+    idempotency=_submission_native.SQLiteCommandIdempotencyRegistry,
+    transactions=_submission_native.SQLiteUnitOfWork,
+    conversations=_submission_native.SQLitePrivateConversationMetadataStore,
+    ownership=_submission_native.SQLiteResourceOwnershipStore,
+    local_identity=_submission_native.SQLiteLocalIdentityStore,
+    history=_submission_native.SQLiteHistoryReader,
+    intake=_submission_native.SQLiteDirectIntakeGuard,
+    agent_profile_presets=_submission_native.SQLiteSequentialAgentRunCompositionPresetStore,
+)

@@ -31,9 +31,8 @@ def allow_canonical_corruption(database):
 
 
 class CatalogParentReadTests(unittest.TestCase):
-    setUpClass = classmethod(fixture.CatalogOperationPersistenceTests.setUpClass.__func__)
-    tearDownClass = classmethod(fixture.CatalogOperationPersistenceTests.tearDownClass.__func__)
     setUp = fixture.CatalogOperationPersistenceTests.setUp
+    prepare_catalog_participant = fixture.CatalogOperationPersistenceTests.prepare_catalog_participant
     mutate = fixture.CatalogOperationPersistenceTests.mutate
     read = fixture.CatalogOperationPersistenceTests.read
     reserve = fixture.CatalogOperationPersistenceTests.reserve

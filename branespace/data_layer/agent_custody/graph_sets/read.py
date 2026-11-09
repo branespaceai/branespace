@@ -35,7 +35,8 @@ def _rows(connection, sql, parameters, dialect):
         cursor.close()
 
 
-def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
+def relation_selection_parts(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
+    """Original ordered point/window selection, without materializing its rows."""
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: "%(" + name + ")s"
     )
@@ -91,6 +92,14 @@ def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered
         selected.append(f"SELECT {index} AS selector_index,id,ordinal FROM rel_set_{index} "
             f"WHERE ordinal<={limit}")
     ctes.append("rel_set_selected AS (" + " UNION ALL ".join(selected) + ")")
+    return ctes, parameters
+
+
+def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
+    ctes, parameters = relation_selection_parts(
+        selectors, dialect, after=after, participant_count=participant_count,
+        unfiltered_types=unfiltered_types,
+    )
     sql = ("WITH " + ",".join(ctes)
         + " SELECT s.selector_index,s.ordinal,"
         + ",".join("r." + field for field in _FIELDS) + ","

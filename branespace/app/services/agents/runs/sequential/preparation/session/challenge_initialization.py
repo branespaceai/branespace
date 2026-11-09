@@ -600,13 +600,17 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         # source reads therefore cannot race a competing local authority write.
         from branespace.app.services.agents.runs.function_tools.preparation.initial import (
             FunctionToolInitialConsentUnavailable,
+            _require_current_in_writer,
         )
         from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
             FunctionToolTurnBindingUnavailable,
         )
 
         try:
-            consent.require_current(now=datetime.fromisoformat(transitioned_at))
+            _require_current_in_writer(
+                consent, storage=storage, scope=scope, provider=sealed.storage_provider,
+                now=datetime.fromisoformat(transitioned_at),
+            )
             _require_unbound_turn_in_session(storage, consent)
         except FunctionToolInitialConsentUnavailable, FunctionToolTurnBindingUnavailable:
             drift_code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
@@ -757,7 +761,7 @@ def _require_initialization_turn_readback(*, challenge, authority, storage_phase
         if (storage_phase.owner.provider is not authority.storage_provider
                 or storage_phase.owner.history != authority.history):
             raise ValueError("initialization confirmation belongs to another owner")
-        read_bound_function_tool_turn_in_session(
+        return read_bound_function_tool_turn_in_session(
             consent=authority.function_tool_consent, challenge=challenge,
             storage=storage_phase.session,
         )

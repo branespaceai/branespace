@@ -41,6 +41,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     Run,
@@ -218,6 +219,7 @@ class InitializedSequentialAgentSessionCustody:
         "_job",
         "_run",
         "_thread_id",
+        "_function_tool_readback",
     )
 
     def __init__(
@@ -231,6 +233,7 @@ class InitializedSequentialAgentSessionCustody:
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
         expected_history: CoreHistoryAdmission | None = None,
+        _function_tool_readback=None,
     ) -> None:
         if _guard is not _SESSION_CUSTODY_GUARD:
             raise TypeError("initialized sequential agent session custody is not mintable.")
@@ -243,12 +246,31 @@ class InitializedSequentialAgentSessionCustody:
         self._authority_scope = authority_scope
         self._history = expected_history
         self._storage_provider = storage_provider
+        self._function_tool_readback = _function_tool_readback
+
+    def _take_confirmed_function_tool_turn(self, *, consent, challenge):
+        """Transfer acknowledged metadata; actual disclosure observes current facts."""
+        self._require_thread()
+        receipt = self._function_tool_readback
+        if (self._claimed or type(receipt) is not tuple or len(receipt) != 3
+                or receipt[0] is not consent
+                or type(receipt[1]) is not SequentialRunSupervisedChallenge
+                or receipt[1] != challenge or type(receipt[2]) is not AgentSessionTurnRecord):
+            raise RuntimeError("Initialized function-tool turn receipt is unavailable.")
+        turn = receipt[2]
+        if (turn.job_id != self._job.id or turn.run_id != self._run.id
+                or turn.move_id is not None
+                or turn.agent_run_invocation_id != challenge.payload["invocation_id"]):
+            raise RuntimeError("Initialized function-tool turn receipt is inexact.")
+        self._function_tool_readback = None
+        return turn
 
     def claim_for_worker_launch(self) -> InitializedSequentialAgentSessionClaim:
         self._require_thread()
         if self._claimed:
             raise RuntimeError("initialized sequential agent session was already claimed.")
         self._claimed = True
+        self._function_tool_readback = None
         return InitializedSequentialAgentSessionClaim(
             _guard=_SESSION_CLAIM_GUARD,
             storage_provider=self._storage_provider,
@@ -611,6 +633,7 @@ def _initialize_sequential_agent_session(
             consumed_challenge=None,
         )
     durable_consumed: SequentialRunSupervisedChallenge | None = None
+    confirmed_turn = None
     try:
         with (closing(RunStorage(provider, expected_history)) as owner,
               owner.read("sequential.initialize_confirmation") as phase):
@@ -631,7 +654,7 @@ def _initialize_sequential_agent_session(
                     expected=consumed_challenge,
                     storage_phase=phase,
                 )
-                _require_initialization_turn_readback(
+                confirmed_turn = _require_initialization_turn_readback(
                     challenge=durable_consumed, authority=sealed_authority, storage_phase=phase
                 )
     except Exception:
@@ -653,6 +676,10 @@ def _initialize_sequential_agent_session(
             delegation=readback[2],
             binding=binding,
             authority_scope=authority_scope,
+            _function_tool_readback=(
+                None if confirmed_turn is None else
+                (sealed_authority.function_tool_consent, durable_consumed, confirmed_turn)
+            ),
         ),
         consumed_challenge=durable_consumed,
     )

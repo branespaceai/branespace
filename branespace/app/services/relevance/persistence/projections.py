@@ -19,6 +19,7 @@ class ProjectionStorageSession:
         self.source = source
         self.scope = scope
         self._read_completion = None
+        self._planning_fixed = None
         self.current_operation = current_operation
         session = source.session
         self.runtime = session.runtime
@@ -54,8 +55,52 @@ class ProjectionStorageSession:
             and ScopedPermissionGrant(**identity) == self.current_operation.request.grant
         ):
             return self.current_operation.read().grant
+        if self._planning_fixed is not None:
+            self._require_planning_current()
+            selector = ScopedPermissionGrant(**identity)
+            for value in self._planning_fixed.authority.scoped_grants:
+                if value.selector == selector:
+                    return value.record
         record, _ = self.grants.get_current_with_event_revision(**identity)
         return record
+
+    def acquire_planning_fixed(self, request):
+        """Optional complete raw inputs; no phase or callback is hidden here."""
+        from branespace.kernel.ports.relevance.planning_current import ProjectionPlanningFixedFacts
+
+        read = (getattr(self.current_operation, "planning_facts", None)
+                if self.current_operation is not None else
+                getattr(self.source.session, "projection_planning_fixed_facts", None))
+        if not callable(read):
+            return NotImplemented
+        if self._planning_fixed is not None:
+            raise CoreStorageUnavailable("Planning inputs were already acquired for this phase.")
+        fixed = read(request)
+        if fixed is NotImplemented:
+            return fixed
+        if (type(fixed) is not ProjectionPlanningFixedFacts or fixed.request != request
+                or request.history != self.source.history or request.principal != self.source.principal):
+            raise CoreStorageUnavailable("Planning inputs differ from their selected owner.")
+        fixed.__post_init__()
+        self._planning_fixed = fixed
+        return fixed
+
+    def planning_promoted(self, **identity):
+        if self._planning_fixed is None:
+            return NotImplemented
+        self._require_planning_current()
+        payload = self._planning_fixed.request.record.authorization.payload
+        expected = {name: payload[name] for name in (
+            "source_plugin_id", "source_authority_id", "source_corpus_id",
+            "provider_id", "provider_plugin_id",
+        )}
+        return self._planning_fixed.promoted if identity == expected else NotImplemented
+
+    def _require_planning_current(self):
+        if self.current_operation is not None:
+            self.current_operation.read()
+        else:
+            self.source.session.require_coherent_read()
 
     def read_completed_unchanged(self):
         """The read was current at release; this is not authority for later work."""
@@ -137,6 +182,10 @@ class RelevanceProjectionStorage:
     def history(self):
         return self._history
 
+    @property
+    def principal(self):
+        return self._principal
+
     def execute_command(self, command):
         if (command.expected_history != self._history or command.principal != self._principal):
             raise CoreStorageUnavailable("Projection command differs from its selected owner.")
@@ -185,15 +234,31 @@ class RelevanceProjectionStorage:
         storage._read_completion = current
 
     @contextmanager
-    def read(self):
+    def write_operation(self, request):
+        """Acquire raw dependencies; the effect owner decides admission/release.
+
+        In particular, a post-effect denial must not prevent recording its
+        actual outcome. Source binding and permission policy run in the caller's
+        inspector, after this native writer and exact fact bundle are acquired.
+        """
+        with self._provider.projection_operation_session(
+            request, expected_history=self._history,
+        ) as acquired:
+            yield acquired
+
+    @contextmanager
+    def read(self, *, confirm_completion=False):
         """Establish ownership and read facts in one selected coherent snapshot."""
+        if type(confirm_completion) is not bool:
+            raise TypeError("Projection read confirmation must be explicit.")
         provider, history, principal = self._provider, self._history, self._principal
         completion = None
         with self._phase_session(readonly=True) as owner:
             if (self._provider is not provider or self._history != history
                     or self._principal != principal):
                 raise CoreStorageUnavailable("Projection read changed its selected owner.")
-            completed_read = getattr(owner, "admitted_read_with_completion", None)
+            completed_read = (getattr(owner, "admitted_read_with_completion", None)
+                              if confirm_completion else None)
             with owner.admitted_read() if completed_read is None else completed_read() as result:
                 session = result[0]
                 if completed_read is not None:
@@ -253,4 +318,17 @@ def uses_original_projection_reader(storage):
     return type(storage) is RelevanceProjectionStorage and all(
         getattr(getattr(storage, name), "__func__", None) is original
         for name, original in _QUERY_READER_METHODS
+    )
+
+
+_OPERATION_METHODS = tuple((name, getattr(RelevanceProjectionStorage, name))
+    for name in ("read_operation", "write_operation", "bind_session"))
+
+
+def uses_original_projection_operation(storage):
+    """A custom parent reader keeps its original separate admission path."""
+    return type(storage) is RelevanceProjectionStorage and all(
+        getattr(getattr(storage, name), "__func__", None) is original
+        and getattr(getattr(storage, name), "__self__", None) is storage
+        for name, original in _OPERATION_METHODS
     )

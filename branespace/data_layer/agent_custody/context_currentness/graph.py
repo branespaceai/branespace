@@ -28,7 +28,7 @@ from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
 )
-from branespace.data_layer.transactions.phase import owned_storage_phase
+from branespace.data_layer.transactions.phase import owned_storage_phase, require_observation
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     require_local_scope,
@@ -42,7 +42,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.branes import Brane
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 from branespace.kernel.ports.models.currentness import ConversationContextSelector
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -94,6 +94,16 @@ class ContextGraphAdapter:
             session.ownership, session.branes, session.events, session.function_tool_turns,
         )
         history = session._expected_history
+        if history is None:
+            revision = session._expected_revision
+            if type(revision) is not CoreStorageRevision:
+                return NotImplemented
+            # Optional pins still require this owner's original, unenrolled
+            # admission. The request cannot attest its own history.
+            require_observation(
+                phase.observation, identity=revision.identity, revision=revision, history=None,
+            )
+            history = phase.observation.history
         if (
             identity is None or history != request.history or history.transition_event_id is not None
             or not native_readers_match(owners, self.readers, session._connection)
@@ -109,8 +119,11 @@ class ContextGraphAdapter:
             ("_ownership", session.ownership), ("_history", session.history),
         )):
             return NotImplemented
+        personal_history = personal._expected_history
         if (
-            personal._expected_history != history or history.history_id != history.identity.history_id
+            personal_history is not None and personal_history != history
+            or personal_history is None and history.anchor_id is not None
+            or history.history_id != history.identity.history_id
             or getattr(session.history, "_expected_store_id", history.identity.store_id)
             != history.identity.store_id
         ):

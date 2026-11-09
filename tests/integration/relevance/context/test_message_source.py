@@ -121,3 +121,98 @@ class MessageRelevanceSourceTests(unittest.TestCase):
         self.assertFalse(
             self.store.growth_preserves_messages(after_revision=2, minimum_revision=258)
         )
+
+    def test_message_set_preserves_order_duplicates_absence_and_exact_bound(self):
+        self.message(message="first")
+        self.message(message="second", role="assistant")
+        first, second = self.store.get("first"), self.store.get("second")
+        calls = []
+        self.connection.set_trace_callback(calls.append)
+        try:
+            self.assertEqual(self.store.get_many(()), ())
+            self.assertEqual(calls, [])
+            self.assertEqual(
+                self.store.get_many(("second", "missing');--", "first", "second")),
+                (second, None, first, second),
+            )
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(self.store.get_many(("first",) * 256), (first,) * 256)
+            for selectors in (("first",) * 257, ["first"], ("",), (1,), None):
+                with self.subTest(selectors=type(selectors).__name__), self.assertRaises(ValueError):
+                    self.store.get_many(selectors)
+            self.assertEqual(len(calls), 2)
+        finally:
+            self.connection.set_trace_callback(None)
+
+    def test_message_set_observes_eligibility_change_back_and_rollback(self):
+        self.message()
+        original = self.store.get_many(("message-1",))[0]
+        self.connection.execute("BEGIN")
+        self.event("kernel.conversation.session.archived", {"session_id": "focus"})
+        self.assertFalse(self.store.get_many(("message-1",))[0].eligible)
+        self.connection.execute("ROLLBACK")
+        self.assertEqual(self.store.get_many(("message-1",)), (original,))
+        for action, eligible in (("archived", False), ("restored", True), ("deleted", False)):
+            sequence = self.event("kernel.conversation.session." + action, {"session_id": "focus"})
+            current = self.store.get_many(("message-1",))[0]
+            self.assertEqual((current.eligible, current.changed_event_sequence), (eligible, sequence))
+
+    def test_all_adapter_sets_reject_duplicate_and_foreign_native_rows(self):
+        from dataclasses import asdict
+        from importlib import import_module
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.message(message="first")
+        self.message(message="second")
+        first, second = self.store.get("first"), self.store.get("second")
+        for dialect, name in (("sqlite", "SQLite"), ("postgresql", "PostgreSQL"),
+                              ("mysql", "MySQL"), ("oracle", "Oracle"), ("sqlserver", "SQLServer")):
+            path = "relevance.projections.message_source" if dialect == "sqlite" else "relevance.messages"
+            module = import_module(f"branespace.data_layer.{dialect}.{path}")
+            values = [asdict(second), asdict(first)]
+            connection = SimpleNamespace(
+                execute=lambda *args, values=values: SimpleNamespace(fetchall=lambda: values)
+            )
+            store = getattr(module, name + "MessageRelevanceSource")(connection)
+            with self.subTest(dialect=dialect), patch.object(
+                module, "native_rows", side_effect=lambda *args, values=values: values, create=True
+            ):
+                self.assertEqual(store.get_many(("first", "absent", "second", "first")),
+                                 (first, None, second, first))
+                values[:] = [asdict(first), asdict(first)]
+                with self.assertRaises(ValueError):
+                    store.get_many(("first", "second"))
+                values[:] = [asdict(second)]
+                with self.assertRaises(ValueError):
+                    store.get_many(("first",))
+
+    def test_source_owner_keeps_singleton_fallback_and_rejects_misaligned_sets(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.relevance.relevance_sources import RelevanceMessageSourceStore
+
+        self.message(message="first")
+        self.message(message="second")
+        owner = object.__new__(RelevanceSourceStorage)
+        owner.session = SimpleNamespace(require_coherent_read=Mock())
+        owner.messages = SimpleNamespace(get=self.store.get)
+        self.assertEqual(owner.current_message_rows(("second", "absent", "first", "second")),
+                         {"second": self.store.get("second"), "absent": None,
+                          "first": self.store.get("first")})
+
+        class LegacyStore(RelevanceMessageSourceStore):
+            def get(_self, identity):
+                return self.store.get(identity)
+
+        owner.messages = LegacyStore()
+        self.assertEqual(owner.current_message_rows(("second", "absent", "first")),
+                         {"second": self.store.get("second"), "absent": None,
+                          "first": self.store.get("first")})
+        for values in ((), (self.store.get("second"), self.store.get("first")), (None,)):
+            owner.messages = SimpleNamespace(get_many=lambda _ids, values=values: values)
+            with self.subTest(size=len(values)), self.assertRaises(CoreStorageUnavailable):
+                owner.current_message_rows(("first", "second"))

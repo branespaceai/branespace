@@ -70,7 +70,8 @@ class RecipientAcceptancePersistenceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temp.name)
-        load_gateway(cls.root, include_sources=True, include_catalog_caller=True)
+        runtime, _ = load_gateway(cls.root, include_sources=True, include_catalog_caller=True)
+        runtime.close()
         cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
 
     @classmethod

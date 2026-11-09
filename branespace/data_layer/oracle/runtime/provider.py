@@ -117,7 +117,9 @@ def compose_core_storage(context):
             expected_history=context.history,
             connection_owner=connections,
         ),
-        probe_initialization=partial(probe_initialization_credentials, operator, runtime),
+        probe_initialization=partial(
+            probe_initialization_credentials, operator, runtime, inspect_native_index=True
+        ),
         require_revision=partial(bootstrap.require_revision, revision),
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),

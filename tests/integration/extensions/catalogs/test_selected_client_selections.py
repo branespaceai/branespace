@@ -58,6 +58,29 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 OWNER = "ai.branespace.integration.mcp"
 
 
+def write_graph_fixture(storage, sql, values):
+    from importlib import import_module
+
+    dialect = type(storage.transactions).__module__.split(".")[2]
+    if dialect in ("sqlite", "postgresql"):
+        storage._connection.execute(sql.replace("?", "%s") if dialect == "postgresql" else sql,
+                                    values).close()
+    else:
+        parts = sql.split("?")
+        sql = "".join(part + ((f":{index+1}" if dialect == "oracle" else f"%({index+1})s")
+                              if index < len(values) else "") for index, part in enumerate(parts))
+        import_module(f"branespace.data_layer.{dialect}.database.statements").execute(
+            storage._connection, sql, values,
+        )
+
+
+def graph_acquisitions(meter, window, source, function):
+    return sum(call["window"] == window and call["method"] == "execute"
+               and not call["driver_internal"] and any(
+                   source in site and site.endswith(":" + function) for site in call["sites"]
+               ) for call in meter.calls)
+
+
 class SelectionAcquisitionContract:
     def acquire_selection(self, storage, identity):
         from importlib import import_module
@@ -119,23 +142,10 @@ class SelectionAcquisitionContract:
             self.assertEqual(meter.report()["windows"][name]["product"]["execute"], 2)
 
     def test_selection_acquisition_rejects_graph_and_canonical_damage(self):
-        from importlib import import_module
-
         self.prepare()
         expected = self.catalog.save_selection(**self.review()).selection
         identity = expected.payload["selection_id"]
-
-        def write(storage, sql, values):
-            if self.dialect in ("sqlite", "postgresql"):
-                storage._connection.execute(sql.replace("?", "%s") if self.dialect == "postgresql" else sql,
-                                            values).close()
-            else:
-                parts = sql.split("?")
-                sql = "".join(part + ((f":{index+1}" if self.dialect == "oracle" else f"%({index+1})s")
-                                      if index < len(values) else "") for index, part in enumerate(parts))
-                import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
-                    storage._connection, sql, values,
-                )
+        write = write_graph_fixture
 
         class RollbackFixture(Exception):
             pass
@@ -189,6 +199,97 @@ class SelectionAcquisitionContract:
                 self.assertGreater(storage.events.head_sequence(), 0)
                 raise RollbackFixture
         self.assertEqual(self.catalog.read_selection(**self.query), expected)
+
+    def test_owned_selection_reads_retain_only_readonly_graphs_on_mysql(self):
+        self.prepare()
+        expected = self.catalog.save_selection(**self.review()).selection
+        identity = expected.payload["selection_id"]
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        for readonly in (True, False):
+            with self.reopen().phase_session(readonly=readonly) as owner:
+                phase = owner.admitted_read() if readonly else owner.admitted_transaction()
+                with phase as values, meter.enabled():
+                    storage = values[0]
+                    previous = None
+                    for index in range(2):
+                        window = f"{readonly}:{index}"
+                        with meter.measure(window):
+                            actual = storage.remote_client_selections.get(identity)
+                        self.assertEqual(actual, expected)
+                        self.assertIsNot(actual, expected)
+                        self.assertIsNot(actual, previous)
+                        previous = actual
+                        expected_reads = int(index == 0 or not readonly and self.dialect == "mysql")
+                        self.assertEqual(graph_acquisitions(
+                            meter, window, "/graph_sets/selections.py:", "read_selection_snapshot",
+                        ), expected_reads)
+        self.assertTrue(meter.report()["valid"])
+
+    def test_owned_selection_writer_refuses_same_head_projection_damage(self):
+        self.prepare()
+        expected = self.catalog.save_selection(**self.review()).selection
+        identity = expected.payload["selection_id"]
+
+        class RollbackFixture(Exception):
+            pass
+
+        with (self.assertRaises(RollbackFixture), self.reopen().phase_session() as owner,
+              owner.admitted_transaction() as (storage, scope, _)):
+            checkpoint = storage.transactions.phase_checkpoint(scope)
+            head = storage.events.head_sequence()
+            self.assertEqual(storage.remote_client_selections.get(identity), expected)
+            write_graph_fixture(storage,
+                "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                (expected.relation_id,),
+            )
+            self.assertEqual(storage.events.head_sequence(), head)
+            with self.assertRaises(RemoteClientSelectionPersistenceError):
+                storage.remote_client_selections.get(identity)
+            with self.assertRaises(TransactionScopeError):
+                storage.transactions.require_phase_unchanged(scope, checkpoint)
+            raise RollbackFixture
+        storage.transactions.require_rolled_back(scope)
+        with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
+            self.assertEqual(storage.events.head_sequence(), head)
+            self.assertEqual(storage.remote_client_selections.get(identity), expected)
+
+    def test_fresh_graph_reader_preserves_participant_and_custom_reader_checks(self):
+        from importlib import import_module
+
+        from branespace.data_layer.transactions.observations import read_graph_observation
+
+        self.prepare()
+        expected = self.catalog.save_selection(**self.review()).selection
+        identity = expected.payload["selection_id"]
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        with self.reopen().phase_session() as owner, owner.admitted_transaction() as (storage, _, _):
+            store = storage.remote_client_selections
+            implementations = import_module(type(store).__module__)._GRAPH_READERS
+
+            def read():
+                return read_graph_observation(
+                    store, identity, lambda: store._get_snapshot(identity),
+                    participant="remote_client_selections", implementations=implementations,
+                    retain_writer=False,
+                )
+
+            with meter.enabled():
+                for index in range(2):
+                    with meter.measure(str(index)):
+                        self.assertEqual(read(), expected)
+                    self.assertEqual(graph_acquisitions(
+                        meter, str(index), "/graph_sets/selections.py:", "read_selection_snapshot",
+                    ), 1)
+            with (patch.object(storage, "remote_client_selections", object()),
+                  self.assertRaises(TransactionScopeError)):
+                read()
+            with patch.object(store._events, "get_event", return_value=None) as custom:
+                with self.assertRaises(ValueError):
+                    read()
+                with self.assertRaises(RemoteClientSelectionPersistenceError):
+                    store.get(identity)
+                self.assertTrue(custom.called)
+        self.assertTrue(meter.report()["valid"])
 
 
 class SelectedClientSelectionContract(SelectionAcquisitionContract):

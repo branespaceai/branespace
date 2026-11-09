@@ -197,6 +197,27 @@ def handler(request, context):
     def test_actual_worker_image_is_published_and_downloaded_from_selected_storage(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()))
 
+    def test_native_effect_rejects_foreign_storage_before_provider_dispatch(self):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+
+        current = FunctionToolRunCurrentness.native_tool_effect_currentness
+        reached = []
+
+        def foreign(owner, *, storage, **values):
+            self.assertIs(storage, owner._storage)
+            self.assertIsNone(storage._phase)
+            state = current(owner, storage=object(), **values)
+            reached.append(state)
+            return state
+
+        with patch.object(FunctionToolRunCurrentness, "native_tool_effect_currentness", foreign):
+            turn = self.execute_without_image_publication()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(reached, ["outcome_unknown"])
+        self.assertFalse(self.source.native_calls.exists())
+
     def test_native_intent_preserves_image_publication_and_private_download(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,

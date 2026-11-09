@@ -33,6 +33,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from branespace.kernel.domain.substrate.branes import Brane, Relation
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_SELECTED_TOOLS
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunMovePrefixSummary
 from branespace.kernel.ports.models.currentness import (
@@ -40,6 +41,30 @@ from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessRequest,
     ConversationContextSelector,
 )
+from branespace.kernel.ports.tools.catalog_operations import PublicSavedBindingFacts
+
+
+class PublicCatalogCompositionUnsupported(Exception):
+    """Optional composition declined after clean exit; no partial facts escape."""
+
+
+@dataclass(frozen=True, slots=True)
+class PublicCatalogSelector:
+    """Exact saved public source coordinates, never authority or renewed readiness."""
+
+    source_id: str
+    revision: int
+    readiness_revision: int
+    snapshot_id: str
+
+    def __post_init__(self):
+        if (type(self.source_id) is not str or not 0 < len(self.source_id) <= 256
+                or type(self.revision) is not int or not 0 < self.revision < 2**63
+                or type(self.readiness_revision) is not int
+                or not self.revision <= self.readiness_revision < 2**63
+                or type(self.snapshot_id) is not str
+                or str(UUID(self.snapshot_id)) != self.snapshot_id):
+            raise ValueError("function_tool_public_catalog_selector_invalid")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -118,6 +143,7 @@ class FunctionToolCurrentnessRequest:
     runtime_cursor: ProfilePreparationChangeCursor
     read_steering_inputs: bool = False
     context: ContextCurrentnessRequest | None = None
+    public_catalogs: tuple[PublicCatalogSelector, ...] = ()
 
     def __post_init__(self):
         if (
@@ -125,6 +151,10 @@ class FunctionToolCurrentnessRequest:
             or str(UUID(self.acquisition_id)) != self.acquisition_id
             or type(self.history) is not CoreHistoryAdmission
             or type(self.read_steering_inputs) is not bool
+            or type(self.public_catalogs) is not tuple or len(self.public_catalogs) > MAX_SELECTED_TOOLS
+            or any(type(value) is not PublicCatalogSelector for value in self.public_catalogs)
+            or len(set(self.public_catalogs)) != len(self.public_catalogs)
+            or self.public_catalogs and self.context is None
             or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
@@ -150,6 +180,8 @@ class FunctionToolCurrentnessRequest:
         ):
             raise ValueError("function_tool_currentness_request_invalid")
         self.model_policy.policy.require_permits(model_round_ordinal=self.model_round_ordinal)
+        for selector in self.public_catalogs:
+            selector.__post_init__()
         for cursor in (self.profile_cursor, self.runtime_cursor):
             if (
                 type(cursor) is not ProfilePreparationChangeCursor
@@ -308,6 +340,7 @@ class FunctionToolCurrentnessFacts:
     runtime_changes: ProfilePreparationChanges
     steering_inputs: tuple[PendingInput, ...] | None = None
     context: ContextCurrentnessFacts | None = None
+    public_catalogs: tuple[PublicSavedBindingFacts, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)

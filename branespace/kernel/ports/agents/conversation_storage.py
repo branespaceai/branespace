@@ -165,9 +165,8 @@ from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceCompletedFocusRequest,
     RelevanceQueryAuthorityFacts,
     RelevanceQueryAuthorityRequest,
-    RelevanceQueryMessageFacts,
-    RelevanceQueryMessageRequest,
     RelevanceQueryOperationStore,
+    _RelevanceSessionFacts,
 )
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceMessageSourceStore
 from branespace.kernel.ports.relevance.spatial_candidates import SpatialSemanticCandidateReader
@@ -210,6 +209,7 @@ from branespace.kernel.ports.tools.inspection import (
     SequentialDiagnosticReader,
 )
 from branespace.kernel.ports.tools.invocations import ToolInvocationStore
+from branespace.kernel.ports.tools.model_settlement import FunctionToolModelSettlementWriter
 from branespace.kernel.ports.tools.model_start import (
     FunctionToolModelStartCommand,
     FunctionToolModelStartFacts,
@@ -426,7 +426,9 @@ class ConversationMetadataStore(Protocol):
         ...
 
 
-class ConversationStorageSession(ContextStorageSession, Protocol):
+class ConversationStorageSession(
+    ContextStorageSession, FunctionToolModelSettlementWriter, _RelevanceSessionFacts, Protocol,
+):
     def oauth_resource_reader(self) -> object:
         """Acquire ordinary OAuth facts within the selected observation phase.
 
@@ -709,15 +711,9 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
         ...
 
 
-    def relevance_query_message_facts(
-        self, request: RelevanceQueryMessageRequest,
-    ) -> RelevanceQueryMessageFacts:
-        """Read complete raw reference/ownership sets in this exact disclosure snapshot.
-
-        The caller retains original history, mutation and release guards; content
-        reads use this same snapshot. No source row or permission decision is retained.
-        """
-        ...
+    def pending_tool_approval_inputs(self, *, scope: TransactionScope, **selectors):
+        """Optional raw inputs for an exact host review; omitted readers stay ordinary."""
+        return NotImplemented
 
     def require_coherent_read(self) -> None:
         """Require this session's existing writer or stable read; never open a new snapshot."""
@@ -837,11 +833,11 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
     ) -> AbstractContextManager[
         tuple[ConversationStorageSession, object, ProjectionOperationObservation]
     ]:
-        """Acquire exact host operation facts with independent dependency confirmation.
+        """Acquire exact host operation facts and confirm their dependencies.
 
         This internal phase releases no driver handle or SQL callback. A read
-        observation expires with its phase and confirms current facts at release;
-        a writer retains the adapter's serialized gate and native mutation guards.
+        observation expires with its phase and independently confirms at release;
+        a serialized writer confirms inside its transaction with native mutation guards.
         """
         ...
 

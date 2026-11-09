@@ -280,7 +280,7 @@ class SelectedProjectionContract:
             finally:
                 cursor.close()
 
-    def test_admitted_read_withholds_return_when_confirmation_fails(self):
+    def test_explicit_read_completion_withholds_return_when_confirmation_fails(self):
         with self.storage.phase_session(readonly=True) as owner:
             reader = owner._confirmation_factory()
             with (
@@ -289,7 +289,7 @@ class SelectedProjectionContract:
                     reader, "observe_current", side_effect=CoreStorageUnavailable("changed")
                 ),
                 self.assertRaisesRegex(CoreStorageUnavailable, "changed"),
-                owner.admitted_read(),
+                owner.admitted_read_with_completion(),
             ):
                 pass
 
@@ -648,12 +648,32 @@ class SQLiteSelectedProjectionTests(SelectedProjectionContract, unittest.TestCas
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()
 
+    def test_ordinary_projection_read_owns_one_visibility_cut(self):
+        from contextlib import contextmanager
+
+        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+
+        storage = self.projection_owner()
+        original, acquisitions = SQLiteConnectionOwner.connection, []
+
+        @contextmanager
+        def borrow(owner, **options):
+            acquisitions.append(owner)
+            with original(owner, **options) as connection:
+                yield connection
+
+        with patch.object(SQLiteConnectionOwner, "connection", borrow), storage.read() as selected:
+            self.assertEqual(selected.source.history, storage.history)
+            self.assertIsNotNone(selected.source.principal)
+        self.assertEqual(len(acquisitions), 1)
+        self.assertFalse(selected.read_completed_unchanged())
+
     def test_failed_physical_read_cleanup_withholds_completion_and_preserves_body_error(self):
         from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
         initial = self.projection_owner()
-        with initial.read() as healthy:
+        with initial.read(confirm_completion=True) as healthy:
             self.assertFalse(healthy.read_completed_unchanged())
         self.assertTrue(healthy.read_completed_unchanged())
 
@@ -673,7 +693,7 @@ class SQLiteSelectedProjectionTests(SelectedProjectionContract, unittest.TestCas
                             side_effect=RuntimeError("synthetic logical cleanup failure"),
                         ),
                         self.assertRaises(expected) as caught,
-                        storage.read() as selected,
+                        storage.read(confirm_completion=True) as selected,
                     ):
                         self.assertFalse(selected.read_completed_unchanged())
                         if body_error is not None:

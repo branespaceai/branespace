@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Protocol
 
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     StoredObject,
+    StructuredContentReadRequest,
+    StructuredContentReadResult,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -49,7 +52,6 @@ class StructuredContentStore(Protocol):
     ) -> bytes | None:
         """Exact referenced content; None means it exceeds the caller's bound."""
         ...
-
     def inspect_reference(
         self, *, brane_id: str, schema_id: str, object_id: ObjectId
     ) -> StoredObject:
@@ -63,3 +65,20 @@ class StructuredContentStore(Protocol):
         or external effect is dispatched, and transaction rollback restores both.
         """
         ...
+
+
+class StructuredContentBatchStore(Protocol):
+    """Optional bounded read composition in the caller's original read snapshot.
+
+    At most 16 full selectors and 64 KiB per body are probed. Results retain
+    input order and duplicates, and each iterator step checks the original read
+    lifetime. No cursor or native locator escapes. Content failures are per
+    selector so a caller can stop before an unconsumed suffix; native failures
+    still abort the read. None means the scalar/custom reader must be used.
+    The caller authorizes every selector before invoking this port. This is not
+    a content grant, a cross-snapshot cache or a replacement for release checks.
+    """
+
+    def read_batch(
+        self, requests: tuple[StructuredContentReadRequest, ...], *, max_bytes: int
+    ) -> Iterator[StructuredContentReadResult] | None: ...

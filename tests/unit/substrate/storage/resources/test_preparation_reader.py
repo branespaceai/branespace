@@ -5,10 +5,31 @@ role and read-only UOW composition, not native database SQL behavior.
 """
 
 import importlib.util
+import sqlite3
+import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
+from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
+    SQLiteProfilePreparationChangeReader,
+)
+from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
 from tests.unit.substrate.storage.native import test_oracle_read_reuse as fixtures
 
 
@@ -55,6 +76,137 @@ class OraclePreparationReservationTests(unittest.TestCase):
         self.assertEqual(self.owner.state().active, 0)
         reader.close()
         self.owner.close()
+
+
+class SQLitePreparationOwnershipTests(unittest.TestCase):
+    """Real SQLite preparation readers own bounded, independent native leases."""
+
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "core.sqlite3"
+        self.identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        SQLiteCoreStorageBootstrap(self.path).initialize(self.identity)
+        self.revision = CoreStorageRevision(self.identity, 1, "b" * 64, "a" * 64)
+        self.history = CoreHistoryAdmission(self.identity, self.identity.history_id)
+        self.owner = SQLiteConnectionOwner(self.path)
+        self.addCleanup(self.owner.close)
+        self.provider = SQLiteConversationStorageProvider(
+            self.path, expected_identity=self.identity, connection_owner=self.owner
+        )
+
+    def test_current_pulse_keeps_two_borrowers_and_reads_only_committed_events(self):
+        reader = self.provider.preparation_reader()
+        self.addCleanup(reader.close)
+        first = reader.observe_current()
+        with self.provider.session() as writer, writer.transaction() as scope:
+            writer.events.append_in_current_transaction(
+                scope=scope,
+                event_type="fixture.uncommitted_pulse",
+                source="fixture",
+                actor_id=None,
+                payload={},
+            )
+            with self.provider.session(readonly=True) as nested, nested.read_snapshot():
+                self.assertEqual(self.owner.state().active, 2)
+                self.assertEqual(reader.observe_current(cursor=first.cursor).cursor, first.cursor)
+                self.assertEqual(self.owner.state().active, 2)
+        committed = reader.observe_current(cursor=first.cursor)
+        self.assertGreater(committed.cursor.sequence, first.cursor.sequence)
+        self.assertEqual(reader.read(cursor=first.cursor).cursor, committed.cursor)
+        self.assertEqual(self.owner.state().active, 0)
+
+    def test_current_pulse_never_publishes_after_failed_native_release(self):
+        reader = self.provider.preparation_reader()
+        self.addCleanup(reader.close)
+        original = self.owner._closed_read_connection
+
+        @contextmanager
+        def failed_release(**options):
+            self.assertTrue(options["confirmation"])
+            with original(**options) as connection:
+                yield connection
+            raise CoreStorageUnavailable("synthetic read release failure")
+
+        with (
+            patch.object(self.owner, "_closed_read_connection", failed_release),
+            self.assertRaises(ProfilePreparationChangesUnavailable),
+        ):
+            reader.observe_current()
+        self.assertIsNone(reader._identity)
+        self.assertEqual(self.owner.state().active, 0)
+
+    def test_readers_borrow_per_call_and_close_does_not_close_shared_runtime(self):
+        reader = self.provider.preparation_reader()
+        with patch("sqlite3.connect", wraps=sqlite3.connect) as connect:
+            first = reader.read()
+            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 1))
+            second = reader.read(cursor=first.cursor)
+            self.assertFalse(second.invalidate_all)
+            # The suffix reader and fixed current-head reader have distinct
+            # native profiles; repeated pulses reuse the latter after cleanup.
+            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 2))
+            third = reader.read(cursor=second.cursor)
+            self.assertFalse(third.invalidate_all)
+            self.assertEqual(third.cursor, first.cursor)
+            self.assertEqual(connect.call_count, 2)
+            self.assertEqual(
+                [call.args[0] for call in connect.call_args_list],
+                [f"{self.path.resolve().as_uri()}?mode=ro"] * 2,
+            )
+            reader.close()
+            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 2))
+            with self.assertRaises(ProfilePreparationChangesUnavailable):
+                reader.read()
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertIsNotNone(session.history.require_current(self.history))
+            self.assertEqual(connect.call_count, 2)
+
+    def test_preparation_frontier_uses_reserved_readonly_capacity_inside_writer_and_child(self):
+        from branespace.data_layer.transactions import admission_rows
+
+        reader = self.provider.preparation_reader()
+        self.addCleanup(reader.close)
+        first = reader.read()
+        original = admission_rows.read_current_preparation_frontier
+        observed = []
+
+        def inspect(connection, *args, **kwargs):
+            self.assertEqual(self.owner.state().active, 3)
+            with self.assertRaises(sqlite3.DatabaseError):
+                connection.execute("DELETE FROM conversation_relevance_messages WHERE 0")
+            observed.append(connection.native_for_validation())
+            return original(connection, *args, **kwargs)
+
+        with (
+            self.provider.session() as writer,
+            writer.transactions.transaction(),
+            self.provider.session(readonly=True) as child,
+            child.read_snapshot(),
+        ):
+            with patch.object(
+                admission_rows, "read_current_preparation_frontier", side_effect=inspect
+            ) as frontier:
+                current = reader.read(cursor=first.cursor, runtime_only=True)
+            frontier.assert_called_once()
+            self.assertFalse(current.invalidate_all)
+            self.assertIsNot(observed[0], writer._connection.native_for_validation())
+            self.assertIsNot(observed[0], child._connection.native_for_validation())
+            self.assertEqual(self.owner.state().active, 2)
+        self.assertEqual(self.owner.state().active, 0)
+
+    def test_standalone_reader_uses_explicit_one_shot_connections(self):
+        reader = SQLiteProfilePreparationChangeReader(self.path, expected_identity=self.identity)
+        self.addCleanup(reader.close)
+        from branespace.data_layer.sqlite.transactions import resources
+
+        with patch.object(
+            resources.SQLiteDatabaseSessionFactory,
+            "readonly",
+            wraps=resources.SQLiteDatabaseSessionFactory(self.path).readonly,
+        ) as opens:
+            reader.read()
+            reader.read()
+        self.assertEqual(opens.call_count, 2)
 
 
 def verify_native_preparation_batch(case, provider):

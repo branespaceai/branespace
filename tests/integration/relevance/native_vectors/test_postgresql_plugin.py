@@ -119,7 +119,7 @@ class PostgreSQLNativePluginTests(NativePostgreSQLVectorFixture, unittest.TestCa
             else:
                 self.fail("native index creation was not reached")
         self.assertEqual(entered, [True])
-        self.assertEqual(str(outcome.state), "retry")
+        self.assertEqual(str(outcome.state), "outcome_unknown")
         with patch.object(native, "execute_ddl", side_effect=AssertionError("DDL repeated")):
             self.finish(service, authorization)
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])

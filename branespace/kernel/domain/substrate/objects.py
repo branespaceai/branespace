@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
@@ -111,3 +112,81 @@ def verified_structured_content(object_id: ObjectId, size_bytes: int, text: str)
     except TypeError, ValueError, RecursionError:
         raise ObjectStoreIntegrityError("Structured content integrity check failed.") from None
     return content
+
+
+MAX_CONTENT_BATCH_ITEMS = 16
+MAX_CONTENT_BATCH_ITEM_BYTES = 65_536
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredContentReadRequest:
+    brane_id: str
+    schema_id: str
+    object_id: ObjectId
+
+    def __post_init__(self):
+        require_structured_content_reference(self.brane_id, self.schema_id)
+        if type(self.object_id) is not ObjectId:
+            raise ObjectValidationError("Structured content identity is invalid.")
+        self.object_id.__post_init__()
+
+
+class StructuredContentReadState(StrEnum):
+    AVAILABLE = "available"
+    TOO_LARGE = "too_large"
+    MISSING = "missing"
+    INVALID = "invalid"
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredContentReadResult:
+    """One aligned read outcome; content failures are raised only when consumed."""
+
+    request: StructuredContentReadRequest
+    state: StructuredContentReadState
+    content: bytes | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if type(self.request) is not StructuredContentReadRequest or type(self.state) is not StructuredContentReadState:
+            raise ObjectValidationError("Structured content read result is invalid.")
+        if (self.state is StructuredContentReadState.AVAILABLE) != (type(self.content) is bytes):
+            raise ObjectValidationError("Structured content read result is invalid.")
+        if self.state is not StructuredContentReadState.AVAILABLE and self.content is not None:
+            raise ObjectValidationError("Structured content read result is invalid.")
+
+    def resolve(self) -> bytes | None:
+        if self.state is StructuredContentReadState.MISSING:
+            raise ObjectNotFoundError("Referenced structured content is unavailable.")
+        if self.state is StructuredContentReadState.INVALID:
+            raise ObjectStoreIntegrityError("Structured content integrity check failed.")
+        return self.content
+
+
+def require_content_batch(requests, max_bytes):
+    """The SQL/locator character bound is at most 16 times 64 KiB per read."""
+    if type(requests) is not tuple or len(requests) > MAX_CONTENT_BATCH_ITEMS:
+        raise ObjectValidationError("Structured content batch exceeds its selector bound.")
+    if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_CONTENT_BATCH_ITEM_BYTES:
+        raise ObjectValidationError("Structured content batch exceeds its byte bound.")
+    for request in requests:
+        if type(request) is not StructuredContentReadRequest:
+            raise ObjectValidationError("Structured content batch selector is invalid.")
+        request.__post_init__()
+
+
+def structured_content_read_result(request, *, found, size_bytes, text, max_bytes, complete):
+    """Keep scalar missing/oversize/integrity semantics per input position."""
+    state = StructuredContentReadState
+    if not found:
+        return StructuredContentReadResult(request, state.MISSING)
+    try:
+        if type(size_bytes) is not int or size_bytes < 1:
+            raise ObjectStoreIntegrityError("Structured content size is invalid.")
+        if size_bytes > max_bytes:
+            return StructuredContentReadResult(request, state.TOO_LARGE)
+        if complete is not True:
+            raise ObjectStoreIntegrityError("Structured content body was truncated.")
+        content = verified_structured_content(request.object_id, size_bytes, text)
+    except ObjectStoreIntegrityError:
+        return StructuredContentReadResult(request, state.INVALID)
+    return StructuredContentReadResult(request, state.AVAILABLE, content)

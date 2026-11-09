@@ -7,9 +7,24 @@ from contextlib import contextmanager
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
-from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
-from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+from branespace.data_layer.agent_custody.context_journal import (
+    begin as context_begin,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
+from branespace.data_layer.postgresql.agents.composition.adapters import (
+    _CONTEXT_GRAPH,
+    _INVOCATION_GRAPH,
+    _MODEL_SETTLEMENT,
+    _PERSONAL_READS,
+    _TERMINAL_COMMAND,
+    _RelevanceSessionFacts,
+    conversation_adapters,
+)
 from branespace.data_layer.postgresql.agents.conversations.debugging import (
     PostgreSQLProfileHistoryReader,
 )
@@ -203,6 +218,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.relevance.planning.owned import planning_reader_implementations
 from branespace.data_layer.transactions.admission import (
     observed_participant_history,
     participant_admission,
@@ -220,7 +236,7 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 
 
-class PostgreSQLConversationSession:
+class PostgreSQLConversationSession(_RelevanceSessionFacts):
     def oauth_resource_reader(self):
         from branespace.data_layer.authorization_journal.resource.observation import (
             ResourcePhaseReader,
@@ -304,7 +320,7 @@ class PostgreSQLConversationSession:
         self.preparation_changes = PostgreSQLProfilePreparationSessionReader(
             connection,
             expected_store_id,
-            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            is_snapshot_active=self._preparation_snapshot_current,
             transactions=self.transactions,
             expected_revision=expected_revision,
             expected_history=expected_history,
@@ -401,6 +417,7 @@ class PostgreSQLConversationSession:
             branes=self.branes,
             relations=self.relations,
             challenges=self.sequential_challenges,
+            consent_reader=(self, _CONSENT_READS),
         )
         self.runtime = PostgreSQLRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
@@ -819,11 +836,6 @@ class PostgreSQLConversationSession:
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
-    def relevance_query_message_facts(self, request):
-        from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
-
-        return read_relevance_query_messages(self, request, dialect="postgresql")
-
     def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
@@ -840,23 +852,16 @@ class PostgreSQLConversationSession:
                                          graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
-
-        return apply_context_begin(self, command, scope=scope, dialect="postgresql")
+        return context_begin.apply_context_begin(self, command, scope=scope, dialect="postgresql")
 
     def prepare_context_publication(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            prepare_publication,
-        )
-
-        return prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope)
 
     def apply_context_publication(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            apply_publication,
-        )
+        return context_publication.apply_publication(self, command, scope=scope, dialect="postgresql")
 
-        return apply_publication(self, command, scope=scope, dialect="postgresql")
+    def apply_context_tool_sources(self, command, *, scope):
+        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="postgresql")
 
     def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
                                     expected_move_count, scope):
@@ -867,9 +872,7 @@ class PostgreSQLConversationSession:
             scope=scope, dialect="postgresql")
 
     def apply_sequential_terminal(self, command, *, scope):
-        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
-
-        return apply_sequential_terminal(self, command, scope=scope)
+        return _TERMINAL_COMMAND.apply(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
@@ -881,6 +884,9 @@ class PostgreSQLConversationSession:
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(self, command, scope=scope, dialect="postgresql")
+
+    def apply_function_tool_model_settlement(self, command, *, scope):
+        return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
@@ -981,20 +987,13 @@ class PostgreSQLConversationSession:
         return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="postgresql",
                                            graph_adapter=_INVOCATION_GRAPH)
 
+    def _preparation_snapshot_current(self):
+        return self._preparation_snapshot_active
 
-_INVOCATION_GRAPH = InvocationGraphAdapter(
-    "postgresql", PostgreSQLFunctionToolTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLSequentialRunChallengeStore,
-    PostgreSQLPersonalTurnStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
-)
+    def pending_tool_approval_inputs(self, *, scope, **selectors):
+        return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
 
-_CONTEXT_GRAPH = ContextGraphAdapter(
-    "postgresql", PostgreSQLPersonalTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
-    PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLFunctionToolTurnStore,
-)
 
-_PERSONAL_READS = PersonalTurnReadAdapter(
-    "postgresql", PostgreSQLPersonalTurnStore, PostgreSQLAgentSessionTurnStore,
-    PostgreSQLLocalIdentityStore, PostgreSQLResourceOwnershipStore, PostgreSQLHistoryReader,
-)
+_CONSENT_READS, _PENDING_REVIEW_INPUTS = conversation_adapters(PostgreSQLConversationSession)
+
+_PLANNING_READERS = planning_reader_implementations("postgresql")

@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations import (
     CONVERSATION_MODEL_TURN_COMMAND,
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
@@ -73,8 +75,9 @@ class ConversationModelTurnTests(unittest.TestCase):
             resolve_home.assert_not_called()
 
     def test_successful_turn_appends_user_and_model_output_with_provenance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -82,11 +85,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -103,7 +106,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
             events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
             output_relations = read_relations_for_target(
@@ -152,8 +155,9 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_whitespace_only_turn_is_preserved_through_model_invocation(self) -> None:
         input_text = " \n\t "
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -161,11 +165,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -181,7 +185,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "succeeded")
@@ -192,19 +196,20 @@ class ConversationModelTurnTests(unittest.TestCase):
         )
 
     def test_authority_denial_appends_no_user_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             seed = create_text_message(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -220,7 +225,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "failed")
@@ -231,8 +236,9 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_missing_provider_id_fails_before_user_message_append(self) -> None:
         input_text = "implicit provider must not route"
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -240,11 +246,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -261,7 +267,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "failed")
@@ -277,8 +283,13 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_empty_or_padded_provider_id_fails_before_user_message_append(self) -> None:
         for provider_id in ("", " " + SCOPED_MODEL_PROVIDER_ID):
-            with self.subTest(provider_id=provider_id), tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                self.subTest(provider_id=provider_id),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as resources,
+            ):
                 app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+                storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
                 plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
                 grant_scoped_model_infer(app_home, model_id="deterministic.echo")
                 seed = create_text_message(
@@ -286,11 +297,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                     plugin_source_roots=plugin_source_roots,
                     text="seed",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=storage,
                 )
 
                 result = run_conversation_model_turn(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=storage,
                     home=app_home,
                     plugin_source_roots=plugin_source_roots,
                     conversation_id=seed.conversation_id,
@@ -306,7 +317,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                     conversation_id=seed.conversation_id,
                     limit=10,
                     include_content=True,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=storage,
                 )
 
             self.assertEqual(result.state, "failed")
@@ -320,9 +331,10 @@ class ConversationModelTurnTests(unittest.TestCase):
             self.assertEqual(message_text_blocks(window), ("seed",))
 
     def test_missing_provenance_source_contract_appends_no_user_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             root = Path(tmpdir)
             app_home, plugin_source_root, _ = scoped_fixture(root)
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             full_plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             stale_core_source_root = write_stale_core_conversations_manifest(root)
             stale_plugin_source_roots = (stale_core_source_root, plugin_source_root)
@@ -332,7 +344,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=full_plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             with self.assertRaisesRegex(
@@ -340,7 +352,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 "core conversations source contract is unavailable.",
             ):
                 run_conversation_model_turn(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=storage,
                     home=app_home,
                     plugin_source_roots=stale_plugin_source_roots,
                     conversation_id=seed.conversation_id,
@@ -356,18 +368,19 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(window.returned_count, 1)
         self.assertEqual(message_text_blocks(window), ("seed",))
 
     def test_provider_failure_keeps_user_message_without_output_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(
                 Path(tmpdir),
                 provider_raises=True,
             )
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -375,11 +388,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -395,7 +408,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "failed")
@@ -407,8 +420,9 @@ class ConversationModelTurnTests(unittest.TestCase):
     def test_generated_output_provenance_failure_rolls_back_model_output_message(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -416,7 +430,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             from branespace.data_layer.sqlite.substrate.relations.store import (
@@ -453,7 +467,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 side_effect=fail_generated_relation,
             ):
                 result = run_conversation_model_turn(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=storage,
                     home=app_home,
                     plugin_source_roots=plugin_source_roots,
                     conversation_id=seed.conversation_id,
@@ -469,7 +483,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "failed")
@@ -486,8 +500,9 @@ class ConversationModelTurnTests(unittest.TestCase):
         self.assertIsNone(result.output_provenance_relation_id)
 
     def test_reveal_output_returns_text_blocks_when_explicitly_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             seed = create_text_message(
@@ -495,11 +510,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
             )
 
             result = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=storage,
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,

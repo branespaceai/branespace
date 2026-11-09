@@ -31,6 +31,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
+from ..persistence.current_operation import ProjectionChildNotEntered
 from ..persistence.projections import uses_original_projection_writer
 from ..runtime.native_indexes import prepare_native_projection
 from .authorization import (
@@ -553,6 +554,11 @@ class RelevanceHostProjectionMaintenanceService:
                 request=request,
                 require_exact_target=True,
             )
+        except ProjectionChildNotEntered as error:
+            return self._recover_operation(
+                record=record, prepared=self._planner.prepare_recovery_for_record(record),
+                _no_entry=error.proof,
+            )
         except Exception as error:
             # The provider may have committed. The durable in-flight operation
             # is intentionally retained and the next attempt asks only for its
@@ -576,6 +582,7 @@ class RelevanceHostProjectionMaintenanceService:
         *,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionRecovery,
+        _no_entry=None,
     ) -> RelevanceHostProjectionMaintenanceAttempt:
         operation = record.inflight_operation
         assert operation is not None
@@ -594,6 +601,7 @@ class RelevanceHostProjectionMaintenanceService:
                 operation=operation,
                 request=request,
                 require_exact_target=False,
+                **({} if _no_entry is None else {"_no_entry": _no_entry}),
             )
         except RelevanceHostProjectionWorkerProofInvalid:
             return self._invalidate_record(
@@ -841,6 +849,7 @@ class RelevanceHostProjectionMaintenanceService:
         operation: RelevanceHostProjectionOperation,
         request: RelevanceHostProjectionWorkerRequest,
         require_exact_target: bool,
+        _no_entry=None,
     ) -> _ValidatedReceipt | _ValidatedRecoveryOutcome:
         return self._worker_invoker.invoke(
             record=record,
@@ -848,6 +857,7 @@ class RelevanceHostProjectionMaintenanceService:
             operation=operation,
             request=request,
             require_exact_target=require_exact_target,
+            **({} if _no_entry is None else {"_no_entry": _no_entry}),
         )
 
     def _build_revalidated_batch(self, *, record, prepared):

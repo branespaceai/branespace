@@ -1,5 +1,6 @@
 """Fixed Context progress persistence; resource selectors are not permission."""
 
+import json
 from dataclasses import dataclass, fields
 from hashlib import sha256
 from typing import Protocol
@@ -191,6 +192,61 @@ class ContextPublicationCommand:
         self.measurement.__post_init__()
 
 
+@dataclass(frozen=True, slots=True)
+class ContextToolSourceContent:
+    """One already-settled portable exchange; no deferred content callback."""
+
+    model_call_id: str
+    entry_count: int
+    content: bytes
+
+    def __post_init__(self):
+        if (type(self.model_call_id) is not str or not self.model_call_id
+                or type(self.entry_count) is not int or self.entry_count not in (1, 2)
+                or type(self.content) is not bytes or not self.content):
+            raise ContextBudgetError("tool source content is invalid")
+        try:
+            value = json.loads(self.content)
+        except (ValueError, UnicodeError):
+            raise ContextBudgetError("tool source content is invalid") from None
+        entries = value.get("tool_exchange") if type(value) is dict else None
+        if (type(value) is not dict or set(value) != {"tool_exchange"}
+                or type(entries) is not list or len(entries) != self.entry_count
+                or any(type(item) is not dict or item.get("model_call_id") != self.model_call_id
+                       for item in entries)):
+            raise ContextBudgetError("tool source content correlation changed")
+
+
+@dataclass(frozen=True, slots=True)
+class ContextToolSourcesCommand:
+    """Fixed retention writes after policy/disclosure checks in this writer."""
+
+    principal: PrincipalScope
+    conversation_id: str
+    run_id: str
+    turn_id: str
+    disclosure_move_id: str
+    disclosure_invocation_id: str
+    disclosure_started_event_id: str
+    sources: tuple[ContextToolSourceContent, ...]
+
+    def __post_init__(self):
+        if type(self.principal) is not PrincipalScope or any(
+            type(value) is not str or not value for value in (
+                self.conversation_id, self.run_id, self.turn_id, self.disclosure_move_id,
+                self.disclosure_invocation_id, self.disclosure_started_event_id,
+            )
+        ) or type(self.sources) is not tuple or not self.sources or any(
+            type(value) is not ContextToolSourceContent for value in self.sources
+        ):
+            raise ContextBudgetError("tool source command is invalid")
+        self.principal.__post_init__()
+        for source in self.sources:
+            source.__post_init__()
+        if len({source.model_call_id for source in self.sources}) != len(self.sources):
+            raise ContextBudgetError("tool source command repeats a model call")
+
+
 class ContextStorageSession(Protocol):
     """Context facts and fixed commands in their caller-owned transaction."""
 
@@ -222,5 +278,17 @@ class ContextStorageSession(Protocol):
         Return generation ID, summary IDs and terminal progress, provisional
         through native writer confirmation, commit and cleanup. Failure poisons
         the complete writer even if caught. No supplied callback runs here.
+        """
+        ...
+
+
+    def apply_context_tool_sources(
+        self, command: ContextToolSourcesCommand, *, scope: TransactionScope,
+    ) -> tuple[tuple[str, str], ...]:
+        """Persist new settled sources in input order under the original writer.
+
+        The host owns current source/Run authority and exact disclosure policy.
+        No callback runs in the fixed command. Failure poisons the writer; each
+        returned source/content identity remains provisional through cleanup.
         """
         ...

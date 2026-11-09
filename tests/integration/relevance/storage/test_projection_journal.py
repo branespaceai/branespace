@@ -3,15 +3,21 @@
 import hashlib
 import re
 import unittest
-from dataclasses import replace
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from functools import wraps
+from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.relevance.current.phase import CurrentOperationReader
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionOperationKind,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionJournalError,
@@ -311,7 +317,27 @@ class ProjectionJournalContract:
             self.save(late, unresolved)
         with self.assertRaises(ProjectionJournalError):
             self.save(reserved)
+        with self.assertRaises(ProjectionJournalError):
+            self.save(replace(unresolved, state=State.ABORTED, revision=3), unresolved)
         self.assertEqual(self.read(unresolved), unresolved)
+
+    def test_no_entry_tombstone_retains_dispatch_and_refuses_late_reopening(self):
+        # This adapter contract supplies an already authorized owner transition;
+        # the real host/provider proof gate is exercised at the worker interface.
+        reserved, _, _ = self.fixture()
+        self.save(reserved)
+        dispatched = self.dispatch(reserved)
+        aborted = replace(
+            dispatched, state=State.ABORTED, revision=2,
+            recovery_request_digest=RECOVERY_DIGEST, response_utf8=RESPONSE,
+        )
+        self.assertEqual(self.save(aborted, dispatched), aborted)
+        self.assertEqual(self.read(aborted), aborted)
+        self.assertTrue(aborted.embedding_was_dispatched)
+        for late in (reserved, dispatched, self.complete(dispatched)):
+            with self.assertRaises(ProjectionJournalError):
+                self.save(late, aborted)
+        self.assertEqual(self.read(aborted), aborted)
 
     def test_detached_recovery_retains_tombstone_without_vector_generation(self):
         reserved, _, _ = self.fixture()
@@ -477,6 +503,178 @@ class ProjectionJournalContract:
         ):
             with self.assertRaises(ProjectionJournalError):
                 replace(reserved, **updates)
+
+
+class ProjectionWriterConfirmationContract:
+    """The current-operation fixture supplies identical journal closure assertions."""
+
+    def writer_reservation(self):
+        return ProjectionOperationRecord(
+            self.record.job_id, self.record.inflight_operation, EXECUTE_DIGEST,
+            None, State.RESERVED, False, 0, None,
+        )
+
+    def test_writer_confirms_one_physical_lease_and_releases_committed_journal(self):
+        self.arrange_current()
+        journal = self.writer_reservation()
+        lease_method, read_method = ConnectionOwner.lease, CurrentOperationReader.read
+        acquired, reads = [], []
+
+        def physical(native):
+            if type(native).__module__ == "branespace.data_layer.sqlserver.database.connection":
+                from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
+
+                self.assertIs(type(native), SQLServerConnection)
+                return object.__getattribute__(native, "_transport")
+            return native
+
+        @contextmanager
+        @wraps(lease_method)
+        def lease(owner, *args, **kwargs):
+            with lease_method(owner, *args, **kwargs) as borrowed:
+                acquired.append((borrowed, borrowed.connection, physical(borrowed.connection)))
+                yield borrowed
+
+        def read(reader, connection, *, cursor=None, retention=None):
+            # Passive identity observation: do not export a raw handle through
+            # native_for_validation(), which would fence native fast paths.
+            native = object.__getattribute__(connection, "_native")
+            reads.append((object.__getattribute__(connection, "_lease"),
+                          native, physical(native), cursor))
+            return read_method(reader, connection, cursor=cursor, retention=retention)
+
+        with (
+            patch.object(ConnectionOwner, "lease", lease),
+            patch.object(CurrentOperationReader, "read", read),
+        ):
+            with self.provider.projection_operation_session(
+                self.request, expected_history=self.history,
+            ) as (session, scope, current):
+                self.assertEqual(session._expected_history, self.history)
+                self.assertEqual(session._expected_revision, self.provider.expected_revision)
+                session.relevance_journal.save(record=journal, previous=None, scope=scope)
+                self.assertEqual(current.refresh().durable, self.record)
+                self.assertFalse(current.unchanged())
+            self.assertEqual(len(acquired), 1)
+        self.assertEqual(len(reads), 3)
+        for borrowed, native, transport, _ in reads:
+            self.assertIs(borrowed, acquired[0][0])
+            self.assertIs(native, acquired[0][1])
+            self.assertIs(transport, acquired[0][2])
+        self.assertIsNone(reads[0][3])
+        self.assertIsNone(reads[1][3])
+        self.assertIsNotNone(reads[2][3])
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_journal.get(
+                job_id=self.record.job_id,
+                operation_id=self.record.inflight_operation.operation_id,
+            ), journal)
+        with self.assertRaises(TransactionScopeError):
+            current.read()
+        self.assertFalse(current.unchanged())
+
+    def test_changed_writer_grant_rolls_back_dependency_and_journal(self):
+        self.arrange_current()
+        journal = self.writer_reservation()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            grant_before = session.scoped_permissions.get_current_with_event_revision(
+                **asdict(self.grant)
+            )
+            job_before = session.runtime.get_job(self.record.job_id)
+        mutation_completed = False
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            self.provider.projection_operation_session(
+                self.request, expected_history=self.history,
+            ) as (session, scope, current),
+        ):
+            session.relevance_journal.save(record=journal, previous=None, scope=scope)
+            revoked = self.permission(session).revoke_in_current_transaction(
+                **asdict(self.grant), scope=scope, actor_id="fixture"
+            )
+            self.assertTrue(revoked.grant_found)
+            self.assertFalse(revoked.already_revoked)
+            self.assertEqual(revoked.record.status.value, "revoked")
+            self.assertEqual(current.refresh().grant, revoked.record)
+            mutation_completed = True
+        self.assertTrue(mutation_completed)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.scoped_permissions.get_current_with_event_revision(
+                **asdict(self.grant)
+            ), grant_before)
+            self.assertEqual(session.runtime.get_job(self.record.job_id), job_before)
+            self.assertIsNone(session.relevance_journal.get(
+                job_id=self.record.job_id,
+                operation_id=self.record.inflight_operation.operation_id,
+            ))
+        with self.assertRaises(TransactionScopeError):
+            current.read()
+        self.assertFalse(current.unchanged())
+
+
+def assert_sqlite_independent_confirmation_after_snapshot_cleanup(case):
+    """DELETE-journal readers end before a separate writer can commit."""
+    from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
+        SQLiteProfilePreparationChangeReader,
+    )
+
+    case.arrange_current()
+    original_read = SQLiteProfilePreparationChangeReader.observe_phase
+    entered, committed, confirmed = [], [], []
+
+    def confirm(reader, acquire, *, cursor=None):
+        case.assertEqual(entered, [])
+        case.assertIs(acquire.__self__, observation._reader)
+        case.assertIs(acquire.__func__, CurrentOperationReader.confirmation)
+        case.assertIs(reader._connection_owner, case.provider.connection_owner)
+        case.assertEqual(reader._expected_history, case.history)
+        case.assertFalse(reader._closed)
+        case.assertFalse(snapshot._connection.in_transaction)
+        case.assertIsNone(snapshot.transactions._storage_phase)
+        entered.append(reader)
+        with writer.transaction() as scope:
+            revoked = case.permission(writer).revoke_in_current_transaction(
+                **asdict(case.grant), scope=scope, actor_id="fixture",
+            )
+            case.assertTrue(revoked.grant_found)
+            case.assertFalse(revoked.already_revoked)
+        committed.append(revoked.record)  # Only after the actual COMMIT returns.
+        with writer.read_snapshot():
+            canonical = writer.scoped_permissions.get_current_with_event_revision(**asdict(case.grant))
+        case.assertEqual(canonical[0], revoked.record)
+        case.assertEqual(canonical[0].status.value, "revoked")
+        case.assertGreater(canonical[1], original.grant_revision)
+        result = original_read(reader, acquire, cursor=cursor)
+        case.assertEqual((result[1].grant, result[1].grant_revision), canonical)
+        case.assertNotEqual(result[1], original)
+        confirmed.append(canonical)
+        return result  # The original owner must now reject changed dependencies.
+
+    with (
+        case.provider.session() as writer,
+        patch.object(SQLiteProfilePreparationChangeReader, "observe_phase", confirm),
+        case.assertRaises(CoreStorageUnavailable),
+        case.provider.projection_operation_session(
+            case.request, readonly=True, expected_history=case.history,
+        ) as (snapshot, _, observation),
+    ):
+        original = observation.read()
+        case.assertEqual(original.grant.to_grant(), case.grant)
+        case.assertEqual(original.grant.status.value, "active")
+        case.assertTrue(snapshot._connection.in_transaction)
+        case.assertEqual(observation.read(), original)
+        case.assertFalse(observation.unchanged())
+    case.assertEqual(len(entered), 1)
+    case.assertEqual(len(committed), 1)
+    case.assertEqual(len(confirmed), 1)
+    case.assertTrue(entered[0]._closed)
+    with case.provider.session(readonly=True) as session, session.read_snapshot():
+        case.assertEqual(session.scoped_permissions.get_current_with_event_revision(
+            **asdict(case.grant)
+        ), confirmed[0])
+    with case.assertRaises(TransactionScopeError):
+        observation.read()
+    case.assertFalse(observation.unchanged())
 
 
 class SQLiteProjectionJournalTests(

@@ -19,6 +19,16 @@ class RelevanceMessageSourceStore(Protocol):
 
     def get(self, message_id: str) -> MessageRelevanceSource | None: ...
 
+    def get_many(self, message_ids: tuple[str, ...]) -> tuple[MessageRelevanceSource | None, ...]:
+        """Optional bounded set read in the caller's existing coherent snapshot.
+
+        At most 256 selectors; preserve input order, duplicates and missing None
+        values. Empty input returns an empty tuple. This retains no facts and
+        grants no content or ownership authority. Consumers keep the singleton
+        get path for admitted providers without this implementation extension.
+        """
+        ...
+
     def focus_page(
         self, conversation_id: str, *, after: str = "", limit: int = 256
     ) -> tuple[MessageRelevanceSource, ...]: ...

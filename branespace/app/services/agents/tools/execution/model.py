@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import FunctionType
 from typing import Any
 from uuid import uuid4
 
@@ -525,7 +526,12 @@ class _BoundFunctionToolModel:
             require_personal_scope,
         )
 
+        from .model_claim_inputs import current_claim_inputs
+
         phase.require()
+        inputs = current_claim_inputs(phase)
+        if inputs is not None:
+            return inputs.steering(self)
         principal = require_personal_scope(phase.session)
         store = phase.session.personal_inputs.bound(principal, phase.scope)
         turn = store.turn_for_run(self.identity.run_id)
@@ -890,3 +896,7 @@ def _classify_model_response(raw, *, response_type=ModelInferenceToolsResponse):
         raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown")
     result, reason = validate_model_result(raw)
     return result, None, reason
+
+
+_MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(_BoundFunctionToolModel).items()
+                              if type(value) in (FunctionType, staticmethod, classmethod, property))

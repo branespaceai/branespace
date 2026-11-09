@@ -12,10 +12,13 @@ from branespace.data_layer.oracle.models.native_vector_catalog import inspect_gr
 from branespace.data_layer.oracle.models.native_vector_indexes import (
     create_index_sql,
     inspect_index,
+    require_hnsw_resource_configuration,
 )
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.models.native_vector_layout import (
+    INDEX_KIND,
     INDEX_RECIPE,
+    IVF_INDEX_KIND,
     admitted_index_version,
     create_layout_sql,
     layout_name,
@@ -32,17 +35,25 @@ from branespace.data_layer.oracle.runtime.privileges import require_runtime_priv
 from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.relevance.vectors.artifact_values import digest, scope_coordinates
+from branespace.data_layer.relevance.vectors.artifact_operations import require_published_base
+from branespace.data_layer.relevance.vectors.artifact_values import digest
+from branespace.data_layer.relevance.vectors.generation_records import (
+    record_from_row as publication_from_row,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexReceipt,
+    NativeVectorLayoutOutcomeUnknown,
     NativeVectorLayoutReceipt,
     NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
     NativeVectorRetirementInspection,
     NativeVectorRetirementReceipt,
 )
-from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
+from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionGenerationError,
+    ProjectionRetirementRecord,
+)
 
 
 def require_separate_targets(operator, runtime, revision):
@@ -109,7 +120,7 @@ class OracleNativeVectorLayoutProvisioner:
             )
             with transactions.transaction():
                 parent, _ = owner.require_current()
-                self._catch_up(connection, parent, owner.selected)
+                self._catch_up(connection, transactions, parent, owner.selected)
             return NativeVectorLayoutReceipt(
                 request.job_id, self._receipt_digest(owner), completion
             )
@@ -181,7 +192,7 @@ class OracleNativeVectorLayoutProvisioner:
         existing = binding(connection, parent.job_id)
         if existing is not None:
             if (
-                existing["scope_digest"] != scope_coordinates(parent)[0]
+                existing["scope_digest"] != OracleVectorArtifacts(connection).coordinates(parent)[0]
                 or existing["current_job_id"] != parent.job_id
                 or existing["current_revision"] != existing["serving_revision"]
             ):
@@ -195,7 +206,7 @@ class OracleNativeVectorLayoutProvisioner:
             "c ON c.job_id=s.current_job_id LEFT JOIN relevance_artifact_generations g ON "
             "g.job_id=s.current_job_id LEFT JOIN relevance_native_binding_retirements r ON "
             "r.job_id=s.current_job_id WHERE o.scope_digest=:1 ORDER BY o.slot",
-            (scope_coordinates(parent)[0],),
+            (OracleVectorArtifacts(connection).coordinates(parent)[0],),
         )
         occupied = {row["slot"] for row in rows}
         for slot in (0, 1):
@@ -235,6 +246,7 @@ class OracleNativeVectorLayoutProvisioner:
         )
         new_table = old is None
         if new_table:
+            require_hnsw_resource_configuration(connection)
             facts = {
                 **request_facts(
                     request,
@@ -276,6 +288,7 @@ class OracleNativeVectorLayoutProvisioner:
                 raise NativeVectorLayoutUnavailable("Reusable native slot grants differ.")
             self._catch_up(
                 connection,
+                transactions,
                 parent,
                 old,
                 state=old,
@@ -334,7 +347,61 @@ class OracleNativeVectorLayoutProvisioner:
         )
         return LayoutJournal(connection, transactions, origin, facts)
 
-    def _catch_up(self, connection, parent, selected, *, state=None, previous_job_id=None):
+    def _require_empty_base(self, connection, transactions, parent, target, base, selected):
+        # The admitted writer excludes canonical changes through commit. This
+        # proves private initialization only; SEED still validates its own base.
+        base_id = parent.base_generation.job_id
+        base_parent = OracleRelevanceHostProjectionCoordinationStore(
+            connection, transactions=transactions
+        ).get(base_id)
+        publication = publication_from_row(
+            read_row(
+                connection,
+                "SELECT * FROM relevance_projection_generations WHERE job_id=:job",
+                {"job": base_id},
+            )
+        )
+        try:
+            require_published_base(
+                base=parent.base_generation, base_parent=base_parent, base_publication=publication
+            )
+        except ProjectionGenerationError as exc:
+            raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.") from exc
+        if (
+            base_parent.ranking_descriptor.index_kind_id in {INDEX_KIND, IVF_INDEX_KIND}
+            or base is None
+            or target is None
+            or base["retired"]
+            or base["published_epoch"] != base["epoch"]
+            or base["epoch"] != parent.base_generation.generation
+            or base["member_count"] != 0
+            or base["scope_digest"] != selected["scope_digest"]
+            or target["scope_digest"] != base["scope_digest"]
+            or target["lineage_id"] != base["lineage_id"]
+            or target["base_job_id"] != base_id
+            or target["epoch"] != parent.authorization.target_generation.generation
+            or target["epoch"] <= base["epoch"]
+        ):
+            raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
+        retained = read_row(
+            connection,
+            "SELECT 1 AS present FROM dual WHERE "
+            "EXISTS (SELECT 1 FROM relevance_vector_members WHERE job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_layouts WHERE job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_steps WHERE job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_bindings WHERE job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_slots WHERE origin_job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_slot_state WHERE current_job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_binding_retirements WHERE job_id=:job) OR "
+            "EXISTS (SELECT 1 FROM relevance_projection_retirements WHERE job_id=:job)",
+            {"job": base_id},
+        )
+        if retained is not None:
+            raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
+
+    def _catch_up(
+        self, connection, transactions, parent, selected, *, state=None, previous_job_id=None
+    ):
         target = OracleVectorArtifacts(connection).generation(parent.job_id, lock=True)
         state = binding(connection, parent.job_id) if state is None else state
         table = layout_name(selected["origin_job_id"])
@@ -342,22 +409,29 @@ class OracleNativeVectorLayoutProvisioner:
         if parent.base_generation is not None:
             base = OracleVectorArtifacts(connection).generation(parent.base_generation.job_id)
             active = binding(connection, parent.base_generation.job_id)
+            if active is None:
+                self._require_empty_base(connection, transactions, parent, target, base, selected)
             if (
                 base is None
                 or base["published_epoch"] is None
-                or active is None
-                or (not active["ready"])
-                or (active["current_job_id"] != parent.base_generation.job_id)
-                or (active["current_revision"] != active["serving_revision"])
-                or (active["scope_digest"] != selected["scope_digest"])
-                or (active["slot"] == selected["slot"])
+                or (
+                    active is not None
+                    and (
+                        not active["ready"]
+                        or active["current_job_id"] != parent.base_generation.job_id
+                        or active["current_revision"] != active["serving_revision"]
+                        or active["scope_digest"] != selected["scope_digest"]
+                        or active["slot"] == selected["slot"]
+                    )
+                )
             ):
                 raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
             base_epoch = base["published_epoch"]
-            source = layout_name(active["origin_job_id"])
+            source = None if active is None else layout_name(active["origin_job_id"])
             if state["lineage_id"] != target["lineage_id"]:
                 execute(connection, f'DELETE FROM "{table}"')
-                execute(connection, f'INSERT INTO "{table}" SELECT * FROM "{source}"')
+                if source is not None:
+                    execute(connection, f'INSERT INTO "{table}" SELECT * FROM "{source}"')
             elif state["applied_epoch"] <= base_epoch and (
                 state["applied_epoch"] < base_epoch or previous_job_id is not None
             ):
@@ -375,12 +449,15 @@ class OracleNativeVectorLayoutProvisioner:
                 if previous_job_id is not None:
                     keys += " UNION SELECT source_id FROM relevance_vector_changes WHERE job_id=:previous_job"
                     args["previous_job"] = previous_job_id
-                execute(connection, f'DELETE FROM "{table}" WHERE message_id IN ({keys})', args)
-                execute(
-                    connection,
-                    f'INSERT INTO "{table}" SELECT * FROM "{source}" WHERE message_id IN ({keys})',
-                    args,
-                )
+                if source is None:
+                    execute(connection, f'DELETE FROM "{table}"')
+                else:
+                    execute(connection, f'DELETE FROM "{table}" WHERE message_id IN ({keys})', args)
+                    execute(
+                        connection,
+                        f'INSERT INTO "{table}" SELECT * FROM "{source}" WHERE message_id IN ({keys})',
+                        args,
+                    )
             elif state["applied_epoch"] != base_epoch:
                 raise NativeVectorLayoutUnavailable("Native inherited frontier moved backwards.")
         elif state["lineage_id"] != target["lineage_id"]:
@@ -434,7 +511,7 @@ class OracleNativeVectorLayoutProvisioner:
 
             with transactions.transaction():
                 parent, _ = require_current()
-                scope = scope_coordinates(parent)[0]
+                scope = OracleVectorArtifacts(connection).coordinates(parent)[0]
             with session_lock(connection, namespace, "vector-allocation:" + scope) as allocation:
                 locks.append(allocation)
                 with transactions.transaction():
@@ -647,10 +724,19 @@ def _step(
     with transactions.transaction():
         require_current()
         retained = journal.read(step)
-        present = inspect()
+        try:
+            present = inspect()
+        except Exception as error:
+            if retained is not None and retained["completion_event_id"] is None:
+                raise NativeVectorLayoutOutcomeUnknown(
+                    "Native vector DDL intent could not be reconciled with its catalog."
+                ) from error
+            raise
         if retained is None:
             if present:
                 raise NativeVectorLayoutUnavailable("Native vector object has no retained intent.")
+            if step == "index":
+                require_hnsw_resource_configuration(connection)
             journal.enter(step)
             entered_here = True
         elif retained["completion_event_id"] is not None:
@@ -658,18 +744,27 @@ def _step(
                 raise NativeVectorLayoutUnavailable("Prepared native vector object is missing.")
             return retained["completion_event_id"]
         elif not present and (not entered_here):
-            raise NativeVectorLayoutUnavailable(
+            raise NativeVectorLayoutOutcomeUnknown(
                 "Native vector DDL outcome is unresolved; absence does not authorize replay."
             )
-    if entered_here:
-        if connection.transaction_in_progress:
-            raise NativeVectorLayoutUnavailable("Native vector DDL cannot commit a content writer.")
-        execute_ddl(connection, statement)
-    with transactions.transaction():
-        require_current()
-        if not inspect():
-            raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
-        return journal.settle(step)
+    try:
+        if entered_here:
+            if connection.transaction_in_progress:
+                raise NativeVectorLayoutUnavailable(
+                    "Native vector DDL cannot commit a content writer."
+                )
+            execute_ddl(connection, statement)
+        with transactions.transaction():
+            require_current()
+            if not inspect():
+                raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
+            return journal.settle(step)
+    except Exception as error:
+        # Intent is durable before dispatch. Only the exact catalog and a
+        # committed completion receipt can settle it, never a driver's error.
+        raise NativeVectorLayoutOutcomeUnknown(
+            "Native vector DDL outcome requires exact catalog reconciliation."
+        ) from error
 
 
 def execute_ddl(connection, statement):

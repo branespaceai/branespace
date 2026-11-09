@@ -13,14 +13,20 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_PLUGIN_ID,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorCandidate
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageRasterFacet,
+    MessageVectorCandidate,
+)
 from branespace.kernel.ports.relevance.projection_generations import ProjectionSourceTombstone
 from branespace.kernel.ports.relevance.record_vectors import RecordVectorReference
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     ProjectionStorageUnavailable,
 )
 
-from ..maintenance.contracts import RelevanceHostProjectionMaintenanceUnavailable
+from ..maintenance.contracts import (
+    RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceMaterialIneligible,
+)
 from ..sources.message_images import require_message_image_material_authority
 
 
@@ -30,10 +36,14 @@ def require_material_sources_current(*, source, items, tombstones, storage):
     Facets share their source's ownership, but each live image retains its own
     artifact proof. Any live facet requires live authority: cleanup authority
     for another facet of that source cannot authorize disclosure. Nothing is
-    retained across this call or the next provider/model boundary.
+    retained across this call or the next provider/model boundary. Live material
+    must also remain semantically eligible; ownership alone does not admit it.
     """
     if _require_observed_text_material(
-        source=source, items=items, tombstones=tombstones, storage=storage,
+        source=source,
+        items=items,
+        tombstones=tombstones,
+        storage=storage,
     ):
         return
     grouped = {}
@@ -62,6 +72,14 @@ def require_material_sources_current(*, source, items, tombstones, storage):
     for identity, message in messages.items():
         for item, tombstone in grouped[identity]:
             if not tombstone:
+                if message.eligible is False:
+                    raise RelevanceMaterialIneligible(
+                        "relevance source material is ineligible"
+                    )
+                if message.eligible is not True:
+                    raise RelevanceHostProjectionMaintenanceUnavailable(
+                        "source eligibility is unavailable"
+                    )
                 require_message_image_material_authority(
                     storage.source, source=message, item=item, declaration=source
                 )
@@ -71,13 +89,17 @@ def text_material_request(*, source, items, tombstones, principal, history):
     """Choose only the concrete initial-history live text authority lane."""
     from branespace.kernel.ports.relevance.projection_current import ProjectionTextMaterialRequest
 
-    if source.source_plugin_id != MESSAGE_SOURCE_PLUGIN_ID or history.transition_event_id is not None:
+    if (
+        source.source_plugin_id != MESSAGE_SOURCE_PLUGIN_ID
+        or history.transition_event_id is not None
+    ):
         return None
     identities = set()
     for item in items:
         if (
             item.get("facet", {}).get("facet_id") != "message.text"
-            or "document_text" not in item or "document_material" in item
+            or "document_text" not in item
+            or "document_material" in item
             or item.get("target", {}).get("authority_id") != MESSAGE_SOURCE_AUTHORITY_ID
         ):
             return None
@@ -94,24 +116,36 @@ def _require_observed_text_material(*, source, items, tombstones, storage):
     if current is None or current.request.material is None:
         return False
     expected = text_material_request(
-        source=source, items=items, tombstones=tombstones,
-        principal=storage.source.principal, history=storage.source.history,
+        source=source,
+        items=items,
+        tombstones=tombstones,
+        principal=storage.source.principal,
+        history=storage.source.history,
     )
     if expected is None or current.request.material != expected:
         # A smaller/larger or another source batch cannot borrow these facts.
         return False
     facts = current.read().material
     if facts is None or tuple(value.message_id for value in facts) != expected.message_ids:
-        raise RelevanceHostProjectionMaintenanceUnavailable("relevance source authority is unavailable")
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "relevance source authority is unavailable"
+        )
     for value in facts:
         ownership = value.ownership
         if (
-            value.conversation_id is None or ownership is None
+            value.conversation_id is None
+            or ownership is None
             or ownership.resource_id != value.conversation_id
             or (ownership.principal_id, ownership.private_space_id)
             != (expected.principal.principal_id, expected.principal.private_space_id)
         ):
-            raise RelevanceHostProjectionMaintenanceUnavailable("relevance source authority is unavailable")
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance source authority is unavailable"
+            )
+        if value.eligible is False:
+            raise RelevanceMaterialIneligible("relevance source material is ineligible")
+        if value.eligible is not True:
+            raise RelevanceHostProjectionMaintenanceUnavailable("source eligibility is unavailable")
     return True
 
 
@@ -130,31 +164,60 @@ def projection_source_kind(payload):
 def capture_vector_sources(*, source, activated_records, target_authority_id, items, storage):
     if source.source_plugin_id != MESSAGE_SOURCE_PLUGIN_ID:
         return (), _capture_record_vector_sources(
-            source=source, activated_records=activated_records,
-            target_authority_id=target_authority_id, items=items, storage=storage,
+            source=source,
+            activated_records=activated_records,
+            target_authority_id=target_authority_id,
+            items=items,
+            storage=storage,
         )
-    messages, records = [], []
+    facets = {
+        item.facet_id: semantic_facet_declaration_digest(source.source_plugin_id, item)
+        for item in source.semantic_facets
+    }
     for item in items:
         target, facet = item["target"], item["facet"]
         if (
-            "document_text" not in item
-            or target["authority_id"] != target_authority_id
+            target["authority_id"] != target_authority_id
             or facet["source_plugin_id"] != source.source_plugin_id
+            or facets.get(facet["facet_id"]) != facet["facet_declaration_digest"]
         ):
             raise ProjectionStorageUnavailable("Selected vector material differs.")
-        if source.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID:
-            message = storage.source.messages.get(target["brane_id"])
-            if (
-                facet["facet_id"] != "message.text"
-                or message is None
-                or message.reference != target
-            ):
-                raise ProjectionStorageUnavailable("Exact message source changed.")
-            messages.append(
-                MessageVectorCandidate(message.message_id, ObjectId(message.content_object_id))
+    read = getattr(storage.source, "current_message_rows", None)
+    current = (
+        read(tuple(item["target"]["brane_id"] for item in items)) if callable(read) else None
+    )
+    messages = []
+    for item in items:
+        target, facet = item["target"], item["facet"]
+        message = (
+            storage.source.messages.get(target["brane_id"])
+            if current is None else current.get(target["brane_id"])
+        )
+        if message is None or message.reference != target:
+            raise ProjectionStorageUnavailable("Exact message source changed.")
+        image_facet = None
+        if "document_material" in item:
+            require_message_image_material_authority(
+                storage.source,
+                source=message,
+                item=item,
+                declaration=source,
             )
-            continue
-    return tuple(messages), tuple(records)
+            image_facet = MessageRasterFacet(
+                facet["facet_id"],
+                facet["facet_declaration_digest"],
+                item["evidence"]["evidence_digest"],
+            )
+        elif "document_text" not in item or facet["facet_id"] != "message.text":
+            raise ProjectionStorageUnavailable("Selected message material differs.")
+        messages.append(
+            MessageVectorCandidate(
+                message.message_id,
+                ObjectId(message.content_object_id),
+                image_facet,
+            )
+        )
+    return tuple(messages), ()
 
 
 def capture_vector_tombstones(*, source, activated_records, target_authority_id, tombstones):
@@ -232,7 +295,8 @@ def _capture_record_vector_sources(
             raise ProjectionStorageUnavailable("Exact record declaration is unavailable.")
         declaration = declarations[0]
         selector = (
-            source.source_plugin_id, declaration.declaration.record_type_id,
+            source.source_plugin_id,
+            declaration.declaration.record_type_id,
             target["brane_id"],
         )
         selected.append((selector, declaration, target, facet))

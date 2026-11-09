@@ -134,6 +134,45 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
 
 
 class AcceptedRelevanceAdrTests(unittest.TestCase):
+    def test_archival_fences_new_embedding_and_preserves_effect_history(self) -> None:
+        adr = RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8")
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertIn("2026-11-07 with owner approval", markdown_section(adr, "Status"))
+        decision = _normalized_relevance_decision("161")
+        for clause in (
+            "new embedding dispatch of immutable message source material",
+            "exact current semantic eligibility of every live message item",
+            "alongside its live scoped access",
+            "follows metadata, bookkeeping and other callbacks",
+            "acknowledged read cleanup before provider entry",
+            "Archival stops new calls; restoration permits fresh admission",
+            "Tombstone-only cleanup retains its existing authority",
+            "Already-sent effects keep their truthful outcomes and uncertainty without replay",
+        ):
+            self.assertIn(clause, decision)
+        spine = markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine")
+        self.assertIn("ADR-161's owner-approved 2026-11-07 amendment", spine)
+
+    def test_live_no_entry_clarification_preserves_unknown_and_provider_tombstone(self) -> None:
+        adr = RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8")
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertIn("Clarified 2026-11-08", markdown_section(adr, "Status"))
+        decision = _normalized_relevance_decision("161")
+        for clause in (
+            "confirmed read cleanup, settlement and worker retirement",
+            "bookkeeping never reached provider entry",
+            "recovery writer must bind that proof to the same operation",
+            "exclude competing or late entry",
+            "preserve the historical bookkeeping marker",
+            "cannot be inferred from a failure code, reconstructed after restart",
+            "used to rewrite an existing `effect_unresolved` terminal",
+            "Lost commit, cleanup or retirement acknowledgement retains uncertainty",
+        ):
+            self.assertIn(clause, decision)
+        spine = markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine")
+        self.assertIn("ADR-161's 2026-11-08 clarification", spine)
+        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+
     def test_adrs_are_accepted_bounded_and_reciprocal(self) -> None:
         records = {number: contents for number, _, contents in adr_records()}
 

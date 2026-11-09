@@ -72,20 +72,38 @@ class _MemoryProviderSessionAuthority:
         if publication is None or publication.storage_provider is not provider:
             raise unavailable()
         phase_completed = False
+        session = callback_error = None
         try:
             with self.session_owner(provider, readonly=True) as owner:
-                with owner.admitted_read() as (session, history):
-                    if history != publication.history:
-                        raise unavailable()
-                    yield session
-                phase_completed = True
-        except Exception as error:
-            if phase_completed:
+                try:
+                    with owner.admitted_read() as (session, history):
+                        if history != publication.history:
+                            raise unavailable()
+                        try:
+                            yield session
+                        except BaseException as error:
+                            callback_error = error
+                            raise
+                except BaseException as error:
+                    if error is not callback_error:
+                        raise
+                    # Let the read phase unwind with its original exception,
+                    # then let the transport independently acknowledge cleanup.
+                else:
+                    phase_completed = True
+        except BaseException as error:
+            if callback_error is not None:
+                raise callback_error from error
+            if phase_completed and isinstance(error, Exception):
                 raise TransactionOutcomeUnknownError(
                     "Memory read transport release is unconfirmed."
                 ) from error
             raise
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if callback_error is not None:
+            # Only an affirmative native receipt proves cleanup after failure.
+            completion.owner_closed = cleanup is not None and cleanup.confirmed is True
+            raise callback_error
         if cleanup is not None and cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("Memory read cleanup is unconfirmed.")
         completion.owner_closed = True

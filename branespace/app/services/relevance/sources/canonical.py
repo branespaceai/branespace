@@ -32,7 +32,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
-from .message_images import generated_image_position
+from .message_images import generated_image_position, require_message_image_evidence
 from .routes import ActivatedRelevanceSource
 from .storage import (
     RelevanceSourceStorage,
@@ -126,7 +126,7 @@ def canonical_claims_are_current(
 ) -> bool:
     def matches(owner):
         if is_message_source(source):
-            return _current_message_claims_match(owner, request, response)
+            return _current_message_claims_match(owner, request, response, source)
         return _record_claims_match(
             owner,
             app_home=app_home,
@@ -199,7 +199,7 @@ def _record_claims_match(owner, *, app_home, plugin_source_roots, source, reques
         return True
 
 
-def _message_claims_match(owner, request, response):
+def _message_claims_match(owner, request, response, source):
     focus = request.payload["focus"]["conversation_brane_id"]
     with owner.snapshot():
         owner.require_owned_conversation(focus)
@@ -209,32 +209,56 @@ def _message_claims_match(owner, request, response):
             if not _message_claim_matches(message, anchor, focus, claim):
                 return False
             owner.require_owned_conversation(message.conversation_id)
+            _require_message_claim_material(owner, source, message, claim)
         return True
+
+
+def _require_message_claim_material(owner, source, message, claim):
+    if claim["facet"]["facet_id"] != "message.text":
+        require_message_image_evidence(
+            owner,
+            source=message,
+            facet=claim["facet"],
+            evidence=claim["evidence"],
+            source_plugin_id=source.source_plugin_id,
+            semantic_facets=source.semantic_facets,
+        )
 
 
 def _message_claim_matches(message, anchor, focus, claim):
     return not (
-        message is None or not message.eligible or message.conversation_id == focus
+        message is None
+        or not message.eligible
+        or message.conversation_id == focus
         or claim["target"] != message.reference
-        or claim["presentable_parent"] != message.reference or claim["source_lineage"]
-        or anchor is None or not anchor.eligible or anchor.conversation_id != focus
+        or claim["presentable_parent"] != message.reference
+        or claim["source_lineage"]
+        or anchor is None
+        or not anchor.eligible
+        or anchor.conversation_id != focus
         or claim.get("context_match") != anchor.reference
     )
 
 
-def _current_message_claims_match(owner, request, response):
-    return _message_claims_match_set(owner, request, response)
+def _current_message_claims_match(owner, request, response, source):
+    return _message_claims_match_set(owner, request, response, source)
 
 
-def _message_claims_match_set(owner, request, response):
+def _message_claims_match_set(owner, request, response, source):
     """Candidate exact-set acquisition in the original canonical release snapshot."""
     from ..persistence.query_reads import query_message_facts
 
     if owner.history.history_id != owner.history.identity.history_id:
-        return _message_claims_match(owner, request, response)
+        return _message_claims_match(owner, request, response, source)
     focus = request.payload["focus"]["conversation_brane_id"]
-    ids = tuple(identity for claim in response.claims
-        for identity in (claim["target"]["brane_id"], claim.get("context_match", {}).get("brane_id", "")))
+    ids = tuple(
+        identity
+        for claim in response.claims
+        for identity in (
+            claim["target"]["brane_id"],
+            claim.get("context_match", {}).get("brane_id", ""),
+        )
+    )
     with owner.snapshot():
         facts = query_message_facts(owner, focus_conversation_id=focus, message_ids=ids)
         messages = {message.message_id: message for message in facts.messages}
@@ -244,7 +268,10 @@ def _message_claims_match_set(owner, request, response):
         for claim in response.claims:
             message = messages.get(claim["target"]["brane_id"])
             anchor = messages.get(claim.get("context_match", {}).get("brane_id", ""))
-            if (not _message_claim_matches(message, anchor, focus, claim)
-                    or message.conversation_id not in conversations):
+            if (
+                not _message_claim_matches(message, anchor, focus, claim)
+                or message.conversation_id not in conversations
+            ):
                 return False
+            _require_message_claim_material(owner, source, message, claim)
         return True

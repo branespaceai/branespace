@@ -443,28 +443,32 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
             snapshot.require_integrity()
 
     def test_scalar_fast_path_preserves_retention_and_all_capture_budgets(self):
-        self.assertEqual(subject._Encoder().encode(None, retain=True), ("scalar", type(None), None))
+        def bounded_encoder():
+            # Retained capture supplies limits; uncached witnesses use the same encoder.
+            return subject._Encoder(limits=(subject._MAX_NODES, subject._MAX_BYTES, subject._MAX_DEPTH))
+
+        self.assertEqual(bounded_encoder().encode(None, retain=True), ("scalar", type(None), None))
         for value in (0, True, 1.25, "value", b"value"):
             with self.subTest(value=value):
-                self.assertEqual(subject._Encoder().encode(value), ("scalar", type(value), value))
+                self.assertEqual(bounded_encoder().encode(value), ("scalar", type(value), value))
                 with self.assertRaises(subject._ProfileMetadataUnavailable):
-                    subject._Encoder().encode(value, retain=True)
+                    bounded_encoder().encode(value, retain=True)
         for value in (1 << 256, float("inf"), float("-inf"), float("nan")):
             with self.assertRaises(subject._ProfileMetadataUnavailable):
-                subject._Encoder().encode(value)
+                bounded_encoder().encode(value)
         with (
             patch.object(subject, "_MAX_BYTES", 3),
             self.assertRaises(subject._ProfileMetadataUnavailable),
         ):
-            subject._Encoder().encode("éé")
+            bounded_encoder().encode("éé")
         with patch.object(subject, "_MAX_BYTES", 4):
-            encoder = subject._Encoder()
+            encoder = bounded_encoder()
             self.assertEqual(encoder.encode("éé"), ("scalar", str, "éé"))
             self.assertEqual(encoder.bytes, 4)
             with self.assertRaises(subject._ProfileMetadataUnavailable):
                 encoder.encode(b"x")
         with patch.object(subject, "_MAX_NODES", 1):
-            encoder = subject._Encoder()
+            encoder = bounded_encoder()
             encoder.encode(None)
             with self.assertRaises(subject._ProfileMetadataUnavailable):
                 encoder.encode(None)
@@ -472,7 +476,7 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
             patch.object(subject, "_MAX_DEPTH", 0),
             self.assertRaises(subject._ProfileMetadataUnavailable),
         ):
-            subject._Encoder().encode(1, depth=1)
+            bounded_encoder().encode(1, depth=1)
 
     def test_exact_scalar_container_types_and_aba(self):
         original = _fixture()

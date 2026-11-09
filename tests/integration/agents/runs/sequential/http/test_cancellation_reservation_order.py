@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
@@ -32,8 +33,7 @@ from tests.integration.agents.runs.sequential.http import challenge_custody_fixt
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _AUTHORITY_SCOPE = "app_home:/tmp/brane"
 _NOW = "2026-08-02T12:00:00Z"
@@ -96,7 +96,7 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
     ) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        home = initialize_home(temporary.name)
+        home = initialized_home(Path(temporary.name))
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation, block_start=True)
         manager_reader = FakeSequentialHttpCancellationPreflightReader(delegation_id=custody._id(5))
@@ -180,7 +180,7 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
     def test_nonlive_duplicate_and_conflict_retries_never_fill_preflight_pool(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        home = initialize_home(temporary.name)
+        home = initialized_home(Path(temporary.name))
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation)
         manager_reader = FakeSequentialHttpCancellationPreflightReader(

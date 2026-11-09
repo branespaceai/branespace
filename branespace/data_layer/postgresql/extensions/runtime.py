@@ -100,7 +100,11 @@ class PostgreSQLRuntimeStore:
         return _job(row)
 
     def get_job(self, job_id: str) -> Job | None:
-        row = self._connection.execute("SELECT * FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        row = parent_input(self, "job", job_id)
+        if row is NotImplemented:
+            row = self._connection.execute("SELECT * FROM jobs WHERE id = %s", (job_id,)).fetchone()
         return None if row is None else _job(row)
 
     def list_jobs(self) -> tuple[Job, ...]:
@@ -135,7 +139,11 @@ class PostgreSQLRuntimeStore:
         return _run(row)
 
     def get_run(self, run_id: str) -> Run | None:
-        row = self._connection.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        row = parent_input(self, "run", run_id)
+        if row is NotImplemented:
+            row = self._connection.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
         return None if row is None else _run(row)
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:

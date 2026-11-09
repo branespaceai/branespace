@@ -7,7 +7,20 @@ from contextlib import contextmanager
 from oracledb import Connection
 
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.context_journal import (
+    begin as context_begin,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
 from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
+from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import PendingReviewAdapter
+from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.oracle.agents.conversations.debugging import OracleProfileHistoryReader
 from branespace.data_layer.oracle.agents.conversations.deletions import (
@@ -40,6 +53,8 @@ from branespace.data_layer.oracle.computer.approvals import OracleSequentialComp
 from branespace.data_layer.oracle.computer.direct_store import OracleComputerExecutionStore
 from branespace.data_layer.oracle.computer.operations import OracleSequentialComputerOperationStore
 from branespace.data_layer.oracle.computer.quarantine import OracleComputerQuarantineReader
+from branespace.data_layer.oracle.database import mutations as terminal_mutations
+from branespace.data_layer.oracle.database import statements as terminal_statements
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.extensions.agent_activity import (
     OraclePluginLifecycleActivityReader,
@@ -150,6 +165,7 @@ from branespace.data_layer.oracle.tools.remote_client_selections import (
 )
 from branespace.data_layer.oracle.tools.remote_sources import OracleRemoteSourceStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.relevance.planning.owned import planning_reader_implementations
 from branespace.data_layer.transactions.admission import (
     observed_participant_history,
     participant_admission,
@@ -250,7 +266,7 @@ class OracleConversationSession:
         self.preparation_changes = OracleProfilePreparationSessionReader(
             connection,
             expected_store_id,
-            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            is_snapshot_active=self._preparation_snapshot_current,
             transactions=self.transactions,
             expected_revision=expected_revision,
             expected_history=expected_history,
@@ -343,6 +359,7 @@ class OracleConversationSession:
             branes=self.branes,
             relations=self.relations,
             challenges=self.sequential_challenges,
+            consent_reader=(self, _CONSENT_READS),
         )
         self.runtime = OracleRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
@@ -748,6 +765,13 @@ class OracleConversationSession:
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
+    def projection_planning_fixed_facts(self, request, *, scope=None):
+        from branespace.data_layer.relevance.planning.owned import acquire_owned_planning_fixed
+
+        return acquire_owned_planning_fixed(
+            self, request, dialect="oracle", implementations=_PLANNING_READERS, scope=scope,
+        )
+
     def relevance_query_message_facts(self, request):
         from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
 
@@ -769,23 +793,16 @@ class OracleConversationSession:
                                          graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
-
-        return apply_context_begin(self, command, scope=scope, dialect="oracle")
+        return context_begin.apply_context_begin(self, command, scope=scope, dialect="oracle")
 
     def prepare_context_publication(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            prepare_publication,
-        )
-
-        return prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope)
 
     def apply_context_publication(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            apply_publication,
-        )
+        return context_publication.apply_publication(self, command, scope=scope, dialect="oracle")
 
-        return apply_publication(self, command, scope=scope, dialect="oracle")
+    def apply_context_tool_sources(self, command, *, scope):
+        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="oracle")
 
     def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
                                     expected_move_count, scope):
@@ -796,9 +813,7 @@ class OracleConversationSession:
             scope=scope, dialect="oracle")
 
     def apply_sequential_terminal(self, command, *, scope):
-        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
-
-        return apply_sequential_terminal(self, command, scope=scope)
+        return _TERMINAL_COMMAND.apply(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
@@ -810,6 +825,9 @@ class OracleConversationSession:
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(self, command, scope=scope, dialect="oracle")
+
+    def apply_function_tool_model_settlement(self, command, *, scope):
+        return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
@@ -896,6 +914,12 @@ class OracleConversationSession:
         return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="oracle",
                                            graph_adapter=_INVOCATION_GRAPH)
 
+    def _preparation_snapshot_current(self):
+        return self._preparation_snapshot_active
+
+    def pending_tool_approval_inputs(self, *, scope, **selectors):
+        return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
+
 
 _INVOCATION_GRAPH = InvocationGraphAdapter(
     "oracle", OracleFunctionToolTurnStore, OracleAgentSessionTurnStore,
@@ -912,4 +936,30 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
 _PERSONAL_READS = PersonalTurnReadAdapter(
     "oracle", OraclePersonalTurnStore, OracleAgentSessionTurnStore,
     OracleLocalIdentityStore, OracleResourceOwnershipStore, OracleHistoryReader,
+)
+
+_TERMINAL_COMMAND = TerminalCommandAdapter(
+    OracleRuntimeStore, OracleEventStore,
+    OracleSequentialRunDelegationStore, OracleUnitOfWork,
+    native_helpers=(terminal_mutations, terminal_statements),
+)
+
+_MODEL_SETTLEMENT = ModelSettlementAdapter(
+    'oracle', OracleRuntimeStore, OracleEventStore, OracleRelationStore, OracleBraneStore,
+    OracleUnitOfWork,
+)
+
+
+_CONSENT_READS = ConsentReadAdapter(
+    OracleConversationSession, OracleUnitOfWork, _INVOCATION_GRAPH, _PERSONAL_READS,
+    OracleBraneStore, OracleEventStore, OracleRelationStore,
+)
+
+
+_PLANNING_READERS = planning_reader_implementations("oracle")
+
+
+_PENDING_REVIEW_INPUTS = PendingReviewAdapter(
+    "oracle", OracleConversationSession, OracleUnitOfWork, OracleRuntimeStore,
+    OracleScopedPermissionGrantStore, OracleProfilePreparationSessionReader, OracleToolInvocationStore,
 )

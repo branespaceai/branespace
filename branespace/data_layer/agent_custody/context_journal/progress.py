@@ -127,7 +127,10 @@ def _require_operation(session, command, *, operation_id=None):
     relation_ids = {entry.relation_id for entry in entries}
     if len(relation_ids) != 1:
         raise ResourceAuthorityError("Context operation is unavailable.")
-    relation = session.relations.get_relation(next(iter(relation_ids)))
+    relation_id = next(iter(relation_ids))
+    relation = session.relations.get_relations((relation_id,)).get(relation_id)
+    if relation is not None and relation.id != relation_id:
+        raise ResourceAuthorityError("Context operation is unavailable.")
     require_relation_fact(
         relation, None if relation is None else session.events.get_event(relation.source_event_id),
         relation_type=CONVERSATION_CONTEXT_OPERATION,

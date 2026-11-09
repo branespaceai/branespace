@@ -38,6 +38,9 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _attachment_event_payload,
 )
+from branespace.app.services.agents.sessions.personal import (
+    submission_command as _submission_command,
+)
 from branespace.app.services.agents.sessions.personal.acceptance import record_queued_turn
 from branespace.app.services.agents.sessions.personal.artifacts import require_attachments
 from branespace.app.services.agents.sessions.personal.projections import (
@@ -49,6 +52,9 @@ from branespace.app.services.agents.sessions.personal.storage import (
     SELECTED_FUNCTION_TOOL_PROFILES,
     personal_operation,
     personal_turn_session,
+)
+from branespace.app.services.agents.sessions.personal.submission_owner import (
+    prepare_submission_owner,
 )
 from branespace.app.services.agents.tools.preparation.storage import profile_read_session
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -138,7 +144,11 @@ def submit_turn(
     preparation = profile if web_roles is None else web_roles
     service._require_ready()
     service._require_source_contract()
-    preparation.require_current()
+    owner = prepare_submission_owner(
+        execution=service._execution, profile=profile, preparation=preparation, remote=remote,
+    )
+    if owner is None:
+        preparation.require_current()
     text_blocks = tuple(text_blocks)
     try:
         content_id = ObjectId.from_bytes(message_content_bytes_from_text_blocks(text_blocks))
@@ -176,11 +186,33 @@ def submit_turn(
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
     with personal_operation("function-tool turn could not be accepted."):
-        with profile_read_session(profile.home, profile.agent.generation) as source:
-            expected_history = source.history.current()
+        if _submission_command.eligible(owner, profile, caller=globals(), originals=_SUBMISSION_ORIGINALS,
+                remote=remote, web_roles=web_roles, attachments=attachments,
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                routing_attempt_id=routing_attempt_id, idempotency_key=idempotency_key):
+            owned = _submission_command.try_submission(owner, profile, caller=globals(),
+                originals=_SUBMISSION_ORIGINALS, session_id=session_id, selection=selection,
+                execution_profile=execution_profile, actor=actor, timestamp=timestamp,
+                generation_id=generation_id, receipt_scope=receipt_scope, idempotency_key=idempotency_key,
+                digest=digest, receipt_now=receipt_now, expires=expires, text_blocks=text_blocks,
+                content_id=content_id)
+            if owned is not None:
+                return owned
+            # The prospective owner proved zero writes and completed cleanup.
+            # Reacquire ordinary inputs; no fact or scope crosses this fallback.
+            owner = prepare_submission_owner(execution=service._execution, profile=profile,
+                preparation=preparation, remote=remote)
+        if owner is None:
+            with profile_read_session(profile.home, profile.agent.generation) as source:
+                expected_history = source.history.current()
+        else:
+            expected_history = owner.history
         with (
             plugin_runtime_callback_gate(),
-            personal_turn_session(service._execution, profiles=(execution_profile,)) as context,
+            (
+                personal_turn_session(service._execution, profiles=(execution_profile,))
+                if owner is None else owner.transaction(execution_profile=execution_profile)
+            ) as context,
         ):
             session, scope = context.session, context.scope
             # Remote intake has its own route custody. It cannot grant the local
@@ -188,7 +220,7 @@ def submit_turn(
             turns = session.turns if remote else context.turns
             session.require_participants(scope)
             session.history.require_current(expected_history, scope=scope)
-            require_session(context, session_id)
+            conversation = require_session(context, session_id)
             if remote:
                 from branespace.kernel.domain.agents.sessions.session_turns import (
                     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -245,7 +277,8 @@ def submit_turn(
                 session.intake.require_direct_submission_available(
                     session_id, idempotency_key, scope=scope
                 )
-            preparation.require_current()
+            if owner is None:
+                preparation.require_current()
             if session.agent_profile_presets.get(selection.preset_id) != profile.record:
                 raise AgentSessionConflict(
                     "function-tool run profile changed before turn acceptance."
@@ -290,6 +323,8 @@ def submit_turn(
                 raise AgentSessionConflict("idempotency key was already used for another turn.")
             if reservation.state is not CommandIdempotencyReservationState.RESERVED:
                 raise AgentSessionUnavailable("turn submission idempotency is unavailable.")
+            if conversation.archived:
+                raise AgentSessionConflict("archived session cannot accept a new turn.")
             if scheduled is not None:
                 session.intake.require_scheduled_submission_available(
                     scheduled, route=route, scope=scope
@@ -345,9 +380,18 @@ def submit_turn(
                 timestamp=timestamp,
                 actor_id=actor,
             )
-            preparation.require_current()
+            if owner is None:
+                preparation.require_current()
             session.require_participants(scope)
             result = AgentSessionTurnSubmissionResult(
                 turn=turn_view(service, context, record), duplicate=False
             )
     return result, record
+
+
+# Capture the standard program at module load, before any caller substitution.
+
+_SUBMISSION_ORIGINALS = tuple((name, globals()[name]) for name in (
+    "record_queued_turn", "prepare_text_blocks_content", "require_attachments",
+    "require_session", "inspect_turn", "turn_view", "selected_route", "selected_schedule",
+))

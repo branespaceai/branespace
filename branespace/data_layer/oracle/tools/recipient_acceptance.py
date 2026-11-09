@@ -19,6 +19,7 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -357,5 +358,5 @@ class OracleRecipientAcceptanceStore:
     @contextmanager
     def _mutation(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._boundary(), self._transactions.savepoint():
+        with self._boundary(), repository_write(self, scope), self._transactions.savepoint():
             yield

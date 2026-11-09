@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from threading import current_thread
+
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+    _TERMINAL_IMPLEMENTATIONS,
     FunctionToolRunCurrentness,
+)
+from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+    _ORIGINAL_TERMINAL_LIFECYCLE,
+    _require_private_invocation_facts,
+    uses_original_invocation_currentness,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.substrate.json_values import detached_value
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
 )
@@ -27,6 +37,84 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     RunToolLimits,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_PROPOSALS
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.tools.currentness import FunctionToolInvocationCurrentnessRequest
+
+
+def _uses_original_terminal_readers(live):
+    return (uses_original_invocation_currentness(live)
+            and getattr(live._selected.lifecycle, "__func__", None) is _ORIGINAL_TERMINAL_LIFECYCLE
+            and all(getattr(getattr(live, name), "__func__", None) is original
+                    for name, original in _TERMINAL_IMPLEMENTATIONS))
+
+
+def read_terminal_parent_rows(rows, *, live, phase):
+    if type(rows) is not _TerminalParentRows:
+        raise TransactionScopeError("Terminal facts require their original observation owner.")
+    rows.require(live, phase)
+    return rows.read()
+
+
+class _TerminalParentRows:
+    """One native-guarded observation; never usable by a live worker or after writes."""
+
+    def __init__(self, owner):
+        self.owner, self.live, self.phase = owner, owner._currentness, owner._phase
+        self.selected, self.storage = self.live._selected, self.live._storage
+        self.session, self.scope = self.phase.session, self.phase.scope
+        self.transactions = self.session.transactions
+        self.reader = self.session.read_function_tool_invocation_currentness
+        self.turn, self.binding, self.profile = self.live._turn, self.live._binding, self.live._profile
+        self.parents = self.live._job, self.live._run, self.live._delegation
+        self.execution_profile, self.history = self.selected._execution_profile, self.storage.history
+        self.closed, self.reading, self.facts = False, False, None
+        self.request = FunctionToolInvocationCurrentnessRequest(
+            self.history, self.parents[0].id, self.parents[1].id, self.parents[2].delegation_id,
+            self.turn.turn_id, self.turn.conversation_id, self.turn.accepted_event_sequence,
+            self.turn.execution_profile,
+        )
+        self.checkpoint = self.transactions.phase_checkpoint(self.scope)
+        self.require(self.live, self.phase)
+
+    def require(self, live, phase):
+        if (self.closed or live is not self.live or phase is not self.phase
+                or current_thread() is not live._thread or not live._closed.is_set()
+                or live._selected is not self.selected or live._storage is not self.storage
+                or live._turn is not self.turn or live._binding is not self.binding
+                or live._profile is not self.profile
+                or any(current is not original for current, original in zip(
+                    (live._job, live._run, live._delegation), self.parents, strict=True))
+                or self.selected.storage is not self.storage
+                or self.selected._execution_profile != self.execution_profile
+                or self.selected.history != self.history or self.storage.history != self.history
+                or phase.session is not self.session or phase.scope is not self.scope
+                or self.session.transactions is not self.transactions
+                or self.session.read_function_tool_invocation_currentness != self.reader
+                or not _uses_original_terminal_readers(live)):
+            raise TransactionScopeError("Terminal facts changed their original host owner.")
+        self.owner._require_storage()
+        self.transactions.require_phase_unchanged(self.scope, self.checkpoint)
+
+    def read(self):
+        self.require(self.live, self.phase)
+        if self.reading:
+            raise TransactionScopeError("Terminal facts cannot reenter their acquisition.")
+        self.reading = True
+        try:
+            if self.facts is None:
+                facts = self.reader(self.request, scope=self.scope, checkpoint=self.checkpoint)
+                self.require(self.live, self.phase)
+                _require_private_invocation_facts(facts, self.request, self.execution_profile)
+                if facts.turn.turn.attachments:
+                    raise TransactionScopeError("Terminal turn attachments changed.")
+                self.facts = detached_value(facts)
+            self.session.require_participants(self.scope)
+            return detached_value(self.facts)
+        finally:
+            self.reading = False
+
+    def close(self):
+        self.closed, self.facts = True, None
 
 
 class FunctionToolTerminalFacts:
@@ -67,6 +155,21 @@ class FunctionToolTerminalFacts:
             or self._rejections is not storage.tool_rejections
         ):
             raise ValueError("function_tool_terminal_facts_storage_changed")
+
+    @contextmanager
+    def observe_currentness(self):
+        """Share private parents only across the fixed, reaped-worker read interval."""
+        live = self._currentness
+        if (live._turn is None or live._turn.attachments
+                or not _uses_original_terminal_readers(live)):
+            yield None
+            return
+        rows = _TerminalParentRows(self)
+        try:
+            yield rows
+            rows.require(live, self._phase)
+        finally:
+            rows.close()
 
     def require(self, *, metadata, delegation, moves, lifecycle):
         self._require_storage()

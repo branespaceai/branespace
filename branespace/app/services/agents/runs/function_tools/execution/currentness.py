@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from threading import Event, current_thread
+from types import FunctionType
 
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
@@ -20,6 +21,7 @@ from branespace.app.services.agents.runs.function_tools.execution.selected_curre
     SelectedFunctionToolCurrentness,
     _capture_invocation_implementations,
     invocation_parent_rows,
+    uses_original_invocation_currentness,
 )
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
@@ -47,6 +49,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 )
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _capture_currentness_implementations,
+    original_profile_configuration,
 )
 from branespace.app.services.agents.tools.authority.execution_facts import (
     FunctionToolExecutionFacts,
@@ -325,10 +328,23 @@ class FunctionToolRunCurrentness:
         result_release=False,
         persistence=None,
         _remote_observations=None,
-        resolve_computer=True,
+        resolve_computer=False,
     ):
         self._require_composition_binding()
         owner = self._selected if persistence is None else persistence
+        if (phase is not None and phase.scope is not None and owner is self._selected
+                and uses_original_invocation_currentness(self)
+                and original_profile_configuration(self._profile)):
+            with owner.observe_profile_configuration(self, cancellation=cancellation, phase=phase):
+                transactions = phase.session.transactions
+                checkpoint = transactions.phase_checkpoint(phase.scope)
+                result = owner.composition(
+                    self, delegation, selected, phase=phase, connection=connection,
+                    cancellation=cancellation, result_release=result_release, persistence=persistence,
+                    _remote_observations=_remote_observations, resolve_computer=resolve_computer,
+                )
+                transactions.require_phase_unchanged(phase.scope, checkpoint)
+            return result
         self._require_profile_configuration(
             cancellation=cancellation, phase=phase, persistence=owner,
         )
@@ -355,7 +371,7 @@ class FunctionToolRunCurrentness:
         owner.require_profile_configuration(self, cancellation=cancellation, phase=phase)
 
     def inspect_lifecycle_currentness(
-        self, *, phase, job, run, delegation, transaction_scope=None, storage_phase
+        self, *, phase, job, run, delegation, transaction_scope=None, storage_phase, row_read=None
     ):
         """Read exact terminal authority after worker reap; cannot reopen callbacks.
 
@@ -394,6 +410,7 @@ class FunctionToolRunCurrentness:
                 job=job,
                 run=run,
                 delegation=delegation,
+                **({} if row_read is None else {"row_read": row_read}),
             )
             if durable is not SEQUENTIAL_EXECUTION_CURRENT:
                 return durable
@@ -404,8 +421,7 @@ class FunctionToolRunCurrentness:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             scope = self._profile.mounted_runtime.open_operation_scope()
             scope._run_while_active(
-                lambda: self._read_composition(delegation, (), phase=storage_phase,
-                    resolve_computer=phase is SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION)
+                lambda: self._read_composition(delegation, (), phase=storage_phase)
             )
             return SEQUENTIAL_EXECUTION_CURRENT
         except _FunctionToolCurrentnessReadUnavailable:
@@ -533,10 +549,13 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_native_unavailable")
 
     def native_tool_effect_currentness(
-        self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
+        self, *, storage, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
     ):
         """Own fresh facts on both sides of participant callbacks, outside a lease."""
         try:
+            if storage is not self._storage:
+                raise ValueError("function_tool_native_effect_storage_changed")
+            storage._require_available("native_tool.effect.currentness")
             self._affinity(run_id, binding_digest, worker_generation_id)
             self._require_native_role(role)
             self._require_live_worker(allow_ready=False)
@@ -711,14 +730,21 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
 
-    def _turn_cancellation_requested(self, *, storage_phase=None):
+    def _turn_cancellation_requested(self, *, storage_phase=None, row_read=None):
         if current_thread() is not self._thread:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
         if storage_phase is None:
+            if row_read is not None:
+                raise FunctionToolSessionUnavailable("function_tool_terminal_phase_missing")
             with self._storage.read("artifact.cancellation") as phase:
                 return self._turn_cancellation_requested(storage_phase=phase)
         self._require_persistence(storage_phase, storage_phase.scope)
-        turn = self._require_turn_current(phase=storage_phase, allow_cancellation=True)
+        rows = None
+        if row_read is not None:
+            from .terminal_facts import read_terminal_parent_rows
+
+            rows = read_terminal_parent_rows(row_read, live=self, phase=storage_phase).turn
+        turn = self._require_turn_current(phase=storage_phase, allow_cancellation=True, rows=rows)
         return turn is not None and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
 
     def _require_turn_current(
@@ -911,3 +937,11 @@ _REVALIDATION_IMPLEMENTATIONS = _capture_currentness_implementations(FunctionToo
 
 
 _INVOCATION_IMPLEMENTATIONS = _capture_invocation_implementations(FunctionToolRunCurrentness)
+
+_TERMINAL_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, name)) for name in (
+    "inspect_lifecycle_currentness", "_turn_cancellation_requested",
+))
+
+
+_MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunCurrentness).items()
+                              if type(value) in (FunctionType, staticmethod, classmethod, property))

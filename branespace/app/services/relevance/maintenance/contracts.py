@@ -32,6 +32,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionLifecycleState,
+    RelevanceHostProjectionOperation,
     RelevanceHostProjectionRankingDescriptor,
 )
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
@@ -76,6 +77,10 @@ MAX_RELEVANCE_HOST_PROJECTION_LINEAGE_LINKS = 8
 
 class RelevanceHostProjectionMaintenanceUnavailable(RuntimeError):
     """Raised when an exact maintenance fact or durable operation is unavailable."""
+
+
+class RelevanceMaterialIneligible(RelevanceHostProjectionMaintenanceUnavailable):
+    """A positively observed source is ineligible; not a storage/read failure."""
 
 
 class RelevanceHostProjectionSourceAdvanced(RelevanceHostProjectionMaintenanceUnavailable):
@@ -420,6 +425,7 @@ class RelevanceHostProjectionPlanRevalidator(Protocol):
         require_maintenance_authorization: RelevanceHostProjectionMaintenanceAuthorizer,
         current_request=None,
         consume_retained: Callable | None = None,
+        planning_request=None,
     ) -> (
         tuple[PreparedRelevanceHostProjectionAuthorization, RelevanceHostProjectionProviderPlan]
         | None
@@ -567,6 +573,10 @@ def _freeze_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
 def embedding_revalidation(require_current: Callable[[], None]) -> str | None:
     try:
         require_current()
+    except RelevanceMaterialIneligible:
+        from branespace.app.services.models.embedding.bound_types import _CLEAN_PARENT_REFUSAL
+
+        return _CLEAN_PARENT_REFUSAL
     except Exception:
         return "relevance projection operation is no longer current"
     return None
@@ -729,3 +739,37 @@ def same_relevance_host_projection_ranking_recipe(
     left_payload.pop("index_generation")
     right_payload.pop("index_generation")
     return left_payload == right_payload
+
+
+_CORE_EFFECT_UNRESOLVED_SCHEMA_ID = "relevance.projection.host_local.core_effect_unresolved.v1"
+_CORE_EFFECT_UNRESOLVED_REASONS = frozenset(
+    {"provider_recovery_authority_unavailable", "provider_recovery_proof_invalid"}
+)
+
+
+def core_effect_unresolved_digest(
+    *,
+    record: RelevanceHostProjectionCoordinationRecord,
+    operation: RelevanceHostProjectionOperation,
+    reason: str = "provider_recovery_authority_unavailable",
+) -> str:
+    """Seal Core evidence when the exact provider recovery route has drifted."""
+
+    if record.inflight_operation != operation or reason not in _CORE_EFFECT_UNRESOLVED_REASONS:
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "unresolved relevance projection operation is unavailable"
+        )
+    return _canonical_digest(
+        {
+            "schema_id": _CORE_EFFECT_UNRESOLVED_SCHEMA_ID,
+            "schema_version": 1,
+            "outcome": "outcome_unknown",
+            "reason": reason,
+            "authorization_digest": record.authorization_digest,
+            "operation_digest": operation.digest,
+            "operation_route_digest": record.operation_route_digest,
+            "maintenance_route_digest": record.maintenance_route_digest,
+            "target_generation_digest": record.target_generation_digest,
+            "ranking_descriptor_digest": record.ranking_descriptor.digest,
+        }
+    )

@@ -422,9 +422,9 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
         reader_factory = type(provider).preparation_reader
         materialized, revoked = False, False
 
-        def read_content(storage, source):
+        def read_content(storage, source, **options):
             nonlocal materialized
-            result = read(storage, source)
+            result = read(storage, source, **options)
             materialized = True
             return result
 
@@ -485,43 +485,35 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
 
         service, authorization = self.start()
         original = materialization._read_message_content
-        provider = service._storage.provider
-        reader_factory = type(provider).preparation_reader
+        read = service._read_storage
         materialized, changed = False, False
 
-        def read_content(storage, source):
+        def read_content(storage, source, **options):
             nonlocal materialized
-            result = original(storage, source)
+            result = original(storage, source, **options)
             materialized = True
             return result
 
-        def confirmation_reader(instance, **options):
-            reader = reader_factory(instance, **options)
-            if instance is not provider:
-                return reader
-
-            class Confirmation:
-                def observe_current(inner, *, cursor):
-                    nonlocal changed
-                    if materialized and not changed:
-                        with ThreadPoolExecutor(max_workers=1) as writers:
-                            if revoke:
-                                writers.submit(self.revoke, authorization).result()
-                            else:
-                                writers.submit(
-                                    SelectedSourcesContract.mutate, self, self.focus, "archive"
-                                ).result()
-                        changed = True
-                    return reader.observe_current(cursor=cursor)
-
-                def close(inner):
-                    reader.close()
-
-            return Confirmation()
+        @contextmanager
+        def confirmation_read():
+            nonlocal changed
+            # Commit after materialization, before the owner's fresh release
+            # observation. The old preparation-reader seam is no longer used.
+            if materialized and not changed:
+                with ThreadPoolExecutor(max_workers=1) as writers:
+                    if revoke:
+                        writers.submit(self.revoke, authorization).result(timeout=15)
+                    else:
+                        writers.submit(
+                            SelectedSourcesContract.mutate, self, self.focus, "archive"
+                        ).result(timeout=15)
+                changed = True
+            with read() as storage:
+                yield storage
 
         with (
             patch.object(materialization, "_read_message_content", read_content),
-            patch.object(type(provider), "preparation_reader", confirmation_reader),
+            patch.object(service, "_read_storage", confirmation_read),
         ):
             result = service.run_once()
         self.assertTrue(changed)
@@ -662,6 +654,14 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
         self.assertEqual((reconciled.created, reconciled.unavailable), (1, 0), reconciled)
         invoke = worker_protocol._invoke_presealed_model_embedding
         disclosures = []
+        select = self.resolver._select_embedding
+        retained = []
+
+        def observe_selection(**values):
+            result = select(**values)
+            if values.get("reuse_record") is not None and values.get("configuration") is not None:
+                retained.append(result)
+            return result
 
         def record_disclosure(**values):
             disclosures.append(
@@ -671,11 +671,16 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
             )
             return invoke(**values)
 
-        with patch.object(
-            worker_protocol, "_invoke_presealed_model_embedding", side_effect=record_disclosure
+        with (
+            patch.object(
+                worker_protocol, "_invoke_presealed_model_embedding", side_effect=record_disclosure
+            ),
+            patch.object(self.resolver, "_select_embedding", side_effect=observe_selection),
         ):
             self.finish(service, authorization, calls=2)
         self.assertEqual(disclosures, [("Synthetic later private message",)])
+        self.assertTrue(retained)
+        self.assertTrue(all(value is not None for value in retained))
 
     def test_lost_provider_response_recovers_receipt_with_a_fresh_service(self):
         service, authorization = self.start()

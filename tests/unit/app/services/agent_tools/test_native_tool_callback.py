@@ -6,10 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -180,7 +178,8 @@ class SequentialImageDraftCustodyTests(unittest.TestCase):
 class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
     def setUp(self):
         self.storage = object.__new__(RunStorage)
-        read = patch.object(RunStorage, "read", lambda owner, name: nullcontext(SimpleNamespace()))
+        self.storage._phase = None
+        read = patch.object(RunStorage, "read", side_effect=AssertionError("Caller borrowed native effect facts"))
         read.start()
         self.addCleanup(read.stop)
 
@@ -283,8 +282,11 @@ class _CurrentSession:
         del values
         return 1
 
-    def native_tool_effect_currentness(self, **values) -> None:
-        del values
+    def native_tool_effect_currentness(
+        self, *, storage, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id,
+    ) -> None:
+        if storage._phase is not None:
+            raise AssertionError("Native currentness must own its acquisition.")
         return None
 
 

@@ -94,7 +94,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_replaced_options_resolver_is_rejected_before_any_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             selected = _selected_options_resolver(runtime)
             original_capture = bindings._capture_profile_scoped_model_embedding_route_currentness
             replacement_calls = 0
@@ -137,7 +137,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_route_is_captured_before_the_single_options_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             original_resolver = _selected_options_resolver(runtime)
             selected_handler = _selected_handler(runtime)
             calls: list[str] = []
@@ -172,7 +172,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_success_invokes_options_once_and_revalidation_invokes_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             original_resolver = _selected_options_resolver(runtime)
             calls: list[str] = []
 
@@ -239,7 +239,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = _runtime(fixture)
+                runtime = self.enterContext(_runtime(fixture))
                 _, seal = _resolve_profile(fixture, runtime)
 
                 if case == "handler":
@@ -267,7 +267,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = _runtime(fixture)
+                runtime = self.enterContext(_runtime(fixture))
                 _, seal = _resolve_profile(fixture, runtime)
 
                 if case == "handler":
@@ -308,7 +308,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = _runtime(fixture)
+                runtime = self.enterContext(_runtime(fixture))
                 _, seal = _resolve_profile(fixture, runtime)
 
                 if case == "provider":
@@ -366,7 +366,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_unpublished_runtime_cannot_resolve_profile_options(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = replace(_runtime(fixture), _publication_metadata=None)
+            runtime = replace(self.enterContext(_runtime(fixture)), _publication_metadata=None)
             calls = []
             runtime = _with_options_resolver(
                 runtime, resolver=lambda _query, _context: calls.append("options")
@@ -378,7 +378,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_unrelated_valid_and_hostile_runtime_entries_do_not_deny(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             noisy_runtime = _with_unrelated_route_noise(runtime)
             _, seal = _resolve_profile(fixture, noisy_runtime)
 
@@ -392,7 +392,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_wrong_type_runtime_noise_is_only_inspected_statically(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             mounted = mount_plugin_runtime(
                 home=fixture.app_home,
                 loading_result=runtime,
@@ -467,7 +467,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = _runtime(fixture)
+                runtime = self.enterContext(_runtime(fixture))
                 _, seal = _resolve_profile(fixture, runtime)
                 uncertain = replace(runtime, **{field_name: 1})
 
@@ -478,7 +478,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             original_resolver = _selected_options_resolver(runtime)
             calls: list[str] = []
 
@@ -510,7 +510,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_generic_bindings_preserve_the_selected_profile_target_without_effects(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = self.enterContext(_runtime(fixture))
             expected, _ = _resolve_profile(fixture, runtime)
             arguments = dict(
                 home=fixture.app_home,
@@ -747,6 +747,215 @@ def _with_options_resolver(runtime: Any, *, resolver: Any):
             for item in runtime.model_provider_option_resolvers
         ),
     )
+
+
+class OwnedEmbeddingMetadataCurrentnessTests(unittest.TestCase):
+    @contextmanager
+    def worker(self):
+        from branespace.app.services.relevance.maintenance import worker_protocol
+        from tests.integration.relevance.runtime.test_selected_worker_reporting import (
+            SQLiteSelectedWorkerReportingTests,
+        )
+
+        case = SQLiteSelectedWorkerReportingTests(
+            "test_embedding_claim_orders_started_bookkeeping_and_settles_exact_facts"
+        )
+        try:
+            case.setUp()
+            service, authorization = case._embedding_apply()
+            # These controls exercise the callback-bearing metadata path. The
+            # separately covered sealed-parent handoff does not call this resolver.
+            with patch.object(worker_protocol, "claim_inputs", return_value=None):
+                yield case, service, authorization
+        finally:
+            case.doCleanups()
+
+    @contextmanager
+    def after_resolver(self, case, mutate):
+        import inspect
+        import sys
+
+        selected = next(item for item in case.mounted.loading_result.model_provider_option_resolvers
+                        if item.capability_name == "model.embed")
+        code = inspect.unwrap(selected.resolver).__code__
+        previous = sys.getprofile()
+        entered, completed = [], []
+        in_progress = False
+        errors = []
+
+        def observe(frame, event, argument):
+            nonlocal in_progress
+            if previous is not None:
+                previous(frame, event, argument)
+            if event == "return" and frame.f_code is code and not entered and not in_progress:
+                entered.append(True)
+                in_progress = True
+                try:
+                    mutate()
+                except Exception as error:
+                    errors.append(error)
+                    raise
+                finally:
+                    in_progress = False
+                completed.append(True)
+
+        sys.setprofile(observe)
+        try:
+            yield completed
+        finally:
+            sys.setprofile(previous)
+        if errors:
+            raise AssertionError("Metadata fault injection did not complete") from errors[0]
+        self.assertEqual(entered, completed)
+        self.assertFalse(in_progress)
+
+    def withheld(self, case, attempt):
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertFalse(case.call_log.exists())
+        counts, traces, journal, vectors = case._embedding_facts(attempt.job_id)
+        self.assertEqual((counts, traces, journal, vectors),
+                         ((0, 0, 0), 0, ("reserved",), 0))
+
+    def test_equal_handler_and_resolver_replacements_after_metadata_callback_refuse(self):
+        for field in ("provider_handlers", "model_provider_option_resolvers"):
+            with self.subTest(field=field), self.worker() as (case, service, _):
+                runtime = case.mounted.loading_result
+                originals = getattr(runtime, field)
+                selected = next(item for item in originals if item.capability_name == "model.embed")
+
+                def mutate(runtime=runtime, field=field, selected=selected, originals=originals):
+                    object.__setattr__(runtime, field, tuple(
+                        replace(item) if item is selected else item for item in originals
+                    ))
+
+                try:
+                    with self.after_resolver(case, mutate) as calls:
+                        attempt = service.run_once()
+                    self.assertEqual(calls, [True])
+                    self.withheld(case, attempt)
+                finally:
+                    object.__setattr__(runtime, field, originals)
+
+    def test_mount_stop_request_after_metadata_callback_refuses(self):
+        from branespace.app.services.extensions.runtime.mounted.scopes import (
+            PluginRuntimeOperationScopeUnavailable,
+        )
+
+        with self.worker() as (case, service, _):
+            def mutate():
+                # Stop closes preparation custody but cannot synchronously
+                # finish revoking this same thread's active worker callback.
+                with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+                    asyncio.run(case.mounted.stop())
+                self.assertTrue(case.mounted._profile_preparations_closed)
+                with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+                    case.mounted.open_operation_scope()
+
+            with self.after_resolver(case, mutate) as calls:
+                attempt = service.run_once()
+            self.assertEqual(calls, [True])
+            self.withheld(case, attempt)
+
+    def test_equal_settings_republication_after_metadata_callback_refuses(self):
+        from branespace.app.services.extensions.management.settings.commands import (
+            replace_plugin_settings,
+        )
+        from tests.integration.relevance.runtime.test_selected_planner import VECTOR
+
+        with self.worker() as (case, service, _):
+            def mutate():
+                original = case.settings.settings
+                first = replace_plugin_settings(
+                    home=case.home, plugin_source_roots=(case.catalog,), plugin_id=VECTOR,
+                    settings=original, expected_revision=case.settings.revision,
+                    command_origin="local.cli", storage_provider=case.storage,
+                )
+                second = replace_plugin_settings(
+                    home=case.home, plugin_source_roots=(case.catalog,), plugin_id=VECTOR,
+                    settings=original, expected_revision=first.revision,
+                    command_origin="local.cli", storage_provider=case.storage,
+                )
+                self.assertNotEqual(first.revision, case.settings.revision)
+                self.assertNotEqual(second.revision, first.revision)
+                self.assertEqual(second.settings, original)
+
+            with self.after_resolver(case, mutate) as calls:
+                attempt = service.run_once()
+            self.assertEqual(calls, [True])
+            self.withheld(case, attempt)
+
+    def test_exact_grant_revocation_after_metadata_callback_refuses(self):
+        from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_REQUIRED_RISK_CLASS
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        with self.worker() as (case, service, authorization):
+            child = authorization.embedding_preplan.document_embedding_child
+
+            def mutate():
+                authority = child.authority_scope
+                with case.storage.session() as session, session.transaction() as scope:
+                    ScopedPermissionGrantService(
+                        grants=session.scoped_permissions, events=session.events,
+                        transactions=session,
+                    ).revoke_in_current_transaction(
+                        scope=scope, caller_plugin_id=child.binding.caller_plugin_id,
+                        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                        risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                        authority_scope_schema_id=authority.schema_id,
+                        authority_scope_digest=authority.digest, actor_id=None,
+                    )
+
+            with self.after_resolver(case, mutate) as calls:
+                attempt = service.run_once()
+            self.assertEqual(calls, [True])
+            self.withheld(case, attempt)
+
+    def test_unreadable_grant_in_post_metadata_snapshot_withholds_ready(self):
+        from branespace.app.services.models.embedding import bound_storage
+
+        with self.worker() as (case, service, _):
+            original = bound_storage.read_exact_embedding_grant
+            returned, failed = [], []
+
+            def read(**options):
+                if returned:
+                    failed.append(options.get("_session") is not None)
+                    raise RuntimeError("grant reader unavailable")
+                return original(**options)
+
+            with (
+                self.after_resolver(case, lambda: returned.append(True)) as calls,
+                patch.object(bound_storage, "read_exact_embedding_grant", read),
+            ):
+                attempt = service.run_once()
+            self.assertEqual(calls, [True])
+            self.assertEqual(failed, [True])
+            self.withheld(case, attempt)
+
+    def test_post_metadata_cleanup_loss_withholds_ready_and_does_not_replay(self):
+        with self.worker() as (case, service, _):
+            original = type(case.storage).phase_session
+            returned, lost = [], []
+
+            @contextmanager
+            def unconfirmed(provider, **options):
+                with original(provider, **options) as owner:
+                    yield owner
+                if returned and not lost:
+                    lost.append(True)
+                    owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+            with (
+                self.after_resolver(case, lambda: returned.append(True)) as calls,
+                patch.object(type(case.storage), "phase_session", unconfirmed),
+            ):
+                attempt = service.run_once()
+            self.assertEqual(calls, [True])
+            self.assertEqual(lost, [True])
+            self.withheld(case, attempt)
+            case._no_embedding_replay(service)
 
 
 if __name__ == "__main__":

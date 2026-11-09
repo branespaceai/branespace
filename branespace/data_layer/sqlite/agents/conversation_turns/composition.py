@@ -6,8 +6,22 @@ import sqlite3
 from contextlib import ExitStack, contextmanager
 
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.context_journal import (
+    begin as context_begin,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    publication as context_publication,
+)
+from branespace.data_layer.agent_custody.context_journal import (
+    tool_sources as context_tool_sources,
+)
 from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
+from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import PendingReviewAdapter
+from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+from branespace.data_layer.relevance.planning.owned import planning_reader_implementations
 from branespace.data_layer.sqlite.agents.artifact_approvals.store import (
     SQLiteComputerArtifactApprovalStore,
 )
@@ -301,7 +315,7 @@ class SQLiteConversationSession:
         self.events = SQLiteEventStore(connection, transactions=self.transactions)
         self.preparation_changes = SQLiteProfilePreparationSessionReader(
             connection,
-            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            is_snapshot_active=self._preparation_snapshot_current,
             transactions=self.transactions,
             expected_identity=expected_identity,
             expected_revision=expected_revision,
@@ -333,7 +347,9 @@ class SQLiteConversationSession:
         )
         self.conversations = SQLitePrivateConversationMetadataStore(connection, self.ownership)
         self.turns = SQLiteAgentSessionTurnStore(connection, transactions=self.transactions)
-        self.function_tool_turns = SQLiteFunctionToolTurnStore(connection, self.transactions)
+        self.function_tool_turns = SQLiteFunctionToolTurnStore(
+            connection, self.transactions, consent_reader=(self, _CONSENT_READS),
+        )
         self.personal_turns = SQLitePersonalTurnStore(
             connection,
             self.transactions,
@@ -385,7 +401,7 @@ class SQLiteConversationSession:
         self.sequential_challenges = SQLiteSequentialRunChallengeStore(
             connection, transactions=self.transactions
         )
-        self.runtime = SQLiteRuntimeStore(connection)
+        self.runtime = SQLiteRuntimeStore(connection, transactions=self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
             runtime=self.runtime, events=self.events, transactions=self.transactions
         )
@@ -772,6 +788,13 @@ class SQLiteConversationSession:
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
+    def projection_planning_fixed_facts(self, request, *, scope=None):
+        from branespace.data_layer.relevance.planning.owned import acquire_owned_planning_fixed
+
+        return acquire_owned_planning_fixed(
+            self, request, dialect="sqlite", implementations=_PLANNING_READERS, scope=scope,
+        )
+
     def relevance_query_message_facts(self, request):
         from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
 
@@ -793,23 +816,16 @@ class SQLiteConversationSession:
                                          graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
-
-        return apply_context_begin(self, command, scope=scope, dialect="sqlite")
+        return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlite")
 
     def prepare_context_publication(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            prepare_publication,
-        )
-
-        return prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope)
 
     def apply_context_publication(self, command, *, scope):
-        from branespace.data_layer.agent_custody.context_journal.publication import (
-            apply_publication,
-        )
+        return context_publication.apply_publication(self, command, scope=scope, dialect="sqlite")
 
-        return apply_publication(self, command, scope=scope, dialect="sqlite")
+    def apply_context_tool_sources(self, command, *, scope):
+        return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="sqlite")
 
     def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
                                     expected_move_count, scope):
@@ -834,6 +850,9 @@ class SQLiteConversationSession:
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
         return apply_model_move(self, command, scope=scope, dialect="sqlite")
+
+    def apply_function_tool_model_settlement(self, command, *, scope):
+        return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
 
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
@@ -905,6 +924,12 @@ class SQLiteConversationSession:
         return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="sqlite",
                                            graph_adapter=_INVOCATION_GRAPH)
 
+    def _preparation_snapshot_current(self):
+        return self._preparation_snapshot_active
+
+    def pending_tool_approval_inputs(self, *, scope, **selectors):
+        return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
+
 
 _INVOCATION_GRAPH = InvocationGraphAdapter(
     "sqlite", SQLiteFunctionToolTurnStore, SQLiteAgentSessionTurnStore,
@@ -921,4 +946,30 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
 _PERSONAL_READS = PersonalTurnReadAdapter(
     "sqlite", SQLitePersonalTurnStore, SQLiteAgentSessionTurnStore,
     SQLiteLocalIdentityStore, SQLiteResourceOwnershipStore, SQLiteHistoryReader,
+)
+
+_MODEL_SETTLEMENT = ModelSettlementAdapter(
+    'sqlite', SQLiteRuntimeStore, SQLiteEventStore, SQLiteRelationStore, SQLiteBraneStore,
+    SQLiteUnitOfWork,
+)
+
+
+_CONSENT_READS = ConsentReadAdapter(
+    SQLiteConversationSession, SQLiteUnitOfWork, _INVOCATION_GRAPH, _PERSONAL_READS,
+    SQLiteBraneStore, SQLiteEventStore, SQLiteRelationStore,
+)
+
+
+_PLANNING_READERS = planning_reader_implementations("sqlite")
+
+
+_PENDING_REVIEW_INPUTS = PendingReviewAdapter(
+    "sqlite", SQLiteConversationSession, SQLiteUnitOfWork, SQLiteRuntimeStore,
+    SQLiteScopedPermissionGrantStore, SQLiteProfilePreparationSessionReader, SQLiteToolInvocationStore,
+)
+
+
+_MODEL_CLAIM_INPUTS = ModelClaimInputAdapter(
+    SQLiteConversationSession, _INVOCATION_GRAPH, SQLitePersonalPendingInputStore,
+    SQLiteRuntimeStore, SQLiteSequentialRunDelegationStore,
 )

@@ -602,6 +602,8 @@ def _submit_turn(
                     )
                 if reservation.state is not CommandIdempotencyReservationState.RESERVED:
                     raise AgentSessionUnavailable("durable turn idempotency is unavailable.")
+                if conversation.archived:
+                    raise AgentSessionConflict("archived sessions cannot accept new turns.")
                 if sequential_selected and not function_tools:
                     # Resolve only after duplicate lookup: an exact retry retains
                     # its accepted envelope even if current policy has changed.

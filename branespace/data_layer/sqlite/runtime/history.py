@@ -4,7 +4,10 @@ import sqlite3
 from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid5
 
-from branespace.data_layer.sqlite.runtime.initialization import read_core_store_identity
+from branespace.data_layer.sqlite.runtime.initialization import (
+    _IDENTITY_OBSERVATION_COLUMNS,
+    _identity_from_observation,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -169,12 +172,14 @@ class SQLiteHistoryStore:
         self._branes = SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
 
-    def _heads(self, at_sequence):
+    def _heads(self, at_sequence, *, expected_store_id=None):
         cutoff = (2**63 - 1) if at_sequence is None else at_sequence
         # Resolve receipt event keys directly. Ordering an events/receipts join
         # can walk every unrelated event when the receipt set is empty or old.
         rows = self._connection.execute(
-            "WITH anchors AS (SELECT * FROM events WHERE event_type = ? "
+            "WITH identity_headers AS (SELECT * FROM core_bootstrap_receipt LIMIT 2), "
+            "identity_initializations AS (SELECT * FROM events WHERE event_type = ? LIMIT 2), "
+            "anchors AS (SELECT * FROM events WHERE event_type = ? "
             "ORDER BY sequence DESC LIMIT 2), "
             "transitions AS (SELECT * FROM events WHERE event_type = ? AND sequence <= ? "
             "ORDER BY sequence DESC LIMIT 2), "
@@ -188,14 +193,23 @@ class SQLiteHistoryStore:
             "AND (SELECT sequence FROM events WHERE id = r.source_event_id) <= ? "
             "ORDER BY (SELECT sequence FROM events WHERE id = r.source_event_id) DESC "
             "LIMIT 1) AS latest_projection) "
-            "SELECT h.*, p.* FROM projection p LEFT JOIN heads h ON 1=1 "
+            "SELECT h.*, p.*, " + _IDENTITY_OBSERVATION_COLUMNS
+            + " FROM projection p LEFT JOIN identity_headers ih ON 1=1 "
+            "LEFT JOIN identity_initializations ii ON 1=1 "
+            "LEFT JOIN branes ib ON ib.id=ih.store_id "
+            "LEFT JOIN events ic ON ic.id=ib.source_event_id "
+            "LEFT JOIN heads h ON 1=1 "
             "ORDER BY h.sequence DESC",
-            (CORE_ANCHOR_ENROLLED_EVENT, CORE_HISTORY_TRANSITION_EVENT, cutoff, cutoff),
+            (CORE_STORE_INITIALIZED_EVENT, CORE_ANCHOR_ENROLLED_EVENT,
+             CORE_HISTORY_TRANSITION_EVENT, cutoff, cutoff),
         ).fetchall()
+        identity = _identity_from_observation(rows[0])
+        if expected_store_id is not None and identity.store_id != expected_store_id:
+            raise CoreStorageUnavailable("Core history belongs to another store.")
         return (
             tuple(event_from_row(row) for row in rows if row["head_kind"] == "anchor"),
             tuple(event_from_row(row) for row in rows if row["head_kind"] == "history"),
-            rows[0],
+            {**dict(rows[0]), "identity": identity},
         )
 
     def _projection(self, event, value, receipt_id, kind, brane_type, relation_type):
@@ -238,10 +252,8 @@ class SQLiteHistoryStore:
         return created.sequence
 
     def _inspect(self, expected_store_id=None, *, at_sequence=None):
-        identity = read_core_store_identity(self._connection)
-        if expected_store_id is not None and identity.store_id != expected_store_id:
-            raise CoreStorageUnavailable("Core history belongs to another store.")
-        anchors, transitions, projection = self._heads(at_sequence)
+        anchors, transitions, projection = self._heads(at_sequence, expected_store_id=expected_store_id)
+        identity = projection["identity"]
         if not anchors:
             if transitions or projection["has_receipts"]:
                 raise CoreStorageUnavailable("Core anchor canonical receipt is unavailable.")

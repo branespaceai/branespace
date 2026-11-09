@@ -393,7 +393,7 @@ class SelectedInitializationContract:
         sealed = self.seal(SwitchingProvider())
         other_home = self.home / "foreign"
         initialize_selected_core(other_home)
-        selected[0] = select_core_storage(other_home).conversation_storage()
+        selected[0] = self.enterContext(select_core_storage(other_home)).conversation_storage()
         result = self.consume(sealed)
         self.assertEqual(result.state, "unavailable")
         self.assert_no_lifecycle()
@@ -403,7 +403,7 @@ class SelectedInitializationContract:
     def test_provider_cannot_switch_history_during_fresh_readback(self):
         other_home = self.home / "foreign"
         initialize_selected_core(other_home)
-        foreign = select_core_storage(other_home).conversation_storage()
+        foreign = self.enterContext(select_core_storage(other_home)).conversation_storage()
         selected = self.provider
 
         class SwitchAfterCommit:
@@ -459,7 +459,7 @@ class SelectedInitializationContract:
         result = self.consume(self.seal())
         self.assertEqual(result.state, "initialized")
         claim = result.custody.claim_for_worker_launch()
-        foreign = select_core_storage(self.consent.app_home).conversation_storage()
+        foreign = self.enterContext(select_core_storage(self.consent.app_home)).conversation_storage()
 
         class Current:
             def session_is_current_in_current_transaction(self, **kwargs):
@@ -494,8 +494,8 @@ class SQLiteSelectedInitializationTests(SelectedInitializationContract, unittest
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).conversation_storage()
-        self.reopen = lambda: select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.reopen = lambda: self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange()
 
 

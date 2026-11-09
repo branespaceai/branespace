@@ -6,6 +6,8 @@ allow decision, local-object handle or process-local index lock crosses it.
 
 from dataclasses import replace
 from importlib import import_module
+from sys import modules
+from types import FunctionType
 
 from branespace.data_layer.agent_custody.context_currentness.read import read_context_currentness
 from branespace.data_layer.agent_custody.currentness.attachments import acquire_attachments
@@ -43,10 +45,12 @@ from branespace.data_layer.transactions.query_parts import (
 )
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChanges
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.tools.catalog_operations import PublicSavedBindingFacts
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
     FunctionToolMoveCurrentnessRequest,
+    PublicCatalogCompositionUnsupported,
 )
 
 
@@ -141,6 +145,10 @@ def acquire_function_tool_currentness(
     # is repeated so a modified caller mapping cannot evade the typed boundary.
     request = detached(request)
     request.__post_init__()
+    original = request
+    catalogs = request.public_catalogs if type(request) is FunctionToolCurrentnessRequest else ()
+    if catalogs:
+        request = replace(request, public_catalogs=())
     expected_history = read_history_pin(provider.expected_history, request.history)
     known = known_facts(provider, request, dialect=dialect)
     def reuse(observation, namespace, clock):
@@ -153,26 +161,33 @@ def acquire_function_tool_currentness(
     try:
         with retained_currentness_acquisition(
             provider, history=expected_history, dialect=dialect,
-            reuse=None if known is None else reuse,
+            reuse=None if known is None or catalogs else reuse,
         ) as (session, history, clock, retained):
             if history != request.history:
                 raise TransactionScopeError("Selected Run facts belong to another history.")
-            if retained is not None:
+            catalog_facts = _read_public_catalogs(session, catalogs, dialect=dialect)
+            if catalog_facts is NotImplemented:
+                result = NotImplemented
+            elif retained is not None:
                 result = retained
             else:
-                model_request = request if request.context is None else replace(request, context=None)
-                model = None if request.context is None else retained_model_facts(
-                    session, provider, model_request, clock, dialect=dialect,
-                )
-                if model is None:
-                    model = _read_model_facts(session, model_request, dialect=dialect, graph_adapter=graph_adapter)
-                context = None if request.context is None else read_context_currentness(
-                    session, request.context, dialect=dialect, graph_adapter=context_graph_adapter,
-                )
-                result = replace(model, request=request, context=context)
-                if context is not None:
-                    remember(session, model_request, model, clock)
-                remember(session, request, result, clock)
+                # Catalog rows are never retained. The unchanged request may
+                # reuse its existing raw backing only against this read's clock.
+                result = retained_model_facts(session, provider, request, clock, dialect=dialect) if catalogs else None
+                if result is None:
+                    model_request = request if request.context is None else replace(request, context=None)
+                    model = None if request.context is None else retained_model_facts(
+                        session, provider, model_request, clock, dialect=dialect,
+                    )
+                    if model is None:
+                        model = _read_model_facts(session, model_request, dialect=dialect, graph_adapter=graph_adapter)
+                    context = None if request.context is None else read_context_currentness(
+                        session, request.context, dialect=dialect, graph_adapter=context_graph_adapter,
+                    )
+                    result = replace(model, request=request, context=context)
+                    if context is not None:
+                        remember(session, model_request, model, clock)
+                    remember(session, request, result, clock)
     except BaseException:
         if known is not None:
             discard(known)
@@ -181,4 +196,102 @@ def acquire_function_tool_currentness(
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is not None and cleanup.confirmed is not True:
         raise TransactionScopeError("Selected Run facts cleanup is unconfirmed.")
-    return result
+    if result is NotImplemented:
+        raise PublicCatalogCompositionUnsupported
+    return replace(result, request=original, public_catalogs=catalog_facts) if catalogs else result
+
+
+_PROVIDER_LOCATIONS = tuple(
+    "branespace.data_layer." + engine + location
+    for engine, location in (
+        ("sqlite", ".agents.conversation_turns.provider"),
+        *((engine, ".agents.composition.provider")
+          for engine in ("postgresql", "mysql", "oracle", "sqlserver")),
+    )
+)
+
+
+
+def initial_preparation_provider_original(provider):
+    """Compare loaded original identities; never infer trust from a class name."""
+    # Provider construction already loaded its module. Inspect only these fixed
+    # pins; do not import another engine or a caller-selected module.
+    for path in _PROVIDER_LOCATIONS:
+        module = modules.get(path)
+        pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
+        if pin is None or type(provider) is not pin[0]:
+            continue
+        cls, methods = pin
+        lookup = next(vars(base)["__getattribute__"] for base in cls.__mro__
+                      if "__getattribute__" in vars(base))
+        if (lookup is not object.__getattribute__
+                or any("__getattr__" in vars(base) for base in cls.__mro__)
+                or any(vars(cls).get(name) is not value for name, value in methods)):
+            return False
+        for name, descriptor in methods:
+            if type(descriptor) not in (FunctionType, staticmethod, classmethod):
+                continue
+            read = object.__getattribute__(provider, name)
+            original = descriptor if type(descriptor) is FunctionType else descriptor.__func__
+            if (getattr(read, "__func__", read) is not original
+                    or type(descriptor) is FunctionType and getattr(read, "__self__", None) is not provider
+                    or type(descriptor) is classmethod and getattr(read, "__self__", None) is not cls):
+                return False
+        return True
+    return False
+
+
+def public_catalog_composition_supported(provider):
+    """Original priority adapters only; unsupported providers keep their old path."""
+    if not initial_preparation_provider_original(provider):
+        return False
+    for path in _PROVIDER_LOCATIONS:
+        module = modules.get(path)
+        pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
+        if pin is None or type(provider) is not pin[0]:
+            continue
+        dialect = path.split(".")[2]
+        if dialect not in ("sqlite", "postgresql", "oracle"):
+            return False
+        catalog = modules.get(
+            "branespace.data_layer.sqlite.governance.connections.remote_catalog"
+            if dialect == "sqlite" else f"branespace.data_layer.{dialect}.tools.catalog_operations"
+        )
+        return catalog is not None and "_SAVED_READERS" in vars(catalog)
+    return False
+
+
+def _read_public_catalogs(session, selectors, *, dialect):
+    """Use only the admitted adapter's original optional reader, never a callback."""
+    if not selectors:
+        return ()
+    if dialect not in ("sqlite", "postgresql", "oracle"):
+        return NotImplemented
+    module = import_module(
+        "branespace.data_layer.sqlite.governance.connections.remote_catalog" if dialect == "sqlite"
+        else f"branespace.data_layer.{dialect}.tools.catalog_operations"
+    )
+    readers, dependencies = module._SAVED_READERS
+    cls, methods = readers[0]
+    store = session.catalog_operations
+    if (type(store) is not cls or cls.__getattribute__ is not object.__getattribute__
+            or any("__getattr__" in base.__dict__ for base in cls.__mro__)
+            or any(namespace.get(name) is not value for namespace, name, value in dependencies)):
+        return NotImplemented
+    fields = object.__getattribute__(store, "__dict__")
+    if any(cls.__dict__.get(name) is not method or name in fields for name, method in methods):
+        return NotImplemented
+    read = store.public_saved_binding_facts
+    if (getattr(read, "__func__", None) is not dict(methods)["public_saved_binding_facts"]
+            or getattr(read, "__self__", None) is not store):
+        return NotImplemented
+    result = []
+    for selector in selectors:
+        facts = read(selector.revision, source_id=selector.source_id,
+                     readiness_revision=selector.readiness_revision, scope=None)
+        if facts is NotImplemented:
+            return NotImplemented
+        if type(facts) is not PublicSavedBindingFacts:
+            raise TransactionScopeError("Public catalog facts are malformed.")
+        result.append(facts)
+    return tuple(result)

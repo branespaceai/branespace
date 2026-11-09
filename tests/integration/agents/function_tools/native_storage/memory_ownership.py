@@ -495,6 +495,14 @@ class MemoryOwnershipContract:
         self.assertEqual(acquisitions, [True])
 
     def test_turn_cancellation_before_terminal_writer_wins_without_replaying_effects(self):
+        self._require_terminal_cancellation_wins(revoke_model=False)
+
+    def test_turn_cancellation_precedes_revoked_model_at_terminal_writer(self):
+        self._require_terminal_cancellation_wins(revoke_model=True)
+
+    def _require_terminal_cancellation_wins(
+        self, *, revoke_model, expected_state=AgentSessionTurnState.CANCELLED,
+    ):
         custody = self.consume()
         writer, requested = RunStorage.terminal_commit_writer, []
         controls = []
@@ -511,19 +519,37 @@ class MemoryOwnershipContract:
                     idempotency_key=str(uuid4()))
                 requested.append(True)
                 self.assertTrue(controls[0]._currentness._turn_cancellation_requested())
+                if revoke_model:
+                    binding = self.prepared.binding.payload
+                    with self.reopen().session() as session:
+                        revoked = ScopedPermissionGrantService(
+                            grants=session.scoped_permissions, events=session.events, transactions=session,
+                        ).revoke(actor_id="fixture.admin",
+                            caller_plugin_id=binding["agent_provider_plugin_id"],
+                            capability_name="model.infer", risk_class=RiskClass.HIGH,
+                            authority_scope_schema_id=binding["model_authority_scope_schema_id"],
+                            authority_scope_digest=binding["model_authority_scope_digest"])
+                    self.assertTrue(revoked.grant_found)
+                    self.assertFalse(revoked.already_revoked)
             with writer(owner) as phase:
                 yield phase
 
-        with patch.object(RunStorage, "terminal_commit_writer", cancel):
+        with (patch.object(RunStorage, "terminal_commit_writer", cancel),
+              self._terminal_decisions() as decisions):
             turn = self.execute(custody, live_control_ready=ready)
         self.assertEqual(requested, [True])
-        self.assertIs(turn.state, AgentSessionTurnState.CANCELLED)
+        self.assertEqual((decisions[0].state, decisions[0].reason_code),
+                         ("unavailable", "cancellation_requested"))
+        self.assertIs(turn.state, expected_state)
         self.assertEqual(len(self.source.requests()), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.CANCELLED)
+            self.assertIs(reader.runtime.get_run(turn.run_id).state,
+                          RunState.CANCELLED if expected_state is AgentSessionTurnState.CANCELLED
+                          else RunState.RUNNING)
             moves = reader.runtime.list_moves_for_run(turn.run_id)
             self.assertEqual(len(moves), 2)
             self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
+        return turn
 
     def test_run_terminal_receipt_mutation_rolls_back_without_replaying_effects(self):
         custody = self.consume()

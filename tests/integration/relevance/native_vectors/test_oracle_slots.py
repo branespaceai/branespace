@@ -44,12 +44,38 @@ class OracleNativeSlotTests(
             return selected, tuple((r["message_id"], r["artifact_digest"]) for r in values)
 
     def test_two_slots_reuse_only_after_callback_cleanup_without_copying_cold_artifacts(self):
+        self.two_slot_handoffs(change_route=False)
+
+    def test_compatible_route_handoffs_reuse_slots_and_keep_historical_artifacts(self):
+        self.two_slot_handoffs(change_route=True)
+
+    def two_slot_handoffs(self, *, change_route):
         from unittest.mock import patch
+
+        from tests.integration.relevance.maintenance.test_compatible_bases import (
+            _changed_coordinates,
+        )
+
+        def successor(base, space):
+            return self.successor(
+                base,
+                space,
+                transform_metadata=(
+                    lambda value: _changed_coordinates(
+                        value,
+                        maintenance_authority_scope_digest=(
+                            "sha256:" + str(value.target_generation.generation) * 64
+                        ),
+                    )
+                )
+                if change_route
+                else None,
+            )
 
         first, query, vectors, _ = self.ready(count=2)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             base = session.relevance_projections.get(first.job_id)
-        second = self.successor(base, first.vector_space)
+        second = successor(base, first.vector_space)
         self.provisioner.prepare_message_layout(second)
         self.assertEqual(self.seed(second, base).inherited_count, 2)
         first_binding, original_rows = self.inventory(first)
@@ -80,7 +106,7 @@ class OracleNativeSlotTests(
 
                 def promote_and_reserve():
                     promoted = self.promote_native_fixture(second, build_index=False)
-                    return promoted, self.successor(promoted, first.vector_space)
+                    return promoted, successor(promoted, first.vector_space)
 
                 promoted, third = worker.submit(promote_and_reserve).result(timeout=10)
                 attempted = worker.submit(self.provisioner.prepare_message_layout, third)

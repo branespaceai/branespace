@@ -93,6 +93,7 @@ class OracleFixture:
                 f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, CREATE PROCEDURE TO {owner}"
             )
             cls.grant_sys_package(cursor, owner, "DBMS_CRYPTO")
+            cls.grant_resource_inspection(cursor, owner)
         backup_directory = os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY", "")
         if backup_directory:
             import re
@@ -128,11 +129,23 @@ class OracleFixture:
 
     @classmethod
     def grant_sys_package(cls, cursor, name, package):
-        if package not in {"DBMS_LOCK", "DBMS_CRYPTO"} or name not in cls.created_users:
-            raise RuntimeError("Disposable Oracle package grant is outside fixture custody.")
+        cls._grant_sys_privilege(cursor, name, "EXECUTE", package)
+
+    @classmethod
+    def grant_resource_inspection(cls, cursor, name):
+        cls._grant_sys_privilege(cursor, name, "SELECT", "V_$SYSTEM_PARAMETER")
+
+    @classmethod
+    def _grant_sys_privilege(cls, cursor, name, privilege, object_name):
+        if (privilege, object_name) not in {
+            ("EXECUTE", "DBMS_LOCK"),
+            ("EXECUTE", "DBMS_CRYPTO"),
+            ("SELECT", "V_$SYSTEM_PARAMETER"),
+        } or name not in cls.created_users:
+            raise RuntimeError("Disposable Oracle object grant is outside fixture custody.")
         container = os.environ.get("BRANESPACE_TEST_ORACLE_SYSDBA_CONTAINER")
         if container is None:
-            cursor.execute(f"GRANT EXECUTE ON SYS.{package} TO {name}")
+            cursor.execute(f"GRANT {privilege} ON SYS.{object_name} TO {name}")
             return
         # A local SYSTEM fixture cannot grant SYS-owned package privileges.
         # This explicit test-only hook grants only a user this fixture created.
@@ -142,7 +155,7 @@ class OracleFixture:
             ["docker", "exec", "-i", container, "sqlplus", "-s", "/", "as", "sysdba"],
             input=(
                 "whenever sqlerror exit failure\nalter session set container=FREEPDB1;\n"
-                f"GRANT EXECUTE ON SYS.{package} TO {name};\nexit\n"
+                f"GRANT {privilege} ON SYS.{object_name} TO {name};\nexit\n"
             ),
             text=True,
             capture_output=True,
@@ -150,7 +163,7 @@ class OracleFixture:
             check=False,
         )
         if result.returncode:
-            raise RuntimeError("Disposable Oracle package grant failed.")
+            raise RuntimeError("Disposable Oracle object grant failed.")
 
     @classmethod
     def admin(cls):

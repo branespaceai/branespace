@@ -19,6 +19,7 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -366,5 +367,5 @@ class MySQLRecipientAcceptanceStore:
     @contextmanager
     def _mutation(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._boundary(), self._transactions.savepoint():
+        with self._boundary(), repository_write(self, scope), self._transactions.savepoint():
             yield

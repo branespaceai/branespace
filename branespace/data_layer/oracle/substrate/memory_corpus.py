@@ -5,6 +5,7 @@ from oracledb import DB_TYPE_CLOB, DB_TYPE_VECTOR
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
+from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
@@ -101,12 +102,11 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
 
     def _insert_space(self, values):
         self._execute(
-            (
-                "INSERT INTO relevance_vector_spaces(space_digest, provider_id, provider_plugin_id, "
-                "provider_artifact_digest, model_id, revision_kind, revision_id, dimensions, "
-                "query_preprocessing_id, document_preprocessing_id, normalization) VALUES (:1, :2, :3, :4, :5, "
-                ":6, :7, :8, :9, :10, :11)"
-            ),
+            "INSERT INTO relevance_vector_spaces(space_digest,"
+            + ",".join(SPACE_COLUMNS)
+            + ") VALUES ("
+            + ",".join(f":{index}" for index in range(1, len(SPACE_COLUMNS) + 2))
+            + ")",
             values,
         )
 

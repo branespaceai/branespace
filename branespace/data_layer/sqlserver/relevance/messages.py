@@ -75,6 +75,30 @@ class SQLServerMessageRelevanceSource:
         )
         return None if row is None else self._decode(row)
 
+    def get_many(self, message_ids: tuple[str, ...]) -> tuple[MessageRelevanceSource | None, ...]:
+        """Read an exact bounded set without changing its order or absent slots."""
+        if (
+            type(message_ids) is not tuple or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
+            or any(type(value) is not str or not value for value in message_ids)
+        ):
+            raise ValueError("message source selectors are invalid")
+        if not message_ids:
+            return ()
+        selected = tuple(dict.fromkeys(message_ids))
+        markers = ",".join(f"%({index})s" for index in range(1, len(selected) + 1))
+        rows = native_rows(
+            self._connection,
+            "SELECT * FROM conversation_relevance_messages WHERE message_id IN (" + markers + ")",
+            native_bindings(selected),
+        )
+        found = {}
+        for row in rows:
+            value = self._decode(row)
+            if value.message_id not in selected or value.message_id in found:
+                raise ValueError("message source rows differ from exact selectors")
+            found[value.message_id] = value
+        return tuple(found.get(identity) for identity in message_ids)
+
     def focus_page(
         self, conversation_id: str, *, after: str = "", limit: int = MAX_MESSAGE_SOURCE_PAGE
     ) -> tuple[MessageRelevanceSource, ...]:

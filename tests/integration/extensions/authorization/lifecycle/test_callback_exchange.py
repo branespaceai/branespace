@@ -17,7 +17,6 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as fixture
-from tests.support.substrate.home import sqlite_storage_provider
 
 PendingVault = fixture.PendingVault
 
@@ -174,7 +173,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             patch.object(callback_attempt.time, "time_ns", return_value=callback_time),
             patch("socket.getaddrinfo", side_effect=AssertionError("callback did DNS")),
             callback_attempt.open_oauth_callback(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -221,14 +220,14 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         vault, urls = PendingVault(), []
         token = {"access_token": "http.fixture.private", "token_type": "Bearer", "expires_in": 3600}
         context = dict(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.captured_provider(),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
             core_port=8765,
         )
         endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.captured_provider(),
             app_home=self.home,
             **{k: v for k, v in context.items() if k not in {"home", "storage_provider"}},
         )
@@ -258,7 +257,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
                 expected_source_revision=source.revision,
             )
             before = inspect_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 operation_id=operation_id,
             )
@@ -277,7 +276,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             self.assertEqual(len(self.sockets), 2)
             accepted = client.get(path)
             after = inspect_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 operation_id=operation_id,
             )
@@ -540,7 +539,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             connection_revision=origin.connection_revision,
         )
         args = dict(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.captured_provider(),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -700,7 +699,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -749,7 +748,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -787,7 +786,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             "socket.getaddrinfo", side_effect=AssertionError("unknown recovery retried network")
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self.captured_provider(),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,

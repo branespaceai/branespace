@@ -497,3 +497,7 @@ def _cursor_head(connection, sequence):
 
 
 _ORIGINAL_OBSERVE_CURRENT = MySQLProfilePreparationChangeReader.observe_current
+
+_OAUTH_SOURCE_CONFIRMATION_DISPATCH = (
+    MySQLProfilePreparationChangeReader, tuple(vars(MySQLProfilePreparationChangeReader).items()),
+)

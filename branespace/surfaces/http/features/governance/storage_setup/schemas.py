@@ -261,10 +261,24 @@ class ProfileDescription(ClosedModel):
         return self
 
 
+class NativeIndexFact(ClosedModel):
+    state: Literal["ready", "configuration_required", "unavailable"]
+    guidance: Literal["oracle_vector_pool"]
+
+
 class Operation(ClosedModel):
     state: Literal["idle", "running", "completed", "unavailable", "outcome_unknown"]
     error_code: ErrorCode | None
     connection_test_id: UUIDText | None = None
+    native_index: NativeIndexFact | None = None
+
+    @model_validator(mode="after")
+    def settled_fact(self) -> Self:
+        if self.native_index is not None and (
+            self.state != "completed" or self.error_code is not None
+        ):
+            raise ValueError("Unsettled setup cannot release a native-index fact.")
+        return self
 
 
 class Recovery(ClosedModel):

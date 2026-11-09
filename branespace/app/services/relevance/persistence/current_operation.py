@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
+from threading import Lock, get_ident
 
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     relevance_host_projection_maintenance_grant,
@@ -80,3 +81,31 @@ def require_operation_authority_current(
         recovery=type(prepared) is PreparedRelevanceHostProjectionRecovery,
     )
     return durable
+
+
+class _ProjectionNoEntryProof:
+    """Single-use live receipt; a restart cannot reconstruct this evidence."""
+
+    def __init__(self, record, history, child):
+        from branespace.app.services.models.embedding.bound_types import _EmbeddingNoEntryProof
+
+        if type(child) is not _EmbeddingNoEntryProof or child.history != history:
+            raise ValueError("Projection child non-entry proof differs.")
+        self.record, self.history, self.child, self.used = record, history, child, False
+        self._lock, self._thread = Lock(), get_ident()
+
+    def take(self, record, history):
+        with self._lock:
+            if (self.used or get_ident() != self._thread
+                    or record != self.record or history != self.history):
+                raise ValueError("Projection non-entry proof is unavailable.")
+            self.used = True
+        return True
+
+
+class ProjectionChildNotEntered(Exception):
+    """Only the retired host worker raises this exact, content-free handoff."""
+
+    def __init__(self, record, history, child):
+        super().__init__("The exact projection child was not entered.")
+        self.proof = _ProjectionNoEntryProof(record, history, child)

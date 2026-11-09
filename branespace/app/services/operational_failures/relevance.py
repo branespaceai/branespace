@@ -40,6 +40,8 @@ _FAILURE_REASONS = frozenset(
         "relevance.maintenance.provider_finalization_unavailable",
         "relevance.maintenance.provider_operation_not_committed",
         "relevance.maintenance.embedding_effect_outcome_unknown",
+        "relevance.maintenance.native_layout_outcome_unknown",
+        "relevance.maintenance.native_layout_precondition_unavailable",
         "relevance.maintenance.route_drifted_after_receipt",
     }
 )
@@ -158,6 +160,8 @@ def _observation(record, reason_code, *, preserve_unknown=False):
             else (
                 "permission_unavailable"
                 if reason_code.endswith("permission_registry_unavailable")
+                else "resource_unavailable"
+                if reason_code == "relevance.maintenance.native_layout_precondition_unavailable"
                 else "indexing_failed"
             )
         ),
@@ -318,7 +322,18 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
             if current_promotion_proves_resolution(owner, record, captured):
                 _resolve_promotion(owner, record, captured)
         elif attempt.reason_code in _FAILURE_REASONS:
-            _record_observation(owner, _observation(record, attempt.reason_code))
+            _record_observation(
+                owner,
+                _observation(
+                    record,
+                    attempt.reason_code,
+                    preserve_unknown=(
+                        attempt.state is AttemptState.OUTCOME_UNKNOWN
+                        or captured is not None
+                        and captured.outcome == "outcome_unknown"
+                    ),
+                ),
+            )
         elif attempt.state is AttemptState.RECOVERED and captured is not None:
             # The prior exact receipt is now known, while complete availability may still lag.
             _record_observation(

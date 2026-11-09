@@ -639,6 +639,19 @@ class RemoteToolClientOptionsCatalog:
             activation_candidates,
             storage,
         )
+        return self._materialize_inputs(
+            identity, source_id, connection_id, connection, connection_revision, declaration,
+            generation=generation, runtime_observation=runtime_observation, fresh=fresh,
+            published_inputs=published_inputs, discovery=discovery, manifests=manifests,
+            custom_source=custom_source,
+        )
+
+    def _materialize_inputs(
+        self, identity, source_id, connection_id, connection, connection_revision, declaration,
+        *, generation, runtime_observation, fresh, published_inputs, discovery, manifests,
+        custom_source,
+    ):
+        """Materialize captured inputs inside the caller's existing runtime custody."""
         mounted_source = resolve_remote_tool_source(
             generation,
             source_id=source_id,

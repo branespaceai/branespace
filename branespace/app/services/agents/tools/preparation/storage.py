@@ -49,6 +49,19 @@ def profile_read_session(home, generation):
         raise ValueError("profile_runtime_publication_changed")
 
 
+def require_profile_readiness_after_read(profile, observations):
+    """No new reads: preserve each fresh deadline through the owner's cleanup."""
+    from branespace.app.services.governance.connections.catalog.saved_observations import (
+        require_saved_readiness,
+    )
+
+    for observation in observations:
+        require_saved_readiness(observation)
+    for tool in profile.remote_tools:
+        tool._require_lifetime_current()
+        tool._require_route_current()
+
+
 def read_active_profile(home, generation, preset_id, revision):
     with profile_read_session(home, generation) as session:
         record = session.agent_profile_presets.get(preset_id)

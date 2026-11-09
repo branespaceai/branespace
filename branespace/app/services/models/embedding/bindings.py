@@ -301,21 +301,7 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
             route=route,
             host_revalidate=host_revalidate,
         )
-        binding = _binding_from_evidence(
-            caller_plugin_id=caller_plugin_id,
-            model_id=model_id,
-            evidence=_ModelEmbeddingBindingEvidence(
-                provider_descriptor=route._static.provider_descriptor,
-                authority=route._static.authority_snapshot,
-                caller_activation=route._static.caller_activation,
-                provider_activation=route._static.provider_activation,
-                package=route._static.package,
-                caller_reference=route._static.caller_reference,
-                provider_reference=route._static.provider_reference,
-                sidecar=route._static.sidecar,
-                vector_space=vector_space,
-            ),
-        )
+        binding = _binding_from_profile_route(route, vector_space)
         seal = _seal_profile_scoped_model_embedding_operation_binding(
             plugin_source_roots=roots,
             runtime_snapshot=runtime_snapshot,
@@ -327,6 +313,25 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
         raise
     except AttributeError, OSError, RuntimeError, TypeError, ValueError:
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
+
+def _binding_from_profile_route(route, vector_space):
+    """Interpret the already typed option using this route's captured evidence."""
+    return _binding_from_evidence(
+        caller_plugin_id=route.caller_plugin_id,
+        model_id=route.model_id,
+        evidence=_ModelEmbeddingBindingEvidence(
+            provider_descriptor=route._static.provider_descriptor,
+            authority=route._static.authority_snapshot,
+            caller_activation=route._static.caller_activation,
+            provider_activation=route._static.provider_activation,
+            package=route._static.package,
+            caller_reference=route._static.caller_reference,
+            provider_reference=route._static.provider_reference,
+            sidecar=route._static.sidecar,
+            vector_space=vector_space,
+        ),
+    )
 
 
 def _resolve_compatible_profile_scoped_model_embedding_operation_binding(

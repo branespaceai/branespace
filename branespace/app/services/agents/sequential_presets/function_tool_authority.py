@@ -14,6 +14,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from inspect import getattr_static
 from pathlib import Path
 from threading import Event, current_thread
 
@@ -27,6 +28,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
 from branespace.app.services.agents.tools.authority.execution_facts import (
     function_tool_context_scope,
 )
+from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
 from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
 )
@@ -34,15 +36,9 @@ from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
 )
-from branespace.app.services.agents.tools.preparation.storage import (
-    profile_read_session,
-    runtime_storage_provider,
-)
+from branespace.app.services.agents.tools.preparation.storage import profile_read_session
 from branespace.app.services.models.context.provider import read_compaction_selection
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SequentialAgentRunBinding,
-)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -73,7 +69,14 @@ from .function_tool_dependencies import (
     FunctionToolLeafDependents,
     read_function_tool_leaf_dependents,
 )
-from .function_tool_grant_storage import grant_read, grant_validation, grant_writer, require_receipt
+from .function_tool_grant_storage import (
+    grant_read,
+    grant_validation,
+    grant_writer,
+    initialize_requirements,
+    publish_inspection,
+    require_receipt,
+)
 
 _PREFIX = "kernel.agent_tools.profile_grants."
 _POLICY = CommandPolicy(
@@ -200,7 +203,9 @@ class FunctionToolProfileAuthority:
             )
 
     @classmethod
-    def from_initial_consent(cls, prepared, *, monotonic=time.monotonic):
+    def from_initial_consent(
+        cls, prepared, *, monotonic=time.monotonic, _storage_session=None, _readiness=None,
+    ):
         """Check consent custody once and use its exact already constructed binding."""
         from branespace.app.services.agents.runs.function_tools.preparation.initial import (
             PreparedFunctionToolInitialConsent,
@@ -209,10 +214,15 @@ class FunctionToolProfileAuthority:
         with _boundary():
             if type(prepared) is not PreparedFunctionToolInitialConsent:
                 raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
-            prepared.require_current()
+            prepared.require_current(
+                **({} if _storage_session is None else {"_storage_session": _storage_session}),
+                **({} if _readiness is None else {"_readiness": _readiness}),
+            )
             authority = cls.__new__(cls)
             authority._initialize(
-                prepared.profile, prepared.computer, prepared.memory, monotonic, prepared.binding
+                prepared.profile, prepared.computer, prepared.memory, monotonic, prepared.binding,
+                **({} if _storage_session is None else {"_storage_session": _storage_session}),
+                **({} if _readiness is None else {"_readiness": _readiness}),
             )
             return authority
 
@@ -233,36 +243,13 @@ class FunctionToolProfileAuthority:
 
             return roles._scope._run_while_active(construct)
 
-    def _initialize(self, profile, computer, memory, monotonic, binding):
-        if (
-            type(profile) is not PreparedFunctionToolProfile
-            or type(computer) is not SequentialRunComputerResourcePreparation
-            or type(binding) is not SequentialAgentRunBinding
-        ):
-            raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
-        provider = runtime_storage_provider(profile.home, profile.agent.generation)
-        history = profile.agent.generation._publication_metadata.history
-        self._initialize_metadata(
-            profile.home,
-            profile.record.preset_id,
-            profile.record.revision,
-            monotonic,
-            provider,
-            history,
+    def _initialize(
+        self, profile, computer, memory, monotonic, binding, *, _storage_session=None, _readiness=None,
+    ):
+        initialize_requirements(
+            self, profile, computer, memory, monotonic, binding,
+            storage_session=_storage_session, readiness=_readiness,
         )
-        self._profile, self._computer, self._memory = profile, computer, memory
-        self._binding = binding
-        try:
-            self._memory_child_currentness = self._prepare_memory_children()
-            self._memory_children = (
-                None
-                if self._memory_child_currentness is None
-                else self._memory_child_currentness.authority
-            )
-            self._requirements = self._derive()
-        except BaseException:
-            self.close()
-            raise
 
     def _initialize_metadata(self, home, preset_id, preset_revision, monotonic, provider, history):
         if type(history) is not CoreHistoryAdmission or not callable(
@@ -346,34 +333,7 @@ class FunctionToolProfileAuthority:
         with self._read_session() as session:
             self._require_current(session)
             states = self._read_states(session.scoped_permissions, self._requirements)
-        snapshot = _Snapshot(
-            str(uuid.uuid4()),
-            tuple(
-                replace(
-                    requirement,
-                    view=replace(
-                        requirement.view,
-                        requirement_id=str(uuid.uuid4()),
-                        grant_status="missing" if state[0] is None else state[0].status.value,
-                        grant_revision=state[1],
-                    ),
-                )
-                for requirement, state in zip(self._requirements, states, strict=True)
-            ),
-            self._now() + _LIFETIME_SECONDS,
-        )
-        self._snapshots[snapshot.identity] = snapshot
-        return FunctionToolGrantInspection(
-            snapshot.identity,
-            self._preset_id,
-            self._preset_revision,
-            self._binding.digest,
-            tuple(item.view for item in snapshot.requirements),
-            max(0, math.floor(snapshot.deadline - self._now())),
-            None
-            if self._compaction_selection is None
-            else self._compaction_selection.configuration_revision,
-        )
+        return publish_inspection(self, states)
 
     def leaf_dependents(
         self,
@@ -600,10 +560,13 @@ class FunctionToolProfileAuthority:
                 raise FunctionToolAuthorityConflict("tool_profile_grant_revision_conflict")
 
     def _read_states(self, grants, requirements):
-        states = tuple(
-            grants.get_current_with_event_revision(**asdict(item.request.grant))
-            for item in requirements
-        )
+        selectors = tuple(item.request.grant for item in requirements)
+        if len(set(selectors)) != len(selectors):
+            states = tuple(
+                grants.get_current_with_event_revision(**asdict(grant)) for grant in selectors
+            )
+        else:
+            states = read_current_grant_set(grants, selectors)
         if any(
             record is not None and record.authority_scope != item.request.authority_scope
             for item, (record, _) in zip(requirements, states, strict=True)
@@ -611,7 +574,7 @@ class FunctionToolProfileAuthority:
             raise FunctionToolAuthorityUnavailable("tool_profile_grant_invalid")
         return states
 
-    def _derive(self):
+    def _derive(self, storage_session=None, *, _readiness=None):
         profile, binding = self._profile, self._binding.payload
         model = profile.agent.model
         caller = binding["agent_provider_plugin_id"]
@@ -671,7 +634,9 @@ class FunctionToolProfileAuthority:
                 model.authority_scope.payload["data_egress"]["class"],
                 None,
             )
-        self._compaction_selection = self._read_compaction()
+        self._compaction_selection = (
+            self._read_compaction() if storage_session is None else self._read_compaction(storage_session)
+        )
         if self._compaction_selection is not None:
             compact = self._compaction_selection
             append(
@@ -697,7 +662,10 @@ class FunctionToolProfileAuthority:
                 None,
                 grant_caller=compact.authority.provider_plugin_id,
             )
-        for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(profile):
+        for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(
+            profile, **({} if storage_session is None else {"_storage_session": storage_session}),
+            **({} if _readiness is None else {"_readiness": _readiness}),
+        ):
             tool = saved.payload
             policy = tool["effective_policy"]
             authority = ToolUseAuthorityScope.from_binding_set(
@@ -868,7 +836,7 @@ class FunctionToolProfileAuthority:
                 session=session, runtime=profile.agent.generation, record=profile.record
             )
 
-    def _require_current(self, session, scope=None):
+    def _require_current(self, session, scope=None, *, _readiness=None):
         if self._closed.is_set() or self._profile is None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
         if self._computer._channel_grant_review is not None:
@@ -880,6 +848,7 @@ class FunctionToolProfileAuthority:
         self._profile.require_binding_current(
             self._binding, computer=self._computer, memory=self._memory,
             storage_session=session, transaction_scope=scope,
+            **({} if _readiness is None else {"_readiness": _readiness}),
         )
         if self._read_compaction(session) != self._compaction_selection:
             raise FunctionToolAuthorityUnavailable("tool_profile_compaction_changed")
@@ -962,6 +931,25 @@ class FunctionToolProfileAuthority:
 
     def __reduce__(self):
         raise TypeError("tool Profile authority cannot be serialized")
+
+
+# Capture at the defining owner, before another module can observe substituted dispatch.
+_INITIAL_CAPTURE_DISPATCH = tuple(
+    (name, getattr_static(FunctionToolProfileAuthority, name))
+    for name in ("from_initial_consent", "_initialize", "_initialize_metadata", "_derive",
+                 "_read_compaction", "_prepare_memory_children", "close", "__new__", "__getattribute__")
+)
+
+_GRANT_REVIEW_CLASS = FunctionToolProfileAuthority
+_GRANT_REVIEW_DISPATCH = tuple(
+    (name, getattr_static(FunctionToolProfileAuthority, name))
+    for name in ("__init__", "inspect", "_inspect", "_require_current", "_read_states",
+                 "_entry", "_expire", "_now", "_read_session")
+)
+_GRANT_REVIEW_READERS = tuple((name, globals()[name]) for name in (
+    "initialize_requirements", "prepared_function_tool_leaves", "read_compaction_selection",
+    "read_current_grant_set", "profile_read_session", "publish_inspection",
+))
 
 
 def _admit(action, origin):

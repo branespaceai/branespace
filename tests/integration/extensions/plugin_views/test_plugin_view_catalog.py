@@ -4,8 +4,10 @@ import base64
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -26,14 +28,13 @@ from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifes
     manifest_data,
 )
 from tests.support.plugins.lifecycle import initialized_home
-from tests.support.substrate.home import sqlite_storage_provider
 
 PLUGIN_ID = "ai.example.board"
 
 
 class PluginViewCatalogTests(unittest.TestCase):
     def test_v5_catalog_and_named_binary_resources_retain_exact_release_custody(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             root = Path(temporary)
             home = initialized_home(root)
             sources = root / "plugins"
@@ -55,10 +56,11 @@ class PluginViewCatalogTests(unittest.TestCase):
             (sources / "board/compute.js").write_text("onmessage = () => postMessage(42);")
             activation = _activate(home, sources)
             self.assertTrue(activation.activated, activation.failure_detail)
+            storage = resources.enter_context(select_core_storage(home)).conversation_storage()
             endpoint = AppPluginViewEndpoint(
                 app_home=home,
                 plugin_source_roots=(sources,),
-                storage_provider=sqlite_storage_provider(home),
+                storage_provider=storage,
             )
             (view,) = endpoint.list_view_types().view_types
             self.assertEqual(view["file_access"], ["open", "save"])
@@ -96,7 +98,7 @@ class PluginViewCatalogTests(unittest.TestCase):
                     read_activated_plugin_view_asset(
                         app_home=home,
                         plugin_source_roots=(sources,),
-                        storage_provider=sqlite_storage_provider(home),
+                        storage_provider=storage,
                         **(coordinate | change),
                     )
             manifest["view_types"][0]["file_access"] = ["open"]
@@ -104,7 +106,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             self.assertEqual(endpoint.list_view_types().view_types, ())
 
     def test_contextual_catalog_binds_subject_to_current_record_declaration(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory() as temp_dir, ExitStack() as resources:
             root = Path(temp_dir)
             app_home = initialized_home(root)
             source_root = root / "plugins"
@@ -122,10 +124,11 @@ class PluginViewCatalogTests(unittest.TestCase):
             result = _activate(app_home, source_root, plugin_id=data["id"])
             self.assertTrue(result.activated, result.failure_detail)
 
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             (view,) = list_activated_plugin_view_types(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=storage,
             )
             (subject,) = view.subject_access
             manifest = PluginManifest.from_source_mapping(data)
@@ -151,7 +154,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             )
 
     def test_activated_view_catalog_and_exact_asset_read(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory() as temp_dir, ExitStack() as resources:
             root = Path(temp_dir)
             app_home = initialized_home(root)
             source_root = root / "plugins"
@@ -159,10 +162,11 @@ class PluginViewCatalogTests(unittest.TestCase):
             result = _activate(app_home, source_root)
             self.assertTrue(result.activated, result.failure_detail)
 
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             views = list_activated_plugin_view_types(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=storage,
             )
 
             self.assertEqual(len(views), 1)
@@ -185,13 +189,13 @@ class PluginViewCatalogTests(unittest.TestCase):
                 path=asset.path,
                 size_bytes=asset.size_bytes,
                 content_digest=asset.content_digest,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=storage,
             )
             self.assertEqual(read.content, b"globalThis.branespaceView = {};\n")
             projected = AppPluginViewEndpoint(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=storage,
             ).read_asset(
                 declaring_plugin_id=view.declaring_plugin_id,
                 plugin_version=view.plugin_version,
@@ -225,7 +229,7 @@ class PluginViewCatalogTests(unittest.TestCase):
                     path="../view.js",
                     size_bytes=asset.size_bytes,
                     content_digest=asset.content_digest,
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=storage,
                 )
 
             manifest_path = source_root / "board" / "plugin.json"
@@ -239,14 +243,18 @@ class PluginViewCatalogTests(unittest.TestCase):
                 list_activated_plugin_view_types(
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=storage,
                 ),
                 (),
             )
 
     def test_empty_or_importing_script_fails_activation(self) -> None:
         for script in ("", 'import "https://example.invalid/view.js";\n'):
-            with self.subTest(script=script), tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                self.subTest(script=script),
+                tempfile.TemporaryDirectory() as temp_dir,
+                ExitStack() as resources,
+            ):
                 root = Path(temp_dir)
                 app_home = initialized_home(root)
                 source_root = root / "plugins"
@@ -256,17 +264,20 @@ class PluginViewCatalogTests(unittest.TestCase):
 
                 self.assertFalse(result.activated)
                 self.assertEqual(result.failure_code, "activation_runtime_artifact_phase_failed")
+                storage = resources.enter_context(
+                    select_core_storage(app_home)
+                ).conversation_storage()
                 self.assertEqual(
                     list_activated_plugin_view_types(
                         app_home=app_home,
                         plugin_source_roots=(source_root,),
-                        storage_provider=sqlite_storage_provider(app_home),
+                        storage_provider=storage,
                     ),
                     (),
                 )
 
     def test_invalid_projection_does_not_hide_unrelated_activated_view(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory() as temp_dir, ExitStack() as resources:
             root = Path(temp_dir)
             app_home = initialized_home(root)
             source_root = root / "plugins"
@@ -290,10 +301,11 @@ class PluginViewCatalogTests(unittest.TestCase):
                 result = _activate(app_home, source_root, plugin_id=plugin_id)
                 self.assertTrue(result.activated, result.failure_detail)
 
+            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             views = list_activated_plugin_view_types(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=storage,
             )
 
             self.assertEqual(

@@ -1,15 +1,20 @@
 """Exact structured payloads in the selected PostgreSQL transaction, never JSONB reserialization."""
 
-from branespace.data_layer.transactions.phase import repository_write
+from threading import get_ident
+
+from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
     StoredObject,
+    require_content_batch,
     require_content_read_limit,
     require_structured_content_reference,
     structured_content_identity,
+    structured_content_read_result,
     verified_structured_content,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class PostgreSQLStructuredContentStore:
@@ -75,6 +80,58 @@ class PostgreSQLStructuredContentStore:
             return None
         return verified_structured_content(object_id, row["size_bytes"], row["payload_text"])
 
+    def read_batch(self, requests, *, max_bytes):
+        if (type(self) is not PostgreSQLStructuredContentStore
+                or getattr(self.read, "__func__", None) is not _SCALAR_READ
+                or getattr(self.read, "__self__", None) is not self):
+            return None
+        require_content_batch(requests, max_bytes)
+        self._require_readable()
+        transactions, connection, readable = self._transactions, self._connection, self._require_readable
+        token, phase, thread = transactions._read_token, transactions._storage_phase, get_ident()
+        if (transactions._scope is not None or token is None and phase is None
+                or phase is not None and (type(phase) is not StorageObservationPhase or phase.scope is not None)):
+            return None
+        if not requests:
+            return iter(())
+        selected = ",".join(f"({index},%s,%s,%s)" for index in range(len(requests)))
+        values = tuple(value for request in requests for value in (
+            request.brane_id, request.schema_id, request.object_id.value,
+        )) + (max_bytes, max_bytes, max_bytes)
+        cursor = connection.execute(
+            "WITH requested(ordinal,brane_id,schema_id,object_id) AS (VALUES " + selected + ") "
+            "SELECT q.ordinal,o.object_id,o.size_bytes,"
+            "CASE WHEN o.size_bytes<=%s THEN substring(o.payload_text,1,%s) END AS payload_text,"
+            "char_length(o.payload_text)<=%s AS complete_body "
+            "FROM requested q LEFT JOIN structured_content_references r "
+            "ON r.brane_id=q.brane_id AND r.schema_id=q.schema_id AND r.object_id=q.object_id "
+            "LEFT JOIN structured_content_objects o ON o.object_id=r.object_id ORDER BY q.ordinal",
+            values,
+        )
+        try:
+            records = cursor.fetchall()
+        finally:
+            cursor.close()
+        if len(records) != len(requests) or any(row["ordinal"] != index for index, row in enumerate(records)):
+            raise ObjectStoreIntegrityError("Structured content batch differs from its selectors.")
+        outcomes = [structured_content_read_result(
+            request, found=record["object_id"] is not None, size_bytes=record["size_bytes"],
+            text=record["payload_text"], max_bytes=max_bytes, complete=record["complete_body"] is True,
+        ) for request, record in zip(requests, records, strict=True)]
+        records.clear()
+
+        def consume():
+            for index in range(len(outcomes)):
+                if (self._transactions is not transactions or self._connection is not connection
+                        or self._require_readable is not readable or transactions._connection is not connection
+                        or transactions._read_token is not token or transactions._storage_phase is not phase
+                        or transactions._scope is not None or get_ident() != thread):
+                    raise TransactionScopeError("Structured content batch lost its original snapshot.")
+                readable()
+                outcome, outcomes[index] = outcomes[index], None
+                yield outcome
+        return consume()
+
     def inspect_reference(self, *, brane_id, schema_id, object_id):
         self._require_readable()
         require_structured_content_reference(brane_id, schema_id)
@@ -94,3 +151,6 @@ class PostgreSQLStructuredContentStore:
         self._connection.execute(
             "DELETE FROM structured_content_references WHERE brane_id=%s", (brane_id,)
         )
+
+
+_SCALAR_READ = PostgreSQLStructuredContentStore.read

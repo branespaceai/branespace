@@ -24,6 +24,10 @@ def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialec
             if type(value) is not str or str(UUID(value)) != value:
                 raise ValueError("Model claim facts require exact identifiers.")
         admitted.require_unchanged(scope, admitted._initial)
+        from .inputs import claim_reads
+
+        owned = claim_reads(session, scope)
+        parents = None if owned is None else owned.parents(job_id, run_id, delegation_id)
         fixed = MoveStartPhase(session, scope, admitted.observation, dialect)
         transactions._storage_phase = fixed
         head = session.sequential_delegations.get_move_prefix(run_id)
@@ -31,7 +35,13 @@ def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialec
             raise TransactionScopeError("Model claim has no canonical prefix.")
         selectors = SimpleNamespace(job_id=job_id, run_id=run_id,
             delegation_id=delegation_id, prefix_read_limit=head.move_count + 1)
-        job, run, delegation, moves, prefix = acquire_parents(session, selectors, dialect=dialect)
+        if parents is None:
+            job, run, delegation, moves, prefix = acquire_parents(session, selectors, dialect=dialect)
+        else:
+            from branespace.data_layer.agent_custody.currentness.parents import acquire_model_prefix
+
+            moves, prefix = acquire_model_prefix(session, selectors, dialect=dialect)
+            job, run, delegation = parents
         if (prefix != head or head.move_count != len(moves)
                 or head.last_move_id != (None if not moves else moves[-1].id)
                 or head.last_move_state != (None if not moves else moves[-1].state)):

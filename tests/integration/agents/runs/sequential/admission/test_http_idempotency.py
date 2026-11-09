@@ -50,8 +50,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
 )
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 NOW = "2026-08-02T12:00:00Z"
 LATER = "2026-08-02T12:00:01Z"
@@ -106,7 +105,7 @@ def read_record(
 class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
     def test_start_and_cancellation_use_exact_independent_namespaces(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -142,7 +141,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
 
     def test_start_same_key_classifies_all_duplicate_states_and_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -212,7 +211,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
 
     def test_cancellation_same_key_classifies_all_duplicate_states_and_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -350,7 +349,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -422,7 +421,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
                 sequential_http_idempotency_window(invalid)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -447,7 +446,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
 
     def test_stale_expected_reservation_never_overwrites_terminal_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -479,7 +478,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -536,7 +535,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -599,7 +598,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -635,7 +634,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
 
     def test_reservation_failure_is_safe_and_finalization_uncertainty_is_conservative(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -687,7 +686,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
             validate_sequential_http_idempotency_key(token_shaped_key)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )
@@ -714,7 +713,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
             "content-hash:private",
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = initialize_home(tmpdir)
+            home = initialized_home(Path(tmpdir))
             coordinator = SequentialHttpIdempotencyCoordinator(
                 storage_provider=sqlite_storage_provider(home)
             )

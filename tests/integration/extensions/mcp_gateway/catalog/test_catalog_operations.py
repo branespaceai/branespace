@@ -46,20 +46,16 @@ OWNER = "ai.branespace.integration.mcp"
 
 
 class CatalogOperationPersistenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
-        cls.home, plugins = stage_gateway(
-            cls.root, include_sources=True, include_catalog_caller=True
-        )
-        cls.roots = (plugins,)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
-
     def setUp(self):
+        # Corruption cases must not leave canonical events in another test's home.
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home, plugins = stage_gateway(
+            self.root, include_sources=True, include_catalog_caller=True
+        )
+        self.roots = (plugins,)
+        self.prepare_catalog_participant()
+
+    def prepare_catalog_participant(self):
         # Each mounted runtime owns its loading result until stop. Reusing a
         # previous case's closed owner must not authorize another mount.
         self.runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
@@ -293,7 +289,9 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
         revision = last_event_sequence(self.home)
         foreign = CatalogOperationPersistenceTests()
         self.addCleanup(foreign.doCleanups)
-        foreign.setUp()
+        # This participant intentionally shares this test's canonical history.
+        foreign.home, foreign.roots = self.home, self.roots
+        foreign.prepare_catalog_participant()
         foreign.mutate(
             "observe",
             expected=foreign.dispatch(foreign.reserve()),
@@ -311,8 +309,8 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             finally:
                 database.set_trace_callback(None)
             self.assertEqual(result, (original, revision, original))
-            for prefix in ("SELECT later.sequence", "SELECT later.payload_json"):
-                query = next(sql for sql in statements if sql.lstrip().startswith(prefix))
+            for fragment in ("SELECT later.sequence", "SELECT later.payload_json"):
+                query = next(sql for sql in statements if fragment in " ".join(sql.split()))
                 plan = database.execute("EXPLAIN QUERY PLAN " + query).fetchall()
                 self.assertTrue(
                     any(

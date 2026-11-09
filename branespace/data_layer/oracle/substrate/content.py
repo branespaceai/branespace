@@ -1,18 +1,23 @@
 """Native CLOB custody for structured bodies; physical files never use this store."""
 
+from threading import get_ident
+
 from oracledb import DB_TYPE_CLOB
 
 from branespace.data_layer.oracle.database.statements import execute, row
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
     StoredObject,
+    require_content_batch,
     require_content_read_limit,
     require_structured_content_reference,
     structured_content_identity,
+    structured_content_read_result,
     verified_structured_content,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def _clob_locator(cursor, metadata):
@@ -101,6 +106,67 @@ class OracleStructuredContentStore:
             return None
         return verified_structured_content(object_id, *existing)
 
+    def read_batch(self, requests, *, max_bytes):
+        if (type(self) is not OracleStructuredContentStore
+                or getattr(self.read, "__func__", None) is not _SCALAR_READ
+                or getattr(self.read, "__self__", None) is not self):
+            return None
+        require_content_batch(requests, max_bytes)
+        self._require_readable()
+        transactions, connection, readable = self._transactions, self._connection, self._require_readable
+        token, phase, thread = transactions._read_token, transactions._storage_phase, get_ident()
+        if (transactions._scope is not None or token is None and phase is None
+                or phase is not None and (type(phase) is not StorageObservationPhase or phase.scope is not None)):
+            return None
+        if not requests:
+            return iter(())
+        selected = " UNION ALL ".join(
+            f"SELECT {index} AS ordinal,:{index * 3 + 1} AS brane_id,"
+            f":{index * 3 + 2} AS schema_id,:{index * 3 + 3} AS object_id FROM dual"
+            for index in range(len(requests))
+        )
+        values = tuple(value for request in requests for value in (
+            request.brane_id, request.schema_id, request.object_id.value,
+        ))
+        outcomes = []
+        with connection.cursor() as cursor:
+            cursor.outputtypehandler = _clob_locator
+            cursor.execute(
+                "WITH requested AS (" + selected + ") SELECT q.ordinal,o.object_id,o.size_bytes,o.payload_text,"
+                "LENGTH(o.payload_text) "
+                "FROM requested q LEFT JOIN structured_content_references r "
+                "ON r.brane_id=q.brane_id AND r.schema_id=q.schema_id AND r.object_id=q.object_id "
+                "LEFT JOIN structured_content_objects o ON o.object_id=r.object_id ORDER BY q.ordinal",
+                values, fetch_lobs=True,
+            )
+            records = cursor.fetchall()
+            if len(records) != len(requests) or any(row[0] != index for index, row in enumerate(records)):
+                raise ObjectStoreIntegrityError("Structured content batch differs from its selectors.")
+            for request, (_, identity, size, locator, units) in zip(requests, records, strict=True):
+                text = None
+                # Oracle CLOB LENGTH and locator.read amounts both use UCS-2
+                # units. Prove the entire body fits, including trailing spaces.
+                complete = type(units) is int and 0 <= units <= max_bytes
+                if complete and identity is not None and type(size) is int and 1 <= size <= max_bytes:
+                    # Keep locators bounded even when stored size metadata is corrupt.
+                    text = locator.read(1, max_bytes)
+                outcomes.append(structured_content_read_result(
+                    request, found=identity is not None, size_bytes=size, text=text, max_bytes=max_bytes,
+                    complete=complete,
+                ))
+
+        def consume():
+            for index in range(len(outcomes)):
+                if (self._transactions is not transactions or self._connection is not connection
+                        or self._require_readable is not readable or transactions._connection is not connection
+                        or transactions._read_token is not token or transactions._storage_phase is not phase
+                        or transactions._scope is not None or get_ident() != thread):
+                    raise TransactionScopeError("Structured content batch lost its original snapshot.")
+                readable()
+                outcome, outcomes[index] = outcomes[index], None
+                yield outcome
+        return consume()
+
     def inspect_reference(self, *, brane_id, schema_id, object_id):
         self._require_readable()
         require_structured_content_reference(brane_id, schema_id)
@@ -123,3 +189,6 @@ class OracleStructuredContentStore:
             "DELETE FROM structured_content_references WHERE brane_id=:1",
             (brane_id,),
         )
+
+
+_SCALAR_READ = OracleStructuredContentStore.read

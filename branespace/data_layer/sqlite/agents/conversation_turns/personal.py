@@ -9,6 +9,7 @@ from branespace.data_layer.agent_custody.turns.candidates import (
     conversation_inventory_query,
 )
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
+from branespace.data_layer.agent_custody.turns.personal_reads import acknowledge_personal_write
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.sqlite.agents.conversation_turns.attachments import (
     first_appearance_attachment_versions,
@@ -593,7 +594,7 @@ class SQLitePersonalTurnStore:
             require_current(previous, current)
             with repository_write(self, scope), self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
-                return self._validate(result, self._facts(result.turn_id), principal_scope, current)
+                return acknowledge_personal_write(self, result, principal_scope, current)
 
     def list_interrupted_remote_turns(self, *, principal_scope, allowed_profiles, limit, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)

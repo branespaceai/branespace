@@ -594,6 +594,7 @@ class RemoteCatalogAuthority:
         _storage_session=None,
         _source_inputs=None,
         _namespace_observation=None,
+        _transaction_scope=None,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -612,6 +613,9 @@ class RemoteCatalogAuthority:
             selection, generation, _runtime_observation=_runtime_observation,
             _source_inputs=_source_inputs,
             **({} if _namespace_observation is None else {"_namespace_observation": _namespace_observation}),
+            **({} if _transaction_scope is None else {
+                "_storage_session": _storage_session, "_transaction_scope": _transaction_scope,
+            }),
         )
         recipient = (
             None
@@ -633,7 +637,7 @@ class RemoteCatalogAuthority:
 
     def _prepare_catalog_participants(
         self, selection, generation, *, _runtime_observation=None, _source_inputs=None,
-        _namespace_observation=None,
+        _namespace_observation=None, _storage_session=None, _transaction_scope=None,
     ):
         """Materialize current caller and client facts before a credential read."""
         from .participants import prepare_catalog_participants
@@ -641,6 +645,9 @@ class RemoteCatalogAuthority:
         return prepare_catalog_participants(
             self, selection, generation, runtime_observation=_runtime_observation,
             source_inputs=_source_inputs, namespace_observation=_namespace_observation,
+            **({} if _transaction_scope is None else {
+                "storage_session": _storage_session, "transaction_scope": _transaction_scope,
+            }),
         )
 
     def _catalog_scope_from_participants(

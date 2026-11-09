@@ -97,12 +97,16 @@ class _RemoteComputerPresenter:
                         source_event_id=remote.claimed.accepted_event_id,
                         scope=scope,
                     )
-                decision = remote.presenter.present(
-                    operation_id=packet.plan.approval_id,
-                    review=review,
-                    deadline=plan["expires_at"],
-                    source_event_id=event.id,
-                )
+            # Prompt delivery and the human wait own no database session. The
+            # decision writer observes fresh route, turn and approval facts.
+            decision = remote.presenter.present(
+                operation_id=packet.plan.approval_id,
+                review=review,
+                deadline=plan["expires_at"],
+                source_event_id=event.id,
+            )
+            with remote._storage_provider.session() as storage:
+                approvals = storage.sequential_computer_approvals
                 with storage.transaction() as scope:
                     remote.require_in_session(storage)
                     current = approvals.access_by_id(
@@ -203,22 +207,22 @@ def _computer_review(packet):
     )
 
 
-def require_remote_computer_approval(computer, *, transactions, scope, approval, packet):
+def require_remote_computer_approval(computer, *, session, scope, approval, packet):
     from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
         SequentialRunComputerResourcePreparation,
     )
 
     if type(computer) is not SequentialRunComputerResourcePreparation or not callable(
-        getattr(transactions, "require_participants", None)
+        getattr(session, "require_participants", None)
     ):
         raise RemoteChannelUnavailable("remote_computer_approval_unavailable")
     remote = computer._remote_presenter_context_for_operation_approval()
     if type(remote) is not _RemoteTurnAuthority or remote.presenter is None:
         raise RemoteChannelUnavailable("remote_computer_approval_unavailable")
-    transactions.require_participants(scope)
-    remote.require_in_session(transactions)
+    session.require_participants(scope)
+    remote.require_in_session(session)
     remote.presenter.computer_decision_proof(
-        transactions,
+        session,
         scope,
         approval=approval,
         packet=packet,

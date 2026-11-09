@@ -160,6 +160,7 @@ class _SavedBindingObservation:
     readiness_revision: int
     cutoff_ns: int
     expires_at_epoch_ms: int
+    observed_at_epoch_ms: int
 
 
 class RemoteCatalogDiscovery:
@@ -817,7 +818,7 @@ class RemoteCatalogDiscovery:
         maintenance=False,
         readiness_revision=None,
         _storage_session=None, _transaction_scope=None,
-        _source_inputs=None,
+        _source_inputs=None, _source_id=None,
     ):
         """Require current readiness without recovering discovery contents."""
         return saved_binding_observation(
@@ -828,12 +829,12 @@ class RemoteCatalogDiscovery:
             readiness_revision=readiness_revision,
             require_readiness=True,
             storage_session=_storage_session, transaction_scope=_transaction_scope,
-            source_inputs=_source_inputs,
+            source_inputs=_source_inputs, source_id=_source_id,
         )
 
     def _saved_run_source_observation_at(
         self, revision, snapshot_id, *, readiness_revision, maintenance=False,
-        _storage_session=None, _transaction_scope=None, _source_inputs=None,
+        _storage_session=None, _transaction_scope=None, _source_inputs=None, _source_id=None,
     ):
         """Read an admitted Run's exact lineage; never renew its original lease."""
         return saved_binding_observation(
@@ -844,12 +845,12 @@ class RemoteCatalogDiscovery:
             readiness_revision=readiness_revision,
             require_readiness=False,
             storage_session=_storage_session, transaction_scope=_transaction_scope,
-            source_inputs=_source_inputs,
+            source_inputs=_source_inputs, source_id=_source_id,
         )
 
     def _saved_result_source_observation_at(
         self, revision, snapshot_id, *, readiness_revision,
-        _storage_session=None, _transaction_scope=None, _source_inputs=None,
+        _storage_session=None, _transaction_scope=None, _source_inputs=None, _source_id=None,
     ):
         """Revalidate a completed result's pinned lineage, never invocation readiness.
 
@@ -858,7 +859,8 @@ class RemoteCatalogDiscovery:
         """
         return self._saved_run_source_observation_at(
             revision, snapshot_id, readiness_revision=readiness_revision, maintenance=True,
-            _storage_session=_storage_session, _transaction_scope=_transaction_scope, _source_inputs=_source_inputs,
+            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            _source_inputs=_source_inputs, _source_id=_source_id,
         )
 
     def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):

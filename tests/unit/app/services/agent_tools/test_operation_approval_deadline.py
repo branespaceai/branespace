@@ -46,7 +46,7 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
         owner._closed = Event()
         owner._busy = False
         owner._require_history = lambda _, **kwargs: (object(), None, None, None)
-        owner._render = lambda *_: rendering
+        owner._render = lambda *_, **__: rendering
         owner._terminate = Mock(side_effect=lambda state, code: (state, code))
 
         def require_current(*_, **kwargs):

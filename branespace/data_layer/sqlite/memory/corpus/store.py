@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
@@ -99,12 +100,11 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
 
     def _insert_space(self, values):
         self._execute(
-            (
-                "INSERT INTO relevance_vector_spaces(space_digest, provider_id, provider_plugin_id, "
-                "provider_artifact_digest, model_id, revision_kind, revision_id, dimensions, "
-                "query_preprocessing_id, document_preprocessing_id, normalization) VALUES (?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?)"
-            ),
+            "INSERT INTO relevance_vector_spaces(space_digest,"
+            + ",".join(SPACE_COLUMNS)
+            + ") VALUES ("
+            + ",".join("?" for _ in range(len(SPACE_COLUMNS) + 1))
+            + ")",
             values,
         )
 

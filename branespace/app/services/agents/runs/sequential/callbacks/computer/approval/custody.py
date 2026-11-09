@@ -181,7 +181,7 @@ class SequentialComputerOperationApprovalCustody:
                 delegation=exact_delegation,
                 request=exact_request,
                 observed_at=exact_time,
-                transactions=participants.transactions,
+                session=participants.session,
                 scope=scope,
             )
             consumed = participants.approvals.consume_in_current_transaction(

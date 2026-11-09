@@ -71,8 +71,8 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         return self.evidence
 
     def grant(self, *, omit=(), caller=None):
-        with self.run_storage.write("fixture_grants") as phase:
-            session = phase.session
+        # Fixture authority is an ordinary service mutation, not a closed Run command.
+        with self.reopen().session() as session, session.transaction() as transaction_scope:
             service = ScopedPermissionGrantService(
                 grants=session.scoped_permissions,
                 events=session.events,
@@ -81,7 +81,7 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
             for capability, risk, scope in self.authority_rows():
                 if scope.schema_id not in omit:
                     service.grant_in_current_transaction(
-                        scope=phase.scope,
+                        scope=transaction_scope,
                         caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
                         capability_name=capability,
                         risk_class=risk,
@@ -97,8 +97,7 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
 
     def revoke(self, selected):
         # A fresh session changes canonical authority after gate construction.
-        with self.run_storage.write("fixture_revoke") as phase:
-            session = phase.session
+        with self.reopen().session() as session, session.transaction() as transaction_scope:
             service = ScopedPermissionGrantService(
                 grants=session.scoped_permissions,
                 events=session.events,
@@ -106,7 +105,7 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
             )
             for capability, risk, scope in selected:
                 service.revoke_in_current_transaction(
-                    scope=phase.scope,
+                    scope=transaction_scope,
                     caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                     capability_name=capability,
                     risk_class=risk,

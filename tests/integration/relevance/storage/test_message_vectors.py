@@ -14,7 +14,15 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.data_layer.relevance.vectors.artifact_values import artifact_value
+from branespace.data_layer.relevance.vectors.records import (
+    SPACE_COLUMNS,
+    space_from_row,
+    space_values,
+)
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionFacetDeclaration,
@@ -32,10 +40,18 @@ from branespace.kernel.domain.relevance.message_source import (
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalTerm,
+    MessageRasterFacet,
     MessageVector,
+    MessageVectorCandidate,
     MessageVectorStorageError,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.contract.models.embedding.test_model_multimodal_embedding_contract import (
+    resolved_target,
+)
+from tests.contract.models.embedding.test_model_multimodal_embedding_contract import (
+    vector_space as multimodal_space,
+)
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
 from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
@@ -81,7 +97,10 @@ def job_metadata(space, facet_id="message.text", *, index_kind=None):
         )
     facets = RelevanceHostProjectionFacetSet.from_declarations(
         source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-        declarations=(RelevanceHostProjectionFacetDeclaration(facet_id, "sha256:" + "8" * 64),),
+        declarations=tuple(
+            RelevanceHostProjectionFacetDeclaration(name, "sha256:" + format(8 + index, "x") * 64)
+            for index, name in enumerate((facet_id,) if isinstance(facet_id, str) else facet_id)
+        ),
     )
     payload.update(
         source_authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
@@ -268,6 +287,151 @@ class MessageVectorContract:
         self.assertEqual(self.read(job, after_message_id=vectors[0].message_id), (vectors[1],))
         self.assertFalse((self.home / "objects").exists())
         self.assertFalse((self.home / "data" / "plugins").exists())
+
+    def test_multimodal_space_reopens_without_losing_semantics(self):
+        space = multimodal_space(target=resolved_target(dimensions=3))
+        job, _, vectors, _ = self.fixture(space=space)
+        self.publish(job, space, vectors)
+        self.publish(job, space, vectors)
+        self.assertEqual(self.read(job), vectors)
+        candidates = tuple(
+            MessageVectorCandidate(item.message_id, item.content_object_id) for item in vectors
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.message_vectors.read_candidates(
+                    job_id=job, vector_space=space, candidates=candidates
+                ),
+                vectors,
+            )
+            for changes in (
+                {"text_query_preprocessing_id": "another.text.query"},
+                {"text_document_preprocessing_id": "another.text.document"},
+                {"raster_query_preprocessing_id": "another.raster.query"},
+                {"raster_document_preprocessing_id": "another.raster.document"},
+                {"retrieval_pairings": ["text:text", "text:raster_image"]},
+            ):
+                changed = ModelMultimodalEmbeddingVectorSpace.from_payload(
+                    {**space.payload, **changes}
+                )
+                with self.subTest(changes=changes), self.assertRaises(MessageVectorStorageError):
+                    session.message_vectors.read_candidates(
+                        job_id=job, vector_space=changed, candidates=candidates
+                    )
+
+    def test_raster_facets_reopen_and_native_material_guards_hold(self):
+        space = multimodal_space(target=resolved_target(dimensions=3))
+        identities = iter((str(uuid4()), "00000000-0000-0000-0000-000000000000"))
+        with patch("branespace.kernel.services.branes.service.new_id",
+                   side_effect=lambda: next(identities, str(uuid4()))):
+            job, _, vectors, _ = self.fixture(
+                count=1, space=space, facet_id=("message.text", "message.image.first")
+            )
+        self.assertEqual(vectors[0].message_id, "00000000-0000-0000-0000-000000000000")
+        image = replace(
+            vectors[0],
+            lexical_terms=(),
+            image_facet=MessageRasterFacet(
+                "message.image.first",
+                "sha256:" + "9" * 64,
+                "sha256:" + "a" * 64,
+            ),
+        )
+        self.publish(job, space, (*vectors, image))
+        self.publish(job, space, (*vectors, image))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            page = session.message_vectors.read_facet_page(job_id=job, limit=1)
+            self.assertEqual(page, (image,))
+            self.assertEqual(
+                session.message_vectors.read_facet_page(job_id=job, after=image.key), vectors
+            )
+            self.assertEqual(session.message_vectors.count(job_id=job), 2)
+        self.assertEqual(self.read(job), vectors)
+        artifact = self.artifact(job, space, image)
+        text_artifact = self.artifact(job, space, vectors[0])
+        self.retire_fixture_job(job)
+        text_job, text_space, text_vectors, _ = self.fixture(count=1)
+        self.publish(text_job, text_space, text_vectors)
+        invalid = (
+            replace(artifact, material_evidence_digest=None),
+            replace(artifact, material_evidence_digest="sha256:" + "z" * 64),
+            replace(text_artifact, material_evidence_digest="sha256:" + "a" * 64),
+            replace(artifact, space_digest=text_space.digest),
+        )
+        for index, value in enumerate(invalid):
+            value = replace(value, artifact_digest="sha256:" + format(index, "064x"))
+            sql = "INSERT INTO relevance_vector_artifacts VALUES (?,?,?,?,?,?,?,?,?)"
+            if index == 1:
+                with (
+                    self.subTest(index=index),
+                    self.provider.session() as session,
+                    session.transaction(),
+                    self.assertRaises(self.native_error),
+                    session.message_vectors._atomic(),
+                ):
+                    self._native_statement(session, sql, value.metadata)
+            else:
+                with (
+                    self.subTest(index=index),
+                    native_immutable_guard(self, sqlserver_code=50024) as session,
+                    session.message_vectors._atomic(),
+                ):
+                    self._native_statement(session, sql, value.metadata)
+        with (
+            native_immutable_guard(self, sqlserver_code=50024) as session,
+            session.message_vectors._atomic(),
+        ):
+            self._native_statement(
+                session,
+                "INSERT INTO relevance_artifact_terms(artifact_digest,token,term_count) VALUES (?,?,?)",
+                (artifact.artifact_digest, "u:" + "a" * 24, 1),
+            )
+
+    def test_multimodal_space_preserves_a_restricted_pairing_set(self):
+        space = multimodal_space(
+            target=resolved_target(
+                dimensions=3, retrieval_pairings=["text:text", "text:raster_image"]
+            )
+        )
+        job, _, vectors, _ = self.fixture(space=space)
+        self.publish(job, space, vectors)
+        self.publish(job, space, vectors)
+        self.assertEqual(self.read(job), vectors)
+
+    def test_native_space_profile_constraints_cannot_mix_text_and_raster(self):
+        columns = ("space_digest", *SPACE_COLUMNS)
+        text = dict(zip(columns, space_values(vector_space()), strict=True))
+        raster = dict(zip(columns, space_values(multimodal_space()), strict=True))
+        invalid = (
+            {**text, "space_schema_id": "unsupported.space.v1"},
+            {**text, "raster_query_preprocessing_id": "raster.query"},
+            {**text, "raster_document_preprocessing_id": "raster.document"},
+            {**text, "pairing_text_text": 1},
+            {**raster, "raster_query_preprocessing_id": None},
+            {**raster, "raster_document_preprocessing_id": None},
+            {**raster, "raster_query_preprocessing_id": ""},
+            {**raster, "raster_document_preprocessing_id": ""},
+            {**raster, "pairing_text_raster": 0, "pairing_raster_text": 0},
+            {**raster, "pairing_text_text": 2},
+            {**raster, "pairing_text_raster": 2},
+            {**raster, "pairing_raster_text": 2},
+            {**raster, "pairing_raster_raster": 2},
+        )
+        statement = (
+            "INSERT INTO relevance_vector_spaces("
+            + ",".join(columns)
+            + ") VALUES ("
+            + ",".join("?" for _ in columns)
+            + ")"
+        )
+        with self.provider.session() as session, session.transaction():
+            for row in invalid:
+                with (
+                    self.subTest(row=row),
+                    self.assertRaises(self.native_error),
+                    session.message_vectors._atomic(),
+                ):
+                    self._native_statement(session, statement, tuple(row[key] for key in columns))
 
     def test_wrong_content_and_missing_message_leave_no_generation(self):
         job, space, vectors, _ = self.fixture()
@@ -456,8 +620,8 @@ class MessageVectorContract:
             self._native_statement(
                 session,
                 "INSERT INTO relevance_vector_artifacts(artifact_digest,scope_digest,source_kind,"
-                "source_id,version_id,facet_digest,content_object_id,space_digest) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "source_id,version_id,facet_digest,content_object_id,space_digest,material_evidence_digest) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 artifact.metadata,
             )
             # Valid artifact/source/space foreign keys isolate the native byte
@@ -652,6 +816,39 @@ class MessageVectorContract:
 
 class SQLiteMessageVectorTests(MessageVectorContract, SQLiteVectorFixture, unittest.TestCase):
     engine = "sqlite"
+
+    def test_existing_text_space_survives_forward_migration(self):
+        from contextlib import closing
+
+        from branespace.data_layer.sqlite.database.manager import (
+            connect_database,
+            load_migrations,
+            run_migrations,
+        )
+
+        migrations = load_migrations()
+        preceding = tuple(item for item in migrations if item.version < "0037")
+        space = vector_space()
+        with closing(connect_database(self.home / "space-upgrade.sqlite3")) as database:
+            run_migrations(database, preceding)
+            columns = tuple(
+                key
+                for key in space.payload
+                if key not in ("schema_id", "encoding", "distance_metric")
+            )
+            with database:
+                database.execute(
+                    "INSERT INTO relevance_vector_spaces(space_digest,"
+                    + ",".join(columns)
+                    + ") VALUES ("
+                    + ",".join("?" for _ in range(len(columns) + 1))
+                    + ")",
+                    (space.digest, *(space.payload[key] for key in columns)),
+                )
+            self.assertEqual(run_migrations(database, migrations), len(migrations) - len(preceding))
+            row = database.execute("SELECT * FROM relevance_vector_spaces").fetchone()
+            self.assertEqual(space_from_row(row), space)
+            self.assertEqual(run_migrations(database, migrations), 0)
 
     def test_lexical_representation_rejects_invalid_and_ambiguous_terms(self):
         for token, count in (

@@ -664,11 +664,11 @@ class RecordVectorContract:
         first = self.read_records(job, limit=1)
         self.assertEqual(first, vectors[:1])
         self.assertEqual(self.read_records(job, after=first[0].source.key), vectors[1:])
-        with self.provider.session(readonly=True) as session:
-            with self.assertRaises(TransactionScopeError):
-                session.record_vectors.count(job_id=job)
-            with session.read_snapshot():
-                self.assertEqual(session.record_vectors.count(job_id=job), 4)
+        with self.assertRaises(TransactionScopeError), self.provider.session(readonly=True) as session:
+            session.record_vectors.count(job_id=job)
+        # A rejected read may retire its participant; valid reads use a new owner.
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.record_vectors.count(job_id=job), 4)
         row = rows[0]
         with self.provider.session() as session, session.transaction():
             event = session.events.append(
@@ -786,7 +786,8 @@ class RecordVectorContract:
             ),
             (
                 "INSERT INTO relevance_vector_artifacts(artifact_digest,scope_digest,source_kind,"
-                "source_id,version_id,facet_digest,content_object_id,space_digest) VALUES (?,?,?,?,?,?,?,?)",
+                "source_id,version_id,facet_digest,content_object_id,space_digest,material_evidence_digest) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 tuple(foreign),
             ),
             (

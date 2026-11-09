@@ -130,6 +130,42 @@ class SequentialAgentRunCancellationIntegrityFence:
     ) -> None:
         """Admit only the exact currentness state implied by the reason."""
 
+        result = self._inspect_currentness(scope, job, run, delegation)
+        _require_cancellation_currentness_result(result, reason_code=reason_code)
+        _require_live_sequential_root(job, run, delegation)
+
+    def require_requested_cancellation_current_in_transaction(
+        self, *, scope, job, run, delegation,
+    ) -> str:
+        """Select the original Run owner's reason inside the revocation writer."""
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+
+        self._transactions.require_active(scope)
+        self._storage_phase.require(scope=scope)
+        if (type(self._currentness) is not FunctionToolRunCurrentness
+                or not self._currentness._turn_cancellation_requested(
+                    storage_phase=self._storage_phase)):
+            raise SequentialCancellationIntegrityError("exact turn cancellation is unproven.")
+        live = self._currentness
+        if not live._lineage.matches(
+            captured_job=live._job, captured_run=live._run,
+            captured_delegation=live._delegation, binding=live._binding,
+            authority_scope=live._authority, job=job, run=run, delegation=delegation,
+        ):
+            raise SequentialCancellationIntegrityError("cancellation invocation changed.")
+        result = self._inspect_currentness(scope, job, run, delegation)
+        if type(result) is not SequentialExecutionCurrentnessResult:
+            raise SequentialCancellationIntegrityError("cancellation currentness result is malformed.")
+        reason = ("outer_authority_revoked"
+                  if result.state is SequentialExecutionCurrentnessState.DENIED
+                  else "operator_cancelled")
+        _require_cancellation_currentness_result(result, reason_code=reason)
+        _require_live_sequential_root(job, run, delegation)
+        return reason
+
+    def _inspect_currentness(self, scope, job, run, delegation):
         self._transactions.require_active(scope)
         self._storage_phase.require(scope=scope)
         _require_live_sequential_root(job, run, delegation)
@@ -145,8 +181,7 @@ class SequentialAgentRunCancellationIntegrityFence:
             raise SequentialCancellationCurrentnessUnavailable(
                 "sequential cancellation currentness is unavailable."
             ) from None
-        _require_cancellation_currentness_result(result, reason_code=reason_code)
-        _require_live_sequential_root(job, run, delegation)
+        return result
 
     def invalidate_pending_computer_approval_in_transaction(
         self,

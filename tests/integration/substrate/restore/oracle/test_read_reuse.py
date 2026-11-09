@@ -489,6 +489,68 @@ class OracleReadReuseTests(OracleRestoreFixture):
         self.assertIsNone(self.connection_owner._structural_profile)
         self.assertNotEqual(self.read_identity(), before)
 
+    def test_short_text_parameters_preserve_values_and_warm_transport(self):
+        import oracledb
+
+        from branespace.data_layer.oracle.database.statements import row
+
+        before = self.read_identity()
+        with patch("oracledb.connect", wraps=oracledb.connect) as opened:
+            for value in ("synthetic   ", "x" * 4000, "🪐" * 1000, None):
+                with self.subTest(value_length=None if value is None else len(value)):
+                    with self.reader.session(readonly=True) as session, session.read_snapshot():
+                        result = row(
+                            session._connection,
+                            "SELECT :value AS text_value, "
+                            "CASE WHEN :value IS NULL THEN 1 ELSE 0 END AS is_null FROM dual",
+                            {"value": value},
+                            clob_parameters=("value",),
+                        )
+                        self.assertEqual(
+                            result, {"text_value": value, "is_null": int(value is None)}
+                        )
+                    self.assertEqual(self.read_identity(), before)
+            opened.assert_not_called()
+
+    def test_empty_and_long_text_preserve_values_and_discard_locator_transport(self):
+        import oracledb
+
+        from branespace.data_layer.oracle.database.statements import row
+
+        statement = (
+            "SELECT :value AS text_value, "
+            "CASE WHEN :value IS NULL THEN 1 ELSE 0 END AS is_null, "
+            "DBMS_LOB.GETLENGTH(:value) AS clob_length FROM dual"
+        )
+        for value in ("", "x" * 4001, "🪐" * 1001, "x" * 32000):
+            with self.subTest(value_length=len(value)):
+                before = self.read_identity()
+                with patch("oracledb.connect", wraps=oracledb.connect) as opened:
+                    with self.reader.session(readonly=True) as session, session.read_snapshot():
+                        reference = row(
+                            session._connection,
+                            statement,
+                            {"value": session._connection.createlob(oracledb.DB_TYPE_CLOB, value)},
+                        )
+                        result = row(
+                            session._connection,
+                            statement,
+                            {"value": value},
+                            clob_parameters=("value",),
+                        )
+                        self.assertEqual(result, reference)
+                        self.assertEqual(result["is_null"], 0)
+                        if value:
+                            self.assertEqual(result["text_value"], value)
+                        else:
+                            # The driver's scalar fetch may map an empty LOB
+                            # to None; its native value must remain non-NULL.
+                            self.assertEqual(result["clob_length"], 0)
+                    self.assertEqual(self.connection_owner.state().owned, 0)
+                    self.assertNotEqual(self.read_identity(), before)
+                    self.assertEqual(opened.call_count, 1)
+        self.assertEqual(self.connection_owner.state().cleanup_failures, 0)
+
     def test_lob_escape_has_one_explicit_discard_and_one_replacement(self):
         import oracledb
 

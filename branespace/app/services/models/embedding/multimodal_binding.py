@@ -171,6 +171,8 @@ def resolve_projection_embedding_binding(
     model_id,
     _mounted_runtime=None,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ):
     """Choose a contract using validated model evidence, never a provider name."""
     plugin_source_roots = tuple(plugin_source_roots)
@@ -182,6 +184,8 @@ def resolve_projection_embedding_binding(
         model_id=model_id,
         _mounted_runtime=_mounted_runtime,
         storage_provider=storage_provider,
+        **({} if _before_current_read is None else {"_before_current_read": _before_current_read}),
+        **({} if _after_current_read is None else {"_after_current_read": _after_current_read}),
     )
     if type(option.vector_space) is ModelEmbeddingVectorSpace:
         contract_id, contract_digest = MODEL_EMBED_CONTRACT_ID, MODEL_EMBED_CONTRACT_DIGEST

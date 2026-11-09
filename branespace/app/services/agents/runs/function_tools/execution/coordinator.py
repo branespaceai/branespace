@@ -95,12 +95,15 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
     report_run_failure,
 )
+from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
+    require_function_tool_initial_input,
+)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
 )
 from branespace.app.services.agents.tools.authority.leaf import (
-    prepared_function_tool_leaves,
+    captured_function_tool_leaf_scopes,
 )
 from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
@@ -299,7 +302,7 @@ def _execute_function_tool_launch(
                 binding=claim.binding,
                 authority_scope=claim.authority_scope,
             )
-            live, callbacks, values, skills = _callbacks(
+            live, callbacks, values, skills, admit_disclosure = _callbacks(
                 resources,
                 prepared,
                 claim,
@@ -385,6 +388,7 @@ def _execute_function_tool_launch(
                 terminalizer,
                 claim,
                 live,
+                before_disclosure=admit_disclosure,
                 live_control_ready=live_control_ready,
                 provisional_response_ready=(
                     provisional_response_ready if prepared.construction is None else None
@@ -431,7 +435,7 @@ def _callbacks(
     )
     leaves = tuple(
         FunctionToolLeafScope(authority.schema_id, authority.payload)
-        for _, authority, _, _ in prepared_function_tool_leaves(profile)
+        for authority in captured_function_tool_leaf_scopes(profile)
     )
     # Capture the Run's initialization facts in one explicit read phase.
     # Presenter callbacks and execution begin only after native cleanup.
@@ -451,6 +455,9 @@ def _callbacks(
         resources.callback(live.close)
         if live._turn != expected_turn:
             raise RuntimeError(_UNAVAILABLE)
+        require_function_tool_initial_input(
+            consent=prepared, turn=live._turn, storage=phase.session,
+        )
         admission = FunctionToolRunAdmission(
             **persistence,
             binding=claim.binding,
@@ -566,7 +573,15 @@ def _callbacks(
         local_executor=local_executor,
     )
     resources.callback(callbacks.close)
-    return live, callbacks, values, skills
+
+    def admit_disclosure():
+        with storage.read("run.initial_disclosure") as phase:
+            admission.require_initial_disclosure(phase=phase, scope=phase.scope)
+            require_function_tool_initial_input(
+                consent=prepared, turn=live._turn, storage=phase.session,
+            )
+
+    return live, callbacks, values, skills, admit_disclosure
 
 
 def _operation_presenter(
@@ -753,6 +768,7 @@ def _execute(
     claim,
     live,
     *,
+    before_disclosure,
     live_control_ready,
     provisional_response_ready=None,
 ):
@@ -771,7 +787,9 @@ def _execute(
                         delegation=claim.delegation,
                     )
                 )
-            provider_result = worker.execute(semantic_input=semantic, host_callbacks=host)
+            provider_result = worker.execute(
+                semantic_input=semantic, host_callbacks=host, before_disclosure=before_disclosure,
+            )
         except AgentRunSequentialWorkerAgentResultInvalidError:
             failure = "agent_result_invalid"
         except (
@@ -903,7 +921,7 @@ def _begin_requested_cancellation(host, claim, live, terminalizer, *, after_work
             delegation_id=claim.delegation.delegation_id,
             expected_delegation_revision=delegation.revision,
             owner=host,
-            reason_code="operator_cancelled",
+            reason_code=None,
             revoked_at=timestamp,
             closed_at=timestamp,
         )

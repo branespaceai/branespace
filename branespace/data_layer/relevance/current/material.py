@@ -1,7 +1,7 @@
 """Ephemeral live text-source authority in the exact operation observation.
 
 The original private-session and canonical ownership decoders remain owners of
-their invariants. Only raw authority coordinates enter independent confirmation;
+their invariants. Raw authority and eligibility facts enter independent confirmation;
 mutable title/activity metadata does not become a new dependency.
 """
 
@@ -114,6 +114,7 @@ class TextMaterialComponents:
             ProjectionTextMaterialFact(
                 key, None if key not in messages else messages[key].conversation_id,
                 None if key not in messages else conversations.get(messages[key].conversation_id),
+                None if key not in messages else messages[key].eligible,
             )
             for key in request.message_ids
         )

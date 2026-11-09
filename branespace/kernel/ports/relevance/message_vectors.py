@@ -1,4 +1,4 @@
-"""Selected-storage custody for text vectors of immutable conversation messages.
+"""Selected-storage custody for facets of immutable conversation messages.
 
 This is an internal persistence participant, not a plugin SQL facade or a grant.
 The maintenance/query owner supplies current authority and chooses the exact Job.
@@ -11,6 +11,9 @@ from typing import Protocol
 from uuid import UUID
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
@@ -49,11 +52,41 @@ class MessageLexicalTerm:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class MessageRasterFacet:
+    """Host-sealed material identity; no file bytes or independent source authority.
+
+    The evidence digest commits the canonical artifact version, content and
+    representation recipe. The source owner revalidates that proof before
+    material/vector release; a digest alone never grants artifact access.
+    """
+
+    facet_id: str
+    facet_declaration_digest: str
+    material_evidence_digest: str
+
+    def __post_init__(self):
+        if (
+            type(self.facet_id) is not str
+            or len(self.facet_id) > 255
+            or re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", self.facet_id) is None
+            or self.facet_id == "message.text"
+            or any(
+                type(value) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None
+                for value in (self.facet_declaration_digest, self.material_evidence_digest)
+            )
+        ):
+            raise MessageVectorStorageError("Message raster facet is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class MessageVector:
     message_id: str
+    # The immutable message-body root, including for a derived image facet.
+    # Raster material has its separate exact evidence in image_facet.
     content_object_id: ObjectId
     vector_f32le: bytes
     lexical_terms: tuple[MessageLexicalTerm, ...]
+    image_facet: MessageRasterFacet | None = None
 
     def __post_init__(self) -> None:
         require_message_vector_id(self.message_id)
@@ -65,11 +98,22 @@ class MessageVector:
             or type(self.lexical_terms) is not tuple
             or len(self.lexical_terms) > 2048
             or any(type(item) is not MessageLexicalTerm for item in self.lexical_terms)
+            or (
+                self.image_facet is not None
+                and (type(self.image_facet) is not MessageRasterFacet or self.lexical_terms)
+            )
         ):
             raise MessageVectorStorageError("Message vector representation is invalid.")
         tokens = tuple(item.token for item in self.lexical_terms)
         if tokens != tuple(sorted(set(tokens))):
             raise MessageVectorStorageError("Message lexical terms must be unique and ordered.")
+
+    @property
+    def key(self):
+        return (
+            self.message_id,
+            "message.text" if self.image_facet is None else self.image_facet.facet_id,
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -126,11 +170,21 @@ class MessageVectorSearch:
 class MessageVectorCandidate:
     message_id: str
     content_object_id: ObjectId
+    image_facet: MessageRasterFacet | None = None
 
     def __post_init__(self):
         require_message_vector_id(self.message_id)
-        if type(self.content_object_id) is not ObjectId:
+        if type(self.content_object_id) is not ObjectId or (
+            self.image_facet is not None and type(self.image_facet) is not MessageRasterFacet
+        ):
             raise MessageVectorStorageError("Native message vector candidate is invalid.")
+
+    @property
+    def key(self):
+        return (
+            self.message_id,
+            "message.text" if self.image_facet is None else self.image_facet.facet_id,
+        )
 
 
 class MessageVectorStore(Protocol):
@@ -145,7 +199,7 @@ class MessageVectorStore(Protocol):
         ...
 
     def count(self, *, job_id: str) -> int:
-        """Count currently eligible stored messages in the caller's snapshot.
+        """Count currently eligible stored message facets in the caller's snapshot.
 
         This performs no vector/material reads and grants no query authority.
         A generation with no retained vectors has count zero.
@@ -156,7 +210,7 @@ class MessageVectorStore(Protocol):
         self,
         *,
         job_id: str,
-        vector_space: ModelEmbeddingVectorSpace,
+        vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
         candidates: tuple[MessageVectorCandidate, ...],
     ) -> tuple[MessageVector, ...]:
         """Hydrate at most 32 exact candidate references in the caller's snapshot.
@@ -185,7 +239,7 @@ class MessageVectorStore(Protocol):
         self,
         *,
         job_id: str,
-        vector_space: ModelEmbeddingVectorSpace,
+        vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
         vectors: tuple[MessageVector, ...],
         scope: TransactionScope,
     ) -> None:
@@ -214,8 +268,19 @@ class MessageVectorStore(Protocol):
     ) -> tuple[MessageVector, ...]:
         """Read a bounded page under the caller's coherent storage snapshot.
 
-        Only currently eligible source messages are returned, in message-ID
+        Only currently eligible text facets are returned, in message-ID
         order. This storage read is not ANN, query authorization or promotion
         evidence; the owning workflow must still validate those boundaries.
+        """
+        ...
+
+    def read_facet_page(
+        self, *, job_id: str, after: tuple[str, str] | None = None, limit: int = 32
+    ) -> tuple[MessageVector, ...]:
+        """Read text and raster facets ordered by (message ID, facet ID).
+
+        Image evidence is exact persisted material identity, not authority.
+        The source owner must revalidate the canonical artifact graph before
+        vector disclosure and again before releasing any resulting claim.
         """
         ...

@@ -260,7 +260,7 @@ class AcquisitionFence(NativeCallMeter):
 
     def _record_native(self, frame, event, operation):
         super()._record_native(frame, event, operation)
-        if not self._turn_active:
+        if not self._turn_active or not event.startswith("c_"):
             return
         native = getattr(operation, "__self__", None)
         method = getattr(operation, "__name__", None)

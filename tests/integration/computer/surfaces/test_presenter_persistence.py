@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.approvals import presenter
 from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
@@ -19,7 +20,7 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervision_plans import (
     ComputerExecutionChallengeToken,
@@ -41,11 +42,9 @@ from tests.support.computer.surfaces.terminals import _FakeTerminal, _open_fake_
 class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
-
-    def tearDown(self) -> None:
-        self._tmpdir.cleanup()
+        initialize_selected_core(self.app_home)
 
     def _assert_durable_transition(
         self,

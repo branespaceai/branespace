@@ -2,6 +2,7 @@
 
 from branespace.data_layer.relevance.vectors.artifact_values import (
     artifact_value,
+    inherited_scope_coordinates,
     require_operation_outputs,
     scope_coordinates,
 )
@@ -27,7 +28,9 @@ class PostgreSQLVectorArtifacts:
             self.db.execute(
                 "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
-                + ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                + ") VALUES ("
+                + ",".join("%s" for _ in range(len(SPACE_COLUMNS) + 1))
+                + ")",
                 space_values(vector_space),
             )
         elif space_from_row(existing) != vector_space:
@@ -64,8 +67,22 @@ class PostgreSQLVectorArtifacts:
             (job_id,),
         )
 
+    def coordinates(self, parent):
+        if parent.base_generation is None:
+            return scope_coordinates(parent)
+        base = self.generation(parent.base_generation.job_id)
+        scope = (
+            None
+            if base is None
+            else self.row(
+                "SELECT * FROM relevance_artifact_scopes WHERE scope_digest=%s",
+                (base["scope_digest"],),
+            )
+        )
+        return inherited_scope_coordinates(parent, base, scope)
+
     def ensure(self, parent):
-        coordinates = scope_coordinates(parent)
+        coordinates = self.coordinates(parent)
         current = self.generation(parent.job_id, lock=True)
         base_id = None if parent.base_generation is None else parent.base_generation.job_id
         epoch = parent.authorization.target_generation.generation
@@ -104,8 +121,11 @@ class PostgreSQLVectorArtifacts:
 
     def retain(self, parent, space, vectors):
         """Retain only the caller's bounded new outputs, never hydrate a base corpus."""
-        artifacts = tuple(artifact_value(parent, space, item) for item in vectors)
-        self.ensure(parent)
+        generation = self.ensure(parent)
+        artifacts = tuple(
+            artifact_value(parent, space, item, scope_digest=generation["scope_digest"])
+            for item in vectors
+        )
         private = self.rows(
             "SELECT source_id,facet_digest,artifact_digest,operation_id FROM relevance_vector_changes "
             "WHERE job_id=%s AND (source_id,facet_digest) IN ("
@@ -183,7 +203,7 @@ class PostgreSQLVectorArtifacts:
             ):
                 raise ProjectionGenerationError("Vector artifact payload conflicts.")
         self.execute_many(
-            "INSERT INTO relevance_vector_artifacts VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO relevance_vector_artifacts VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (item.metadata for item in artifacts if item.artifact_digest not in old_metadata),
         )
         missing = tuple(item for item in artifacts if item.artifact_digest not in old_payload)

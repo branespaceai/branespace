@@ -58,11 +58,8 @@ features, embeddings, scores, ranks, indexes, and federation output are derived
 and replaceable; they never become branes, relations, events, canonical record
 truth, or universal confidence.
 
-Providers may use embeddings, lexical, graph, temporal, symbolic, domain-specific or hybrid evidence without inventing vectors or cosine scores.
-
 ### Generic Relevance Grammar
 
-The exact public identities are:
 ```text
 contract steward       ai.branespace.core.relevance
 capability             relevance.query
@@ -215,9 +212,8 @@ the threshold or any contribution is unqualified; identify unfilterable evidence
 This is not cross-provider normalization or calibration: model spaces may have different
 distributions. Providers retain query aggregation; the control does not imply latest-prompt-only relevance.
 Filtered pages never prove no match. Rank-derived salience cannot replace absent cosine.
-Compared with discarding scores or mislabeling ranks, optional disclosure retains useful
-evidence without excluding unscored sources. Canonical reads, freshness, permissions,
-identity and ordering stay unchanged; no durable state, effect, index or egress is added.
+Canonical reads, freshness, permissions, identity and ordering stay unchanged;
+no durable state, effect, index or egress is added.
 
 ### Projection Lifecycle, Freshness, And Deletion
 
@@ -285,12 +281,11 @@ connection, secret resolver, provider selection, or ambient service.
 ### Explicit Non-Goals
 
 This decision does not choose HNSW, pgvector, cosine, a model, chunker, reranker,
-database, layout, UI, endpoint, or benchmark. It admits no universal vector space,
-Core-owned ranking, ambient database access, arbitrary vector contribution, durable
-similarity relation, implicit mirror, synchronization, offline remote fallback,
-cross-authority transaction, automatic fetch, or unvalidated result. Multimodal
-decoding, image-region extraction, artifact-byte release, remote provisioning,
-tenancy, billing, and Agent disclosure remain separate boundaries.
+database, layout, UI, endpoint, or benchmark. Universal vector spaces, ambient
+database access, cross-authority transactions, automatic fetch and unvalidated
+results remain unadmitted. Multimodal decoding, image-region extraction,
+artifact-byte release, remote provisioning, tenancy, billing and Agent disclosure
+remain separate boundaries.
 
 ## Alternatives Considered
 

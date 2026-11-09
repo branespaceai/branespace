@@ -1,8 +1,12 @@
 """Catalog lineage and currentness; historical reads never authorize dispatch."""
 
+from dataclasses import dataclass
+from types import NotImplementedType
 from typing import Protocol
 
+from branespace.kernel.domain.substrate.connections import ConnectionRecord
 from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
+from branespace.kernel.domain.tools.remote.client_selections import SavedRemoteClientSelection
 from branespace.kernel.domain.tools.remote.operations import (
     CatalogOperation,
     CatalogOperationRecord,
@@ -22,12 +26,35 @@ class CatalogCompareAndSetLost(CatalogPersistenceUnavailable):
     """The exact catalog prefix cannot make the requested transition."""
 
 
+@dataclass(frozen=True, slots=True)
+class PublicSavedBindingFacts:
+    """Canonical facts from one phase; no capability, readiness or release decision."""
+
+    original: CatalogOperation
+    readiness_revision: int
+    readiness: CatalogOperation
+    selection: SavedRemoteClientSelection | None
+    connection: ConnectionRecord
+    connection_revision: int
+
+
 class CatalogOperationStore(Protocol):
     def get(self, operation_id: str) -> CatalogOperation | None: ...
 
     def get_many(self, operation_ids: tuple[str, ...]) -> tuple[CatalogOperation | None, ...]: ...
 
     def historical_observation_at(self, revision: int) -> CatalogOperation: ...
+
+    def public_saved_binding_facts(
+        self, revision: int, *, source_id: str, readiness_revision: int,
+        scope: TransactionScope | None = None,
+    ) -> PublicSavedBindingFacts | NotImplementedType:
+        """Optional complete pinned public facts in the caller's exact phase.
+
+        Unsupported composition returns NotImplemented before acquiring facts;
+        callers retain ordinary repository dispatch. This never renews readiness.
+        """
+        return NotImplemented
 
     def observation_at(self, revision: int) -> CatalogOperation: ...
 

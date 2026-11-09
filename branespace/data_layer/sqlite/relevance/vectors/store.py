@@ -13,6 +13,7 @@ from branespace.data_layer.relevance.vectors.records import (
     lexical_terms_from_rows,
     message_from_row,
     require_candidates,
+    require_facet_page,
     require_page,
     require_publication,
     space_from_row,
@@ -73,7 +74,9 @@ class SQLiteMessageVectorStore:
             self._execute(
                 "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
-                + ") VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                + ") VALUES ("
+                + ",".join("?" for _ in range(len(SPACE_COLUMNS) + 1))
+                + ")",
                 space_values(vector_space),
             )
         elif space_from_row(existing) != vector_space:
@@ -100,7 +103,7 @@ class SQLiteMessageVectorStore:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (?,?)",
-            versions,
+            tuple(dict.fromkeys(versions)),
         )
         self._artifacts.retain(parent, vector_space, vectors)
 
@@ -154,6 +157,7 @@ class SQLiteMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=? AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id IN (" + markers + ")",
             (job_id, *(item.message_id for item in candidates)),
         )
@@ -176,6 +180,7 @@ class SQLiteMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=? AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id" + comparison + "? ORDER BY v.message_id LIMIT ?",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
@@ -201,12 +206,49 @@ class SQLiteMessageVectorStore:
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=? AND s.eligible=1 "
+            "AND v.facet_id='message.text' "
             "AND v.message_id" + comparison + "? ORDER BY v.message_id LIMIT ?",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
         terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
         return tuple(
             message_from_row(item, vector_space, terms.get(item["message_id"], ()))
+            for item in values
+        )
+
+    def read_facet_page(self, *, job_id, after=None, limit=32):
+        self._require_readable()
+        require_facet_page(job_id, after, limit)
+        descriptor = self._row(
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=?",
+            (job_id,),
+        )
+        if descriptor is None:
+            raise MessageVectorStorageError("Message vector generation is unavailable.")
+        space = space_from_row(descriptor)
+        cursor = after or ("00000000-0000-0000-0000-000000000000", "")
+        values = self._rows(
+            "SELECT v.message_id,m.content_object_id,v.vector_data,v.facet_id,"
+            "v.facet_digest,v.material_evidence_digest "
+            "FROM relevance_message_vectors v "
+            "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
+            "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
+            "AND s.content_object_id=m.content_object_id WHERE v.job_id=? AND s.eligible=1 "
+            "AND (v.message_id>? OR (v.message_id=? AND v.facet_id>?)) "
+            "ORDER BY v.message_id,v.facet_id LIMIT ?",
+            (job_id, cursor[0], cursor[0], cursor[1], limit),
+        )
+        terms = self._read_terms(
+            job_id,
+            tuple(item["message_id"] for item in values if item["facet_id"] == "message.text"),
+        )
+        return tuple(
+            message_from_row(
+                item,
+                space,
+                terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
+            )
             for item in values
         )
 

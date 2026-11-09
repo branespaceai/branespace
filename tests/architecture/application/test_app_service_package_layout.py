@@ -220,6 +220,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_choices.py",
                 "function_tool_dependencies.py",
                 "function_tool_grant_reviews.py",
+                "function_tool_grant_storage.py",
                 "function_tools.py",
                 "legacy_computer_selection.py",
                 "managed_standard_identity.py",

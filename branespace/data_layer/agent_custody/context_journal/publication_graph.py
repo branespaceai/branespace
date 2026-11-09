@@ -19,33 +19,12 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from .graph import _insert
 
 
-class PublicationGraph:
-    def __init__(self, phase, command, dialect):
-        self.phase, self.command, self.dialect = phase, command, dialect
+class ContextGraph:
+    """Projection builder shared by two closed Context persistence commands."""
+
+    def __init__(self, phase, *, principal, actor_id, dialect):
+        self.phase, self.principal, self.actor_id, self.dialect = phase, principal, actor_id, dialect
         self.relations, self.ownerships = [], []
-        # Principal/space/operation were proved by the original acquisition;
-        # this unchanged writer cannot lose those parents. Check only further
-        # relation targets, including callers with custom source validators.
-        targets, created = set(), set()
-        existing = dict(command.existing_summaries)
-
-        def target(unit):
-            if unit.role != "summary":
-                targets.update(source.source_id for source in unit.sources)
-            elif unit.handle not in created:
-                parent = existing.get(unit.handle)
-                if parent is None:
-                    raise BraneValidationError("Context summary parent is unavailable.")
-                targets.add(parent)
-
-        for derived in command.summaries:
-            targets.update(source.source_id for source in derived.unit.sources)
-            for item in derived.inputs:
-                target(item)
-            created.add(derived.unit.handle)
-        for unit in command.units:
-            target(unit)
-        self._require_targets(tuple(sorted(targets)))
 
     def _require_targets(self, targets):
         # The old registry checked each participant individually. Preserve
@@ -69,7 +48,7 @@ class PublicationGraph:
     def append(self, kind, source, payload):
         return self.phase.session.events.append_in_current_transaction(
             scope=self.phase.scope, event_type=kind, source=source,
-            actor_id=self.command.request.actor_id, payload=payload,
+            actor_id=self.actor_id, payload=payload,
         )
 
     def owned_brane(self, kind):
@@ -78,7 +57,7 @@ class PublicationGraph:
                             {"brane_id": identity, "brane_type": kind})
         _insert(self.phase, self.dialect, "branes", ("id", "brane_type", "source_event_id"),
                 ((identity, kind, event.id),))
-        principal = self.command.request.principal
+        principal = self.principal
         relation_id, ownership_event = self.link(RESOURCE_OWNERSHIP_RELATION_TYPE,
             ("resource", "brane", identity), ("owner", "brane", principal.principal_id),
             ("space", "brane", principal.private_space_id))
@@ -126,3 +105,32 @@ class PublicationGraph:
                 )) as cursor:
                     if cursor.rowcount != sum(len(row[3]) * (len(row[3]) - 1) for row in selected):
                         raise TransactionScopeError("Context publication adjacency is incomplete.")
+
+
+class PublicationGraph(ContextGraph):
+    def __init__(self, phase, command, dialect):
+        super().__init__(phase, principal=command.request.principal,
+                         actor_id=command.request.actor_id, dialect=dialect)
+        # Principal/space/operation were proved by the original acquisition;
+        # this unchanged writer cannot lose those parents. Check only further
+        # relation targets, including callers with custom source validators.
+        targets, created = set(), set()
+        existing = dict(command.existing_summaries)
+
+        def target(unit):
+            if unit.role != "summary":
+                targets.update(source.source_id for source in unit.sources)
+            elif unit.handle not in created:
+                parent = existing.get(unit.handle)
+                if parent is None:
+                    raise BraneValidationError("Context summary parent is unavailable.")
+                targets.add(parent)
+
+        for derived in command.summaries:
+            targets.update(source.source_id for source in derived.unit.sources)
+            for item in derived.inputs:
+                target(item)
+            created.add(derived.unit.handle)
+        for unit in command.units:
+            target(unit)
+        self._require_targets(tuple(sorted(targets)))

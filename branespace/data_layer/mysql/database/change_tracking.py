@@ -49,7 +49,7 @@ def install_change_tracking(connection):
 
 @dataclass(frozen=True, slots=True)
 class MutationProfile:
-    """Exact audited inputs, retained only by one database-serialized writer."""
+    """Audited inputs; reuse requires fresh protected maintenance evidence."""
 
     context: tuple[str, str, str]
     namespace_revision: int | None
@@ -153,6 +153,43 @@ def readonly_revision(connection, transactions):
     ):
         return None
     return record["namespace"], record["revision"]
+
+
+def writer_profile_dependencies(connection):
+    """Fresh complete dependencies after this writer acquired its database gate.
+
+    Namespace draining need not change the schema head. Read both in the first
+    protected snapshot, with native context, before selecting an audited profile.
+    This is not admission or a replacement for the original native witnesses.
+    """
+    from branespace.data_layer.transactions.schema_maintenance import decode_head
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    records = rows(connection,
+        "SELECT head.*,DATABASE() AS profile_database,CURRENT_USER() AS profile_principal,"
+        "CURRENT_ROLE() AS profile_roles,namespace.revision AS profile_namespace_revision,"
+        "namespace.phase AS profile_namespace_phase FROM core_schema_current head "
+        "LEFT JOIN (SELECT revision,phase FROM managed_namespace_history "
+        "ORDER BY revision DESC LIMIT 1) namespace ON 1=1 LIMIT 2")
+    if len(records) != 1:
+        raise CoreStorageUnavailable("Writer structural dependencies are missing or ambiguous.")
+    head = dict(records[0])
+    try:
+        context = tuple(head.pop(name) for name in (
+            "profile_database", "profile_principal", "profile_roles"))
+        revision = head.pop("profile_namespace_revision")
+        phase = head.pop("profile_namespace_phase")
+    except KeyError:
+        raise CoreStorageUnavailable("Writer structural dependencies are malformed.") from None
+    head = decode_head((head,))
+    if (head["complete"] != 1 or any(type(value) is not str or not value for value in context)
+            or context[2] != "NONE"):
+        return None
+    if (revision, phase) != (None, None) and (
+        type(revision) is not int or not 1 <= revision < 2**63 or phase != "ready"
+    ):
+        return None
+    return head, context, revision
 
 
 def capture_mutation_profile(connection):

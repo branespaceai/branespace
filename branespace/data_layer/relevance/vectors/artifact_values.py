@@ -9,6 +9,7 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVector,
     MessageVectorStorageError,
 )
+from branespace.kernel.ports.relevance.projection_generations import ProjectionGenerationError
 from branespace.kernel.ports.relevance.record_vectors import RecordVector
 
 
@@ -20,6 +21,44 @@ def scope_coordinates(parent):
     route = parent.maintenance_route_digest
     space = parent.authorization.target_generation.projection_space_digest
     return digest(["projection.artifact.scope.v1", route, space]), route, space
+
+
+def inherited_scope_coordinates(parent, base, scope):
+    """Keep immutable artifact custody across a host-proved compatible handoff.
+
+    The current Job retains its own route and authority. Its exact published
+    base identifies the physical lineage, including through multiple handoffs;
+    the base's current route need not be the lineage's original route.
+    """
+    expected = parent.base_generation
+    if (
+        expected is None
+        or base is None
+        or scope is None
+        or base["job_id"] != expected.job_id
+        or base["epoch"] != expected.generation
+        or base["published_epoch"] != expected.generation
+        or base["retired"]
+        or parent.authorization.target_generation.generation <= expected.generation
+        or scope["scope_digest"] != base["scope_digest"]
+        or scope["projection_space_digest"] != expected.projection_space_digest
+        or scope["projection_space_digest"]
+        != parent.authorization.target_generation.projection_space_digest
+        or scope["scope_digest"]
+        != digest(
+            [
+                "projection.artifact.scope.v1",
+                scope["maintenance_route_digest"],
+                scope["projection_space_digest"],
+            ]
+        )
+    ):
+        raise ProjectionGenerationError("Published base membership is unavailable.")
+    return (
+        scope["scope_digest"],
+        scope["maintenance_route_digest"],
+        scope["projection_space_digest"],
+    )
 
 
 def source_kind(parent):
@@ -40,6 +79,7 @@ class VectorArtifact:
     facet_digest: str
     content_object_id: str
     space_digest: str
+    material_evidence_digest: str | None
     vector_data: bytes
     lexical_terms: tuple
 
@@ -48,31 +88,46 @@ class VectorArtifact:
         return tuple(getattr(self, name) for name in self.__dataclass_fields__)[:-2]
 
 
-def artifact_value(parent, space, value):
-    scope, _, _ = scope_coordinates(parent)
+def artifact_value(parent, space, value, *, scope_digest):
+    scope = scope_digest
     if type(value) is MessageVector:
-        facets = tuple(
-            item for item in parent.facet_set.declarations if item.facet_id == "message.text"
-        )
-        if len(facets) != 1 or source_kind(parent) != "message":
+        image = value.image_facet
+        facet_id = "message.text" if image is None else image.facet_id
+        facets = tuple(item for item in parent.facet_set.declarations if item.facet_id == facet_id)
+        if (
+            len(facets) != 1
+            or source_kind(parent) != "message"
+            or (
+                image is not None
+                and image.facet_declaration_digest != facets[0].facet_declaration_digest
+            )
+        ):
             raise MessageVectorStorageError("Message vector facet is unavailable.")
         source = version = value.message_id
         facet = facets[0].facet_declaration_digest
         content = value.content_object_id.value
         kind = "message"
+        material = None if image is None else image.material_evidence_digest
     elif type(value) is RecordVector and source_kind(parent) == "record":
         source, version = value.source.record_id, value.source.version_id
         facet, content = value.source.facet_declaration_digest, value.source.content_object_id.value
         kind = "record"
+        material = None
     else:
         raise MessageVectorStorageError("Vector artifact source differs.")
     payload_digest = "sha256:" + hashlib.sha256(value.vector_f32le).hexdigest()
     terms = tuple((term.token, term.count) for term in value.lexical_terms)
     fields = [scope, kind, source, version, facet, content, space.digest]
-    identity = digest(
-        ["projection.vector.artifact.v1", *fields, payload_digest, [list(term) for term in terms]]
-    )
-    return VectorArtifact(identity, *fields, value.vector_f32le, terms)
+    identity_fields = [
+        "projection.vector.artifact.v1",
+        *fields,
+        payload_digest,
+        [list(term) for term in terms],
+    ]
+    # Existing text/record artifact identities remain byte-for-byte unchanged.
+    if material is not None:
+        identity_fields.append(["relevance.material.raster_image.v1", material])
+    return VectorArtifact(digest(identity_fields), *fields, material, value.vector_f32le, terms)
 
 
 def require_operation_outputs(parent, artifacts, rows):

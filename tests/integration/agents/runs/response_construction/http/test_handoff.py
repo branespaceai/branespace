@@ -5,6 +5,7 @@ import multiprocessing
 import pickle
 import tempfile
 import unittest
+from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
@@ -55,7 +56,7 @@ from tests.integration.agents.runs.response_construction.http.test_release_custo
     _minted,
     _v2_packet,
 )
-from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import initialized_home
 
 _PATH_CANARY = "PRIVATE_PATH_CANARY"
 _PROCESS_RELEASE = "release"
@@ -196,7 +197,7 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
             ),
         ):
             with self.subTest(state=state.value), tempfile.TemporaryDirectory() as temporary:
-                home = initialize_home(temporary)
+                home = initialized_home(Path(temporary))
                 _lane, _coordinator, _reservation, custody = _minted(
                     home,
                     key=f"terminal-handoff-{ordinal}",
@@ -259,7 +260,7 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
                 self.subTest(winning_action=winning_action),
                 tempfile.TemporaryDirectory() as temporary,
             ):
-                home = initialize_home(temporary)
+                home = initialized_home(Path(temporary))
                 key = f"process-terminal-{winning_action}"
                 lane, coordinator, _reservation, custody = _minted(
                     home,
@@ -393,7 +394,7 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
 
     def test_unproven_terminal_evidence_discards_release_and_allows_only_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialize_home(temporary)
+            home = initialized_home(Path(temporary))
             lane, _coordinator, _reservation, custody = _minted(
                 home,
                 key="unproven-terminal-handoff",

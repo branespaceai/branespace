@@ -175,7 +175,11 @@ class PostgreSQLRelevanceProjectionGenerationStore:
                     self._connection,
                     self._transactions,
                     record=parent,
-                    source_ids=tuple(source for source, _, _ in negative),
+                    # This native layout stores text only. Image tombstones
+                    # retain their own logical facet without removing text.
+                    source_ids=tuple(
+                        source for source, _, facet in negative if facets[facet] == "message.text"
+                    ),
                 )
             self._execute(
                 "INSERT INTO relevance_vector_batch_completions VALUES (%s,%s,%s)",

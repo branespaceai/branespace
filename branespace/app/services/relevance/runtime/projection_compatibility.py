@@ -24,6 +24,32 @@ from ..maintenance.planner_protocol import (
 from ..query.local_execution import promoted_record_matches_route
 
 
+def can_retain_current_selection(
+    *, selected, sealed_route, source_coordinate, reuse_record, reuse_source_proof
+):
+    """Retain only the current recipe; historical compatibility needs its own proof."""
+    if (
+        reuse_source_proof is not None
+        or selected.compatible_promoted_generation is not None
+        or selected.promoted_source_compatibility is not None
+    ):
+        return False
+    return reuse_record is None or (
+        _reuse_candidate(reuse_record, sealed_route, source_coordinate, None)
+        and _same_current_recipe(selected, reuse_record, sealed_route, source_coordinate)
+    )
+
+
+def _same_current_recipe(selected, record, sealed_route, source_coordinate):
+    payload = record.authorization.payload
+    return (
+        selected.target.digest == payload["embedding_target_digest"]
+        and selected.binding.digest == payload["embedding_binding_digest"]
+        and record.maintenance_route_digest
+        == source_coordinate.maintenance_route_digest(sealed_route)
+    )
+
+
 def compatible_promoted_selection(
     *,
     resolver,
@@ -39,13 +65,7 @@ def compatible_promoted_selection(
         return selected
     if not _reuse_candidate(reuse_record, sealed_route, source_coordinate, reuse_source_proof):
         raise RelevanceHostProjectionMaintenanceUnavailable("promoted source proof unavailable")
-    payload = reuse_record.authorization.payload
-    if (
-        selected.target.digest == payload["embedding_target_digest"]
-        and selected.binding.digest == payload["embedding_binding_digest"]
-        and reuse_record.maintenance_route_digest
-        == source_coordinate.maintenance_route_digest(sealed_route)
-    ):
+    if _same_current_recipe(selected, reuse_record, sealed_route, source_coordinate):
         return selected
     if _semantic_space_changed(
         resolver=resolver,

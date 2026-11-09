@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.branes import RelationParticipant
@@ -98,6 +99,42 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
         with self.session() as reader:
             self.assertEqual(reader.events.get_event(after.id), after)
             self.assertIsNone(reader.relations.get_relation(missing))
+
+    def test_bounded_participant_batches_preserve_rows_and_fragment_rollback(self):
+        from branespace.data_layer.oracle.database import statements
+
+        participants = tuple(RelationParticipant("member", "event", str(uuid4()), index + 1)
+                             for index in range(101))
+        with self.session() as session, session.transactions.transaction():
+            event = self.append(session)
+            with patch.object(statements, "execute", wraps=statements.execute) as submitted:
+                relation = session.relations.create_relation(
+                    relation_id=str(uuid4()), relation_type="fixture.batched",
+                    source_event_id=event.id, participants=participants, weight=.25, schema_version=2,
+                )
+            batches = [call for call in submitted.call_args_list
+                       if call.args[1].startswith("INSERT INTO relation_participants ")]
+            self.assertEqual(len(batches), 2)
+            self.assertEqual(session.relations.get_relation(relation.id), relation)
+            failed_id = str(uuid4())
+            invalid = participants[:100] + (RelationParticipant("missing", "brane", str(uuid4()), 101),)
+            with self.assertRaises(oracledb.Error):
+                session.relations.create_relation(
+                    relation_id=failed_id, relation_type="fixture.batched.failure",
+                    source_event_id=event.id, participants=invalid,
+                )
+            self.assertIsNone(session.relations.get_relation(failed_id))
+            with session.connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM relation_participants WHERE relation_id=:id",
+                               id=failed_id)
+                self.assertEqual(cursor.fetchone()[0], 0)
+            after = self.append(session)
+        with self.session() as reader, reader.transactions.read_snapshot():
+            self.assertEqual(reader.relations.get_relation(relation.id), relation)
+            self.assertEqual(relation.participants, participants)
+            self.assertEqual((relation.weight, relation.schema_version), (.25, 2))
+            self.assertEqual(reader.events.get_event(after.id), after)
+            self.assertIsNone(reader.relations.get_relation(failed_id))
 
     def test_append_only_is_enforced_natively_and_runtime_has_no_ddl(self):
         with self.session() as session, session.transactions.transaction():

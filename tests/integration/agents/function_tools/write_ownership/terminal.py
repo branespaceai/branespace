@@ -19,6 +19,309 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class TerminalReceiptOwnershipContract:
+    def test_cancellation_revocation_survives_model_reapproval(self):
+        self._require_cancellation_handoff_change(revoke_before=True, change="reapprove")
+
+    def test_cancellation_revocation_survives_later_model_revocation(self):
+        self._require_cancellation_handoff_change(revoke_before=False, change="revoke")
+
+    def test_cancellation_closure_withholds_on_unavailable_currentness(self):
+        self._require_cancellation_handoff_change(revoke_before=True, change="unavailable")
+
+    def test_cancellation_closure_rejects_changed_turn_custody(self):
+        self._require_cancellation_handoff_change(revoke_before=True, change="turn")
+
+    def _require_cancellation_handoff_change(self, *, revoke_before, change):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
+            SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
+            SequentialAgentRunCancellationCoordinator,
+        )
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+            SequentialRunDelegationState,
+        )
+
+        finish = SequentialAgentRunCancellationCoordinator.finish_cancellation
+        results, reasons = [], []
+
+        def changed(owner, custody):
+            parts = custody._peek()
+            reasons.append(parts[7])
+            live = parts[4]._currentness
+            with ExitStack() as changes:
+                if change in {"reapprove", "revoke"}:
+                    self._change_terminal_model_grant(active=change == "reapprove")
+                elif change == "unavailable":
+                    changes.enter_context(patch.object(
+                        FunctionToolRunCurrentness, "inspect_lifecycle_currentness",
+                        return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                    ))
+                else:
+                    changes.enter_context(patch.object(
+                        live, "_turn", replace(live._turn, revision=live._turn.revision + 2),
+                    ))
+                result = finish(owner, custody)
+                results.append(result)
+                return result
+
+        known = change in {"reapprove", "revoke"}
+        with patch.object(SequentialAgentRunCancellationCoordinator, "finish_cancellation", changed):
+            turn = self._require_terminal_cancellation_wins(
+                revoke_model=revoke_before,
+                expected_state=(AgentSessionTurnState.CANCELLED if known
+                                else AgentSessionTurnState.OUTCOME_UNKNOWN),
+            )
+        reason = "outer_authority_revoked" if revoke_before else "operator_cancelled"
+        self.assertEqual(reasons, [reason])
+        self.assertEqual(len(results), 1)
+        if known:
+            self.assertEqual((results[0].state, results[0].reason_code), ("cancelled", reason))
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            job = reader.runtime.get_job(turn.job_id)
+            delegation = reader.sequential_delegations.get(job.payload["delegation_id"])
+            self.assertIs(delegation.state, SequentialRunDelegationState.CLOSED if known
+                          else SequentialRunDelegationState.REVOKED)
+            closed = reader.events.list_events_by_type(
+                event_types=("kernel.agent.run.sequential.cancellation_closed",),
+            )
+            self.assertEqual(len(closed), int(known))
+            if known:
+                self.assertEqual(closed[0].payload["reason_code"], reason)
+            else:
+                self.assertIsNone(turn.output_message_id)
+
+    def _change_terminal_model_grant(self, *, active):
+        binding = self.prepared.binding.payload
+        selector = dict(
+            caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=binding["model_authority_scope_schema_id"],
+            authority_scope_digest=binding["model_authority_scope_digest"],
+        )
+        with self.reopen().session() as session:
+            with session.read_snapshot():
+                record, _ = session.scoped_permissions.get_current_with_event_revision(**selector)
+            self.assertIsNotNone(record)
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session,
+            )
+            if active:
+                service.grant(**selector, authority_scope=record.authority_scope, actor_id="fixture.admin")
+            else:
+                result = service.revoke(**selector, actor_id="fixture.admin")
+                self.assertTrue(result.grant_found)
+                self.assertFalse(result.already_revoked)
+
+    def test_cancellation_writer_withholds_on_unavailable_currentness(self):
+        self._require_cancellation_writer_rejection(change="unavailable")
+
+    def test_cancellation_writer_rejects_changed_turn_request(self):
+        self._require_cancellation_writer_rejection(change="turn")
+
+    def _require_cancellation_writer_rejection(self, *, change):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
+            SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+        )
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation_integrity import (
+            SequentialAgentRunCancellationIntegrityFence,
+        )
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+            SequentialRunDelegationState,
+        )
+
+        fence = SequentialAgentRunCancellationIntegrityFence
+        admit = fence.require_requested_cancellation_current_in_transaction
+        inspected = []
+
+        def changed(owner, **values):
+            inspected.append(True)
+            live = owner._currentness
+            with ExitStack() as changes:
+                if change == "unavailable":
+                    changes.enter_context(patch.object(
+                        FunctionToolRunCurrentness, "inspect_lifecycle_currentness",
+                        return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+                    ))
+                else:
+                    changes.enter_context(patch.object(
+                        live, "_turn", replace(live._turn, revision=live._turn.revision + 2),
+                    ))
+                return admit(owner, **values)
+
+        with patch.object(fence, "require_requested_cancellation_current_in_transaction", changed):
+            turn = self._require_terminal_cancellation_wins(
+                revoke_model=True, expected_state=AgentSessionTurnState.OUTCOME_UNKNOWN,
+            )
+        # An uncertain admission is never retried. A known no-effect rejection
+        # permits the original owner's remaining completion attempt after return.
+        self.assertEqual(inspected, [True] if change == "unavailable" else [True, True])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            job = reader.runtime.get_job(turn.job_id)
+            delegation = reader.sequential_delegations.get(job.payload["delegation_id"])
+            self.assertNotIn(delegation.state, (SequentialRunDelegationState.REVOKED,
+                                              SequentialRunDelegationState.CLOSED))
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=("kernel.agent.run.sequential.cancellation_closed",),
+            ), ())
+
+    def test_terminal_cancellation_and_currentness_share_one_private_observation(self):
+        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
+        acquired, owners = [], []
+
+        @contextmanager
+        def observed(owner):
+            session = owner._phase.session
+            read = session.read_function_tool_invocation_currentness
+
+            def counted(*args, **kwargs):
+                facts = read(*args, **kwargs)
+                acquired.append(facts)
+                return facts
+
+            with patch.object(session, "read_function_tool_invocation_currentness", counted):
+                with observe(owner) as rows:
+                    self.assertIsNotNone(rows)
+                    owners.append(rows)
+                    yield rows
+                with self.assertRaises(TransactionScopeError):
+                    terminal_facts.read_terminal_parent_rows(
+                        rows, live=owner._currentness, phase=owner._phase,
+                    )
+
+        with patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed):
+            self.assert_published(self.execute())
+        self.assertEqual((len(acquired), len(owners)), (1, 1))
+        self.assertIs(acquired[0].run.state, RunState.RUNNING)
+        self.assertTrue(owners[0].closed)
+
+    def test_custom_terminal_cancellation_keeps_its_independent_read(self):
+        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+
+        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
+        cancellation = FunctionToolRunCurrentness._turn_cancellation_requested
+        owners, calls = [], []
+
+        @contextmanager
+        def observed(owner):
+            with observe(owner) as rows:
+                owners.append(rows)
+                yield rows
+
+        def custom(live, **values):
+            self.assertNotIn("row_read", values)
+            calls.append(True)
+            return cancellation(live, **values)
+
+        with (patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed),
+              patch.object(FunctionToolRunCurrentness, "_turn_cancellation_requested", custom)):
+            self.assert_published(self.execute())
+        self.assertEqual(owners, [None])
+        self.assertEqual(calls, [True])
+
+    def test_terminal_shared_observation_rejects_foreign_private_scope(self):
+        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
+
+        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
+        acquired = []
+
+        @contextmanager
+        def changed(owner):
+            session = owner._phase.session
+            read = session.read_function_tool_invocation_currentness
+
+            def foreign(*args, **kwargs):
+                facts = read(*args, **kwargs)
+                acquired.append(facts)
+                return replace(facts, conversation_ownership=replace(
+                    facts.conversation_ownership, principal_id=str(uuid4()),
+                ))
+
+            with (patch.object(session, "read_function_tool_invocation_currentness", foreign),
+                  observe(owner) as rows):
+                self.assertIsNotNone(rows)
+                yield rows
+
+        with patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", changed):
+            turn = self.execute()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(acquired), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
+
+    def test_terminal_shared_observation_rejects_writes_between_consumers(self):
+        self._require_terminal_observation_mutation_rejected(rollback=False)
+
+    def test_terminal_shared_observation_rejects_rolled_back_writes(self):
+        self._require_terminal_observation_mutation_rejected(rollback=True)
+
+    def _require_terminal_observation_mutation_rejected(self, *, rollback):
+        from functools import partial
+        from importlib import import_module
+
+        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
+        from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+        from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+        from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+
+        read = terminal_facts._TerminalParentRows.read
+        inserted = []
+
+        def changed(owner):
+            facts = read(owner)
+            if not inserted:
+                connection = owner.session._connection
+                execute = connection.execute if hasattr(connection, "execute") else None
+                for fixture, engine in ((MySQLRestoreFixture, "mysql"),
+                                       (OracleRestoreFixture, "oracle"),
+                                       (SQLServerRestoreFixture, "sqlserver")):
+                    if isinstance(self, fixture):
+                        statements = import_module(f"branespace.data_layer.{engine}.database.statements")
+                        execute = partial(statements.execute, connection)
+                        break
+                if rollback:
+                    execute("SAVE TRANSACTION terminal_observation" if isinstance(
+                        self, SQLServerRestoreFixture) else "SAVEPOINT terminal_observation")
+                event = owner.session.events.append_in_current_transaction(
+                    scope=owner.scope, event_type="fixture.terminal_observation_mutation",
+                    actor_id=None, source="fixture", payload={},
+                )
+                inserted.append(event.id)
+                if rollback:
+                    if isinstance(self, SQLServerRestoreFixture):
+                        execute("ROLLBACK TRANSACTION terminal_observation")
+                    elif isinstance(self, OracleRestoreFixture):
+                        execute("ROLLBACK TO terminal_observation")
+                    else:
+                        execute("ROLLBACK TO SAVEPOINT terminal_observation")
+                        execute("RELEASE SAVEPOINT terminal_observation")
+            return facts
+
+        with (patch.object(terminal_facts._TerminalParentRows, "read", changed),
+              self._terminal_decisions() as decisions):
+            turn = self.execute()
+        self.assertEqual(len(inserted), 1)
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        # A failed currentness observation is uncertainty, never authority loss.
+        self.assertEqual([result.state for result in decisions], ["outcome_unknown"])
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
+            self.assertIsNone(reader.events.get_event(inserted[0]))
+
     @contextmanager
     def _terminal_decisions(self):
         terminalizer = terminalization.SequentialAgentRunTerminalizer

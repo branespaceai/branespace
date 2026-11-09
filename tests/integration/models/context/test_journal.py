@@ -299,9 +299,12 @@ class ContextJournalTests(unittest.TestCase):
         )
 
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(), meter.enabled(), meter.measure("ordinary"),
+        ):
+            _require_owned(session, self.conversation, self.principal, "core.conversation")
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            with meter.enabled(), meter.measure("ordinary"):
-                _require_owned(session, self.conversation, self.principal, "core.conversation")
             with meter.enabled(), meter.measure("typed"):
                 _require_owned_typed(session, self.conversation, self.principal, "core.conversation")
             with self.assertRaises(ResourceAuthorityError):

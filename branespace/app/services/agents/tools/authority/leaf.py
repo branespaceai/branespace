@@ -4,6 +4,9 @@ from branespace.app.services.agents.tools.preparation.storage import runtime_sto
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
 )
+from branespace.app.services.governance.connections.catalog.bindings import (
+    remote_tool_invocation_scope,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
@@ -23,7 +26,17 @@ def typed_read_leaf_scope(binding, resolved):
     return TypedToolReadAuthorityScope(binding)
 
 
-def prepared_function_tool_leaves(profile):
+def captured_function_tool_leaf_scopes(profile):
+    """Construct inert scopes; Run initialization owns their current authority."""
+    typed = {item.projection.payload["projection_id"]: item for item in profile.projections}
+    for binding in profile.record.document.function_tool_bindings.bindings:
+        if binding.payload["source_class"] == "remote_mcp":
+            yield remote_tool_invocation_scope(binding)
+        else:
+            yield typed_read_leaf_scope(binding, typed[binding.payload["projection_id"]])
+
+
+def prepared_function_tool_leaves(profile, *, _storage_session=None, _readiness=None):
     """Yield binding, exact leaf scope, registered risk and review destination."""
     remote = {item.binding.digest: item for item in profile.remote_tools}
     typed = {item.projection.payload["projection_id"]: item for item in profile.projections}
@@ -39,7 +52,11 @@ def prepared_function_tool_leaves(profile):
                 item._readiness_revision,
             )
             if key not in observations:
-                observations[key] = item._binding_observation()
+                observations[key] = item._binding_observation(
+                    **({} if _storage_session is None else {"_storage_session": _storage_session})
+                )
+                if _readiness is not None:
+                    _readiness.append(observations[key])
             observation = observations[key]
             item._require_binding_observation_current(observation)
             item._require_route_current()

@@ -7,14 +7,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.services.extensions.runtime import (
-    ActiveProviderInspectionResult,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
-    handler_ready_active_capabilities,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
-    runtime_inspection_from_loading_result,
 )
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
@@ -113,6 +110,10 @@ from .bound_types import (
 )
 from .contract_dispatch import request_for_child as _host_authored_request
 from .contract_dispatch import response_for_binding
+from .currentness import (
+    _prepare_published_embedding_inputs,
+    _require_embedding_handler_admission,
+)
 from .multimodal_binding import (
     MultimodalEmbeddingTargetBinding,
     _resolve_compatible_projection_embedding_binding,
@@ -142,7 +143,8 @@ def _invoke_presealed_model_embedding(
                 runtime_result_scope(
                     runtime,
                     owned=True,
-                    preserve_result=lambda: type(result) is _BoundModelEmbeddingInvocationResult,
+                    preserve_result=lambda: (type(result) is _BoundModelEmbeddingInvocationResult
+                                             and result.no_entry is None),
                 )
             )
 
@@ -221,6 +223,7 @@ def _invoke_current_model_embedding(
         plugin_source_roots=source_roots,
         child=child,
         _mounted_runtime=_mounted_runtime,
+        _preparation_parent=pre_provider_revalidation,
         _own_runtime=_own_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
@@ -229,6 +232,24 @@ def _invoke_current_model_embedding(
             if current.state is _CurrentEmbeddingChildState.DENIED
             else "unavailable"
         )
+
+    from .bound_operation import invoke_owned_embedding, parent_operation_inputs
+
+    inputs = parent_operation_inputs(
+        home=resolved_home, roots=source_roots, child=child, current=current,
+        parent=pre_provider_revalidation, mounted=_mounted_runtime,
+    )
+    if inputs is not None:
+        return invoke_owned_embedding(
+            inputs=inputs, home=resolved_home, roots=source_roots, child=child,
+            text_inputs=text_inputs, material_inputs=material_inputs, command_origin=command_origin,
+            vault=vault, before_provider_dispatch=before_provider_dispatch,
+            mounted_runtime=_mounted_runtime,
+        )
+    if type(pre_provider_revalidation) is _EmbeddingParentRead and (
+        pre_provider_revalidation.bracket_before_dispatch is True
+    ):
+        before_provider_dispatch = pre_provider_revalidation.bracket_dispatch(before_provider_dispatch)
 
     try:
         request = _host_authored_request(
@@ -339,6 +360,34 @@ def _invoke_current_model_embedding(
     report_failure = embedding_invocation_events.capture_operational_failure(
         prepared, request.purpose
     )
+    dispatch_child_check = None
+    if before_provider_dispatch is not None:
+        def child_current():
+            observed_child = _inspect_current_embedding_child(
+                app_home=resolved_home, plugin_source_roots=source_roots, child=child,
+                _previous=current, _mounted_runtime=_mounted_runtime, _own_runtime=_own_runtime,
+            )
+            if current._binding_seal is None and _mounted_runtime is not None:
+                with _mounted_runtime.open_operation_scope() as scope:
+                    if not scope._run_while_active(lambda: _mounted_runtime.loading_result_for_host(
+                        app_home=resolved_home, source_roots=source_roots,
+                    ) is current.runtime):
+                        return "unavailable"
+            return {
+                _CurrentEmbeddingChildState.READY: None,
+                _CurrentEmbeddingChildState.DENIED: "authority_denied",
+            }.get(observed_child.state, "unavailable")
+
+        if current._binding_seal is None:
+            dispatch_child_check = child_current
+        else:
+            checkpoint = before_provider_dispatch
+
+            def dispatch_current():
+                state = checkpoint()
+                return state if state is not None else child_current()
+
+            before_provider_dispatch = dispatch_current
     try:
         provider_result = _invoke_typed_model_embedding_provider(
             _replace_runtime(prepared, runtime=current.runtime),
@@ -353,6 +402,7 @@ def _invoke_current_model_embedding(
                 _own_runtime=_own_runtime,
             ),
             before_provider_dispatch=before_provider_dispatch,
+            _after_dispatch_child_check=dispatch_child_check,
         )
     except Exception:
         result_state, response, generic_trace_state = (
@@ -453,6 +503,7 @@ def _inspect_current_embedding_child(
     _previous: _CurrentEmbeddingChild | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
     _parent_read: _EmbeddingParentRead | None = None,
+    _preparation_parent: _EmbeddingParentRead | None = None,
     _own_runtime,
 ) -> _CurrentEmbeddingChild:
     stage = "child_validation"
@@ -474,8 +525,16 @@ def _inspect_current_embedding_child(
             )
         binding_seal = None
         publication = None if _previous is None else _previous._publication
+        observed_grant = None
         stage = "runtime_currentness"
-        if _mounted_runtime is not None:
+        metadata = _prepare_published_embedding_inputs(
+            home=app_home, roots=plugin_source_roots, child=child,
+            mounted=_mounted_runtime, parent=_preparation_parent,
+        )
+        if metadata is not None:
+            runtime, current_binding, binding_seal, observed_grant = metadata
+            publication = binding_seal._route._publication
+        elif _mounted_runtime is not None:
             runtime = _require_mounted_runtime_current(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -517,7 +576,9 @@ def _inspect_current_embedding_child(
             provider_id=child.binding.provider_id,
             model_id=child.binding.model_id,
         )
-        if type(child.binding) is MultimodalEmbeddingTargetBinding:
+        if metadata is not None:
+            current_binding = metadata[1]
+        elif type(child.binding) is MultimodalEmbeddingTargetBinding:
             current_binding = resolve_projection_embedding_binding(
                 **binding_inputs, storage_provider=storage_provider
             )
@@ -578,37 +639,7 @@ def _inspect_current_embedding_child(
                 )
         current_scope = _scope_from_binding(current_binding)
         stage = "handler_admission"
-        ready_registry = handler_ready_active_capabilities(
-            runtime,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        )
-        ready_descriptors = tuple(
-            descriptor
-            for descriptor in ready_registry.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
-            if descriptor.provider_id == child.binding.provider_id
-            and descriptor.provider_plugin_id == child.binding.provider_plugin_id
-        )
-        inspection = runtime_inspection_from_loading_result(
-            runtime,
-            source_roots=plugin_source_roots,
-        )
-        provider_inspections = tuple(
-            candidate
-            for candidate in inspection.active_providers
-            if candidate.provider_id == child.binding.provider_id
-            and candidate.provider_plugin_id == child.binding.provider_plugin_id
-            and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
-        )
-        if (
-            len(ready_descriptors) != 1
-            or len(provider_inspections) != 1
-            or type(provider_inspections[0]) is not ActiveProviderInspectionResult
-            or provider_inspections[0].risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
-            or provider_inspections[0].handler_registered is not True
-            or provider_inspections[0].handler_accepts_context is not True
-        ):
-            _report_preflight_failure("handler_admission")
-            return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
+        _require_embedding_handler_admission(runtime, plugin_source_roots, child)
     except (
         AttributeError,
         ModelEmbeddingAuthorityValidationError,
@@ -623,11 +654,13 @@ def _inspect_current_embedding_child(
     if current_binding != child.binding or current_scope != child.authority_scope:
         _report_preflight_failure("binding_changed")
         return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.DENIED)
-    grant_state = (
-        _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
-        if _parent_read is None
-        else _parent_read.read_child(app_home=app_home, child=child, runtime_snapshot=runtime)
-    )
+    grant_state = observed_grant
+    if grant_state is None:
+        grant_state = (
+            _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
+            if _parent_read is None
+            else _parent_read.read_child(app_home=app_home, child=child, runtime_snapshot=runtime)
+        )
     if grant_state is not _CurrentEmbeddingChildState.READY:
         _report_preflight_failure("embedding_authority")
         return _CurrentEmbeddingChild(grant_state)
@@ -945,9 +978,10 @@ def _bound_result(
     state: str,
     *,
     response: ModelEmbeddingResponse | None = None,
+    no_entry=None,
 ) -> _BoundModelEmbeddingInvocationResult:
     return _BoundModelEmbeddingInvocationResult(
         invocation_state=state,
         invocation_reason=_BOUND_RESULT_REASONS[state],
-        response=response,
+        response=response, no_entry=no_entry,
     )

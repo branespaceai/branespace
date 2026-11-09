@@ -20,6 +20,7 @@ from branespace.data_layer.postgresql.models.native_vector_catalog import (
 )
 from branespace.data_layer.postgresql.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.postgresql.models.native_vector_layout import (
+    INDEX_KIND,
     INDEX_RECIPE,
     create_index_sql,
     create_layout_sql,
@@ -40,17 +41,25 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.data_layer.relevance.vectors.artifact_values import digest, scope_coordinates
+from branespace.data_layer.relevance.vectors.artifact_operations import require_published_base
+from branespace.data_layer.relevance.vectors.artifact_values import digest
+from branespace.data_layer.relevance.vectors.generation_records import (
+    record_from_row as publication_from_row,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexReceipt,
+    NativeVectorLayoutOutcomeUnknown,
     NativeVectorLayoutReceipt,
     NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
     NativeVectorRetirementInspection,
     NativeVectorRetirementReceipt,
 )
-from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
+from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionGenerationError,
+    ProjectionRetirementRecord,
+)
 
 
 def require_separate_targets(operator, runtime, revision):
@@ -117,7 +126,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
             )
             with transactions.transaction():
                 parent, _ = owner.require_current()
-                self._catch_up(connection, parent, owner.selected)
+                self._catch_up(connection, transactions, parent, owner.selected)
             return NativeVectorLayoutReceipt(
                 request.job_id, self._receipt_digest(owner), completion
             )
@@ -186,7 +195,8 @@ class PostgreSQLNativeVectorLayoutProvisioner:
         existing = binding(connection, parent.job_id)
         if existing is not None:
             if (
-                existing["scope_digest"] != scope_coordinates(parent)[0]
+                existing["scope_digest"]
+                != PostgreSQLVectorArtifacts(connection).coordinates(parent)[0]
                 or existing["current_job_id"] != parent.job_id
                 or existing["current_revision"] != existing["serving_revision"]
             ):
@@ -200,7 +210,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
             "LEFT JOIN relevance_artifact_generations g ON g.job_id=s.current_job_id "
             "LEFT JOIN relevance_native_binding_retirements r ON r.job_id=s.current_job_id "
             "WHERE o.scope_digest=%s ORDER BY o.slot",
-            (scope_coordinates(parent)[0],),
+            (PostgreSQLVectorArtifacts(connection).coordinates(parent)[0],),
         ).fetchall()
         occupied = {row["slot"] for row in rows}
         for slot in (0, 1):
@@ -271,6 +281,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
             # new binding commits, so a crash cannot lose the previous owner.
             self._catch_up(
                 connection,
+                transactions,
                 parent,
                 previous,
                 state=old,
@@ -328,7 +339,57 @@ class PostgreSQLNativeVectorLayoutProvisioner:
         )
         return LayoutJournal(connection, transactions, origin, facts)
 
-    def _catch_up(self, connection, parent, selected, *, state=None, previous_job_id=None):
+    def _require_empty_base(self, connection, transactions, parent, target, base, selected):
+        # The admitted writer excludes canonical changes through commit. This
+        # proves private initialization only; SEED still validates its own base.
+        base_id = parent.base_generation.job_id
+        base_parent = PostgreSQLRelevanceHostProjectionCoordinationStore(
+            connection, transactions=transactions
+        ).get(base_id)
+        with connection.execute(
+            "SELECT * FROM relevance_projection_generations WHERE job_id=%s", (base_id,)
+        ) as cursor:
+            publication = publication_from_row(cursor.fetchone())
+        try:
+            require_published_base(
+                base=parent.base_generation, base_parent=base_parent, base_publication=publication
+            )
+        except ProjectionGenerationError as exc:
+            raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.") from exc
+        if (
+            base_parent.ranking_descriptor.index_kind_id == INDEX_KIND
+            or base is None
+            or target is None
+            or base["retired"]
+            or base["published_epoch"] != base["epoch"]
+            or base["epoch"] != parent.base_generation.generation
+            or base["member_count"] != 0
+            or base["scope_digest"] != selected["scope_digest"]
+            or target["scope_digest"] != base["scope_digest"]
+            or target["lineage_id"] != base["lineage_id"]
+            or target["base_job_id"] != base_id
+            or target["epoch"] != parent.authorization.target_generation.generation
+            or target["epoch"] <= base["epoch"]
+        ):
+            raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
+        with connection.execute(
+            "SELECT 1 AS present WHERE "
+            "EXISTS (SELECT 1 FROM relevance_vector_members WHERE job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_layouts WHERE job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_steps WHERE job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_bindings WHERE job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_slots WHERE origin_job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_vector_slot_state WHERE current_job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_native_binding_retirements WHERE job_id=%s) OR "
+            "EXISTS (SELECT 1 FROM relevance_projection_retirements WHERE job_id=%s)",
+            (base_id,) * 8,
+        ) as cursor:
+            if cursor.fetchone() is not None:
+                raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
+
+    def _catch_up(
+        self, connection, transactions, parent, selected, *, state=None, previous_job_id=None
+    ):
         target = PostgreSQLVectorArtifacts(connection).generation(parent.job_id, lock=True)
         if state is None:
             state = binding(connection, parent.job_id)
@@ -337,22 +398,33 @@ class PostgreSQLNativeVectorLayoutProvisioner:
         if parent.base_generation is not None:
             base = PostgreSQLVectorArtifacts(connection).generation(parent.base_generation.job_id)
             active = binding(connection, parent.base_generation.job_id)
+            if active is None:
+                self._require_empty_base(connection, transactions, parent, target, base, selected)
             if (
                 base is None
                 or base["published_epoch"] is None
-                or active is None
-                or not active["ready"]
-                or active["current_job_id"] != parent.base_generation.job_id
-                or active["current_revision"] != active["serving_revision"]
-                or active["scope_digest"] != selected["scope_digest"]
-                or active["slot"] == selected["slot"]
+                or (
+                    active is not None
+                    and (
+                        not active["ready"]
+                        or active["current_job_id"] != parent.base_generation.job_id
+                        or active["current_revision"] != active["serving_revision"]
+                        or active["scope_digest"] != selected["scope_digest"]
+                        or active["slot"] == selected["slot"]
+                    )
+                )
             ):
                 raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
             base_epoch = base["published_epoch"]
-            source = sql.Identifier(layout_name(active["origin_job_id"]))
+            source = (
+                None if active is None else sql.Identifier(layout_name(active["origin_job_id"]))
+            )
             if state["lineage_id"] != target["lineage_id"]:
                 connection.execute(sql.SQL("DELETE FROM {}").format(table))
-                connection.execute(sql.SQL("INSERT INTO {} SELECT * FROM {}").format(table, source))
+                if source is not None:
+                    connection.execute(
+                        sql.SQL("INSERT INTO {} SELECT * FROM {}").format(table, source)
+                    )
             elif state["applied_epoch"] <= base_epoch and (
                 state["applied_epoch"] < base_epoch or previous_job_id is not None
             ):
@@ -364,15 +436,18 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     "UNION SELECT source_id FROM relevance_vector_changes WHERE job_id=%s"
                 )
                 args = (target["lineage_id"], state["applied_epoch"], base_epoch, previous_job_id)
-                connection.execute(
-                    sql.SQL("DELETE FROM {} WHERE message_id IN ({})").format(table, keys), args
-                )
-                connection.execute(
-                    sql.SQL("INSERT INTO {} SELECT * FROM {} WHERE message_id IN ({})").format(
-                        table, source, keys
-                    ),
-                    args,
-                )
+                if source is None:
+                    connection.execute(sql.SQL("DELETE FROM {}").format(table))
+                else:
+                    connection.execute(
+                        sql.SQL("DELETE FROM {} WHERE message_id IN ({})").format(table, keys), args
+                    )
+                    connection.execute(
+                        sql.SQL("INSERT INTO {} SELECT * FROM {} WHERE message_id IN ({})").format(
+                            table, source, keys
+                        ),
+                        args,
+                    )
             elif state["applied_epoch"] != base_epoch:
                 raise NativeVectorLayoutUnavailable("Native inherited frontier moved backwards.")
         elif state["lineage_id"] != target["lineage_id"]:
@@ -426,7 +501,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
 
             with transactions.transaction():
                 parent, _ = require_current()
-                scope = scope_coordinates(parent)[0]
+                scope = PostgreSQLVectorArtifacts(connection).coordinates(parent)[0]
             with _custody_lock(
                 connection, object_lock_key(self._operator.namespace, scope + ":allocation")
             ):
@@ -633,7 +708,14 @@ def _step(
     with transactions.transaction():
         require_current()
         retained = journal.read(step)
-        present = inspect()
+        try:
+            present = inspect()
+        except Exception as error:
+            if retained is not None and retained["completion_event_id"] is None:
+                raise NativeVectorLayoutOutcomeUnknown(
+                    "Native vector DDL intent could not be reconciled with its catalog."
+                ) from error
+            raise
         if retained is None:
             if present:
                 raise NativeVectorLayoutUnavailable("Native vector object has no retained intent.")
@@ -644,20 +726,27 @@ def _step(
                 raise NativeVectorLayoutUnavailable("Prepared native vector object is missing.")
             return retained["completion_event_id"]
         elif not present and not entered_here:
-            raise NativeVectorLayoutUnavailable(
+            raise NativeVectorLayoutOutcomeUnknown(
                 "Native vector DDL outcome is unresolved; absence does not authorize replay."
             )
-    if entered_here:
-        # Do not inspect absence and blindly repeat a previously entered step.
-        # A driver timeout or lost acknowledgement keeps its durable intent.
-        if connection.info.transaction_status != TransactionStatus.IDLE:
-            raise NativeVectorLayoutUnavailable("Native vector DDL cannot commit a content writer.")
-        execute_ddl(connection, statement)
-    with transactions.transaction():
-        require_current()
-        if not inspect():
-            raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
-        return journal.settle(step)
+    try:
+        if entered_here:
+            if connection.info.transaction_status != TransactionStatus.IDLE:
+                raise NativeVectorLayoutUnavailable(
+                    "Native vector DDL cannot commit a content writer."
+                )
+            execute_ddl(connection, statement)
+        with transactions.transaction():
+            require_current()
+            if not inspect():
+                raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
+            return journal.settle(step)
+    except Exception as error:
+        # Intent is durable before dispatch. Only the exact catalog and a
+        # committed completion receipt can settle it, never a driver's error.
+        raise NativeVectorLayoutOutcomeUnknown(
+            "Native vector DDL outcome requires exact catalog reconciliation."
+        ) from error
 
 
 def execute_ddl(connection, statement):

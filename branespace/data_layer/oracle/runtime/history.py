@@ -4,7 +4,10 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.oracle.database.migrations import manifest_digest
 from branespace.data_layer.oracle.database.statements import execute, row, rows
-from branespace.data_layer.oracle.runtime.identity import inspect_core_identity
+from branespace.data_layer.oracle.runtime.identity import (
+    _identity_from_facts,
+    _identity_from_headers,
+)
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
@@ -16,6 +19,7 @@ from branespace.kernel.domain.extensions.preparation_changes import preparation_
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
+    Brane,
     RelationParticipant,
     RelationTargetType,
 )
@@ -35,6 +39,66 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStoreIdentity,
     storage_payload_digest,
 )
+
+_INSPECTION_FIELDS = (
+    ("identity", "h", (
+        "singleton", "store_id", "history_id", "initialization_id", "bootstrap_digest",
+        "source_event_id",
+    )),
+    ("brane", "b", ("id", "brane_type", "source_event_id", "created_at")),
+    ("event", "e", (
+        "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at",
+    )),
+)
+# Only finite locators are combined. Event payloads remain their original CLOB
+# text, acquired once by the ordinary event join and decoded by _event below.
+_INSPECTION_QUERY = """
+WITH inspection_headers AS (
+    SELECT ROWNUM AS header_position, h.* FROM
+    (SELECT * FROM core_storage_identity FETCH FIRST 2 ROWS ONLY) h
+), inspection_keys AS (
+    SELECT 'heads' AS record_role, 0 AS record_position,
+        CAST(NULL AS VARCHAR2(512)) AS event_id FROM dual
+    UNION ALL
+    SELECT 'identity', header_position, NULL FROM inspection_headers
+    UNION ALL
+    SELECT 'initialization', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:initialization_kind
+        ORDER BY sequence FETCH FIRST 2 ROWS ONLY)
+    UNION ALL
+    SELECT 'anchor', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:anchor_kind
+        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
+    UNION ALL
+    SELECT 'transition', ROWNUM, id FROM
+    (SELECT id FROM events WHERE event_type=:history_kind AND sequence<=:cutoff
+        ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY)
+)
+SELECT k.record_role, k.record_position,
+""" + ",\n".join(
+    f"{alias}.{name} AS {prefix}_{name}"
+    for prefix, alias, names in _INSPECTION_FIELDS for name in names
+) + """,
+CASE WHEN k.record_role='heads' THEN
+    (SELECT COUNT(*) FROM core_storage_history_receipts WHERE kind='anchor') END AS anchor_count,
+CASE WHEN k.record_role='heads' THEN
+    (SELECT COUNT(*) FROM core_storage_history_receipts) END AS has_receipts,
+CASE WHEN k.record_role='heads' THEN
+    (SELECT r.source_event_id FROM core_storage_history_receipts r
+        JOIN events latest ON latest.id=r.source_event_id WHERE r.kind='history'
+        AND latest.sequence<=:cutoff ORDER BY latest.sequence DESC FETCH FIRST 1 ROW ONLY)
+    END AS latest_projection
+FROM inspection_keys k
+LEFT JOIN inspection_headers h ON k.record_role='identity' AND h.header_position=k.record_position
+LEFT JOIN branes b ON k.record_role='identity' AND b.id=h.store_id
+LEFT JOIN events e ON e.id=CASE WHEN k.record_role='identity' THEN b.source_event_id ELSE k.event_id END
+ORDER BY k.record_role, k.record_position
+"""
+
+
+def _inspection_record(record, prefix):
+    return {name.removeprefix(prefix + "_"): value for name, value in record.items()
+            if name.startswith(prefix + "_")}
 
 
 def _parse(event, kind):
@@ -172,32 +236,37 @@ class OracleHistoryStore:
 
     def _heads(self, at_sequence):
         cutoff = (2**63 - 1) if at_sequence is None else at_sequence
-        facts = row(
-            self._connection,
-            "SELECT (SELECT COUNT(*) FROM core_storage_history_receipts WHERE kind='anchor') "
-            "AS anchor_count, (SELECT COUNT(*) FROM core_storage_history_receipts) AS has_receipts FROM dual",
+        records = rows(
+            self._connection, _INSPECTION_QUERY, {
+                "initialization_kind": CORE_STORE_INITIALIZED_EVENT,
+                "anchor_kind": CORE_ANCHOR_ENROLLED_EVENT,
+                "history_kind": CORE_HISTORY_TRANSITION_EVENT,
+                "cutoff": cutoff,
+            },
         )
-        latest = row(
-            self._connection,
-            "SELECT r.source_event_id FROM core_storage_history_receipts r "
-            "JOIN events e ON e.id=r.source_event_id WHERE r.kind='history' "
-            "AND e.sequence<=:cutoff ORDER BY e.sequence DESC FETCH FIRST 1 ROW ONLY",
-            {"cutoff": cutoff},
-        )
+        groups = {name: [] for name in ("heads", "identity", "initialization", "anchor", "transition")}
+        seen = set()
+        for record in records:
+            role, position = record["record_role"], record["record_position"]
+            if (role not in groups or type(position) is not int
+                    or position not in ((0,) if role == "heads" else (1, 2))
+                    or (role, position) in seen):
+                raise CoreStorageUnavailable("Oracle history inspection rows are inconsistent.")
+            seen.add((role, position))
+            groups[role].append(record)
+        if len(groups["heads"]) != 1:
+            raise CoreStorageUnavailable("Oracle history inspection heads are unavailable.")
+        facts = groups["heads"][0]
         return {
-            **facts,
-            "latest_projection": None if latest is None else latest["source_event_id"],
-            "anchors": rows(
-                self._connection,
-                "SELECT * FROM events WHERE event_type=:kind ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY",
-                {"kind": CORE_ANCHOR_ENROLLED_EVENT},
-            ),
-            "transitions": rows(
-                self._connection,
-                "SELECT * FROM events WHERE event_type=:kind AND sequence<=:cutoff "
-                "ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY",
-                {"kind": CORE_HISTORY_TRANSITION_EVENT, "cutoff": cutoff},
-            ),
+            **{name: facts[name] for name in ("anchor_count", "has_receipts", "latest_projection")},
+            "anchors": tuple(_inspection_record(record, "event") for record in groups["anchor"]),
+            "transitions": tuple(_inspection_record(record, "event") for record in groups["transition"]),
+            "identities": tuple(_inspection_record(record, "identity") for record in groups["identity"]),
+            "confirmations": tuple(_inspection_record(record, "event") for record in groups["initialization"]),
+            "store_graph": tuple((
+                None if record["brane_id"] is None else _inspection_record(record, "brane"),
+                None if record["event_id"] is None else _inspection_record(record, "event"),
+            ) for record in groups["identity"]),
         }
 
     def _projection(self, event, value, receipt_id, kind, brane_type, relation_type):
@@ -242,10 +311,18 @@ class OracleHistoryStore:
         return created.sequence
 
     def _inspect(self, expected_store_id=None, *, at_sequence=None):
-        heads = self._heads(at_sequence)
-        identity = inspect_core_identity(
-            self._connection, self._transactions, expected_store_id=expected_store_id
-        )
+        with self._transactions.coherent_read():
+            heads = self._heads(at_sequence)
+            confirmations = tuple(_event(record) for record in heads["confirmations"])
+            identity, source_event_id = _identity_from_headers(
+                heads["identities"], confirmations, expected_store_id=expected_store_id
+            )
+            brane, creation = heads["store_graph"][0]
+            identity = _identity_from_facts(
+                identity, source_event_id, confirmations[0],
+                None if brane is None else Brane(**brane),
+                None if creation is None else _event(creation),
+            )
         anchors = tuple(_event(row) for row in heads["anchors"])
         indexed = heads["anchor_count"]
         transitions = tuple(_event(row) for row in heads["transitions"])
@@ -589,7 +666,7 @@ _CURRENT_ADMISSION_COLUMNS = tuple(
     "storage_receipt.payload_digest AS storage_receipt_payload_digest",
 )
 def _current_admission_locators(*, expected_history=None, cursor=None):
-    """Finite native locator selectors and payload fields for staged admission."""
+    """Finite native locator selectors and payload fields for current admission."""
     anchor_id = None if expected_history is None else expected_history.anchor_id
     history_id = (
         None
@@ -712,10 +789,10 @@ def _read_current_admission(
     )
 
 
-# Each family has one bounded unique-key lookup. A chain of six lateral joins
-# exhausted Oracle PGA during the first parse even on an almost empty store.
-# Materialize only the finite locators in Python, inside the caller's unchanged
-# coherent snapshot, then acquire all native payload families in one set read.
+# Each disjoint role family has one bounded unique-key lookup. This avoids the
+# former chain of six lateral joins, which exhausted Oracle's parse memory.
+# Scalar locators and their native payloads remain in one coherent statement;
+# the independent locator count keeps missing and duplicate evidence visible.
 _STORAGE_PAYLOAD_FAMILIES = (
     ("storage_e", "events", "id=k.record_key", (
         "storage_initialization", "storage_anchor", "storage_transition",
@@ -743,41 +820,14 @@ _STORAGE_KEY_LIMIT = 64
 
 
 def acquire_current_admission_records(*, read, expected_history=None, cursor=None):
-    """Two bounded set reads in the caller's already-owned coherent snapshot.
-
-    This selects adapter-owned SQL only. Locators retain duplicate evidence;
-    nothing is published, cached, or decoded until both reads have completed.
-    The payload statement has one independent PK plan per disjoint role family.
-    """
+    """One fresh bounded set read; no admission fact or authority is retained."""
     ctes, keys, columns, parameters = _current_admission_locators(
         expected_history=expected_history, cursor=cursor,
     )
-    key_sql = (
-        "WITH " + ",\n".join(ctes) + " SELECT * FROM ("
-        + " UNION ALL ".join(keys) + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY"
-    )
-    locators = tuple(read(key_sql, parameters))
-    roles = {role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names}
-    if not locators or len(locators) > _STORAGE_KEY_LIMIT:
-        raise CoreStorageUnavailable("Oracle current storage locators exceed their bound.")
-    bindings, selectors = {}, []
-    for index, locator in enumerate(locators):
-        if set(locator) != {"record_role", "record_key", "record_position"}:
-            raise CoreStorageUnavailable("Oracle current storage locator is malformed.")
-        role, key, position = (locator[name] for name in (
-            "record_role", "record_key", "record_position",
-        ))
-        if (type(role) is not str or role not in roles
-                or key is not None and (type(key) is not str or len(key.encode("utf-8")) > 512)
-                or type(position) is not int or not -(2**63) <= position < 2**63):
-            raise CoreStorageUnavailable("Oracle current storage locator is malformed.")
-        names = tuple(f"storage_bound_{index}_{suffix}" for suffix in ("role", "key", "position"))
-        bindings.update(zip(names, (role, key, position), strict=True))
-        selectors.append(
-            f"SELECT CAST(:{names[0]} AS VARCHAR2(64)) AS record_role,"
-            f"CAST(:{names[1]} AS VARCHAR2(512)) AS record_key,"
-            f"CAST(:{names[2]} AS NUMBER(19)) AS record_position FROM dual"
-        )
+    ctes = (*ctes, (
+        "storage_bound_keys AS (SELECT * FROM (" + " UNION ALL ".join(keys)
+        + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY)"
+    ))
     branches = []
     for alias, table, predicate, names in _STORAGE_PAYLOAD_FAMILIES:
         fields = []
@@ -795,11 +845,41 @@ def acquire_current_admission_records(*, read, expected_history=None, cursor=Non
             )
         branch += " WHERE k.record_role IN (" + ",".join("'" + name + "'" for name in names) + ")"
         branches.append(branch)
-    payload_sql = (
-        "WITH storage_bound_keys AS (" + " UNION ALL ".join(selectors) + ") SELECT * FROM ("
-        + " UNION ALL ".join(branches) + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY"
+    audit = (
+        "SELECT 'storage_locator_audit' AS record_role,CAST(NULL AS VARCHAR2(512)) AS record_key,"
+        "COUNT(*) AS record_position," + ",".join(
+            "NULL AS " + column.rpartition(" AS ")[2] for column in columns
+        ) + " FROM storage_bound_keys"
     )
-    result = tuple(read(payload_sql, bindings))
-    if len(result) != len(locators):
+    sql = (
+        "WITH " + ",\n".join(ctes) + " SELECT * FROM (" + " UNION ALL ".join((*branches, audit))
+        + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 2} ROWS ONLY"
+    )
+    records = tuple(read(sql, parameters))
+    expected_columns = {"record_role", "record_key", "record_position"} | {
+        column.rpartition(" AS ")[2] for column in columns
+    }
+    if any(type(record) is not dict or set(record) != expected_columns for record in records):
+        raise CoreStorageUnavailable("Oracle current storage record is malformed.")
+    audits = tuple(record for record in records if record["record_role"] == "storage_locator_audit")
+    if len(audits) != 1:
+        raise CoreStorageUnavailable("Oracle current storage locator count is unavailable.")
+    audit = audits[0]
+    count = audit["record_position"]
+    if (type(count) is not int or not 1 <= count <= _STORAGE_KEY_LIMIT
+            or any(value is not None for key, value in audit.items()
+                   if key not in {"record_role", "record_position"})):
+        raise CoreStorageUnavailable("Oracle current storage locators exceed their bound.")
+    result = tuple(record for record in records if record["record_role"] != "storage_locator_audit")
+    if len(result) != count:
         raise CoreStorageUnavailable("Oracle current storage payload cardinality changed.")
+    roles = {role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names}
+    for record in result:
+        role, key, position = (record[name] for name in (
+            "record_role", "record_key", "record_position",
+        ))
+        if (type(role) is not str or role not in roles
+                or key is not None and (type(key) is not str or len(key.encode("utf-8")) > 512)
+                or type(position) is not int or not -(2**63) <= position < 2**63):
+            raise CoreStorageUnavailable("Oracle current storage locator is malformed.")
     return result

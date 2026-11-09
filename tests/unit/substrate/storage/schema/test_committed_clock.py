@@ -161,9 +161,18 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         )
 
         migrations = tuple(load_migrations())
+        clock_index = next(
+            index for index, migration in enumerate(migrations)
+            if migration.name == "storage_change_clock"
+        )
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
             connection.row_factory = sqlite3.Row
-            run_migrations(connection, migrations[:-1])
+            run_migrations(connection, migrations[:clock_index])
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_schema WHERE name=?", (CLOCK_TABLE,)
+                ).fetchone()
+            )
             connection.execute("CREATE TABLE dr_fixture(canonical_receipt TEXT NOT NULL)")
             connection.execute("INSERT INTO dr_fixture VALUES('original layout receipt')")
             before = connection.execute(
