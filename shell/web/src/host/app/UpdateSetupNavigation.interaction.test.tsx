@@ -109,12 +109,17 @@ describe("update setup navigation", () => {
     expect(document.body.textContent).toContain("Settings need review");
     expect(document.body.textContent).not.toContain("Setup is ready");
   });
-  test("a profile's module-settings detour stays inside the setup step until the module closes", async () => {
+  test("a profile's module-settings detour returns to the profile before completing the setup step", async () => {
     const { inspectUpdateSetup } = mount(profile); await tick(); click("Review permissions"); await tick();
+    const request = captured.settings!.sectionRequest;
     (captured.settings!.onOpenModuleSettings as (id: string) => void)("updated.provider"); await tick();
     expect(inspectUpdateSetup).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain("Finish update setup");
     (captured.modules!.onRequestRestoreFocus as () => void)(); await tick(); await tick();
+    expect(inspectUpdateSetup).toHaveBeenCalledOnce();
+    expect(captured.settings!.sectionRequest).toBe(request);
+    expect(document.body.textContent).not.toContain("Finish update setup");
+    (captured.settings!.onClose as () => void)(); await tick(); await tick();
     expect(inspectUpdateSetup).toHaveBeenCalledTimes(2);
     expect(document.body.textContent).toContain("Finish update setup");
   });

@@ -1,10 +1,10 @@
 import { Badge, Button, Icon } from "@brane-uikit";
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Portal } from "solid-js/web";
 import { withDeadline } from "../../../../composition/lifecycle";
 import { RoutingProfileReviewError, type RoutingCandidate, type RoutingProfile, type RoutingProfileOperations, type RoutingProfileReview as Review } from "../../../../contracts/routing/routingProfiles";
 import { ProfileDisclosure } from "../configuration/ProfileControls";
-import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../../../ui/UiPrimitives";
 import { providerDisplayName } from "../../../ui/providerLabels";
 import { egressLabel } from "../../../permissions/RelevancePermissionPresentation";
 import { profileAccessScopeLabel, type ProfileAccessReview } from "../../../permissions/profileAccessReview";
@@ -86,11 +86,22 @@ export function RoutingProfileReview(props: {
   const recipient = (item: Review["requirements"][number]) => {
     if (item.role === "routing_disclosure") return item.destination === props.profile.routerProviderId
       ? providerDisplayName(props.profile.routerProviderId, props.profile.routerPluginId) : item.destination;
+    if (item.role === "context_compaction") return providerDisplayName(item.destination, item.destination);
     const separator = item.destination.indexOf(":");
     if (separator < 1) return item.destination;
     const provider = item.destination.slice(0, separator);
     return `${providerDisplayName(provider, provider)} (${item.destination.slice(separator + 1)})`;
   };
+  const requirementGroups = createMemo(() => {
+    const groups = new Map<string, { profileId?: string; name?: string; requirements: Review["requirements"][number][] }>();
+    for (const item of review()?.requirements ?? []) {
+      // Group only exact profile identities; keep legacy rows without identity separate by label.
+      const key = item.profileId ? `id:${item.profileId}` : `label:${item.profileDisplayName ?? ""}`;
+      const group = groups.get(key) ?? { profileId: item.profileId, name: item.profileDisplayName, requirements: [] };
+      group.requirements.push(item); groups.set(key, group);
+    }
+    return [...groups.values()];
+  });
   const Actions = () => <div class="routing-access__actions">
     <Show when={error()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
     <Show when={expired() && !error()}><UiAlert severity="info">This review expired. Refresh it before allowing access.</UiAlert></Show>
@@ -118,40 +129,52 @@ export function RoutingProfileReview(props: {
       <h3 ref={heading} tabIndex={-1}>{needsEdit() ? "Update this routing profile" : recovery() === "profile_changed" ? "Reload this routing profile" : allowed() ? "Router access is allowed" : needsReview() ? "Review router access" : "Allow this router’s permissions"}</h3>
       <p>{needsEdit() ? "Choose Edit routing profile to review the current router and destination choices. Saving does not grant permissions or send your message."
         : recovery() === "profile_changed" ? "Choose Reload saved profile to review its current saved version. No permission will be granted automatically."
-        : allowed() ? "No further routing approval is needed. Destination profiles have their own permissions, which you can review below."
+        : allowed() ? "No further routing approval is needed. Review the required destination permissions below before using this router."
         : needsReview() ? busy() ? "Checking who receives your routing context and which permissions are needed…" : "Choose Refresh routing review below to check current access before continuing."
-        : "Review who receives your routing context, then choose Allow routing access below."}</p>
+        : "Review destination permissions and routing recipients below, then choose Allow reviewed access."}</p>
     </div>
     <Show when={busy() && !review()}><UiLoadingIndicator label="Checking routing permissions…" /></Show>
     <Show when={review()}>{snapshot => <>
-      <section class="routing-access__section" aria-label="Router permissions">
-        <p>The router receives the current request and destination definitions. Core prepares canonical conversation history for its classifier using this Profile’s selected strategy. Compaction and summary recipients for the router and destination profiles are listed below. Attachment contents and Memory are excluded from routing.</p>
-        <ul class="routing-access__list" aria-label="Routing access requirements"><For each={snapshot().requirements}>{item => <li>
-          <div class="routing-access__row">
-            <div><strong>{item.role === "routing_disclosure" ? "Choose a destination profile" : item.role === "context_compaction" ? "Prepare and retain conversation context" : item.role === "compaction_summary" ? "Summarize context when needed" : "Use the routing model"}</strong>
-              <p>{recipient(item)}</p><Show when={item.profileDisplayName}><p>Profile: {item.profileDisplayName}</p></Show><small>{egressLabel(item.dataEgressClass)} · High risk</small></div>
-            <Badge class="br-badge" data-tone={expired() ? "neutral" : item.grantStatus === "active" ? "success" : "warning"}>
-              {expired() ? "Refresh needed" : item.grantStatus === "active" ? "Allowed" : "Needs permission"}
-            </Badge>
-          </div>
-        </li>}</For></ul>
-      </section>
       <section class="routing-access__section" aria-label="Destination profile permissions">
-        <h3>Destination profile permissions</h3>
-        <p>Use <strong>Review permissions</strong> to check each profile’s model, context and tools, then return here to see the result. Results show the last review; individual actions may still need approval.</p>
-        <ul class="routing-access__list"><For each={snapshot().destinations}>{item => <li class="routing-access__row">
-          <div><strong>{item.displayName}</strong><p class="profile-wizard__hint">{item.state !== "current" ? "This saved profile changed or is unavailable. Update the router’s destination selection."
-            : !destinationReview(item) ? "Open to check permissions" : profileAccessScopeLabel(destinationReview(item)!.scope)}</p></div>
-          <div class="routing-access__destination-actions">
-            <Badge class="br-badge" data-tone={item.state !== "current" || destinationReview(item)?.state === "unavailable" || destinationReview(item)?.state === "needs_permission" ? "warning" : destinationReview(item)?.state === "allowed" ? "success" : "neutral"}>
-              {item.state !== "current" ? "Unavailable" : destinationStatus(destinationReview(item))}
-            </Badge>
-            <Show when={props.onOpenDestination && props.profile.candidates.find(candidate => candidate.alias === item.alias)}>{candidate =>
-              <Button variant="secondary" type="button" aria-label={`Review permissions for ${item.displayName}`} disabled={busy() || item.state !== "current"}
+        <div class="routing-access__section-heading"><h3>Destination profile permissions</h3><Badge class="br-badge">Required</Badge></div>
+        <p>Each destination needs its own model, context and tool permissions before it can run. Use <strong>Review permissions</strong> for each profile, then return here. Results show the last review; individual actions may still need approval.</p>
+        <div class="routing-access__table-wrap"><table class="system-inventory__table routing-access__table routing-access__destinations" aria-label="Destination permission reviews" role="table">
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Destination profile</th><th scope="col" role="columnheader">Last review</th><th scope="col" role="columnheader"><span class="br-sr-only">Actions</span></th></tr></thead>
+          <tbody role="rowgroup"><For each={snapshot().destinations}>{item => <tr class="routing-access__destination" role="row">
+            <th scope="row" role="rowheader"><strong>{item.displayName}</strong><p class="routing-access__detail">{item.state !== "current" ? "This saved profile changed or is unavailable. Update the router’s destination selection."
+              : !destinationReview(item) ? "Model, context and tools" : profileAccessScopeLabel(destinationReview(item)!.scope)}</p></th>
+            <td data-label="Last review" role="cell"><Badge class="br-badge" data-tone={item.state !== "current" ? "warning" : destinationReview(item)?.state === "allowed" ? "success" : destinationReview(item)?.state === "checking" ? "neutral" : "warning"}>
+                {item.state !== "current" ? "Unavailable" : destinationStatus(destinationReview(item))}
+            </Badge></td>
+            <td class="routing-access__destination-action" role="cell"><Show when={props.onOpenDestination && props.profile.candidates.find(candidate => candidate.alias === item.alias)}>{candidate =>
+              <Button variant={destinationReview(item)?.state === "allowed" ? "secondary" : "primary"} size="small" type="button" aria-label={`Review permissions for ${item.displayName}`} disabled={busy() || item.state !== "current"}
                 onClick={() => props.onOpenDestination?.(candidate() as RoutingCandidate)}>Review permissions<Icon name="right" /></Button>
-            }</Show>
-          </div>
-        </li>}</For></ul>
+            }</Show></td>
+          </tr>}</For></tbody>
+        </table></div>
+      </section>
+      <section class="routing-access__section" aria-label="Router permissions">
+        <h3>Routing and context permissions</h3>
+        <p>The router receives the current request and destination definitions. Core prepares canonical conversation history for its classifier using this Profile’s selected strategy. Compaction and summary recipients for the router and destination profiles are listed below. Attachment contents and Memory are excluded from routing.</p>
+        <div class="routing-access__table-wrap"><table class="system-inventory__table routing-access__table routing-access__requirements" aria-label="Routing access requirements" role="table">
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Requested access</th><th scope="col" role="columnheader">Recipient</th><th scope="col" role="columnheader">Risk</th><th scope="col" role="columnheader">Permission</th></tr></thead>
+          <For each={requirementGroups()}>{group => <tbody role="rowgroup" aria-label={group.name ? `${group.name} permissions` : "Routing permissions"}>
+            <Show when={group.name}><tr class="routing-access__owner" role="row"><th colSpan={4} scope="rowgroup" role="rowheader">
+              <div class="routing-access__section-heading"><UiTooltip label={group.profileId ? `Saved profile: ${group.profileId}` : group.name!}>{id =>
+                <strong tabIndex={0} aria-describedby={id}>{group.name}</strong>
+              }</UiTooltip><Show when={group.profileId}><span class="routing-access__detail">{group.profileId === props.profile.profileId ? "Router" : "Destination profile"}</span></Show></div>
+            </th></tr></Show>
+            <For each={group.requirements}>{item => <tr class="routing-access__requirement" role="row">
+              <th scope="row" role="rowheader"><strong>{requirementLabel(item.role)}</strong></th>
+              <td data-label="Recipient" role="cell"><UiTooltip label={item.destination}>{id => <span class="routing-access__recipient" tabIndex={0} aria-describedby={id}>{recipient(item)}</span>}</UiTooltip>
+                <span class="routing-access__detail">{item.dataEgressClass === "none" ? "No external transfer" : egressLabel(item.dataEgressClass)}</span></td>
+              <td class="routing-access__risk" data-label="Risk" role="cell"><Badge class="br-badge" data-tone="warning">High risk</Badge></td>
+              <td data-label="Permission" role="cell"><Badge class="br-badge" data-tone={expired() ? "neutral" : item.grantStatus === "active" ? "success" : "warning"}>
+                {expired() ? "Refresh needed" : item.grantStatus === "active" ? "Allowed" : item.grantStatus === "revoked" ? "Previously revoked" : "Needs permission"}
+              </Badge></td>
+            </tr>}</For>
+          </tbody>}</For>
+        </table></div>
       </section>
     </>}</Show>
     <ProfileDisclosure title="Technical details and saved choices">
@@ -165,10 +188,15 @@ export function RoutingProfileReview(props: {
         <For each={props.profile.candidates}>{item => <tr><th scope="row">{item.alias}</th><td>{item.description || "No purpose description"}<br /><code>{item.presetId} · {item.presetRevision}</code></td></tr>}</For>
       </UiKeyValueTable>
       <Show when={review()}>{snapshot => <UiKeyValueTable label="Exact permission recipients" compact>
-        <For each={snapshot().requirements}>{item => <tr><th scope="row">{item.role === "routing_disclosure" ? "Router" : "Routing model"}</th>
+        <For each={snapshot().requirements}>{item => <tr><th scope="row">{requirementLabel(item.role)}</th>
           <td><code>{item.destination}</code><br />Scope: <code>{item.authorityScopeSchemaId} · {item.authorityScopeDigest}</code></td></tr>}</For>
       </UiKeyValueTable>}</Show>
     </ProfileDisclosure>
     <Show when={props.actionHost} fallback={<Actions />}>{host => <Portal mount={host()}><Actions /></Portal>}</Show>
   </section>;
+}
+
+function requirementLabel(role: Review["requirements"][number]["role"]): string {
+  return ({ routing_disclosure: "Choose a destination profile", classifier_model: "Use the routing model",
+    context_compaction: "Prepare and retain conversation context", compaction_summary: "Summarize context when needed" })[role];
 }

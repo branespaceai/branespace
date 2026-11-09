@@ -103,11 +103,11 @@ export function RoutingProfileEditor(props: {
       <Show when={!choices() || !router()}><Button variant="quiet" onClick={() => void load()}>Refresh router choices</Button></Show>
       <Show when={choices() && !router() && props.profile && provider() === props.profile.routerProviderId}>
         <UiAlert severity="warning">The saved router is unavailable. Check its module settings and required configuration, then refresh router choices.</UiAlert>
-        <Show when={props.onOpenModuleSettings}><Button variant="quiet" type="button" onClick={() => props.onOpenModuleSettings?.(props.profile!.routerPluginId)}>Open router settings</Button></Show>
+        <Show when={props.onOpenModuleSettings}><Button variant="secondary" type="button" onClick={() => props.onOpenModuleSettings?.(props.profile!.routerPluginId)}>Open router settings</Button></Show>
       </Show>
       <Show when={router()}>{selected => <>
         <p class="profile-wizard__hint">Classifier: {selected().classifier ? `${providerDisplayName(selected().classifier!.providerId, selected().classifier!.providerPluginId)} (${selected().classifier!.modelId})` : "No classifier selected"}. The router’s model and instructions are configured in its module settings.</p>
-        <Show when={props.onOpenModuleSettings}><Button variant="quiet" type="button" onClick={() => props.onOpenModuleSettings?.(selected().routerPluginId)}>Open router settings</Button></Show>
+        <Show when={props.onOpenModuleSettings}><Button variant="secondary" type="button" onClick={() => props.onOpenModuleSettings?.(selected().routerPluginId)}>Open router settings</Button></Show>
       </>}</Show>
     </Show>
     <Show when={step() === "destinations"}>

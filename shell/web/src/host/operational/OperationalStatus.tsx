@@ -5,7 +5,7 @@ import type { OperationalAction, OperationalFailure, OperationalFailureOperation
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 import { UiAlert, UiTooltip } from "../ui/UiPrimitives";
 import { FailureRow } from "./FailureRow";
-import { formatObservationTime } from "./FailureHistory";
+import { FailureHistory, formatObservationTime } from "./FailureHistory";
 import "./operational.css";
 
 export interface OperationalStatusControl {
@@ -34,6 +34,7 @@ export function OperationalStatus(props: {
   const [dismissReview, setDismissReview] = createSignal<ReadonlyMap<string, number>>();
   const [readingWarnings, setReadingWarnings] = createSignal(false);
   const [dismissError, setDismissError] = createSignal<string>();
+  const [historyFailure, setHistoryFailure] = createSignal<OperationalFailure>();
   let toastMount: HTMLDivElement | undefined;
   const announced = new Set<string>();
   let sequence = 0;
@@ -68,6 +69,7 @@ export function OperationalStatus(props: {
 
   function closeStatus(): void {
     cancelDismissReview();
+    setHistoryFailure(undefined);
     setOpen(false);
   }
 
@@ -118,7 +120,7 @@ export function OperationalStatus(props: {
     try {
       const result = await operations.readOperationalStatus(after, controller.signal);
       if (disposed || current !== sequence || operations !== props.operations) return;
-      // Keep unchanged rows mounted, so a projection refresh cannot close history.
+      // Keep unchanged rows mounted, so a projection refresh cannot close a row's confirmation.
       const previous = new Map(snapshot()?.failures.map((failure) => [failure.id, failure]));
       setSnapshot({ ...result, failures: result.failures.map((failure) => {
         const old = previous.get(failure.id);
@@ -278,7 +280,8 @@ export function OperationalStatus(props: {
                       requesting={busy().get(failure.id)?.inFlight ?? false}
                       onAction={(action) => void recover(failure, action)}
                       onCheckRecovery={() => void checkRecovery(failure)}
-                      onDismiss={() => dismissWarning(failure)} onRestore={() => restoreWarning(failure)} />
+                      onDismiss={() => dismissWarning(failure)} onRestore={() => restoreWarning(failure)}
+                      onViewHistory={() => setHistoryFailure(failure)} />
                   )}</For></tbody>
                 </table>
               </div>
@@ -294,6 +297,10 @@ export function OperationalStatus(props: {
           </div>
         </SystemAgendaDialog>
       </Show>
+      {/* Owned here because a row remounts, and would close this, whenever its failure changes. */}
+      <Show when={props.operations && historyFailure()}>{failure => (
+        <FailureHistory failure={failure()} operations={props.operations!} onClose={() => setHistoryFailure(undefined)} />
+      )}</Show>
       <Show when={open() && dismissReview()}>{captured => (
         <SystemAgendaDialog title="Dismiss all warnings?" size="small"
           description={`Hide ${captured().size} ${captured().size === 1 ? "warning" : "warnings"} in this tab until it is reloaded.`}

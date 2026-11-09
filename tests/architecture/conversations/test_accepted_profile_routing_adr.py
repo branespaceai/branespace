@@ -194,3 +194,13 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, self.text)
+
+    def test_queue_parent_and_late_acknowledgement_keep_exact_custody(self):
+        for rule in (
+            "same queued input as its parent",
+            "exact request-key digest and complete captured routing request",
+            "a key prefix grants no authority",
+            "observe that exact owner's receipt within the original deadline",
+            "It never submits again, changes target",
+        ):
+            self.assertIn(rule, self.text)

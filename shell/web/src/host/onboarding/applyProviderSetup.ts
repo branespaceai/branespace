@@ -61,19 +61,29 @@ export async function applyProviderSetup(input: {
   if (additional.length) {
     // Additional exact models become selectable inference profiles, leaving the initial default intact.
     const listing = await input.operations.listCompositionPresets({ signal: input.signal });
+    const primaryProfile = listing.presets.find((preset) => preset.presetId === result.inferencePresetId);
     for (const row of additional) {
       const provider = input.snapshot.providers.find((item) => item.providerKey === row.providerKey)!;
       const exists = listing.presets.some((preset) => preset.agentProviderId === input.snapshot.agentProviderId &&
         preset.agentProviderPluginId === input.snapshot.agentPluginId &&
         preset.modelProviderId === provider.modelProviderId &&
         preset.modelProviderPluginId === provider.pluginId && preset.modelId === row.modelId);
-      if (!exists) await input.operations.createCompositionPreset({
-        displayName: `${provider.label} — ${row.modelId}`,
-        agentProviderId: input.snapshot.agentProviderId,
-        agentProviderPluginId: input.snapshot.agentPluginId,
-        modelProviderId: provider.modelProviderId!, modelProviderPluginId: provider.pluginId,
-        modelId: row.modelId, signal: input.signal,
-      });
+      if (!exists) {
+        // Core owns the standard compactor selection; reuse that exact saved binding.
+        if (!primaryProfile?.compactionProviderId || !primaryProfile.compactionProviderPluginId) {
+          throw new Error("The saved primary profile's context compaction configuration could not be confirmed.");
+        }
+        await input.operations.createCompositionPreset({
+          displayName: `${provider.label} — ${row.modelId}`,
+          agentProviderId: input.snapshot.agentProviderId,
+          agentProviderPluginId: input.snapshot.agentPluginId,
+          modelProviderId: provider.modelProviderId!, modelProviderPluginId: provider.pluginId,
+          modelId: row.modelId,
+          compactionProviderId: primaryProfile.compactionProviderId,
+          compactionProviderPluginId: primaryProfile.compactionProviderPluginId,
+          signal: input.signal,
+        });
+      }
     }
   }
   if (additionalEmbeddings.length) {

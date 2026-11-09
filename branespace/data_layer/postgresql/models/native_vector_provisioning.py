@@ -203,11 +203,15 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                 raise NativeVectorLayoutUnavailable("Native serving binding is no longer owned.")
             return existing["slot"]
         rows = connection.execute(
-            "SELECT o.slot,s.current_job_id,c.lifecycle_state,r.completion_event_id,g.published_epoch "
+            "SELECT o.slot,s.current_job_id,c.lifecycle_state,r.completion_event_id,"
+            "c.inflight_operation_id,c.terminal_provider_outcome,c.terminal_provider_outcome_digest,"
+            "(SELECT COUNT(*) FROM relevance_native_vector_steps d WHERE d.job_id=o.origin_job_id "
+            "AND d.step IN ('table','grant') AND d.completion_event_id IS NOT NULL) AS prepared_steps,"
+            "(SELECT COUNT(*) FROM relevance_native_vector_steps d WHERE d.job_id=o.origin_job_id "
+            "AND d.completion_event_id IS NULL) AS unfinished_steps "
             "FROM relevance_native_vector_slots o "
             "JOIN relevance_native_vector_slot_state s USING(scope_digest,slot) "
             "JOIN relevance_host_projection_coordination c ON c.job_id=s.current_job_id "
-            "LEFT JOIN relevance_artifact_generations g ON g.job_id=s.current_job_id "
             "LEFT JOIN relevance_native_binding_retirements r ON r.job_id=s.current_job_id "
             "WHERE o.scope_digest=%s ORDER BY o.slot",
             (PostgreSQLVectorArtifacts(connection).coordinates(parent)[0],),
@@ -217,8 +221,22 @@ class PostgreSQLNativeVectorLayoutProvisioner:
             if slot not in occupied:
                 return slot
         for row in rows:
+            # Source growth can invalidate a settled private generation before
+            # publication. Its immutable history does not own the serving slot.
+            settled = (
+                row["inflight_operation_id"] is None
+                and row["terminal_provider_outcome"] is None
+                and row["terminal_provider_outcome_digest"] is None
+            ) or (
+                row["inflight_operation_id"] is not None
+                and row["terminal_provider_outcome"] == "not_committed"
+                and row["terminal_provider_outcome_digest"] is not None
+            )
             if (
-                row["lifecycle_state"] == "invalidated" and row["published_epoch"] is not None
+                row["lifecycle_state"] == "invalidated"
+                and settled
+                and row["prepared_steps"] == 2
+                and row["unfinished_steps"] == 0
             ) or row["completion_event_id"] is not None:
                 return row["slot"]
         raise NativeVectorLayoutUnavailable(
@@ -273,6 +291,26 @@ class PostgreSQLNativeVectorLayoutProvisioner:
         else:
             previous = binding(connection, old["current_job_id"])
             journal = self._origin_journal(connection, transactions, request, previous, extension)
+            # Verify canonical preparation receipts before private delta repair.
+            for step in ("table", "grant", "index", "retire"):
+                retained = journal.read(step)
+                if (
+                    step == "index"
+                    and retained is not None
+                    and retained["completion_event_id"] is None
+                    and inspect_index(connection, journal.request)
+                ):
+                    # An explicitly retired binding may retain a lost DDL
+                    # acknowledgement. Reconcile its exact positive catalog
+                    # before reuse, without repeating DDL or resolving model effects.
+                    journal.settle(step)
+                    continue
+                if (retained is None and step in ("table", "grant")) or (
+                    retained is not None and retained["completion_event_id"] is None
+                ):
+                    raise NativeVectorLayoutUnavailable(
+                        "Reusable native preparation is unfinished."
+                    )
             if not inspect_layout(
                 connection, journal.request, allow_index=journal.read("index") is not None
             ) or not inspect_grants(connection, journal.request, self._runtime.user):

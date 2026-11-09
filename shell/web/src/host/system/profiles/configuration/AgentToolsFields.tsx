@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import {
-  TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS, FunctionToolOptionsReadError,
+  TEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
@@ -9,6 +9,7 @@ import { FunctionToolCatalogPicker, type SelectedFunctionCatalog } from "../func
 import { FunctionToolSelectionFields, reconcileFunctionToolSelection, type SelectedFunctionTool } from "../functionTools/FunctionToolSelectionFields";
 import { ProfileDisclosure, ProfileSelect } from "./ProfileControls";
 import { UiAlert } from "../../../ui/UiPrimitives";
+import { functionToolInputOptions } from "./functionToolInputSupport";
 
 export interface AgentToolsDraft {
   readonly selection?: AgentToolSelection;
@@ -137,9 +138,7 @@ export function AgentToolsFields(props: {
     <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
     <div class="profile-editor-fields">
       <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
-        options={[{ value: UNIFIED_FUNCTION_TOOLS, label: "Unified tools, text and files" },
-          { value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
-          { value: TEXT_FUNCTION_TOOLS, label: "Messages" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" }]}
+        options={functionToolInputOptions()}
         onChange={value => setProfile(value as FunctionToolExecutionProfile)} />
     </div>
     </ProfileDisclosure>

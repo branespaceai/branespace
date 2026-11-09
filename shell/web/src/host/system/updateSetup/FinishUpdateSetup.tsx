@@ -11,11 +11,12 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
   let heading: HTMLHeadingElement | undefined;
   const complete = () => state.snapshot()?.complete === true;
   const choosing = () => state.scope() === "choose";
-  const title = () => state.scope() === "all" ? "Check all setup" : choosing() ? "Review setup" : "Finish update setup";
+  const title = () => state.permissions.opened() ? "Review permissions" : state.scope() === "all" ? "Check all setup" : choosing() ? "Review setup" : "Finish update setup";
   const summary = () => state.busy() ? "Checking current setup…" : choosing() ? "No update selected"
     : complete() ? "Setup is ready" : state.needsReview().length ? "Changes to review" : "Some checks could not be completed";
   return <DialogWindow open={state.opened() && !state.navigating()} title={title()}
-    description={state.scope() === "all" ? "Check all saved settings and permissions, including items unrelated to a plugin update."
+    description={state.permissions.opened() ? "Choose the profiles and services whose access you want to allow. Existing permissions are kept."
+      : state.scope() === "all" ? "Check all saved settings and permissions, including items unrelated to a plugin update."
       : "Review what changed, then continue with your profiles."}
     size="large" onClose={state.close} closeLabel="Finish setup later" dismissOnOutside={false}
     initialFocus={() => heading}

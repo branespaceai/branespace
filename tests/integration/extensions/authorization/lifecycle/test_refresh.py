@@ -82,14 +82,21 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_recovery_publishes_only_the_saved_refresh_candidate_after_the_dispatch_deadline(self):
         from branespace.app.services.governance.authorizations.lifecycle import reconciliation
-        from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-            SQLiteAuthorizationCeremonyStore,
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+            PublishRefreshCandidate,
         )
 
         class SimulatedProcessExit(BaseException):
             pass
 
         previous, vault = self.initial()
+        transition = refresh_attempt._RefreshAttempt._transition
+
+        def interrupt_publication(attempt, command):
+            if type(command) is PublishRefreshCandidate:
+                raise SimulatedProcessExit
+            return transition(attempt, command)
+
         with (
             self.network(
                 (
@@ -102,9 +109,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
                 )
             ),
             patch.object(
-                SQLiteAuthorizationCeremonyStore,
-                "publish_candidate",
-                side_effect=SimulatedProcessExit,
+                refresh_attempt._RefreshAttempt, "_transition", interrupt_publication,
             ),
             self.assertRaises(SimulatedProcessExit),
         ):
@@ -113,6 +118,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(interrupted.lifecycle.state, "refreshing")
         self.assertEqual(interrupted.pointer, previous.pointer)
         self.assertEqual(interrupted.custody[-1].state.status, "written")
+        self.assertEqual(len(interrupted.validations), len(previous.validations) + 1)
         operation = interrupted.operations[-1]
         with (
             patch.object(

@@ -1,6 +1,5 @@
 """Actual routing/turn persistence with a synthetic decision and no provider effects."""
 
-import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +20,9 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointRejected,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointOutcomeUnknown,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionRejected,
@@ -331,32 +333,24 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_reservation_commit_ack_loss_never_classifies_and_exact_readback_closes_it(self):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
         commits = []
+        execute = SQLiteUnitOfWork._execute_owned_transaction
 
-        class LostAcknowledgement(sqlite3.Connection):
-            def execute(self, sql, parameters=()):
-                result = super().execute(sql, parameters)
-                if sql == "COMMIT":
-                    commits.append(sql)
-                    if len(commits) == 1:
-                        raise OSError("synthetic commit acknowledgement loss")
-                return result
-
-        def open_existing(path):
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=rw",
-                uri=True,
-                autocommit=True,
-                factory=LostAcknowledgement,
-            )
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA foreign_keys = ON")
-            return connection
+        def lost_acknowledgement(owner, statement):
+            result = execute(owner, statement)
+            if statement == "COMMIT":
+                commits.append(statement)
+                if len(commits) == 1:
+                    raise OSError("synthetic commit acknowledgement loss")
+            return result
 
         with (
-            patch(
-                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-                side_effect=open_existing,
+            patch.object(
+                SQLiteUnitOfWork,
+                "_execute_owned_transaction",
+                lost_acknowledgement,
             ),
             self.assertRaises(RoutingSubmissionUnavailable),
         ):
@@ -423,13 +417,81 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(final["state"], "failed")
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
+    def test_acknowledgement_observation_stops_at_deadline_without_resubmission(self):
+        observed = Event()
+        reads = []
+
+        def pending_receipt(**query):
+            reads.append(query)
+            observed.set()
+            return None
+
+        self.tools.read_submission = pending_receipt
+        with patch.object(
+            self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()
+        ) as dispatch:
+            receipt = self.owner.submit(**self.command)
+            self.release.set()
+            self.assertTrue(observed.wait(5))
+            with self.owner._lock:
+                cancellation, thread, _ = self.owner._owners[receipt["attempt_id"]]
+                self.owner._owners[receipt["attempt_id"]] = cancellation, thread, 0
+            expired = self.owner.read_submission(
+                session_id=self.session, idempotency_key="routed-request", **self.surface
+            )
+            self.assertEqual(expired["state"], "outcome_unknown")
+            self.assertEqual(expired["reason_code"], "routing_deadline_exceeded")
+            self.assertEqual(self.wait()["state"], "outcome_unknown")
+            self.assertEqual(self.owner.submit(**self.command)["state"], "outcome_unknown")
+            dispatch.assert_called_once()
+        self.assertTrue(
+            all(
+                value
+                == dict(
+                    self.surface,
+                    session_id=self.session,
+                    idempotency_key="routed-turn-" + receipt["attempt_id"],
+                )
+                for value in reads
+            )
+        )
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
     def test_generic_target_unavailable_stays_unknown_without_replay(self):
         self.owner.submit(**self.command)
         self.assertTrue(self.started.wait(5))
-        with patch.object(self.sessions, "submit_turn", side_effect=RuntimeError("private canary")):
+        with (
+            patch.object(self.sessions, "submit_turn", side_effect=RuntimeError("private canary")),
+            self.assertLogs(
+                "branespace.app.server.features.agents.agent_sessions.routing", level="WARNING"
+            ) as captured,
+        ):
             final = self.wait()
         self.assertEqual(final["state"], "outcome_unknown")
         self.assertEqual(final["reason_code"], "routing_execution_unavailable")
+        self.assertEqual(self.owner.submit(**self.command)["state"], "outcome_unknown")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(captured.output), 1)
+        self.assertIn(
+            "routing_submission_failure attempt=" + final["attempt_id"], captured.output[0]
+        )
+        self.assertIn("stage=dispatching", captured.output[0])
+        self.assertIn("host_sites=app.server.", captured.output[0])
+        self.assertNotIn("private canary", captured.output[0])
+
+    def test_diagnostic_sink_failure_does_not_change_unknown_or_replay(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with (
+            patch.object(self.sessions, "submit_turn", side_effect=RuntimeError("private canary")),
+            patch(
+                "branespace.app.server.features.agents.agent_sessions.routing._LOGGER.warning",
+                side_effect=OSError("unavailable diagnostic sink"),
+            ),
+        ):
+            final = self.wait()
+        self.assertEqual(final["state"], "outcome_unknown")
         self.assertEqual(self.owner.submit(**self.command)["state"], "outcome_unknown")
         self.assertEqual(len(self.calls), 1)
 

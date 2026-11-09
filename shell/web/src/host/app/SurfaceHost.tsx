@@ -233,6 +233,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
   let disposed = false;
   let moduleSettingsOrigin: HTMLElement | undefined;
+  let declaredModuleSettingsOrigin: HTMLElement | undefined;
   let moduleRequestId = 0;
   let removePopupMenuListeners: () => void = () => {};
   let removeSystemThemeListener: () => void = () => {};
@@ -334,11 +335,25 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     complete?.(outcome);
   }
 
-  function openDeclaredModuleSettings(pluginId: string): void {
-    closeSystemSettings(false, false);
+  function openDeclaredModuleSettings(pluginId: string, keepSettingsOpen = false): void {
+    declaredModuleSettingsOrigin = keepSettingsOpen && document.activeElement instanceof HTMLElement
+      ? document.activeElement : undefined;
+    // Settings owns profile drafts and navigation completion; a child dialog must retain both.
+    if (!keepSettingsOpen) closeSystemSettings(false, false);
     closeSystemMenu();
     setModuleNavigationUnavailable(false);
     setDeclaredModuleRequest({ id: ++moduleRequestId, pluginId });
+  }
+
+  function returnFromDeclaredModuleSettings(): void {
+    const origin = declaredModuleSettingsOrigin;
+    declaredModuleSettingsOrigin = undefined;
+    if (systemOpen()) {
+      queueMicrotask(() => {
+        if (!disposed && systemOpen() && origin?.isConnected) origin.focus();
+      });
+    } else if (completeSetupStep) finishSetupStep();
+    else systemSummary?.focus();
   }
 
   function finishSetupStep(): void {
@@ -418,6 +433,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
 
   function closeSystemSettings(restoreFocus = true, completeSetup = true): void {
     if (!systemOpen()) return;
+    declaredModuleSettingsOrigin = undefined;
     setSystemOpen(false);
     const origin = profileDetailsOrigin;
     profileDetailsOrigin = undefined;
@@ -502,7 +518,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           <DeclaredModuleHost
             indexing={indexing}
             moduleRequest={declaredModuleRequest()}
-            onModuleRequestUnavailable={() => { setModuleNavigationUnavailable(true); finishSetupStep(); }}
+            onModuleRequestUnavailable={() => { setModuleNavigationUnavailable(true); returnFromDeclaredModuleSettings(); }}
             inventory={moduleInventoryState().inventory}
             inventoryError={moduleInventoryState().error}
             inventoryLoading={moduleInventoryState().loading}
@@ -515,7 +531,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             domainRecords={props.domainRecords}
             onOpenConnections={() => openSystemSection("connections")}
             onRequestCloseMenu={closeSystemMenu}
-            onRequestRestoreFocus={() => { if (completeSetupStep) finishSetupStep(); else systemSummary?.focus(); }}
+            onRequestRestoreFocus={returnFromDeclaredModuleSettings}
             renderMenu={(declaredItems, declaredEmpty) => <SystemModuleHost
               moduleRequest={moduleRequest()}
               onModuleRequestUnavailable={() => {
@@ -698,7 +714,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
           onOpenRunControls={openRunControls}
-          onOpenModuleSettings={openDeclaredModuleSettings}
+          onOpenModuleSettings={pluginId => openDeclaredModuleSettings(pluginId, true)}
           operationalIssueCount={operationalStatus.issueCount}
           operationalStatusUnavailable={operationalStatus.unavailable}
           onOpenOperationalStatus={() => {

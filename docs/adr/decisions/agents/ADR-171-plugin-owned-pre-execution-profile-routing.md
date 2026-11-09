@@ -23,6 +23,8 @@ Clarified on 2026-10-02 with ADR-159: a local trusted-Shell routing submission c
 selected-tool catalog preflight before ordinary Agent submission. This reuses existing catalog authority, not
 routing authority.
 
+Clarified on 2026-11-09: exact queued-parent custody and same-owner acknowledgement observation, without replay.
+
 Owner-approved in-place amendment on 2026-10-15 admits one-time initial classifier settings during trusted
 setup, with plugin-authored defaults before the saved Basic Inference default. It does not grant model or
 routing authority.
@@ -273,6 +275,14 @@ identity binds that handoff. Repeating the same request reads the recorded decis
 classifies again. If the target already accepted, its exact receipt wins; if acceptance has not happened, the
 selected decision may complete that same handoff after fresh currentness checks. It cannot choose a newer
 revision or another target.
+
+Queued routing retains the same queued input as its parent. The destination writer verifies the canonical
+dispatching input, conversation, exact request-key digest and complete captured routing request. Only that
+parent is exempt from the competing-intake fence; unrelated active inputs, routes and scheduled occurrences
+still block admission. Queue settlement uses the existing accepted-turn receipt; a key prefix grants no authority.
+If the destination's acknowledgement wait expires while its live owner is still preparing acceptance, routing
+may observe that exact owner's receipt within the original deadline. It never submits again, changes target,
+extends the deadline, or converts missing proof into success.
 
 Missing proof after possible router/classifier dispatch preserves unknown outcome; restart never blindly
 replays classification or target execution. Known pre-dispatch rejection is distinct from uncertain dispatch.

@@ -2,8 +2,9 @@
 
 import time
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfi
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
+    FunctionToolWebEndpointOutcomeUnknown,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionRejected,
@@ -103,27 +105,18 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
     def test_expired_selected_catalog_refreshes_once_before_routed_agent_acceptance(self):
         self.exercise_routed_worker(expired=True)
 
-    def exercise_routed_worker(self, *, expired):
-        from tests.integration.agents.function_tool_preparation.storage import (
-            fixture as storage_fixture,
-        )
-        from tests.integration.agents.function_tools.profiles import test_tool_options as options
-        from tests.integration.agents.function_tools.storage import test_launch
-        from tests.integration.models.context.agent_fixture import (
-            with_context_install,
-            with_context_profile,
-        )
+    def test_slow_acceptance_observes_the_same_owner_after_acknowledgement_timeout(self):
+        self.exercise_routed_worker(expired=False, delayed_ack=True)
 
-        case = storage_fixture.test_preparation.FunctionToolProfilePreparationTests
+    def exercise_routed_worker(self, *, expired, delayed_ack=False):
+        from branespace.app.services.agents.sessions.runtime import function_tool_web
+        from tests.integration.agents.function_tools.storage import test_launch
+
         worker = test_launch.worker_fixture.WORKER_SOURCE.replace(
             "layout=base,", "layout=(*context.conversation_history_handles, *base),"
         )
         fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
-        with (
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(case, "harness", with_context_profile(case.harness)),
-            patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker),
-        ):
+        with patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker):
             fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         target = fixture.f.roles.profile.record
@@ -203,6 +196,34 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         fixture.submit = routed_submit
         clocks = ExitStack()
         self.addCleanup(clocks.close)
+        lost_acknowledgements = []
+        if delayed_ack:
+            release = Event()
+            self.addCleanup(release.set)
+            prepare = function_tool_web.prepare_function_tool_web_roles
+            submit = fixture.endpoint.submit
+
+            @contextmanager
+            def held_preparation(**selectors):
+                if not release.wait(10):
+                    raise AssertionError("The acknowledgement gate was not released.")
+                with prepare(**selectors) as roles:
+                    yield roles
+
+            def lost_acknowledgement(**command):
+                try:
+                    with patch.object(function_tool_web, "_MAX_WAIT_MS", 5):
+                        return submit(**command)
+                except FunctionToolWebEndpointOutcomeUnknown:
+                    lost_acknowledgements.append(command["idempotency_key"])
+                    raise
+                finally:
+                    release.set()
+
+            clocks.enter_context(
+                patch.object(function_tool_web, "prepare_function_tool_web_roles", held_preparation)
+            )
+            clocks.enter_context(patch.object(fixture.endpoint, "submit", lost_acknowledgement))
         if expired:
             # Advance the catalog's two-clock witness, without moving the
             # independent Run/tool UTC deadline clock five minutes forward.
@@ -237,6 +258,7 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         ):
             fixture.exercise_hosted_tool_worker(retire=False)
         self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(len(lost_acknowledgements), 1 if delayed_ack else 0)
         self.assertEqual(len(catalog_requests), 1 if expired else 0)
         self.assertTrue(all(body["method"] == "tools/list" for _, _, body in catalog_requests))
         self.assertEqual(fixture.h.preset, target)

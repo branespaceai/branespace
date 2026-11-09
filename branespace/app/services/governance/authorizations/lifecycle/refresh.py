@@ -29,6 +29,9 @@ from branespace.app.services.governance.authorizations.ceremony.sources import (
     inspect_oauth_discovery_source,
     resolve_oauth_discovery_source,
 )
+from branespace.app.services.governance.authorizations.ceremony.token_diagnostics import (
+    report_token_failure,
+)
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialSecrets,
     OAuthCredentialVault,
@@ -36,9 +39,6 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 from branespace.app.services.governance.authorizations.custody.token import OAuthTokenCustody
 from branespace.app.services.governance.authorizations.lifecycle.refresh_credentials import (
     read_refresh_client_secret,
-)
-from branespace.app.services.governance.authorizations.lifecycle.refresh_diagnostics import (
-    report_refresh_failure,
 )
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
@@ -244,7 +244,7 @@ class _RefreshAttempt:
         def denied(*args):
             raise OAuthRefreshUnavailable
 
-        with self._provider.session(readonly=True) as storage:
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
             store = storage.authorization_ceremony_store(
                 require_parents_current=denied,
                 require_presenter_decision=denied,
@@ -897,7 +897,8 @@ class _RefreshAttempt:
             self._closed = True
             return result
         except Exception as error:
-            report_refresh_failure(
+            report_token_failure(
+                kind="refresh",
                 operation=self._operation,
                 phase=phase,
                 started=started,

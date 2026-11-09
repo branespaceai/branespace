@@ -27,6 +27,7 @@ import {
   FunctionToolOptionsReadError,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
 } from "../../../../contracts/functionTools/functionTools";
 import { createSystemProfilesController } from "../catalog/systemProfilesController";
 import { AgentToolsFields } from "../configuration/AgentToolsFields";
@@ -59,6 +60,30 @@ afterEach(() => {
 });
 
 describe("function-tool Profile editor", () => {
+  test.each([
+    [TEXT_FUNCTION_TOOLS, "Text conversation"],
+    [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "Text and files"],
+    [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "Text and files · separate agent instructions"],
+    [UNIFIED_FUNCTION_TOOLS, "Unified tools, text and files"],
+    [CONTEXTUAL_FUNCTION_TOOLS, "Files required"],
+  ] as const)("distinguishes input support without changing the saved %s mode", async (executionProfile, label) => {
+    const { host, profiles } = fixture(fixtureProfile({ executionProfile }));
+    await vi.waitFor(() => expect(profiles.listFunctionToolCompositionOptions).toHaveBeenCalled());
+    const control = select(host, "Function-tool input support");
+    await vi.waitFor(() => expect(control.hasAttribute("disabled")).toBe(false));
+    expect(control.textContent).toBe(label);
+    const options = profileOptions(control);
+    expect(options).toHaveLength(executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? 5 : 4);
+    const labels = options.map(option => option.textContent?.trim());
+    expect(new Set(labels).size).toBe(options.length);
+    expect(options.filter(option => option.dataset.value === CONTEXTUAL_FUNCTION_TOOLS)).toHaveLength(
+      executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? 1 : 0,
+    );
+    expect(profileValue(control)).toBe(executionProfile);
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
   test("the Agent wizard renews expired options on Finish without losing three explicit remote selections", async () => {
     vi.useFakeTimers();
     const context = fixture();
@@ -480,6 +505,8 @@ describe("function-tool Profile editor", () => {
       expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
     );
     expect(finishButton(host).disabled).toBe(false);
+    const inputRow = [...host.querySelectorAll("tr")].find(row => row.querySelector("th")?.textContent === "Input");
+    expect(inputRow?.querySelector("td")?.textContent).toBe("Text and files · separate agent instructions");
     finishButton(host).click();
     await vi.waitFor(() => expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
     expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({

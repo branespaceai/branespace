@@ -46,6 +46,10 @@ function button(host: ParentNode, label: string): HTMLButtonElement {
   return found;
 }
 
+function historyDialog(host: ParentNode) {
+  return host.querySelector<HTMLElement>(".operational-history-dialog");
+}
+
 async function ready(host: ParentNode, label = "Operational status: Alternate · 1") {
   await vi.waitFor(() => expect(button(host, label)).toBeDefined());
   button(host, label).focus();
@@ -81,17 +85,68 @@ describe("global operational status", () => {
     }));
   });
 
-  test("reads, opens history, and continues without dispatching recovery; restores focus", async () => {
+  test("reads history into its own dialog and continues without dispatching recovery; restores focus to each opener", async () => {
     const { host, current } = mount();
     await ready(host);
     expect(host.textContent).toContain("First observed");
     expect(host.textContent).toContain("Last changed");
+    expect(historyDialog(host)).toBeNull();
+    button(host, "View history").focus();
     button(host, "View history").click();
     await vi.waitFor(() => expect(current.readOperationalFailureHistory).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(historyDialog(host)?.querySelector("ol")?.textContent).toContain("Indexing could not start."));
+    expect(historyDialog(host)?.textContent).toContain(failure.title);
+    expect(host.querySelector(".operational-table .operational-history")).toBeNull();
+    button(historyDialog(host)!, "Close history").click();
+    await vi.waitFor(() => expect(historyDialog(host)).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(host, "View history")));
     button(host, "Continue").click();
     await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(button(host, "Operational status: Alternate · 1")));
+  });
+
+  test("closing the status window also closes history, so reopening starts at the table", async () => {
+    const { host } = mount();
+    await ready(host);
+    button(host, "View history").click();
+    await vi.waitFor(() => expect(historyDialog(host)).not.toBeNull());
+    button(host, "Continue").click();
+    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+    await ready(host);
+    expect(historyDialog(host)).toBeNull();
+  });
+
+  test("copies the history shown as plain text and says when the clipboard refuses", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const { host, current } = mount();
+    await ready(host);
+    button(host, "View history").click();
+    await vi.waitFor(() => expect(button(host, "Copy history").disabled).toBe(false));
+    button(host, "Copy history").click();
+    await vi.waitFor(() => expect(historyDialog(host)?.querySelector('[role="status"]')?.textContent).toBe("History copied."));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(`${failure.title}\n${failure.pluginId} · ${failure.operation}\n\n2026-09-17T08:00:00Z  Indexing could not start.`);
+    writeText.mockRejectedValueOnce(new Error("synthetic private browser failure"));
+    button(host, "Copy history").click();
+    await vi.waitFor(() => expect(historyDialog(host)?.textContent).toContain("Could not copy."));
+    expect(historyDialog(host)?.textContent).not.toContain("synthetic private");
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("says so when copied history is one page of a longer history", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const current = operations();
+    current.readOperationalFailureHistory.mockResolvedValue({ items: [{ id: "event-1",
+      timestamp: "2026-09-17T08:00:00Z", kind: "observed", detail: "Indexing could not start." }], nextCursor: "older" });
+    const { host } = mount(current);
+    await ready(host);
+    button(host, "View history").click();
+    await vi.waitFor(() => expect(button(host, "Copy history").disabled).toBe(false));
+    button(host, "Copy history").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    expect(writeText.mock.lastCall![0].endsWith("\n\nThis is one page of a longer history.")).toBe(true);
   });
 
   test("shows a data table and dismisses an exact warning locally without clearing its status", async () => {
@@ -376,15 +431,19 @@ describe("global operational status", () => {
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
   });
 
-  test("uses the total count, pages status/history separately, and retains history across reads", async () => {
+  test("uses the total count, pages status/history separately, and keeps history open when its failure changes", async () => {
     const current = operations({ ...snapshot([failure], 51), nextCursor: "page-2" });
     const { host } = mount(current);
     await ready(host, "Operational status: Alternate · 51");
     current.readOperationalFailureHistory.mockResolvedValue({ items: [], nextCursor: "older" });
     button(host, "View history").click();
     await vi.waitFor(() => expect(button(host, "Older history")).toBeDefined());
+    const history = historyDialog(host);
+    const observed = "2026-09-17T08:03:00Z";
+    current.readOperationalStatus.mockResolvedValueOnce({ ...snapshot([{ ...failure, revision: 2, lastObservedAt: observed }], 51), nextCursor: "page-2" });
     button(host, "Refresh status").click();
-    await vi.waitFor(() => expect(button(host, "Hide history")).toBeDefined());
+    await vi.waitFor(() => expect(host.textContent).toContain(new Date(observed).toLocaleString()));
+    expect(historyDialog(host)).toBe(history);
     button(host, "Older history").click();
     await vi.waitFor(() => expect(current.readOperationalFailureHistory).toHaveBeenLastCalledWith(failure.id, "older", expect.any(AbortSignal)));
     button(host, "More failures").click();

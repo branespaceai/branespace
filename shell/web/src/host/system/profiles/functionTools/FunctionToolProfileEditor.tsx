@@ -10,11 +10,6 @@ import {
 } from "solid-js";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import {
-  CONTEXTUAL_FUNCTION_TOOLS,
-  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
-  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
-  UNIFIED_FUNCTION_TOOLS,
-  TEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   FunctionToolOptionsReadError,
   type FunctionToolCompositionOptions,
@@ -49,6 +44,7 @@ import { UiAlert } from "../../../ui/UiPrimitives";
 import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../configuration/NativeToolFields";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
+import { functionToolInputLabel, functionToolInputOptions } from "../configuration/functionToolInputSupport";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
@@ -554,12 +550,7 @@ export function FunctionToolProfileEditor(props: {
       <section hidden={step() !== "model"}>
         <div class="profile-editor-fields">
           <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
-            options={[{ value: UNIFIED_FUNCTION_TOOLS, label: "Unified tools, text and files" },
-              { value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
-              { value: TEXT_FUNCTION_TOOLS, label: "Text conversation" },
-              { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
-              ...(props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
-                ? [{ value: CONTEXTUAL_FUNCTION_TOOLS, label: "Files required" }] : [])]}
+            options={functionToolInputOptions(props.preset?.executionProfile)}
             onChange={value => setProfile(value as FunctionToolExecutionProfile | "")} />
           <Show when={props.preset && profile() !== props.preset.executionProfile}>
             <p class="system-muted">Saving changes this profile’s input support. Review its permissions before your next Run.</p>
@@ -664,13 +655,7 @@ export function FunctionToolProfileEditor(props: {
           items={[
             { label: "Profile", value: name() },
             { label: "Run type", value: "Agent" },
-            {
-              label: "Input",
-              value:
-                profile() === TEXT_FUNCTION_TOOLS
-                  ? "Text conversation"
-                  : "Text and files",
-            },
+            { label: "Input", value: functionToolInputLabel(profile()) },
             {
               label: "Agent",
               value: agent()

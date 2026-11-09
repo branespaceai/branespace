@@ -12,16 +12,45 @@
   .update-setup__detail { display: grid; gap: .5rem; border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
   .update-setup__actions, .update-setup__primary-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
   .update-setup__actions { width: 100%; justify-content: space-between; }
-  .update-setup__permission-owner { display: grid; gap: .75rem; padding-block: 1rem; border-block-end: 1px solid var(--br-border); }
   .update-setup__permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-  .update-setup__permission-scroll { overflow-x: auto; }
-  .update-setup__permission-table { border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 42rem; font-size: .875rem; text-align: start; }
-  .update-setup__permission-table th { color: var(--br-text-muted); font-weight: 500; white-space: nowrap; }
-  .update-setup__permission-table th:nth-child(2) { width: 25%; }
-  .update-setup__permission-table th:nth-child(3) { width: 10rem; }
-  .update-setup__permission-table th, .update-setup__permission-table td { padding: .65rem .75rem; vertical-align: top; text-align: start; border-block-end: 1px solid var(--br-border); overflow-wrap: anywhere; }
-  .update-setup__permission-table th:first-child, .update-setup__permission-table td:first-child { padding-inline-start: 0; }
-  .update-setup__permission-table td:nth-child(3) { white-space: nowrap; overflow-wrap: normal; }
-  .update-setup__permission-details { display: grid; gap: .5rem; list-style: none; padding: .75rem 0; margin: 0; }
-  .update-setup p.update-setup__permission-disclosure { margin-block-start: .5rem; line-height: 1.5; }
+  .update-setup--permissions { gap: .65rem; }
+  .update-setup__permission-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; }
+  .update-setup__permission-scroll { min-width: 0; overflow-x: auto; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); }
+  .update-setup__permission-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: .8125rem; line-height: 1.4; text-align: start; }
+  .update-setup__permission-table th, .update-setup__permission-table td { padding: .5rem .65rem; vertical-align: top; text-align: start; overflow-wrap: anywhere; font-weight: 400; }
+  .update-setup__permission-table thead th { color: var(--br-text-muted); font-size: .75rem; font-weight: 500; white-space: nowrap; }
+  .update-setup__permission-table thead th:nth-child(2) { width: 26%; }
+  .update-setup__permission-table thead th:nth-child(3) { width: 6rem; }
+  .update-setup__permission-table thead th:nth-child(4) { width: 9rem; }
+  .update-setup__permission-table thead th:nth-child(5) { width: 2.75rem; }
+  .update-setup__permission-owner { background: var(--br-highlight); border-block: 1px solid var(--br-border); }
+  .update-setup__permission-owner-label { display: flex; align-items: baseline; gap: .65rem; flex-wrap: wrap; text-align: start; }
+  .update-setup__permission-owner-label strong, .update-setup__permission-access strong { font-weight: 600; }
+  .update-setup__permission-owner-label .update-setup__state { font-size: .75rem; font-weight: 400; }
+  .update-setup__permission-row + .update-setup__permission-row { border-block-start: 1px solid var(--br-border); }
+  .update-setup__permission-table .update-setup__state { font-size: .75rem; }
+  .update-setup p.update-setup__permission-disclosure { margin-block-start: .2rem; color: var(--br-text-secondary); font-weight: 400; }
+  .update-setup p.update-setup__permission-revoked { margin-block-start: .3rem; color: var(--br-warning); font-size: .8125rem; }
+  .update-setup__permission-destination .ui-tooltip-anchor { display: block; min-width: 0; }
+  .update-setup__permission-recipient { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .update-setup__permission-recipient bdi { direction: ltr; }
+  .update-setup__permission-recipient:focus-visible, .update-setup__permission-summary [tabindex]:focus-visible { outline: 2px solid var(--br-accent); outline-offset: 2px; border-radius: .15rem; }
+  .update-setup__permission-status { white-space: nowrap; }
+  .update-setup__permission-status[data-status="active"] { color: var(--br-text-muted); }
+  .update-setup__permission-status[data-status="revoked"] { color: var(--br-warning); }
+  .update-setup__permission-table .update-setup__permission-info { padding: .3rem .4rem; text-align: end; }
+
+  @media (max-width: 760px) {
+    .update-setup__permission-table, .update-setup__permission-table tbody { display: block; }
+    .update-setup__permission-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .update-setup__permission-owner, .update-setup__permission-owner > th { display: block; }
+    .update-setup__permission-owner-label { gap: .15rem .5rem; }
+    .update-setup__permission-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: .55rem .65rem; gap: .35rem .5rem; }
+    .update-setup__permission-row > th, .update-setup__permission-row > td { min-width: 0; padding: 0; }
+    .update-setup__permission-access, .update-setup__permission-destination { grid-column: 1 / -1; }
+    .update-setup__permission-destination::before { content: attr(data-label); display: block; color: var(--br-text-muted); font-size: .75rem; }
+    .update-setup__permission-risk { grid-column: 1; grid-row: 3; }
+    .update-setup__permission-status { grid-column: 1; grid-row: 4; white-space: normal; }
+    .update-setup__permission-table .update-setup__permission-info { grid-column: 2; grid-row: 3 / 5; align-self: center; padding: 0; }
+  }
 }

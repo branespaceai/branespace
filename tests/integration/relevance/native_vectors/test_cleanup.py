@@ -13,7 +13,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorLayoutOutcomeUnknown,
+    NativeVectorLayoutUnavailable,
+)
 from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -64,9 +67,17 @@ class NativeCleanupContract:
         with (
             patch.object(coordination_type, "advance_checkpoint", lose_finalize),
             patch.object(journal, "settle", settle_index),
-            self.assertRaisesRegex(RuntimeError, "Synthetic unconfirmed finalization"),
+            self.assertRaisesRegex(
+                NativeVectorLayoutOutcomeUnknown if unresolved_index else RuntimeError,
+                "requires exact catalog reconciliation"
+                if unresolved_index
+                else "Synthetic unconfirmed finalization",
+            ) as failure,
         ):
             self.promote_native_fixture(request)
+        if unresolved_index:
+            self.assertIs(type(failure.exception.__cause__), RuntimeError)
+            self.assertEqual(str(failure.exception.__cause__), "Synthetic unconfirmed finalization")
         frozen = ProjectionGenerationContract.freeze(self, request.job_id)
         retirement = ProjectionRetirementRecord(request.job_id, RECOVERY_DIGEST)
         with self.provider.session() as session, session.transaction() as scope:

@@ -93,17 +93,24 @@ class SQLiteDirectIntakeGuard:
             pending_actor_ids=actors,
         )
 
-    def require_routed_submission_available(self, route, *, scope):
+    def require_routed_submission_available(self, route, *, parent_input=None, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         current = SQLiteRoutingAttemptStore(self._connection, self._transactions).get(
             route.attempt_id
         )
         if current != route:
             raise PendingInputConflict("Routing intake claim changed.")
-        events, rows = self._facts(route.session_id, claims={"routing": route.attempt_id})
+        events, rows = self._facts(
+            route.session_id,
+            claims={
+                "routing": route.attempt_id,
+                **({} if parent_input is None else {"pending": parent_input.input_id}),
+            },
+        )
         actors = self._actors(route.session_id, events, scope)
         require_routed_intake_available(
             route=route,
+            parent_input=parent_input,
             events=events,
             routing_rows=rows[0],
             pending_rows=rows[1],

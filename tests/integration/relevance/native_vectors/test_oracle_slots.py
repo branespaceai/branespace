@@ -180,6 +180,45 @@ class OracleNativeSlotTests(
             {vector.message_id for vector in vectors},
         )
 
+    def test_refreshed_hnsw_row_map_allows_exact_catalog_and_runtime_grant_maintenance(self):
+        from branespace.data_layer.oracle.database.catalog import (
+            read_native_objects,
+            validate_native_manifest,
+        )
+        from branespace.data_layer.oracle.runtime.privileges import grant_runtime_access
+
+        first, query, vectors, _ = self.ready(count=2)
+        selected, _ = self.inventory(first)
+        table = layout_name(selected["origin_job_id"])
+        with open_connection(self.owner) as connection:
+            before = row(
+                connection,
+                "SELECT table_name FROM user_tables WHERE table_name LIKE :pattern",
+                {"pattern": f"VECTOR${table}_A$%$HNSW_ROWID_VID_MAP"},
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "BEGIN DBMS_VECTOR.REBUILD_INDEX(idx_name=>:name,idx_rebuild_mode=>'FULL'); END;",
+                    {"name": table + "_A"},
+                )
+            after = row(
+                connection,
+                "SELECT table_name FROM user_tables WHERE table_name LIKE :pattern",
+                {"pattern": f"VECTOR${table}_A$%$HNSW_ROWID_VID_MAP"},
+            )
+            self.assertIsNotNone(before)
+            self.assertIsNotNone(after)
+            self.assertNotEqual(before, after)
+            objects, auxiliaries = read_native_objects(connection)
+            validate_native_manifest(objects, runtime_user=self.runtime.user)
+            self.assertIn(after["table_name"], auxiliaries)
+            self.assertNotIn(before["table_name"], auxiliaries)
+            grant_runtime_access(connection, self.runtime)
+            self.assertEqual(read_native_objects(connection), (objects, auxiliaries))
+        self.assertEqual(
+            {r.message_id for r in self.search(query)}, {v.message_id for v in vectors}
+        )
+
     def test_abandoned_delta_repair_is_bounded_atomic_and_retry_preserves_private_output(self):
         request, retirement, frozen, _, vectors = cleanup.NativeCleanupContract.retired_native(self)
         original, original_rows = self.inventory(request)

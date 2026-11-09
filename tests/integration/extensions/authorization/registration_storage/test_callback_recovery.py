@@ -215,8 +215,15 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             with (
                 self.callback_context(query, uri) as (attempt, validated),
                 patch.object(OAuthCredentialVault, "write_candidate", changed),
+                self.assertLogs(
+                    "branespace.app.services.governance.authorizations.ceremony.token_diagnostics",
+                    level="WARNING",
+                ) as diagnostic,
             ):
                 result = exchange.exchange_authorization_code(attempt, validated)
+            self.assertIn("oauth_exchange_failure", diagnostic.output[0])
+            self.assertIn("phase=candidate_write", diagnostic.output[0])
+            self.assertIn("deadline_elapsed=False", diagnostic.output[0])
             self.assertEqual(result.lifecycle.state, "outcome_unknown")
             self.assertIsNone(result.pointer)
             self.assertIsNone(result.binding)

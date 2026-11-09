@@ -3,10 +3,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS } from "../../../../../test-support/functionTools";
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
-import { FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { AgentToolsFields, type AgentToolsDraft } from "./AgentToolsFields";
-import { profileButton } from "./profileTestControls";
+import { profileButton, profileControl, profileOptions, chooseProfileOption } from "./profileTestControls";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -65,6 +65,25 @@ function fixture() {
 }
 
 describe("Agent tool options with installed MCP integration and no connections", () => {
+  test("distinguishes conversation input modes and preserves the exact selected contract", async () => {
+    const f = fixture();
+    f.mount();
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
+    profileButton(document, "Conversation inputs").click();
+    const control = profileControl(document, "Conversation inputs for tools");
+    await vi.waitFor(() => expect(control.hasAttribute("disabled")).toBe(false));
+    expect(profileOptions(control).map(option => option.textContent?.trim())).toEqual([
+      "Unified tools, text and files", "Text and files · separate agent instructions", "Text conversation", "Text and files",
+    ]);
+    chooseProfileOption(control, INSTRUCTION_CONTEXT_FUNCTION_TOOLS);
+    profileButton(document, "Browse installed tools").click();
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolCompositionOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
+    ));
+    expect(f.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
   test("both successful reads can take their own time without reporting a connection error", async () => {
     vi.useFakeTimers();
     const f = fixture();

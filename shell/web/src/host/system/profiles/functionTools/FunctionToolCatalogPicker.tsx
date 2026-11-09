@@ -300,10 +300,11 @@ export function FunctionToolCatalogPicker(props: {
               <td><span role={state(row)?.loading ? "status" : undefined}>{toolStatus(row)}</span>
                 <Show when={state(row)?.error}>{failure => <small class="function-tool-connection-error">{failure().message}</small>}</Show></td>
               <td><div class="function-tool-connection-actions">
-                <UiAsyncButton variant="secondary" type="button" aria-label={`Load tools for ${row.label}`}
+                <UiAsyncButton variant="primary" type="button" aria-label={`Load tools for ${row.label}`}
                   disabled={locked() || !chosen().includes(row.key)} onClick={() => loadRows([row])}>Load</UiAsyncButton>
-                <Button variant="secondary" type="button" disabled={locked()} aria-label={`Set up ${row.label}`}
-                  onClick={event => openSetup(row, event.currentTarget)}>{state(row)?.error ? "Review" : "Set up"}</Button>
+                <ProfileIconAction icon="sliders" label={`Set up ${row.label}`} disabled={locked()}
+                  tooltip={state(row)?.error ? "Review connection setup" : "Set up sign-in and tools"}
+                  onClick={event => openSetup(row, event.currentTarget as HTMLElement)} />
                 <Show when={current(state(row)?.operation)}><ProfileIconAction icon="reset" label={`Refresh tools for ${row.label}`}
                   disabled={locked() || !chosen().includes(row.key)} onClick={() => void loadRows([row], true)} /></Show>
               </div></td>

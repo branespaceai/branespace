@@ -1,5 +1,6 @@
 """Fixed host HNSW and independent private-Memory IVF recipes and owner-scoped native catalog reconciliation."""
 
+import re
 from xml.etree import ElementTree
 
 import oracledb
@@ -404,7 +405,27 @@ def hnsw_auxiliaries(connection, obj):
             )
     except ElementTree.ParseError, ValueError, TypeError:
         raise CoreStorageUnavailable("Oracle HNSW recovery metadata is invalid.") from None
-    prefix = f"VECTOR${index}${base_id}_{index_id}_0$HNSW_"
+    identity_prefix = f"VECTOR${index}${base_id}_{index_id}_"
+    prefix = identity_prefix + "0$HNSW_"
+    # Oracle refreshes the row map independently of the stable index object.
+    # Resolve its single current generation, still bound to both exact object
+    # IDs. A name alone never admits it: every definition is checked below.
+    names = {
+        item["table_name"]
+        for item in rows(
+            connection,
+            "SELECT table_name FROM user_tables WHERE SUBSTR(table_name,1,:length)=:prefix "
+            "ORDER BY table_name FETCH FIRST 4 ROWS ONLY",
+            {"length": len(identity_prefix), "prefix": identity_prefix},
+        )
+    }
+    maps = names - {prefix + "CHECKPOINTS", prefix + "SHARED_JOURNAL_CHANGE_LOG"}
+    _require_recovery(len(names) == 3 and len(maps) == 1)
+    map_name = next(iter(maps))
+    generation = re.fullmatch(
+        re.escape(identity_prefix) + r"(0|[1-9][0-9]{0,18})\$HNSW_ROWID_VID_MAP", map_name
+    )
+    _require_recovery(generation is not None and int(generation[1]) < 2**63)
     definitions = {
         "CHECKPOINTS": (
             ("CHECKPOINT_ID", "NUMBER", "N"),
@@ -428,8 +449,9 @@ def hnsw_auxiliaries(connection, obj):
         ),
     }
     for suffix, columns in definitions.items():
-        _hnsw_table(connection, prefix, suffix, columns, dimensions, index_id)
-    return {prefix + suffix for suffix in definitions}
+        selected_prefix = map_name.removesuffix(suffix) if suffix == "ROWID_VID_MAP" else prefix
+        _hnsw_table(connection, selected_prefix, suffix, columns, dimensions, index_id)
+    return names
 
 
 def _hnsw_table(connection, prefix, suffix, columns, dimensions, index_id):

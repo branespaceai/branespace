@@ -1,14 +1,20 @@
-import { Button } from "@brane-uikit";
+import { Button, DialogWindow, Icon } from "@brane-uikit";
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
-import type { OperationalFailureOperations, OperationalHistoryPage } from "../../bridge/operational/types";
+import type { OperationalFailure, OperationalFailureOperations, OperationalHistoryPage } from "../../bridge/operational/types";
+import { UiAlert, UiTooltip } from "../ui/UiPrimitives";
 
-export function FailureHistory(props: { id: string; operations: OperationalFailureOperations }) {
+export function FailureHistory(props: { failure: OperationalFailure; operations: OperationalFailureOperations; onClose(): void }) {
   const [page, setPage] = createSignal<OperationalHistoryPage>();
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
   const [after, setAfter] = createSignal<string>();
+  const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
+  const partial = () => after() !== undefined || Boolean(page()?.nextCursor);
   let sequence = 0;
   let controller: AbortController | undefined;
+  let list: HTMLOListElement | undefined;
+  let resetCopy: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
 
   async function load(cursor?: string): Promise<void> {
     const current = ++sequence;
@@ -17,10 +23,12 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
     setLoading(true);
     setError(false);
     try {
-      const result = await props.operations.readOperationalFailureHistory(props.id, cursor, controller.signal);
+      const result = await props.operations.readOperationalFailureHistory(props.failure.id, cursor, controller.signal);
       if (current !== sequence) return;
       setPage(result);
       setAfter(cursor);
+      // The pager stays fixed in the footer, so a new page must not open mid-scroll.
+      if (list?.parentElement) list.parentElement.scrollTop = 0;
     } catch {
       if (current === sequence) setError(true);
     } finally {
@@ -28,17 +36,49 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
     }
   }
 
+  async function copy(): Promise<void> {
+    const current = page();
+    if (current === undefined) return;
+    clearTimeout(resetCopy);
+    setCopyState("idle");
+    try {
+      await navigator.clipboard.writeText(historyText(props.failure, current, partial()));
+      if (disposed) return;
+      setCopyState("copied");
+      resetCopy = setTimeout(() => setCopyState("idle"), 2200);
+    } catch { if (!disposed) setCopyState("failed"); }
+  }
+
   onMount(() => void load());
-  onCleanup(() => { sequence += 1; controller?.abort(); });
+  onCleanup(() => { sequence += 1; controller?.abort(); disposed = true; clearTimeout(resetCopy); });
 
   return (
-    <section class="operational-history" aria-label="Failure history" aria-busy={loading()}>
-      <Show when={error()}>
-        <p role="alert">History is unavailable. The failure remains unresolved.</p>
-        <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load(after())}>Refresh history</Button>
+    <DialogWindow class="operational-history-dialog" bodyClass="operational-history-dialog__body" size="small"
+      title="Issue history" description={props.failure.title} closeLabel="Close history" onClose={props.onClose}
+      headerActions={<UiTooltip label={copyState() === "copied" ? "Copied to clipboard" : partial() ? "Copy this page to clipboard" : "Copy history to clipboard"}>{id =>
+        <Button variant="quiet" class="br-icon-button" aria-label="Copy history" aria-describedby={id}
+          disabled={!page()?.items.length} onClick={() => void copy()}><Icon name={copyState() === "copied" ? "check" : "copy"} /></Button>
+      }</UiTooltip>}
+      footer={<Show when={partial()}><div class="br-dialog__actions">
+        <Show when={after() !== undefined}>
+          <Button variant="secondary" type="button" disabled={loading()} onClick={() => void load()}>Latest history</Button>
+        </Show>
+        <Show when={page()?.nextCursor}>{(cursor) => (
+          <Button variant="secondary" type="button" disabled={loading()} onClick={() => void load(cursor())}>Older history</Button>
+        )}</Show>
+      </div></Show>}>
+      <span class="br-sr-only" role="status">{copyState() === "copied" ? "History copied." : ""}</span>
+      <Show when={copyState() === "failed"}>
+        <UiAlert severity="warning" role="alert">Could not copy. Select the history and copy it manually.</UiAlert>
       </Show>
-      <Show when={loading()}><p role="status">Reading history…</p></Show>
-      <ol>
+      <Show when={error()}>
+        <UiAlert severity="warning" role="alert" actions={
+          <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load(after())}>Refresh history</Button>
+        }>History is unavailable. The failure remains unresolved.</UiAlert>
+      </Show>
+      <Show when={loading()}><p role="status" class={page() === undefined ? "operational-history-note" : "br-sr-only"}>Reading history…</p></Show>
+      <Show when={page()?.items.length === 0}><p class="operational-history-note">No history on this page.</p></Show>
+      <ol class="operational-history" aria-busy={loading()} ref={list}>
         <For each={page()?.items}>{(item) => (
           <li>
             <time dateTime={item.timestamp}>{formatObservationTime(item.timestamp)}</time>
@@ -46,18 +86,16 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
           </li>
         )}</For>
       </ol>
-      <div class="operational-pager">
-        <Show when={after() !== undefined}>
-          <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load()}>Latest history</Button>
-        </Show>
-        <Show when={page()?.nextCursor}>{(cursor) => (
-          <Button variant="secondary" size="small" type="button" disabled={loading()} onClick={() => void load(cursor())}>Older history</Button>
-        )}</Show>
-      </div>
-    </section>
+    </DialogWindow>
   );
 }
 
 export function formatObservationTime(value: string): string {
   return new Date(value).toLocaleString();
+}
+
+function historyText(failure: OperationalFailure, page: OperationalHistoryPage, partial: boolean): string {
+  return [failure.title, `${failure.pluginId} · ${failure.operation}`, "",
+    ...page.items.map(item => `${item.timestamp}  ${item.detail}`),
+    ...(partial ? ["", "This is one page of a longer history."] : [])].join("\n");
 }

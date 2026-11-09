@@ -101,6 +101,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-171 has a small selection owner and an independent Profile
             # configuration owner; neither is an Agent execution implementation.
             Path("app/services/agents/routing"): {
+                "request.py",
                 "__init__.py",
                 "catalog_readiness.py",
                 "context.py",
@@ -448,6 +449,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "turn_receipts.py",
             },
             "agents/runs/function_tools/preparation": {
+                "initial_observation.py",
                 "authority.py",
                 "delegation.py",
                 "initial.py",
@@ -455,6 +457,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "owner.py",
             },
             "agents/tools/authority": {
+                "pending_facts.py",
                 "admission_facts.py",
                 "binding_observation.py",
                 "grants.py",
@@ -473,6 +476,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "presenter.py",
             },
             "agents/tools/execution": {
+                "model_claim_inputs.py",
                 "context.py",
                 "artifact_custody.py",
                 "custody.py",
@@ -516,6 +520,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "metadata_admission.py",
                 "review.py",
                 "sources.py",
+                "token_diagnostics.py",
                 "web.py",
             },
             "governance/authorizations/custody": {
@@ -530,7 +535,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "refresh_credentials.py",
                 "refresh_receipts.py",
                 "composition.py",
-                "refresh_diagnostics.py",
                 "commands.py",
                 "disconnect.py",
                 "readiness.py",
@@ -662,6 +666,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "startup_recovery.py",
             },
             "relevance/runtime": {
+                "embedding_handoff.py",
                 "planner_facts.py",
                 "embedding_authority.py",
                 "embedding_plans.py",
@@ -755,6 +760,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "artifact_graph.py",
                 "preset_selection.py",
                 "selection.py",
+                "selection_owner.py",
             },
             "runtime": {
                 "__init__.py",
@@ -788,6 +794,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sequential_completion.py",
                 "storage.py",
                 "submission.py",
+                "submission_command.py",
+                "submission_owner.py",
                 "turn_state.py",
             },
             "inputs": {"admission.py", "managed.py", "service.py"},

@@ -214,7 +214,7 @@ describe("routing in the existing Composer", () => {
     await waitFor(() => operations.submit.mock.calls.length === 1 && goal.value === "");
     expect(operations.submit).toHaveBeenCalledWith(expect.objectContaining({ routerProfileId: "router-one", expectedRevision: "router-revision", goalTextBlocks: ["Please help"], computerAllowance: 16 }));
     expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
-    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toBe(profile.displayName);
     expect(host.querySelector(".agentic-session-message__model")?.textContent).toContain(receipt("submitted").submission!.turn.selection.modelId);
     expect(operations.inspectTurn).not.toHaveBeenCalled();
     queryButton(host, "Routing details")!.click();

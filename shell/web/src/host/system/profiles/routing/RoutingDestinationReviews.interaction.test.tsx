@@ -162,8 +162,8 @@ describe("router destination review round trip", () => {
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled(); approve.click();
     await vi.waitFor(() => expect(button("Back to router").dataset.variant).toBe("primary"));
     button("Back to router").click(); await vi.waitFor(() => expect(document.activeElement).toBe(origin));
-    expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
-    expect(origin.closest("li")?.textContent).toContain(`${scope === "files" ? "Text and selected files" : "Text"} · Model, context and native tools`);
+    expect(origin.closest("tr")?.textContent).toContain("Allowed at last review");
+    expect(origin.closest("tr")?.textContent).toContain(`${scope === "files" ? "Text and selected files" : "Text"} · Model, context and native tools`);
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledTimes(scope === "files" ? 2 : 1); expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(routing.authorize).not.toHaveBeenCalled(); expect(routing.replaceProfile).not.toHaveBeenCalled();
   });
@@ -230,6 +230,7 @@ describe("router destination review round trip", () => {
     const destinations = document.body.querySelector('[aria-label="Destination profile permissions"]')!;
     expect(destinations.textContent).toContain("Allowed at last review");
     expect(destinations.textContent).toContain("Text · Model and conversation access");
+    expect(origin.dataset.variant).toBe("secondary");
     expect(document.body.querySelector('[aria-label="Basic Inference permissions"]')).toBeNull();
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
     expect(routing.authorize).not.toHaveBeenCalled();
@@ -238,7 +239,8 @@ describe("router destination review round trip", () => {
     const { view } = fixture(); const origin = await openDestination();
     button("Close profile details").click();
     await vi.waitFor(() => expect(document.activeElement).toBe(origin));
-    expect(origin.closest("li")?.textContent).toContain("Needs permission");
+    expect(origin.closest("tr")?.textContent).toContain("Needs permission");
+    expect(origin.dataset.variant).toBe("primary");
     await openDestination();
     expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
@@ -250,8 +252,8 @@ describe("router destination review round trip", () => {
     button("Allow model and conversation access").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Access could not be confirmed"));
     button("Back to router").click();
-    expect(origin.closest("li")?.textContent).toContain("Review unavailable");
-    expect(origin.closest("li")?.textContent).not.toContain("Allowed at last review");
+    expect(origin.closest("tr")?.textContent).toContain("Review unavailable");
+    expect(origin.closest("tr")?.textContent).not.toContain("Allowed at last review");
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain("private failure");
   });
@@ -262,8 +264,8 @@ describe("router destination review round trip", () => {
     button("Allow model and conversation access").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text and selected files."));
     button("Back to router").click();
-    expect(origin.closest("li")?.textContent).toContain("Text and selected files · Model and conversation access");
-    expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
+    expect(origin.closest("tr")?.textContent).toContain("Text and selected files · Model and conversation access");
+    expect(origin.closest("tr")?.textContent).toContain("Allowed at last review");
     expect(view.grantModelOnlyRunAuthority.mock.calls.map(([input]) => input.selection.executionProfile)).toEqual([
       "agent.run.single_move.conversation_history.model_only.v1",
       "agent.run.single_move.conversation_history.contextual.v1",
@@ -279,8 +281,8 @@ describe("router destination review round trip", () => {
     await vi.waitFor(() => expect(button("Back to router").dataset.variant).toBe("primary"));
     button("Back to router").click();
     await vi.waitFor(() => expect(document.activeElement).toBe(origin));
-    expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
-    expect(origin.closest("li")?.textContent).toContain("Profile model, context and tools");
+    expect(origin.closest("tr")?.textContent).toContain("Allowed at last review");
+    expect(origin.closest("tr")?.textContent).toContain("Profile model, context and tools");
     expect(grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
   });
   test("closing a pending Agent check records unavailable and ignores its late result", async () => {
@@ -291,10 +293,10 @@ describe("router destination review round trip", () => {
     button("Review current permissions").click();
     await vi.waitFor(() => expect(grants.inspectFunctionToolGrants).toHaveBeenCalledOnce());
     button("Back to router").click();
-    expect(origin.closest("li")?.textContent).toContain("Review unavailable");
+    expect(origin.closest("tr")?.textContent).toContain("Review unavailable");
     release({ ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => ({ ...item, grantStatus: "active" })) });
     await new Promise(resolve => window.setTimeout(resolve, 0));
-    expect(origin.closest("li")?.textContent).toContain("Review unavailable");
+    expect(origin.closest("tr")?.textContent).toContain("Review unavailable");
     expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
   test("replacing router navigation closes its destination and cannot transfer its result", async () => {
@@ -304,7 +306,7 @@ describe("router destination review round trip", () => {
     setRequest({ id: "replacement", target: { profileId: replacement.profileId, expectedRevision: replacement.revision } });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Replacement router"));
     expect(document.body.querySelector('[aria-label="Basic Inference permissions"]')).toBeNull();
-    const row = button("Review permissions for Writing").closest("li")!;
+    const row = button("Review permissions for Writing").closest("tr")!;
     expect(row.textContent).toContain("Not reviewed");
     expect(row.textContent).not.toContain("Allowed at last review");
   });

@@ -131,21 +131,10 @@ function profileHasAvailabilityWarning(profile: SelectableSequentialProfile): bo
 export function renderPresetCatalog(
   elements: WorkspaceElements,
   profiles: readonly SelectableSequentialProfile[],
-  defaultPresetId: string | null,
   selectedPresetId: string | null,
   routingOptions: readonly { value: string; label: string }[] = [],
 ): void {
-  const options = profiles.map((profile) => {
-    const preset = profile.preset;
-    const suffix = [
-      preset.presetId === defaultPresetId ? "Default" : null,
-      profileHasAvailabilityWarning(profile) ? "Unavailable" : null,
-    ]
-      .filter((value): value is string => value !== null)
-      .join(" · ");
-    const label = `${preset.displayName} · ${preset.modelId}`;
-    return { value: preset.presetId, label: suffix ? `${label} · ${suffix}` : label };
-  });
+  const options = profiles.map(({ preset }) => ({ value: preset.presetId, label: preset.displayName }));
   elements.profile.update([...options, ...routingOptions], selectedPresetId ?? "");
 }
 

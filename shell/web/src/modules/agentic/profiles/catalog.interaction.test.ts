@@ -69,7 +69,7 @@ describe("Agentic workspace interaction boundary", () => {
       expect(message.textContent).toBe(unavailable.availabilityReason);
       expect(message.hidden).toBe(false);
       expect(details.hidden).toBe(false);
-      expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
+      expect(profileMenuItems(host)[0]?.textContent).toBe(unavailable.displayName);
       expect(tools.inspectFunctionToolGrants).not.toHaveBeenCalled();
       const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
       goal.value = "Keep this unsent draft.";
@@ -133,14 +133,15 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(SEQUENTIAL_PRESET_ID);
+    expect(profile.textContent).toBe("Agent profile — gpt-5.6");
     await waitFor(() => host.querySelector(".agentic-form")?.hasAttribute("aria-busy") === false);
     const profileMessage = host.querySelector<HTMLElement>(".agentic-provider-message")!;
     expect(profileMessage.hidden).toBe(true);
     expect(profileMessage.textContent).toBe("");
     expect(profileMenuItems(host).map((option) => option.textContent)).toEqual([
-      "Agent profile — gpt-5.6 · gpt-5.6 · Default",
-      "Agent profile — gpt-5.5 · gpt-5.5",
-      "Agent profile — gpt-4.1 · gpt-4.1",
+      "Agent profile — gpt-5.6",
+      "Agent profile — gpt-5.5",
+      "Agent profile — gpt-4.1",
     ]);
     expect(profileMenuItems(host)[0]?.textContent).not.toContain("ai.branespace");
     expect(host.querySelector(".agentic-field--model")).toBeNull();
@@ -226,8 +227,8 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     expect(profileMenuItems(host).map((item) => item.textContent)).toEqual([
-      "OpenAI tools · gpt-5.6 · Default",
-      "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8",
+      "OpenAI tools",
+      "local qwen3.8 27b mxfp8",
     ]);
 
     selectComposerProfile(host, qwenProfile.presetId);
@@ -366,7 +367,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(profile.value).toBe(qwenProfile.presetId);
     expect(profileMenuItems(host)[0]?.textContent).toBe(
-      "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8 · Default · Unavailable",
+      "local qwen3.8 27b mxfp8",
     );
     expect(host.textContent).toContain(
       "no unambiguous conversation-authority Agent companion",
@@ -422,7 +423,7 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(qwenProfile.presetId);
-    expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
+    expect(profileMenuItems(host)[0]?.textContent).toBe(qwenProfile.displayName);
     expect(host.textContent).toContain(
       "no unambiguous conversation-authority Agent companion",
     );
@@ -450,7 +451,7 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(retained.presetId);
-    expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
+    expect(profileMenuItems(host)[0]?.textContent).toBe(retained.displayName);
     expect(host.textContent).toContain(
       "historical autonomous profile can be inspected",
     );

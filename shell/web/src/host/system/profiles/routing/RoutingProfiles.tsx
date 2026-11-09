@@ -118,7 +118,7 @@ export function createRoutingProfiles(props: {
           onOpenModuleSettings={props.onOpenModuleSettings}
           onSelectFamily={editor()?.profile ? undefined : (family, name) => { if (family !== "routing") { close(); props.onSelectFamily(family, name); } }} />
       </ProfileDialog>}</Show>
-      <Show when={details() || navigationError() || loadingDetails()}><ProfileDialog title={details()?.displayName ?? "Routing profile"} description="Review the router’s access, then check destination permissions if needed." closeLabel="Close routing profile details" locked={busy()} onClose={closeDetails}
+      <Show when={details() || navigationError() || loadingDetails()}><ProfileDialog title={details()?.displayName ?? "Routing profile"} description="Review routing access and the required destination profile permissions." size="large" closeLabel="Close routing profile details" locked={busy()} onClose={closeDetails}
         footer={<div class="profile-access-footer" ref={setActionHost}><Show when={!details() || !props.operations}><Button variant="quiet" disabled={busy()} onClick={closeDetails}>Close</Button>
           <Show when={recovery()}>{target => <Button variant="primary" disabled={loadingDetails()} onClick={() => void recoverReview(target().profileId, target().mode)}>{loadingDetails() ? "Loading saved profile…" : "Reload saved profile"}</Button>}</Show>
         </Show></div>}>

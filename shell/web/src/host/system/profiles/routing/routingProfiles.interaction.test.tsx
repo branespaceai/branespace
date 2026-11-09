@@ -299,11 +299,61 @@ describe("routing profile configuration and exact access review", () => {
     expect(list.textContent).toContain("This device");
     expect(list.textContent).toContain("Your remote service");
     expect(list.textContent).not.toContain("ai.branespace");
-    expect(list.querySelectorAll('.br-badge[data-tone="warning"]')).toHaveLength(2);
+    expect(list.querySelectorAll(".routing-access__requirement")).toHaveLength(2);
+    expect(list.querySelectorAll('td[data-label="Permission"] .br-badge[data-tone="warning"]')).toHaveLength(2);
+    expect(list.textContent).toContain("High risk");
     button("Technical details and saved choices").click();
     const exact = document.body.querySelector('[aria-label="Exact permission recipients"]')!;
     expect(exact.textContent).toContain(requirements[1]!.destination);
     expect(exact.textContent).toContain("model-scope · model-digest");
+    expect(api.authorize).not.toHaveBeenCalled();
+  });
+
+  test("compact tables retain every exact profile's permissions, recipients, risk and revoked state", async () => {
+    const api = operations();
+    const context = { ...REVIEW.requirements[0]!, role: "context_compaction" as const,
+      destination: "ai.branespace.context.compaction.default", dataEgressClass: "none", grantStatus: "revoked" as const };
+    const requirements = [
+      ...REVIEW.requirements.map(item => ({ ...item, profileId: PROFILE.profileId, profileDisplayName: "Shared name" })),
+      { ...context, profileId: PROFILE.profileId, profileDisplayName: "Shared name" },
+      { ...context, profileId: "other-profile", profileDisplayName: "Shared name", grantStatus: "active" as const,
+        authorityScopeDigest: "other-profile-scope" },
+    ];
+    api.review.mockResolvedValue({ ...REVIEW, requirements });
+    mount(() => <RoutingProfileReview operations={api} profile={PROFILE} onOpenDestination={vi.fn()} />);
+    await vi.waitFor(() => expect(document.querySelectorAll('.routing-access__requirement')).toHaveLength(4));
+    const table = document.querySelector<HTMLTableElement>('table[aria-label="Routing access requirements"]')!;
+    expect([...table.querySelectorAll('thead th')].map(item => item.textContent)).toEqual(["Requested access", "Recipient", "Risk", "Permission"]);
+    const groups = table.querySelectorAll('tbody');
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.querySelectorAll('.routing-access__requirement')).toHaveLength(3);
+    expect(groups[1]!.querySelectorAll('.routing-access__requirement')).toHaveLength(1);
+    expect(groups[0]!.textContent).toContain("Previously revoked");
+    expect(groups[1]!.textContent).toContain("Allowed");
+    expect(table.textContent).toContain("No external transfer");
+    expect(table.querySelectorAll('.routing-access__risk')).toHaveLength(4);
+    const destinations = document.querySelector('table[aria-label="Destination permission reviews"]')!;
+    expect(destinations.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(destinations.textContent).toContain("Not reviewed");
+    expect(button("Review permissions for Writing").dataset.variant).toBe("primary");
+    expect(document.querySelector('[aria-label="Destination profile permissions"]')?.textContent).toContain("before it can run");
+    expect(document.body.textContent).toContain("Attachment contents and Memory are excluded from routing");
+    expect(api.authorize).not.toHaveBeenCalled();
+  });
+
+  test("keyboard focus exposes exact recipient identities without granting access", async () => {
+    const api = operations();
+    const exactRecipient = "ai.branespace.provider.ollama.default:gemma4:latest";
+    api.review.mockResolvedValue({ ...REVIEW, requirements: [{ ...REVIEW.requirements[1]!, destination: exactRecipient }] });
+    mount(() => <RoutingProfileReview operations={api} profile={PROFILE} />);
+    await vi.waitFor(() => expect(document.querySelector('.routing-access__recipient')?.textContent).toBe("Ollama (gemma4:latest)"));
+    const target = document.querySelector<HTMLElement>('.routing-access__recipient')!;
+    target.focus();
+    await vi.waitFor(() => {
+      const tooltip = document.querySelector('[role="tooltip"][aria-hidden="false"]')!;
+      expect(tooltip?.textContent).toBe(exactRecipient);
+      expect(target.getAttribute("aria-describedby")).toContain(tooltip.id);
+    });
     expect(api.authorize).not.toHaveBeenCalled();
   });
 
@@ -325,9 +375,10 @@ describe("routing profile configuration and exact access review", () => {
     mount(() => { const view = createRoutingProfiles({ operations: api, request, onOpenDestination: destination, onSelectFamily: vi.fn() }); return <>{view.dialogs()}</>; });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Needs permission"));
     const allow = button("Allow reviewed access");
+    expect(allow.closest('[role="dialog"]')?.getAttribute("data-size")).toBe("large");
     expect(allow.closest('.profile-access-footer')).not.toBeNull();
     expect(allow.dataset.variant).toBe("primary");
-    expect(button("Review permissions for Writing").dataset.variant).toBe("secondary");
+    expect(button("Review permissions for Writing").dataset.variant).toBe("primary");
     expect(document.body.querySelectorAll('.profile-access-footer [data-variant="primary"]')).toHaveLength(1);
     allow.click();
     await vi.waitFor(() => expect(button("Done").dataset.variant).toBe("primary"));

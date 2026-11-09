@@ -13,6 +13,36 @@ import type {
 } from "../transport/trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("preserves the exact compactor when creating an additional inference profile", async () => {
+    const saved = {
+      ...preset(), model_provider_id: "ai.branespace.provider.ollama.local",
+      model_provider_plugin_id: "ai.branespace.provider.ollama", model_id: "gemma4:latest",
+      compaction_provider_id: "ai.branespace.context.compaction.default",
+      compaction_provider_plugin_id: "ai.branespace.context.compaction",
+    };
+    const client = sharedDefaultClient(fixtureProfile());
+    client.post.mockResolvedValue({ preset: saved });
+    const created = await createOnboardingOperations(client).createCompositionPreset({
+      displayName: "Ollama — gemma4:latest", agentProviderId: saved.agent_provider_id,
+      agentProviderPluginId: saved.agent_provider_plugin_id, modelProviderId: saved.model_provider_id,
+      modelProviderPluginId: saved.model_provider_plugin_id, modelId: saved.model_id,
+      compactionProviderId: saved.compaction_provider_id,
+      compactionProviderPluginId: saved.compaction_provider_plugin_id,
+    });
+    expect(client.post).toHaveBeenCalledExactlyOnceWith("/api/v1/agent-run-composition-presets", expect.objectContaining({
+      body: {
+        display_name: "Ollama — gemma4:latest", agent_provider_id: saved.agent_provider_id,
+        agent_provider_plugin_id: saved.agent_provider_plugin_id, model_provider_id: saved.model_provider_id,
+        model_provider_plugin_id: saved.model_provider_plugin_id, model_id: saved.model_id,
+        compaction_provider_id: saved.compaction_provider_id,
+        compaction_provider_plugin_id: saved.compaction_provider_plugin_id,
+      },
+    }));
+    expect(created.compactionProviderId).toBe(saved.compaction_provider_id);
+    expect(created.compactionProviderPluginId).toBe(saved.compaction_provider_plugin_id);
+    expect(client.put).not.toHaveBeenCalled();
+  });
+
   test("runtime setup refresh is read-only; approval uses exact reviewed identity and never retries", async () => {
     const idle = { schema_version: 1, operation_id: null, state: "idle", plan: null,
       plan_digest: null, progress: null, interrupted_previous: false };

@@ -8,10 +8,12 @@
 .operational-status-panel > .ui-alert { margin: 0; }
 .operational-status__stale { display: block; margin-top: 2px; color: var(--br-text-muted); font-size: .7rem; }
 
-/* Every cell starts on one shared first line; secondary facts stack beneath it. */
+/* Text cells start on one shared first line; secondary facts stack beneath it. */
 .operational-table { --operational-line: 1.25rem; min-width: 940px; font-size: .75rem; }
 .operational-table > thead th { padding-inline: 10px; }
 .operational-table > tbody > .operational-failure > :is(th, td) { padding: 9px 10px; vertical-align: top; line-height: 1.35; }
+/* The badge and icon buttons stay centered in the row, however tall its text makes it. */
+.operational-table > tbody > .operational-failure > :is(.operational-failure__state, .operational-failure__actions) { vertical-align: middle; }
 .operational-failure small { color: var(--br-text-muted); font-size: .68rem; }
 .operational-failure__issue { width: 38%; font-weight: normal; }
 .operational-failure__title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; line-height: var(--operational-line); }
@@ -38,33 +40,26 @@
 .operational-failure__source-text > code { font-size: .7rem; line-height: var(--operational-line); }
 .operational-failure__source-text > span { color: var(--br-text-muted); font-size: .68rem; }
 .operational-failure__state { white-space: nowrap; }
-/* Center the 24px badge and 30px buttons on the shared first line. */
-.operational-failure__state > .br-badge { margin-block: -2px; }
-.operational-failure__state > small { display: block; margin-top: 4px; }
+.operational-failure__state > small { display: block; margin-top: 2px; }
 .operational-failure__time { white-space: nowrap; }
 .operational-failure__time > time { display: block; line-height: var(--operational-line); }
 .operational-failure__time > small { display: block; }
 .operational-failure__actions { width: 1%; }
-.operational-row-actions { display: flex; align-items: center; gap: 2px; margin-block: -5px; }
+.operational-row-actions { display: flex; align-items: center; gap: 2px; }
 .operational-row-actions__divider { flex: none; width: 1px; height: 16px; margin-inline: 4px; background: var(--br-border); }
 .operational-row-actions__divider:first-child { display: none; }
 .operational-failure[data-dismissed] > :is(th, td):not(.operational-failure__actions) { opacity: .6; }
 
-.operational-failure:has(+ .operational-failure-history) > :is(th, td) { border-bottom-color: transparent; }
-.operational-failure-history > td { padding: 0 12px 12px; }
-.operational-history {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
-  background: var(--br-inset);
-}
-.operational-history > p { margin: 0; }
-.operational-history ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.operational-history li { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; align-items: baseline; }
+.operational-history-dialog { max-height: min(36rem, calc(100dvh - 2.5rem)); }
+.operational-history-dialog__body { padding-block: 6px; }
+.operational-history-dialog__body > .ui-alert { margin-block: 8px; }
+.operational-history-note { margin: 0; padding-block: 8px; color: var(--br-text-muted); font-size: .75rem; }
+/* One shared grid keeps every time and detail on the same two columns. */
+.operational-history { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; margin: 0; padding: 0; font-size: .75rem; line-height: 1.35; list-style: none; }
+.operational-history li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding-block: 7px; }
+.operational-history li + li { border-top: 1px solid var(--br-border); }
 .operational-history li p { margin: 0; overflow-wrap: anywhere; }
-.operational-history time { color: var(--br-text-muted); font-size: .7rem; white-space: nowrap; }
+.operational-history time { color: var(--br-text-muted); font-size: .7rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .operational-empty {
   margin: 0;
@@ -88,7 +83,7 @@
 .operational-toast-mount { display: contents; }
 
 @media (max-width: 640px) {
-  .operational-history li { grid-template-columns: minmax(0, 1fr); }
+  .operational-history { grid-template-columns: minmax(0, 1fr); }
 }
 
 }

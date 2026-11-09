@@ -289,7 +289,6 @@ export class ProfileSelectionController {
       renderPresetCatalog(
         elements,
         this.#profileChoices,
-        defaultPresetId,
         selectedId, this.routing.menuOptions,
       );
       // A recovered catalog is no longer unavailable while its model/authority

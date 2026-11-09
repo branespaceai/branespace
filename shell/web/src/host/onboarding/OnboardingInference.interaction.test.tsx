@@ -53,6 +53,11 @@ const savedExtra: CompositionPreset = {
   modelProviderPluginId: "ai.branespace.provider.openai", modelId: "gpt-5.6", revision: "r1",
   availability: "available", availabilityReason: null,
 };
+const savedPrimary: CompositionPreset = {
+  ...savedExtra, presetId: result.inferencePresetId,
+  compactionProviderId: "ai.branespace.context.compaction.default",
+  compactionProviderPluginId: "ai.branespace.context.compaction",
+};
 
 describe("inference provider table", () => {
   test("explains known plugin drift before asking for or submitting credentials", async () => {
@@ -143,6 +148,10 @@ describe("inference provider table", () => {
     const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>().mockResolvedValue(savedExtra);
     const { host, configured } = await mount(latest, {
       inspectOnboarding: vi.fn(async () => latest), prepareProvider, applyOnboarding, createCompositionPreset,
+      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets: [{
+        ...savedPrimary, modelProviderId: "ai.branespace.provider.ollama.local",
+        modelProviderPluginId: "ai.branespace.provider.ollama", modelId: "llama3.2",
+      }] }),
     });
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
@@ -161,22 +170,76 @@ describe("inference provider table", () => {
       inference: { providerKey: "ollama", modelId: "llama3.2", settings: {}, secretValues: {} },
       embedding: { providerKey: "openai", modelId: "text-embedding-3-small", settings: {}, secretValues: {} },
     }));
-    expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ modelId: "gpt-5.6", modelProviderId: savedExtra.modelProviderId }));
+    expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      modelId: "gpt-5.6", modelProviderId: savedExtra.modelProviderId,
+      compactionProviderId: savedPrimary.compactionProviderId,
+      compactionProviderPluginId: savedPrimary.compactionProviderPluginId,
+    }));
     expect(prepareProvider.mock.invocationCallOrder[0]).toBeLessThan(applyOnboarding.mock.invocationCallOrder[0]!);
     expect(applyOnboarding.mock.invocationCallOrder[0]).toBeLessThan(createCompositionPreset.mock.invocationCallOrder[0]!);
   });
 
-  test("reuses an existing exact additional profile", async () => {
-    const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>();
+  test("gives the additional Ollama profile the compactor from the exact saved primary profile", async () => {
+    const snapshot = state();
+    const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>().mockResolvedValue({
+      ...savedPrimary, presetId: "additional-ollama", modelProviderId: "ai.branespace.provider.ollama.local",
+      modelProviderPluginId: "ai.branespace.provider.ollama", modelId: "gemma4:latest",
+    });
+    const { host, operations, configured } = await mount({ ...snapshot, providers: snapshot.providers.map((provider) =>
+      provider.providerKey === "ollama" ? { ...provider, suggestedModelIds: ["gemma4:latest"] } : provider) }, {
+      applyOnboarding: vi.fn().mockResolvedValue(result), createCompositionPreset,
+      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: "another-profile", presets: [
+        { ...savedPrimary, presetId: "another-profile", compactionProviderId: "another.compactor", compactionProviderPluginId: "another.plugin" },
+        savedPrimary,
+      ] }),
+    });
+    choice(host, "ollama").click();
+    nextToReview(host); buttonByLabel(host, "Save and review permissions").click();
+    await waitFor(() => configured.mock.calls.length === 1);
+    expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith({
+      displayName: "Ollama — gemma4:latest",
+      agentProviderId: savedPrimary.agentProviderId, agentProviderPluginId: savedPrimary.agentProviderPluginId,
+      modelProviderId: "ai.branespace.provider.ollama.local", modelProviderPluginId: "ai.branespace.provider.ollama",
+      modelId: "gemma4:latest", compactionProviderId: savedPrimary.compactionProviderId,
+      compactionProviderPluginId: savedPrimary.compactionProviderPluginId, signal: expect.any(AbortSignal),
+    });
+    expect(operations.setDefaultCompositionPreset).not.toHaveBeenCalled();
+    expect(operations.replaceCompositionPreset).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["missing primary", []],
+    ["missing compactor", [{ ...savedPrimary, compactionProviderId: null }]],
+    ["missing compactor plugin", [{ ...savedPrimary, compactionProviderPluginId: null }]],
+  ])("does not create an incomplete additional profile with %s", async (_reason, presets) => {
+    const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>().mockResolvedValue(savedExtra);
     const { host, configured } = await mount(state(), {
       applyOnboarding: vi.fn().mockResolvedValue(result), createCompositionPreset,
-      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: "default-profile", presets: [savedExtra] }),
+      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets }),
+    });
+    choice(host, "ollama").click();
+    nextToReview(host); buttonByLabel(host, "Save and review permissions").click();
+    await waitFor(() => host.textContent?.includes("Initial defaults were saved"));
+    expect(host.textContent).toContain("The saved primary profile's context compaction configuration could not be confirmed.");
+    expect(createCompositionPreset).not.toHaveBeenCalled();
+    expect(configured).not.toHaveBeenCalled();
+  });
+
+  test("reuses an existing exact additional profile without replacing its chosen compactor", async () => {
+    const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>();
+    const { host, operations, configured } = await mount(state(), {
+      applyOnboarding: vi.fn().mockResolvedValue(result), createCompositionPreset,
+      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: "default-profile", presets: [{
+        ...savedExtra, compactionProviderId: "chosen.compactor", compactionProviderPluginId: "chosen.plugin",
+      }] }),
     });
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => configured.mock.calls.length === 1);
     expect(createCompositionPreset).not.toHaveBeenCalled();
+    expect(operations.replaceCompositionPreset).not.toHaveBeenCalled();
+    expect(operations.setDefaultCompositionPreset).not.toHaveBeenCalled();
   });
 
   test("stops after an uncertain additional connection outcome without leaking or retrying secrets", async () => {
@@ -198,7 +261,9 @@ describe("inference provider table", () => {
     const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>().mockResolvedValue(result);
     const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>()
       .mockRejectedValue(new Error("Onboarding outcome is unknown."));
-    const { host, configured } = await mount(state(), { applyOnboarding, createCompositionPreset });
+    const { host, configured } = await mount(state(), { applyOnboarding, createCompositionPreset,
+      listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets: [savedPrimary] }),
+    });
     choice(host, "ollama").click();
     nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => document.body.textContent?.includes("Initial defaults were saved"));

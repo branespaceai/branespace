@@ -18,7 +18,9 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.objects import ObjectId
 
 INTAKE_EVENT_TYPES = (ROUTING_ATTEMPT_EVENT, INPUT_EVENT, SOURCE + ".occurrence")
 
@@ -51,7 +53,14 @@ def require_direct_intake_available(
 
 
 def require_routed_intake_available(
-    *, route, events, routing_rows, pending_rows, occurrence_rows, pending_actor_ids
+    *,
+    route,
+    events,
+    routing_rows,
+    pending_rows,
+    occurrence_rows,
+    pending_actor_ids,
+    parent_input=None,
 ):
     if (
         type(route) is not RoutingAttempt
@@ -59,6 +68,16 @@ def require_routed_intake_available(
         or route.cancellation_requested
     ):
         raise AgentSessionTurnValidationError("Routing intake claim is invalid.")
+    if parent_input is not None and (
+        type(parent_input) is not PendingInput
+        or parent_input.session_id != route.session_id
+        or parent_input.mode != "queue"
+        or parent_input.state != "dispatching"
+        or "sha256:"
+        + ObjectId.from_bytes(canonical_json_bytes("pending-input-" + parent_input.input_id)).value
+        != route.request_key_digest
+    ):
+        raise AgentSessionTurnValidationError("Routing queue parent is invalid.")
     _require_intake(
         conversation_id=route.session_id,
         events=events,
@@ -68,6 +87,7 @@ def require_routed_intake_available(
         pending_actor_ids=pending_actor_ids,
         pending_head=None,
         routing_claim=route,
+        personal_claim=parent_input,
     )
 
 

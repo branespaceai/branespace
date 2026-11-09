@@ -1,4 +1,4 @@
-"""Content-free refresh failure observations; never settlement or retry authority."""
+"""Content-free token failure observations; never settlement or retry authority."""
 
 import logging
 import time
@@ -13,17 +13,19 @@ _PHASES = frozenset(
         "response_validation",
         "effect_trace",
         "candidate_write",
+        "candidate_custody",
         "candidate_validation",
         "publication",
+        "pending_cleanup",
         "settlement",
     }
 )
 
 
-def report_refresh_failure(*, operation, phase, started, deadline, error):
+def report_token_failure(*, kind, operation, phase, started, deadline, error):
     """Log only a validated operation id, fixed phase/family, and local timing."""
     with suppress(Exception):
-        if phase not in _PHASES:
+        if kind not in ("exchange", "refresh") or phase not in _PHASES:
             return
         identity = None if operation is None else operation.payload["operation_id"]
         if identity is not None and (type(identity) is not str or str(UUID(identity)) != identity):
@@ -35,8 +37,9 @@ def report_refresh_failure(*, operation, phase, started, deadline, error):
             if isinstance(error, kind)
         )
         _LOGGER.warning(
-            "oauth_refresh_failure operation=%s phase=%s elapsed_seconds=%.3f "
+            "oauth_%s_failure operation=%s phase=%s elapsed_seconds=%.3f "
             "deadline_elapsed=%s exception_family=%s",
+            kind,
             identity,
             phase,
             max(0.0, now - started),

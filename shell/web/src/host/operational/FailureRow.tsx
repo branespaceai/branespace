@@ -1,7 +1,7 @@
 import { Badge, Button, Icon, type IconName } from "@brane-uikit";
-import { For, Show, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations } from "../../bridge/operational/types";
-import { FailureHistory, formatObservationTime } from "./FailureHistory";
+import { formatObservationTime } from "./FailureHistory";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 import { UiTooltip } from "../ui/UiPrimitives";
 
@@ -17,10 +17,9 @@ export function FailureRow(props: {
   onCheckRecovery(): void;
   onDismiss(): void;
   onRestore(): void;
+  onViewHistory(): void;
 }) {
-  const [historyOpen, setHistoryOpen] = createSignal(false);
   const [confirmRebuild, setConfirmRebuild] = createSignal<OperationalAction>();
-  const historyId = `operational-history-${createUniqueId()}`;
   return (
     <>
     <tr class="operational-failure" data-operational-failure={props.failure.id} data-dismissed={props.dismissed || undefined}>
@@ -69,11 +68,10 @@ export function FailureRow(props: {
           />
         )}</For>
         <span class="operational-row-actions__divider" aria-hidden="true" />
-        <FailureActionButton label={historyOpen() ? "Hide history" : "View history"} icon="file"
-          description={historyOpen() ? "Collapse this issue's recorded history." : "Show this issue's recorded events and recovery attempts."}
-          expanded={historyOpen()} controls={historyId}
+        <FailureActionButton label="View history" icon="file"
+          description="Show this issue's recorded events and recovery attempts."
           disabled={props.operations === undefined}
-          onClick={() => setHistoryOpen((value) => !value)}
+          onClick={() => props.onViewHistory()}
         />
         <FailureActionButton label={props.dismissed ? "Restore warning" : "Dismiss"}
           icon={props.dismissed ? "reset" : "close"}
@@ -84,9 +82,6 @@ export function FailureRow(props: {
       </div>
       </td>
     </tr>
-    <Show when={historyOpen() && props.operations}>{(operations) => (
-      <tr class="operational-failure-history"><td colSpan={5} id={historyId}><FailureHistory id={props.failure.id} operations={operations()} /></td></tr>
-    )}</Show>
       <Show when={confirmRebuild()}>{action => (
         <SystemAgendaDialog title="Rebuild unfinished index?" size="small"
           description="Discard the unfinished index and allow indexing to start again."
@@ -111,13 +106,12 @@ export function FailureRow(props: {
 
 function FailureActionButton(props: {
   label: string; description: string; icon: IconName; accessibleLabel?: string;
-  disabled?: boolean; danger?: boolean; expanded?: boolean; controls?: string;
+  disabled?: boolean; danger?: boolean;
   onClick(): void;
 }) {
   return <UiTooltip material="glass" label={`${props.label}: ${props.description}`}>{id =>
     <Button class="br-icon-button" size="small" variant={props.danger ? "danger-quiet" : "quiet"}
       aria-label={props.accessibleLabel ?? props.label} aria-describedby={id}
-      aria-expanded={props.expanded} aria-controls={props.controls}
       disabled={props.disabled} onClick={props.onClick}>
       <Icon name={props.icon} />
     </Button>

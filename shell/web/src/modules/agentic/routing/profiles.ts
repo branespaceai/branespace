@@ -32,7 +32,7 @@ export class RoutingProfileSelection {
   }
   get menuOptions(): readonly { value: string; label: string }[] {
     return this.#profiles.map(profile => ({ value: routingSelectionValue(profile.profileId),
-      label: `${profile.displayName} · Routing${this.#catalogCurrent && profile.status === "active" ? "" : " · Unavailable"}` }));
+      label: profile.displayName }));
   }
   async load(signal: AbortSignal): Promise<void> {
     if (!this.options.operations) return;

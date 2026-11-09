@@ -16,6 +16,19 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleNotificationCatalogTests(unittest.TestCase):
+    def test_compiled_backup_profile_tracks_current_migrations(self):
+        import json
+
+        from branespace.data_layer.native_files import resources
+        from branespace.data_layer.oracle.database.migrations import manifest_digest
+
+        profile = json.loads(
+            resources.files("branespace.data_layer.oracle.database")
+            .joinpath("fingerprint_profile.json")
+            .read_text(encoding="utf-8")
+        )
+        self.assertEqual(profile["migration_digest"], manifest_digest())
+
     def setUp(self):
         from branespace.data_layer.oracle.database import catalog
 

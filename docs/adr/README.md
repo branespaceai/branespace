@@ -852,6 +852,9 @@ disclosure and model authority. Only valid uncertainty may use an explicitly
 configured fallback. Core reserves and records the decision before ordinary
 submission, preserving idempotency, the conversation busy fence and uncertain
 outcomes. The selected routing Profile remains separate from actual execution.
+Its 2026-11-09 clarification preserves the exact personal queue parent through
+the destination writer and observes a delayed acknowledgement only from the same
+live destination owner, within the original deadline and without resubmission.
 Its same-day bounded callback amendment permits an optional positive output-token
 limit; omission uses the shared model-aware router context budget while fixed result bounds and
 single-attempt semantics remain unchanged.

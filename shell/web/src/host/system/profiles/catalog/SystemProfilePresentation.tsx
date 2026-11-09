@@ -1,6 +1,6 @@
 import { humanizeCapability } from "../../../ui/providerLabels";
 export { humanizeCapability, providerDisplayName, providerOptionLabel } from "../../../ui/providerLabels";
-import { Badge, Button, DialogWindow } from "@brane-uikit";
+import { Badge, Button, DialogWindow, type DialogWindowProps } from "@brane-uikit";
 import { Show, createContext, createSignal, useContext, type JSX } from "solid-js";
 
 import { UiAlert, UiTooltip } from "../../../ui/UiPrimitives";
@@ -73,6 +73,7 @@ export function ProfileDialog(props: {
   readonly closeLabel: string;
   readonly danger?: boolean;
   readonly wizard?: boolean;
+  readonly size?: DialogWindowProps["size"];
   readonly locked?: boolean;
   readonly onClose: () => void;
   readonly children: JSX.Element;
@@ -89,7 +90,7 @@ export function ProfileDialog(props: {
       description={props.wizard ? undefined : props.description} closeLabel={props.closeLabel}
       titleAccessory={props.wizard && props.description ? <ProfileHelpTip ariaLabel="About profile setup" label={props.description} /> : undefined}
       closeDisabled={props.locked} dismissOnOutside={!props.wizard}
-      size={props.wizard ? "wide" : "medium"} fill={props.wizard} footer={props.footer} onClose={requestClose}>
+      size={props.wizard ? "wide" : props.size ?? "medium"} fill={props.wizard} footer={props.footer} onClose={requestClose}>
       <Show when={!props.wizard && props.alertMessage}>{message => <ProfileError message={message()} />}</Show>
       {props.children}
     </DialogWindow>

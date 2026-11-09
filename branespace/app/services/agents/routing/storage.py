@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 
+from branespace.app.services.agents.routing.request import routing_digest, routing_request
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionBusy
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
@@ -97,7 +98,36 @@ def require_routing_admission(context, route):
     )
     if current != route:
         raise RoutingAttemptConflict("routing_target_admission_invalid")
-    context.session.intake.require_routed_submission_available(route, scope=context.scope)
+    parent = _queued_parent(context, route)
+    context.session.intake.require_routed_submission_available(
+        route, parent_input=parent, scope=context.scope
+    )
+
+
+def _queued_parent(context, route):
+    """Match complete canonical intent, never just a reserved-looking key."""
+    store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
+    matches = tuple(
+        record
+        for record in store.list(route.session_id)
+        if routing_digest("pending-input-" + record.input_id) == route.request_key_digest
+    )
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise RoutingAttemptConflict("routing_queue_parent_invalid")
+    (record,) = matches
+    if record.state != "dispatching" or record.mode != "queue":
+        raise RoutingAttemptConflict("routing_queue_parent_invalid")
+    captured = store.command(record)
+    if captured["family"] != "routing":
+        raise RoutingAttemptConflict("routing_queue_parent_invalid")
+    body = dict(captured["submission"])
+    blocks = tuple(item["text"] for item in body.pop("goal"))
+    expected = routing_request(session_id=route.session_id, text_blocks=blocks, **body)
+    if routing_digest(expected) != route.request_digest:
+        raise RoutingAttemptConflict("routing_queue_parent_invalid")
+    return record
 
 
 def require_routing_replay(route, turn_id):

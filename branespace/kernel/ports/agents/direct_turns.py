@@ -8,6 +8,7 @@ from typing import Protocol
 
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
 from branespace.kernel.domain.agents.scheduling.records import Occurrence
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnRecord,
@@ -107,9 +108,13 @@ class DirectConversationIntakeGuard(Protocol):
         ...
 
     def require_routed_submission_available(
-        self, route: RoutingAttempt, *, scope: TransactionScope
+        self,
+        route: RoutingAttempt,
+        *,
+        parent_input: PendingInput | None = None,
+        scope: TransactionScope,
     ) -> None:
-        """Revalidate the exact dispatching route and every competing intake owner."""
+        """Revalidate the route, its proven personal parent and competing owners."""
         ...
 
     def require_pending_submission_available(

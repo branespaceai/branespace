@@ -3,9 +3,11 @@
 import secrets
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -32,7 +34,7 @@ from tests.integration.governance.authority.test_local_shell_browser_binding_sto
     _registration,
 )
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
-from tests.support.substrate.oracle import oracledb
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, oracledb
 
 if oracledb is not None:
     from branespace.data_layer.oracle.database.connection import open_connection
@@ -156,6 +158,81 @@ class OracleConnectionIdentifierTests(unittest.TestCase):
                     wrong = replace(target, service_name=sid, sid=service_name)
                     with self.assertRaises(NamespaceAdmissionError):
                         namespace._require_oracle_session(session, wrong)
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleBackupCatalogMigrationTests(unittest.TestCase):
+    def assert_backup_fingerprint(self, fixture, revision=None):
+        from branespace.data_layer.oracle.database import catalog, migrations
+        from branespace.data_layer.oracle.database.snapshot import native_snapshot
+        from tests.support.substrate.oracle_identity import anchor
+
+        with fixture.session(owner=True) as session, session.transactions.transaction() as scope:
+            history = anchor(session, scope)
+        with open_connection(fixture.owner) as connection:
+            # Use the compiled profile, not a profile generated from this test's schema.
+            observed = catalog.require_catalog(connection)
+            with native_snapshot(
+                SimpleNamespace(_require_open=lambda: None), connection, history, revision
+            ) as snapshot:
+                fingerprint = snapshot.fingerprint()
+            self.assertEqual(fingerprint.migration_digest, migrations.manifest_digest())
+            self.assertEqual(
+                set(dict(fingerprint.table_counts)),
+                {table["table_name"] for table in observed["tables"]},
+            )
+        with fixture.session() as session, session.transactions.read_snapshot():
+            rows(session.connection, "SELECT COUNT(*) AS count FROM relevance_message_vectors")
+
+    def test_fresh_schema_matches_compiled_backup_profile(self):
+        from tests.support.substrate.oracle_identity import initialize_fixture
+
+        self.assert_backup_fingerprint(initialize_fixture(self))
+
+    def test_forward_view_repair_preserves_data_history_and_runtime_access(self):
+        from branespace.data_layer.oracle.database import catalog, migrations, schema
+        from branespace.data_layer.oracle.runtime import personal, provider_selection
+        from tests.support.substrate.oracle_identity import initialize_fixture
+
+        target = migrations.load_migrations()
+        previous = tuple(item for item in target if item.version < "0037.")
+        with ExitStack() as stack:
+            for module in (migrations, schema, personal, provider_selection):
+                stack.enter_context(patch.object(module, "load_migrations", return_value=previous))
+            fixture = initialize_fixture(self)
+            with fixture.session() as session, session.transactions.transaction() as scope:
+                brane = session.service.create_brane_in_current_transaction(
+                    scope=scope, brane_type="core.test.preserved", actor_id="local.node.operator"
+                )
+            with open_connection(fixture.owner) as connection:
+                history = rows(
+                    connection,
+                    "SELECT version,name,checksum,outcome FROM core_schema_migrations ORDER BY version",
+                )
+                with self.assertRaisesRegex(CoreStorageUnavailable, "unsupported view inventory"):
+                    catalog.read_catalog(connection)
+
+        before = CoreStorageRevision(
+            fixture.identity, 1, "1" * 64, fixture.identity.bootstrap_digest
+        )
+        after = replace(before, revision=2, artifact_digest="2" * 64, binding_digest="3" * 64)
+        bootstrap = OraclePersonalCoreStorageBootstrap(fixture.owner, fixture.runtime)
+        pending = len(target) - len(previous)
+        self.assertEqual(len(bootstrap.inspect_maintenance(before, after).pending), pending)
+        self.assertEqual(bootstrap.maintain(before, after, migrations.manifest_digest()), pending)
+        bootstrap.require_ready(fixture.identity)
+        bootstrap.require_revision(after)
+        with open_connection(fixture.owner) as connection:
+            self.assertEqual(
+                rows(
+                    connection,
+                    "SELECT version,name,checksum,outcome FROM core_schema_migrations ORDER BY version",
+                )[: len(history)],
+                history,
+            )
+        with fixture.session() as session, session.transactions.read_snapshot():
+            self.assertEqual(session.service.get_brane(brane.id), brane)
+        self.assert_backup_fingerprint(fixture, after)
 
 
 class OracleFreshStartupTests(OracleRestoreFixture):

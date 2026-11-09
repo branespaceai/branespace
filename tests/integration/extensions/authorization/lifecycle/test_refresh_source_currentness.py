@@ -9,23 +9,22 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
+from branespace.app.services.governance.authorizations.lifecycle import refresh_receipts
 from branespace.app.services.governance.authorizations.registration import observation
 from branespace.app.services.governance.connections import update_connection
-from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
-    AuthorizationMetadataEffectStore,
-)
 from branespace.data_layer.authorization_journal.phase import acquisition
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
-)
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
     maintenance_scope,
     refresh_grant_key,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+    DispatchRefresh,
+    PublishRefreshCandidate,
 )
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
 from tests.support.substrate.home import sqlite_storage_provider
@@ -244,28 +243,56 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         self.assertEqual(result.lifecycle.state, "ready")
         self.assertEqual(len(self.sockets), 1)
 
-    def test_publication_check_rejection_before_dispatch_rolls_back_dispatch_record(self):
-        self._reject_final_publication_check("dispatch")
+    def test_publication_rejection_before_dispatch_command_records_no_effect(self):
+        previous, result = self._reject_runtime_publication(DispatchRefresh)
+        self.assertEqual(result.pointer, previous.pointer)
+        self.assertEqual(result.lifecycle.state, "ready")
+        self.assertEqual(result.operations[-1].state.outcome, "no_effect")
+        self.assertFalse(result.effects[-1].state.dispatched)
+        self.assertFalse(result.lease.unresolved)
+        self.assertEqual(result.custody[-1].state.status, "proven_deleted")
+        self.assertEqual(len(self.sockets), 0)
 
-    def test_publication_check_rejection_before_commit_preserves_previous_pointer(self):
-        self._reject_final_publication_check("publish_candidate")
+    def test_publication_rejection_before_publish_command_quarantines_candidate(self):
+        previous, result = self._reject_runtime_publication(PublishRefreshCandidate)
+        self.assertEqual(result.pointer, previous.pointer)
+        self.assertEqual(result.lifecycle.state, "outcome_unknown")
+        self.assertTrue(result.lease.unresolved)
+        self.assertTrue(result.effects[-1].state.dispatched)
+        self.assertEqual(result.custody[-1].state.status, "quarantined")
+        self.assertEqual(result.quarantines[-1]["diagnostic_code"], "refresh_outcome_unknown")
+        self.assertEqual(len(result.validations), len(previous.validations) + 1)
+        self.assertEqual(len(self.sockets), 1)
 
-    def _reject_final_publication_check(self, method):
+    def test_publication_rejection_after_dispatch_commit_preserves_unknown_outcome(self):
+        previous, result = self._reject_runtime_publication(DispatchRefresh, after_commit=True)
+        self.assertEqual(result.pointer, previous.pointer)
+        self.assertEqual(result.lifecycle.state, "outcome_unknown")
+        self.assertTrue(result.lease.unresolved)
+        self.assertTrue(result.effects[-1].state.dispatched)
+        self.assertEqual(result.operations[-1].state.outcome, "outcome_unknown")
+        self.assertEqual(result.custody[-1].state.status, "quarantined")
+        self.assertEqual(len(self.sockets), 0)
+
+    def _reject_runtime_publication(self, command_type, *, after_commit=False):
         previous, vault = self.initial()
-        owner = (
-            AuthorizationMetadataEffectStore
-            if method == "dispatch"
-            else SQLiteAuthorizationCeremonyStore
-        )
-        original = getattr(owner, method)
+        transition = refresh_attempt._RefreshAttempt._transition
+        adopt = refresh_receipts._adopt
         publication = self.runtime._publication_metadata
         changed = []
 
-        def mutate(*args, **kwargs):
-            result = original(*args, **kwargs)
-            changed.append(True)
-            object.__setattr__(self.runtime, "_publication_metadata", None)
-            return result
+        def invalidate(command):
+            if type(command) is command_type:
+                changed.append(True)
+                object.__setattr__(self.runtime, "_publication_metadata", None)
+
+        def before_command(attempt, command):
+            invalidate(command)
+            return transition(attempt, command)
+
+        def after_acknowledgement(attempt, command, result):
+            adopt(attempt, command, result)
+            invalidate(command)
 
         @contextmanager
         def restore_publication():
@@ -276,7 +303,16 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
 
         with (
             restore_publication(),
-            patch.object(owner, method, mutate),
+            patch.object(refresh_receipts, "_adopt", after_acknowledgement)
+            if after_commit else patch.object(
+                refresh_attempt._RefreshAttempt, "_transition", before_command
+            ),
+            patch.object(
+                refresh_attempt.OAuthPublicDnsResolver,
+                "resolve",
+                autospec=True,
+                side_effect=refresh_attempt.OAuthPublicDnsResolver.resolve,
+            ) as dns,
             self.network(
                 (
                     {
@@ -289,18 +325,10 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         ):
             result = self.refresh(previous, vault)
         self.assertEqual(changed, [True])
-        self.assertEqual(result.pointer, previous.pointer)
-        if method == "dispatch":
-            self.assertEqual(result.lifecycle.state, "ready")
-            self.assertEqual(result.operations[-1].state.outcome, "no_effect")
-            self.assertFalse(result.effects[-1].state.dispatched)
-            self.assertEqual(len(self.sockets), 0)
-        else:
-            self.assertEqual(result.lifecycle.state, "outcome_unknown")
-            self.assertTrue(result.lease.unresolved)
-            self.assertEqual(result.custody[-1].state.status, "quarantined")
-            self.assertEqual(result.quarantines[-1]["diagnostic_code"], "refresh_outcome_unknown")
-            self.assertEqual(len(self.sockets), 1)
+        if command_type is DispatchRefresh:
+            dns.assert_not_called()
+        self.assert_durable_current(result)
+        return previous, result
 
     def test_refresh_uses_loaded_declarations_without_repeated_filesystem_discovery(self):
         previous, vault = self.initial()
@@ -327,9 +355,15 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         self.assertEqual(result.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1)
         self.assertEqual(len(self.sockets), 1)
 
-    def test_source_coordinates_are_resolved_once_but_current_selection_is_always_checked(self):
+    def test_source_selectors_are_seeded_once_but_coordinates_and_selection_are_rechecked(self):
         previous, vault = self.initial()
         with (
+            patch.object(
+                acquisition.RefreshPhaseReader,
+                "_seed",
+                autospec=True,
+                side_effect=acquisition.RefreshPhaseReader._seed,
+            ) as seed,
             patch.object(
                 acquisition, "_root_coordinates", wraps=acquisition._root_coordinates
             ) as source,
@@ -350,7 +384,10 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         ):
             result = self.refresh(previous, vault)
         self.assertEqual(result.lifecycle.state, "ready")
-        source.assert_called_once()
+        seed.assert_called_once()
+        # Every full acquisition reconstructs the seed's selectors from fresh
+        # canonical inputs; retaining coordinates must not retain authority.
+        self.assertEqual(source.call_count, current.call_count + 1)
         self.assertGreater(current.call_count, 1)
         self.assertEqual(len(self.sockets), 1)
 
@@ -441,7 +478,7 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
             patch.object(refresh_attempt.OAuthTokenHttpTransport, "post_once", post),
             patch.object(time, "monotonic", side_effect=lambda: monotonic() + offset[0]),
             self.assertLogs(
-                "branespace.app.services.governance.authorizations.lifecycle.refresh_diagnostics",
+                "branespace.app.services.governance.authorizations.ceremony.token_diagnostics",
                 level="WARNING",
             ) as diagnostic,
         ):

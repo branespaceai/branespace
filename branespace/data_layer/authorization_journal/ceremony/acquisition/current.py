@@ -395,7 +395,13 @@ def _parts(target, parameters, bind, dialect):
             limit + 1,
             dialect,
         )
-        paths.append(f"SELECT e.id FROM {names[table]} r JOIN events e ON e.id IN ({selected})")
+        if dialect == "oracle":
+            # The correlated IN/FETCH plan can exhaust local token-completion
+            # deadlines. APPLY acquires the same finite ordered prefix directly,
+            # including the overflow sentinel.
+            paths.append(f"SELECT e.id FROM {names[table]} r CROSS APPLY ({selected}) e")
+        else:
+            paths.append(f"SELECT e.id FROM {names[table]} r JOIN events e ON e.id IN ({selected})")
     ctes.append("paths AS (" + " UNION ".join(paths) + ")")
     evidence = ["SELECT id FROM paths"]
     if root_keys:
@@ -427,6 +433,8 @@ def _parts(target, parameters, bind, dialect):
             "actor_events AS (SELECT e.id FROM actor_keys a JOIN LATERAL (SELECT id FROM events "
             "WHERE oauth_ceremony_subject_id=a.operation_id ORDER BY sequence LIMIT 1) e ON TRUE)"
         )
+    elif dialect == "oracle":
+        ctes.append("actor_events AS (SELECT e.id FROM actor_keys a CROSS APPLY (" + actor_event + ") e)")
     else:
         ctes.append(
             "actor_events AS (SELECT e.id FROM actor_keys a JOIN events e ON e.id IN ("

@@ -60,7 +60,45 @@ class OracleCeremonyStoreContractTests(CeremonyStoreContract, _OracleAuthorizati
 # Run the same mounted consent, callback, publication and ambiguous-outcome
 # scenarios as SQLite/PostgreSQL against each explicitly provisioned fixture.
 class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFixture):
-    pass
+    def test_renewed_callbacks_keep_current_witnesses_and_reject_foreign_subject_event(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.governance.authorizations.ceremony import discovery
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        original = discovery.open_oauth_metadata_discovery
+        for renewal in range(3):
+            with patch.object(
+                discovery, "open_oauth_metadata_discovery",
+                side_effect=lambda renewal=renewal, **kw: original(
+                    **(kw | {"replace_existing": renewal > 0})
+                ),
+            ):
+                self.complete_initial_sign_in(allow_refresh=True)
+        current = self.inspect()
+        operation_id = current.operations[-1].record.payload["operation_id"]
+        # A foreign authorization claiming this exact operation must not be
+        # hidden by the direct per-subject prefix or by the current head.
+        with self.reopen().session() as session, session.transaction():
+            session.events.append(
+                event_type="fixture.foreign_subject", source="kernel.connection_authorizations.oauth",
+                actor_id=None, payload={
+                    "subject_id": operation_id,
+                    "operation_id": operation_id,
+                    "authorization_id": str(uuid4()),
+                },
+            )
+        with (
+            self.assertRaises(AuthorizationCeremonyUnavailable),
+            self.reopen().session(readonly=True) as session, session.read_snapshot(),
+        ):
+            session.authorization_ceremony_store(
+                require_parents_current=lambda *_: self.fail("readback attempted authority"),
+                require_presenter_decision=lambda *_: self.fail("readback attempted authority"),
+                require_coordinator_start=lambda *_: self.fail("readback attempted authority"),
+            ).get_current(current.authorization_id)
 
 
 class OracleTypedDiscoveryWriterTests(

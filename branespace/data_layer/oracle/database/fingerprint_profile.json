@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "oracle_major": 23,
-  "migration_digest": "8a58c10d8899a85928473e079b621cc7d0c93f9d6e80c80c896aa2d552fe28c5",
-  "catalog_digest": "6268c2481edb5db2c83c64e89b3e571ac6642d0ad4ace9f1a3218888bbeef5a1",
+  "migration_digest": "b11df4eb160c784ec7ea366c4eae44afb4dc3e6a2233a42bd5894e7925fc74c5",
+  "catalog_digest": "fd29729185826f8b8040336bae678375f1e3f59ed6f936dea7a94fe1548c98ed",
   "tables": [
     "AGENT_RUN_FUNCTION_TOOL_PRESET_BINDINGS",
     "AGENT_RUN_MODEL_ONLY_COMPOSITION_PRESETS",

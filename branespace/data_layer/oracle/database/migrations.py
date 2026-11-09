@@ -56,6 +56,7 @@ _SOURCES = (
     "relevance/0034_multimodal_vector_spaces",
     "relevance/0035_message_raster_facets",
     "relevance/0036_projection_no_entry",
+    "relevance/0037_message_vector_view_readonly",
 )
 
 

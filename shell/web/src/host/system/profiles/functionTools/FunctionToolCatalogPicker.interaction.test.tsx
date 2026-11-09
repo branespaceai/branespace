@@ -141,7 +141,13 @@ describe("profile connection table", () => {
     profileStep(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(document.activeElement).toBe(button(host, "Go to profile step")));
     const trigger = button(host, "Set up Fixture MCP · Fixture connection");
-    trigger.focus(); trigger.click();
+    trigger.focus();
+    await vi.waitFor(() => {
+      const tooltip = document.getElementById(trigger.getAttribute("aria-describedby")!);
+      expect(tooltip?.textContent).toBe("Set up sign-in and tools");
+      expect(tooltip?.getAttribute("aria-hidden")).toBe("false");
+    });
+    trigger.click();
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"] .remote-tool-setup')).not.toBeNull());
     expect(host.querySelector(".remote-tool-setup")).toBeNull();
     await vi.waitFor(() => expect(button(document.body, "Back to profile").disabled).toBe(false));

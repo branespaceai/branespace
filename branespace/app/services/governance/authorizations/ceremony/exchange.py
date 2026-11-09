@@ -6,6 +6,9 @@ from branespace.app.runtime.oauth.metadata_http import (
     OAuthPublicDnsResolver,
     OAuthTokenHttpTransport,
 )
+from branespace.app.services.governance.authorizations.ceremony.token_diagnostics import (
+    report_token_failure,
+)
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialSecrets,
     OAuthCredentialVault,
@@ -139,6 +142,7 @@ def exchange_authorization_code(attempt, validated):
     attempt._effect_kind = "code_exchange"
     custody = private = material = None
     vault = OAuthCredentialVault()
+    started, phase = time.monotonic(), "reservation"
     try:
 
         def reserve(store, effects, admission, scope, resolve):
@@ -216,7 +220,9 @@ def exchange_authorization_code(attempt, validated):
             load_parameters=parameters,
             post_once=transport.post_once,
         )
+        phase = "provider_call"
         response = route._handler_callable(request, custody.context)
+        phase = "response_validation"
         commitment, private = custody.finish(
             OAuthCodeExchangeResponse(getattr(response, "payload", response))
         )
@@ -232,6 +238,7 @@ def exchange_authorization_code(attempt, validated):
 
         # Only the acknowledged trace releases this inventory expectation.
         # Vault entry/exit reacquire authority and the later custody CAS is fresh.
+        phase = "effect_trace"
         attempt._effect, entry = attempt._writer(traced)
         observation = private.consume_for(request)
         if observation["response_kind"] == "error":
@@ -242,11 +249,13 @@ def exchange_authorization_code(attempt, validated):
                 protocol_error_code=observation["diagnostic_code"],
             )
         material = _candidate_material(attempt, observation, custody.dispatched_at_epoch_ms)
+        phase = "candidate_write"
         evidence = vault.write_candidate(
             connection_id=attempt._operation.payload["connection_id"],
             material=material,
             require_current=attempt._check_current,
         )
+        phase = "candidate_custody"
         attempt._record_vault(entry, "written", evidence)
         if not ceremony_allows_granted_scopes(
             approval=approval, granted_scopes=material.metadata.payload["granted_scopes"]
@@ -269,22 +278,34 @@ def exchange_authorization_code(attempt, validated):
                 require_evidence=candidate_proved,
             )
 
+        phase = "candidate_validation"
         validation = attempt._writer(validate)
+        phase = "publication"
         published = attempt._writer(
             lambda store, effects, admission, scope, resolve: store.publish_candidate(
                 scope=scope, validation=validation, require_evidence=candidate_proved
             )
         )
+        phase = "pending_cleanup"
         attempt._cleanup_pending(published=published)
 
         def settle(store, effects, admission, scope, resolve):
             _, operation, _ = attempt._current(store)
             return store.settle_published(scope=scope, expected_operation=operation)
 
+        phase = "settlement"
         result = attempt._writer(settle, live=False)
         attempt._closed = True
         return result
-    except Exception:
+    except Exception as error:
+        report_token_failure(
+            kind="exchange",
+            operation=attempt._operation,
+            phase=phase,
+            started=started,
+            deadline=attempt._effect_monotonic_end,
+            error=error,
+        )
         # Keep complete returned material even after a parent/currentness failure.
         # Quarantine writes require the same held writer, never renewed effect authority.
         if custody is not None and custody.dispatched_at_epoch_ms is not None:

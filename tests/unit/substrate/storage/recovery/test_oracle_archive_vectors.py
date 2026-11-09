@@ -253,6 +253,12 @@ class OracleHnswAuxiliaryCatalogTests(unittest.TestCase):
             return dict(definition=self.native["get_xml"])
         if "SELECT USER " in sql:
             return dict(name=self.native["owner"])
+        if "SUBSTR(table_name,1,:length)=:prefix" in sql:
+            return tuple(
+                dict(table_name=v["table_name"])
+                for v in self.native["tables"]
+                if v["table_name"].startswith(parameters["prefix"])
+            )[:4]
         if "FROM user_objects" in sql:
             values = [
                 v
@@ -316,6 +322,46 @@ class OracleHnswAuxiliaryCatalogTests(unittest.TestCase):
 
     def test_native_catalog_binds_only_three_exact_index_auxiliaries(self):
         self.assertEqual(self.inspect(), {v["table_name"] for v in self.native["tables"]})
+
+    def test_rotated_row_map_retains_exact_shape_and_index_binding(self):
+        import json
+
+        for generation in (1, 9, 10):
+            with self.subTest(generation=generation):
+                original = deepcopy(self.native)
+                self.native = json.loads(
+                    json.dumps(original).replace(
+                        "_0$HNSW_ROWID_VID", f"_{generation}$HNSW_ROWID_VID"
+                    )
+                )
+                self.assertEqual(self.inspect(), {v["table_name"] for v in self.native["tables"]})
+                self.native = original
+
+    def test_missing_ambiguous_foreign_or_malformed_map_is_rejected(self):
+        pristine = deepcopy(self.native)
+        for kind in ("missing", "ambiguous", "foreign", "leading_zero", "overflow", "suffix"):
+            self.native = deepcopy(pristine)
+            table = next(
+                v for v in self.native["tables"] if v["table_name"].endswith("ROWID_VID_MAP")
+            )
+            if kind == "missing":
+                self.native["tables"].remove(table)
+            elif kind == "ambiguous":
+                self.native["tables"].append(
+                    dict(table, table_name=table["table_name"].replace("_0$", "_9$"))
+                )
+            else:
+                table["table_name"] = table["table_name"].replace(
+                    "_0$",
+                    {
+                        "foreign": "_1_0$",
+                        "leading_zero": "_09$",
+                        "overflow": "_9223372036854775808$",
+                        "suffix": "_9x$",
+                    }[kind],
+                )
+            with self.subTest(kind=kind), self.assertRaises(CoreStorageUnavailable):
+                self.inspect()
 
     def test_xml_cannot_rebind_native_object_ids_or_add_entities(self):
         original = self.native["get_xml"]

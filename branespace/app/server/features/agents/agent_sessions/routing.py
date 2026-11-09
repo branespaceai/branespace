@@ -1,17 +1,20 @@
 """One routed submission owns classification, then ordinary target acceptance."""
 
-import hashlib
+import logging
 import time
 from contextlib import ExitStack, suppress
 from dataclasses import asdict
 from threading import Event, RLock, Thread
 from uuid import UUID, uuid4, uuid5
 
+from branespace.app.runtime.agent_worker.diagnostics import capture_host_failure
 from branespace.app.services.agents.routing.catalog_readiness import (
     RoutingCatalogPreflightFailed,
     refresh_routed_catalogs,
 )
 from branespace.app.services.agents.routing.inspection import inspect_router_binding
+from branespace.app.services.agents.routing.request import routing_digest as _digest
+from branespace.app.services.agents.routing.request import routing_request
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing.submission_context import routing_context
 from branespace.app.services.agents.routing.target_authority import (
@@ -40,7 +43,6 @@ from branespace.kernel.domain.agents.routing.attempts import (
     RoutingAttemptConflict,
     RoutingTarget,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
@@ -55,6 +57,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 )
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
+    FunctionToolWebEndpointOutcomeUnknown,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionNotFound,
@@ -62,9 +65,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts i
     RoutingSubmissionUnavailable,
 )
 
-
-def _digest(value):
-    return "sha256:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+_LOGGER = logging.getLogger(__name__)
 
 
 class AppRoutingSessionEndpoint:
@@ -154,7 +155,7 @@ class AppRoutingSessionEndpoint:
                 admission.enter_context(self._lifecycle_admission.agent_activity())
                 session_id = require_correlation_id(session_id)
                 key = validate_idempotency_key(idempotency_key)
-                command = dict(
+                command = routing_request(
                     session_id=session_id,
                     router_profile_id=router_profile_id,
                     expected_revision=expected_revision,
@@ -499,6 +500,8 @@ class AppRoutingSessionEndpoint:
                     return
             try:
                 self._dispatch(record, selected, command, surface)
+            except FunctionToolWebEndpointOutcomeUnknown:
+                self._observe_target_receipt(record, surface, cancellation, deadline)
             except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
                 # A canonical submitted receipt, if present, still wins over
                 # response classification; unknown endpoint failures stay unknown.
@@ -507,7 +510,17 @@ class AppRoutingSessionEndpoint:
             # Ordinary acceptance commits its route linkage in the same transaction.
             if self._read(record.attempt_id).state != "submitted":
                 raise RuntimeError("Routing target acceptance was not proven.")
-        except Exception:
+        except Exception as error:
+            with suppress(BaseException):
+                sites, database_errors = capture_host_failure(error)
+                _LOGGER.warning(
+                    "routing_submission_failure attempt=%s stage=%s "
+                    "host_sites=%s database_errors=%s",
+                    record.attempt_id,
+                    record.state,
+                    sites,
+                    database_errors,
+                )
             current = self._read(record.attempt_id)
             if current is not None and current.state in ROUTING_ACTIVE_STATES:
                 with suppress(Exception):
@@ -523,6 +536,29 @@ class AppRoutingSessionEndpoint:
             command.clear()
             with self._lock:
                 self._owners.pop(record.attempt_id, None)
+
+    def _observe_target_receipt(self, record, surface, cancellation, deadline):
+        """Observe the already dispatched owner; never start another submission."""
+        while True:
+            current = self._read(record.attempt_id)
+            if current is not None and current.state == "submitted":
+                return
+            remaining = (deadline - time.monotonic_ns()) / 1_000_000_000
+            if (
+                current is None
+                or current.state != "dispatching"
+                or cancellation.is_set()
+                or remaining <= 0
+            ):
+                raise FunctionToolWebEndpointOutcomeUnknown()
+            receipt = self._tools.read_submission(
+                session_id=record.session_id,
+                idempotency_key=record.target_idempotency_key,
+                **surface,
+            )
+            if receipt is not None:
+                return  # The caller still requires the atomically linked canonical receipt.
+            cancellation.wait(min(0.1, remaining))
 
     def _prepare_catalogs(
         self, record, profile, candidate, selected, surface, cancellation, deadline

@@ -57,7 +57,6 @@ describe("combined update permission consent", () => {
     expect(document.body.textContent).toContain("1 already current");
     expect(document.body.textContent).toContain("Previously revoked");
     expect(document.body.textContent).toContain("critical risk");
-    expect(document.body.textContent).toContain("unclassified external");
     expect(document.body.textContent).toContain("Separate model calls may incur usage charges");
     expect(document.body.textContent).toContain("Setup needs attention");
     expect(state.controller.permissions.selected()).toEqual(["basic_profile:Basic"]);
@@ -65,6 +64,64 @@ describe("combined update permission consent", () => {
     button("Allow reviewed permissions").click(); await tick();
     expect(state.authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerKey: "basic_profile:Basic", reviewId: "review" }));
     expect(document.body.textContent).toContain("Allowed");
+  });
+  test("groups owners in one labelled table without hiding consent or revoked access", async () => {
+    const profile = entry("Profile");
+    const existing = { ...profile.requirements[0]!, key: "existing", label: "Existing model access", grantStatus: "active" as const };
+    const service = (kind: "conversation_relevance" | "semantic_indexing", revoked = false): UpdatePermissionEntry => ({
+      ...entry(kind, "eligible", revoked), displayName: "Simple ERP", ownerKey: `${kind}:erp`, ownerKind: kind,
+      target: { ...entry(kind).target, kind, sourcePluginId: "erp", profileId: null, profileRevision: null, family: null },
+    });
+    const related = service("conversation_relevance", true), indexing = service("semantic_indexing");
+    const state = mount([{ ...profile, requirements: [...profile.requirements, existing] }, related, indexing]);
+    await openReview();
+    const table = document.querySelector<HTMLTableElement>('table[aria-label="Reviewed permissions"]')!;
+    expect(table).toBeTruthy();
+    expect(document.querySelectorAll("table")).toHaveLength(1);
+    expect(table.querySelectorAll("thead")).toHaveLength(1);
+    expect([...table.tBodies].map(body => body.getAttribute("aria-label"))).toEqual([
+      "Profile · Basic profile", "Simple ERP · Related items", "Simple ERP · Semantic indexing",
+    ]);
+    expect(table.textContent).toContain("Needs approval");
+    expect(table.textContent).toContain("Already allowed");
+    expect(table.textContent).toContain("Previously revoked");
+    expect(table.textContent).toContain("Includes access you previously revoked");
+    expect(table.querySelectorAll(".update-setup__permission-disclosure")).toHaveLength(4);
+    expect(table.querySelector(".br-accordion, [hidden]")).toBeNull();
+    expect(state.controller.permissions.selected()).toEqual(["basic_profile:Profile", "semantic_indexing:erp"]);
+    expect(state.authorize).not.toHaveBeenCalled();
+  });
+  test("keyboard focus reveals exact recipients and supplementary details without granting access", async () => {
+    const profile = entry("Profile");
+    const recipient = "ai.example.provider.inference · ai.example.provider.inference.account · exact-model-version";
+    const state = mount([{ ...profile, requirements: [{ ...profile.requirements[0]!, recipient }] }]);
+    await openReview();
+    const target = document.querySelector<HTMLElement>(".update-setup__permission-recipient")!;
+    expect(target.textContent).toBe(recipient);
+    expect(target.tabIndex).toBe(0);
+    target.focus();
+    await vi.waitFor(() => expect(document.querySelector('[role="tooltip"][aria-hidden="false"]')?.textContent).toBe(recipient));
+    const details = document.querySelector<HTMLButtonElement>('[aria-label="Permission details: Model and conversation access"]')!;
+    details.focus();
+    await vi.waitFor(() => {
+      const tooltip = document.querySelector('[role="tooltip"][aria-hidden="false"]')!;
+      expect(tooltip.textContent).toContain("Requested by caller");
+      expect(tooltip.textContent).toContain("Capability: model.inference");
+      expect(tooltip.textContent).toContain("Effect: unclassified external");
+      expect(details.getAttribute("aria-describedby")).toContain(tooltip.id);
+    });
+    details.click();
+    expect(state.authorize).not.toHaveBeenCalled();
+    expect(state.controller.permissions.selected()).toEqual(["basic_profile:Profile"]);
+  });
+  test("an empty review keeps the no-access message and disables approval", async () => {
+    const state = mount([entry("Current", "ready")]);
+    await tick();
+    await state.controller.permissions.startReview();
+    expect(document.querySelector('table[aria-label="Reviewed permissions"]')).toBeNull();
+    expect(document.body.textContent).toContain("No additional access is available to approve");
+    expect(button("Allow reviewed permissions").disabled).toBe(true);
+    expect(state.authorize).not.toHaveBeenCalled();
   });
   test("runs each selected owner sequentially and stops future commands on cancellation", async () => {
     const first = deferred<{ ownerKey: string; state: "authorized" }>();
