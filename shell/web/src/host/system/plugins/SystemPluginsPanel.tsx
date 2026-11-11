@@ -26,6 +26,7 @@ import type { PluginRegistryOperations } from "../../../contracts/plugins/plugin
 import type {
   PluginInventory,
   PluginLifecycleProjection,
+  PluginPreviewOperations,
 } from "../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 import {
@@ -63,6 +64,7 @@ interface SystemPluginsPanelProps {
   lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
   registryOperations?: PluginRegistryOperations;
+  previewOperations?: PluginPreviewOperations;
   onAction(
     plugin: PluginLifecycleProjection,
     operation: PluginLifecycleOperation,
@@ -604,6 +606,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           <PluginDetailsDialog
             plugin={plugin()}
             inventory={props.inventory}
+            previewOperations={props.previewOperations}
             updateFinding={updateFinding(plugin().pluginId)}
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}

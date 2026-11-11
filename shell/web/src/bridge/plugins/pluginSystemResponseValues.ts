@@ -10,6 +10,12 @@ export const MAX_COLLECTION = 2_048;
 const MAX_JSON_DEPTH = 16;
 const MAX_JSON_ITEMS = 4_096;
 export const PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT = 4_194_304;
+export const PLUGIN_PREVIEW_RESPONSE_BYTE_LIMIT = 524_288;
+export const PLUGIN_PREVIEW_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
 const PREFLIGHT_STATES = ["eligible", "blocked", "skipped"] as const;
 export const LIFECYCLE_STATES = ["installed", "enabled", "disabled"] as const;
 const PREFLIGHT_BLOCKER_CODES = new Set([

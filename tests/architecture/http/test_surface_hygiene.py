@@ -807,7 +807,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            367,  # Closed setup, managed artifacts/queues, registry and attention/permission review.
+            368,  # Closed setup, managed artifacts/queues, registry, attention/permission review
+            # and the bound plugin preview read.
         )
         self.assertEqual(
             tuple(

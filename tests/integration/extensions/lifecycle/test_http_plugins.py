@@ -145,6 +145,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "source_only": False,
                             "summary": None,
                             "description": None,
+                            "preview": None,
                             "runtime_reconciliation_required": None,
                         },
                         {
@@ -167,6 +168,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "source_only": False,
                             "summary": None,
                             "description": None,
+                            "preview": None,
                             "runtime_reconciliation_required": None,
                         },
                     ],
@@ -261,6 +263,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "source_only": False,
                         "summary": None,
                         "description": None,
+                        "preview": None,
                         "runtime_reconciliation_required": False,
                     }
                 ],

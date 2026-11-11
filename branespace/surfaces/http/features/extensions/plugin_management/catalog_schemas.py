@@ -25,6 +25,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginPreflightBlockerProjection,
     PluginPreflightEntryProjection,
     PluginPreflightProjection,
+    PluginPreviewProjection,
     PluginSourceConflictProjection,
     PluginSourceErrorProjection,
 )
@@ -475,6 +476,15 @@ class PluginSourceConflictResponse(BaseModel):
         return cls(canonical_id=conflict.canonical_id, manifest_paths=conflict.manifest_paths)
 
 
+class PluginPreviewResponse(BaseModel):
+    alt: str
+    descriptor_digest: str
+
+    @classmethod
+    def from_projection(cls, preview: PluginPreviewProjection) -> PluginPreviewResponse:
+        return cls(alt=preview.alt, descriptor_digest=preview.descriptor_digest)
+
+
 class PluginListEntryResponse(BaseModel):
     summary: str | None = None
     description: str | None = None
@@ -494,6 +504,7 @@ class PluginListEntryResponse(BaseModel):
     runtime_loaded: bool
     runtime_reconciliation_required: bool | None = None
     source_only: bool = False
+    preview: PluginPreviewResponse | None = None
 
     @classmethod
     def from_projection(
@@ -519,6 +530,11 @@ class PluginListEntryResponse(BaseModel):
             runtime_loaded=entry.runtime_loaded,
             runtime_reconciliation_required=entry.runtime_reconciliation_required,
             source_only=entry.source_only,
+            preview=(
+                None
+                if entry.preview is None
+                else PluginPreviewResponse.from_projection(entry.preview)
+            ),
         )
 
 

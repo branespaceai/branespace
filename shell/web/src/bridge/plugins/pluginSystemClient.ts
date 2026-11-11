@@ -4,6 +4,7 @@ import type {
   ContractProfileCatalog,
   PluginInventory,
   PluginInventoryOperations,
+  PluginPreviewOperations,
 } from "../../contracts/plugins/pluginSystem";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
@@ -11,7 +12,11 @@ import {
   parseActivatedSettingsCatalog,
   parseContractProfiles,
 } from "./pluginSystemProjections";
-import { PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT } from "./pluginSystemResponseValues";
+import {
+  PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT,
+  PLUGIN_PREVIEW_MEDIA_TYPES,
+  PLUGIN_PREVIEW_RESPONSE_BYTE_LIMIT,
+} from "./pluginSystemResponseValues";
 
 export async function fetchPluginInventory(
   options: JsonRequestOptions = {},
@@ -28,8 +33,30 @@ export async function fetchPluginInventory(
 
 export function createPluginInventoryOperations(
   client: TrustedRouteClient,
-): PluginInventoryOperations {
+): PluginInventoryOperations & PluginPreviewOperations {
   return Object.freeze({
+    async readPluginPreview(
+      request: { readonly pluginId: string; readonly descriptorDigest: string },
+      options: { readonly signal?: AbortSignal } = {},
+    ) {
+      const getBinary = client.getBinary;
+      if (getBinary === undefined) {
+        throw new TypeError("Plugin preview reads are unavailable.");
+      }
+      const blob = await getBinary(
+        `/api/v1/plugins/${encodeURIComponent(request.pluginId)}/preview` +
+          `?descriptor_digest=${encodeURIComponent(request.descriptorDigest)}`,
+        { signal: options.signal, maxResponseBytes: PLUGIN_PREVIEW_RESPONSE_BYTE_LIMIT },
+      );
+      if (
+        blob.size === 0 ||
+        blob.size > PLUGIN_PREVIEW_RESPONSE_BYTE_LIMIT ||
+        !PLUGIN_PREVIEW_MEDIA_TYPES.has(blob.type)
+      ) {
+        throw new TypeError("Plugin preview is unavailable.");
+      }
+      return blob;
+    },
     async inspectPluginInventory(options = {}) {
       const requestOptions = {
         ...options,

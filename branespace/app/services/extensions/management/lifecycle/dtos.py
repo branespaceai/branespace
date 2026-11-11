@@ -17,6 +17,20 @@ class PluginSourceConflictResult:
 
 
 @dataclass(frozen=True)
+class PluginPreviewDescriptor:
+    """Alternative text and a derived binding to the inspected source and declaration."""
+
+    alt: str
+    descriptor_digest: str
+
+
+@dataclass(frozen=True)
+class PluginPreviewImage:
+    content: bytes
+    media_type: str
+
+
+@dataclass(frozen=True)
 class PluginListEntry:
     plugin_id: str
     name: str
@@ -36,6 +50,7 @@ class PluginListEntry:
     summary: str | None = None
     description: str | None = None
     source_only: bool = False
+    preview: PluginPreviewDescriptor | None = None
 
 
 @dataclass(frozen=True)

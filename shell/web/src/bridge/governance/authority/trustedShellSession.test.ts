@@ -269,6 +269,7 @@ describe("trusted Web Shell session expiry", () => {
       "readDomainRecord",
       "readOperationalFailureHistory",
       "readOperationalStatus",
+      "readPluginPreview",
       "readPluginViewAsset",
       "readPluginViewToolResult",
       "reconcileOAuth",

@@ -3,6 +3,7 @@ import type { JsonValue } from "./pluginSettings";
 export interface PluginLifecycleProjection {
   readonly summary?: string | null;
   readonly description?: string | null;
+  readonly preview?: PluginPreviewDescriptor | null;
   readonly pluginId: string;
   readonly name: string;
   readonly version: string;
@@ -57,6 +58,20 @@ export interface PluginInventoryOperations {
   inspectPluginInventory(options?: {
     readonly signal?: AbortSignal;
   }): Promise<PluginInventory>;
+}
+
+/** A publisher preview declared by a discovered source; the image is read only on demand. */
+export interface PluginPreviewDescriptor {
+  readonly alt: string;
+  /** Core's derived binding to the inspected source and declaration, never an authority. */
+  readonly descriptorDigest: string;
+}
+
+export interface PluginPreviewOperations {
+  readPluginPreview(
+    request: { readonly pluginId: string; readonly descriptorDigest: string },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<Blob>;
 }
 
 export interface ActivatedPluginSettingsSchema {

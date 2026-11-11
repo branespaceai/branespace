@@ -1113,6 +1113,15 @@ plugins inside an explicitly supplied source catalog. Flat catalogs, inert
 discovery, manifest containment, duplicate-ID conflicts, and lifecycle authority
 are unchanged; plugin directories and deeper descendants are never traversed.
 
+ADR-007's 2026-11-11 in-place amendment lets a version 2 catalog sidecar name
+one static preview image inside the plugin directory. Inventory inspection never
+opens, inspects or hashes it; a host-owned read bound to the inspected source
+and descriptor validates a bounded static PNG, JPEG or WebP and serves it to
+trusted Shell code. Catalog prose and preview declarations introduce no new
+executable identity or authority; existing manifest, declared runtime-resource
+and signed-package integrity rules continue to apply to all included bytes.
+There is no standalone preview packaging or remote registry preview protocol.
+
 ADR-167 establishes one kernel-owned, event-backed operational-failure lifecycle
 for declared plugin failures and safe host fallback observations. The bounded
 active list is a projection; existing operation owners retain execution and

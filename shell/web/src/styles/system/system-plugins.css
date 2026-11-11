@@ -463,6 +463,19 @@
 }
 .plugin-detail-dialog__artwork .plugin-icon { width: 3rem; height: 3rem; }
 .plugin-detail-dialog__artwork .plugin-icon svg { width: 1.7rem; height: 1.7rem; }
+/* A declared preview keeps one bounded box while loading and shows the whole screenshot. */
+.plugin-detail-dialog__artwork--preview {
+  height: clamp(12rem, 40vh, 22rem);
+  min-height: 0;
+  overflow: hidden;
+  border-style: solid;
+}
+.plugin-detail-dialog__artwork--preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 
 .plugin-detail-dialog__footer {
   display: flex;

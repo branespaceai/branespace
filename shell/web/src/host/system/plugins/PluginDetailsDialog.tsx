@@ -1,12 +1,16 @@
 import { Accordion, Button, DialogWindow, Icon } from "@brane-uikit";
-import { For, Show } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type {
   PluginRegistryCatalogItem,
   PluginRegistrySource,
 } from "../../../contracts/plugins/pluginRegistry";
-import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
+import type {
+  PluginInventory,
+  PluginLifecycleProjection,
+  PluginPreviewOperations,
+} from "../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import {
   PluginIcon,
@@ -30,6 +34,7 @@ export interface PluginCatalogDetail {
 interface PluginDetailsDialogProps {
   readonly plugin: PluginLifecycleProjection;
   readonly inventory?: PluginInventory;
+  readonly previewOperations?: PluginPreviewOperations;
   readonly updateFinding?: PluginUpdateFinding;
   readonly catalogDetail?: PluginCatalogDetail;
   readonly catalogLoading: boolean;
@@ -51,6 +56,7 @@ interface PluginDetailsDialogProps {
 export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
   const actions = () => pluginLifecycleActions(props.plugin);
   const requestClose = () => props.onClose();
+  const preview = createPluginPreview(() => props.plugin, () => props.previewOperations);
   return (
     <DialogWindow class="plugin-detail-dialog" size="large" title={props.plugin.name}
       description={`${primaryPluginReleaseLabel(props.plugin)} · ${props.plugin.pluginId}`}
@@ -118,9 +124,105 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         <Show when={props.updateFinding}>{(finding) => <PluginUpdateFindingDetails finding={finding()} />}</Show>
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
           plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
-          catalogLoading={props.catalogLoading} catalogError={props.catalogError} />
+          catalogLoading={props.catalogLoading} catalogError={props.catalogError}
+          preview={preview.state()} previewAlt={props.plugin.preview?.alt} onPreviewFailed={preview.failed} />
     </DialogWindow>
   );
+}
+
+type PluginPreviewState =
+  | { readonly status: "loading"; readonly key: string }
+  | { readonly status: "ready"; readonly key: string; readonly src: string }
+  | { readonly status: "failed"; readonly key: string };
+
+/** One read per open dialog and declaration; close, unmount or a new key aborts and drops it. */
+function createPluginPreview(
+  plugin: () => PluginLifecycleProjection,
+  operations: () => PluginPreviewOperations | undefined,
+) {
+  const [state, setState] = createSignal<PluginPreviewState>();
+  const key = createMemo(() => {
+    const descriptor = plugin().preview;
+    return descriptor && operations() ? `${plugin().pluginId}\n${descriptor.descriptorDigest}` : undefined;
+  });
+  let controller: AbortController | undefined;
+  const stop = () => {
+    controller?.abort();
+    controller = undefined;
+    setState(undefined);
+  };
+  createEffect(on(key, (current) => {
+    stop();
+    const descriptor = plugin().preview;
+    const reader = operations();
+    if (current === undefined || !descriptor || !reader) return;
+    const active = (controller = new AbortController());
+    setState({ status: "loading", key: current });
+    readPreviewDataUrl(reader, { pluginId: plugin().pluginId, descriptorDigest: descriptor.descriptorDigest }, active.signal)
+      .then((src) => { if (controller === active) setState({ status: "ready", key: current, src }); })
+      .catch(() => { if (controller === active) setState({ status: "failed", key: current }); });
+  }));
+  onCleanup(stop);
+  return {
+    state,
+    failed(failedKey: string) {
+      const current = state();
+      if (current?.status === "ready" && current.key === failedKey) setState({ status: "failed", key: failedKey });
+    },
+  };
+}
+
+async function readPreviewDataUrl(
+  operations: PluginPreviewOperations,
+  request: { readonly pluginId: string; readonly descriptorDigest: string },
+  signal: AbortSignal,
+): Promise<string> {
+  const blob = await operations.readPluginPreview(request, { signal });
+  if (signal.aborted) throw new Error("Plugin preview read was cancelled.");
+  // A data: URL fits the host CSP's img-src and leaves no object URL to revoke.
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    const abort = () => reader.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    reader.onloadend = () => {
+      signal.removeEventListener("abort", abort);
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Plugin preview is unavailable."));
+    };
+    reader.readAsDataURL(blob);
+  });
+  if (!/^data:image\/(?:png|jpeg|webp);base64,/.test(url)) throw new Error("Plugin preview is unavailable.");
+  return url;
+}
+
+function readyPreview(state: PluginPreviewState | undefined) {
+  return state?.status === "ready" ? state : undefined;
+}
+
+function PluginArtwork(props: {
+  name: string;
+  pluginId: string;
+  alt?: string;
+  state?: PluginPreviewState;
+  onFailed?: (key: string) => void;
+}) {
+  return <Switch fallback={
+    <div class="plugin-detail-dialog__artwork" role="img" aria-label={`No preview image for ${props.name}`}>
+      <PluginIcon pluginId={props.pluginId} /><span>No preview image</span>
+    </div>}>
+    <Match when={props.state?.status === "loading"}>
+      <div class="plugin-detail-dialog__artwork plugin-detail-dialog__artwork--preview" role="img"
+        aria-busy="true" aria-label={`Loading preview image for ${props.name}`}>
+        <PluginIcon pluginId={props.pluginId} />
+      </div>
+    </Match>
+    <Match when={readyPreview(props.state)} keyed>{(ready) =>
+      <div class="plugin-detail-dialog__artwork plugin-detail-dialog__artwork--preview">
+        <img src={ready.src} alt={props.alt ?? ""} decoding="async" draggable={false}
+          onError={() => props.onFailed?.(ready.key)} />
+      </div>
+    }</Match>
+  </Switch>;
 }
 
 export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
@@ -150,11 +252,13 @@ function PluginDetailContent(props: {
   catalogDetail?: PluginCatalogDetail;
   catalogLoading?: boolean;
   catalogError?: string;
+  preview?: PluginPreviewState;
+  previewAlt?: string;
+  onPreviewFailed?: (key: string) => void;
 }) {
   return <div class="plugin-detail-dialog__body">
-    <div class="plugin-detail-dialog__artwork" role="img" aria-label={`No preview image for ${props.name}`}>
-      <PluginIcon pluginId={props.pluginId} /><span>No preview image</span>
-    </div>
+    <PluginArtwork name={props.name} pluginId={props.pluginId} alt={props.previewAlt}
+      state={props.preview} onFailed={props.onPreviewFailed} />
     <section aria-label="About">
       <h4>About</h4>
       <p class="plugin-detail-dialog__description">

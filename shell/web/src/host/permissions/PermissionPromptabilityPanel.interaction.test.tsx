@@ -35,6 +35,7 @@ const commands: TrustedCommandOperations = {
   listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
   revokeRememberedToolConsent: vi.fn(),
   inspectPluginInventory: vi.fn(),
+  readPluginPreview: vi.fn(),
   installPlugin: vi.fn(),
   enablePlugin: vi.fn(),
   disablePlugin: vi.fn(),

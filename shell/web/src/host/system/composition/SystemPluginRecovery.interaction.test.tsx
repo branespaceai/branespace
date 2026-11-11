@@ -2,8 +2,9 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
+import type { PluginInventory, PluginLifecycleProjection, PluginPreviewOperations } from "../../../contracts/plugins/pluginSystem";
 import type { PluginRegistryOperations, PluginRegistrySource } from "../../../contracts/plugins/pluginRegistry";
+import { RegistryPluginDetailsDialog } from "../plugins/PluginDetailsDialog";
 import { SystemPluginsPanel } from "../plugins/SystemPluginsPanel";
 import { ManagedRuntimeReconciliationPendingError } from "../../../bridge/governance/authority/stableShellAuthority";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -139,11 +140,15 @@ describe("Plugin update and activation recovery", () => {
   });
 });
 
-function mount(entry: PluginLifecycleProjection, registryOperations?: PluginRegistryOperations) {
+function mount(entry: PluginLifecycleProjection, registryOperations?: PluginRegistryOperations, options: {
+  previewOperations?: PluginPreviewOperations;
+  detailsRequest?: () => { id: number; pluginId: string } | undefined;
+} = {}) {
   const host = document.createElement("div"); document.body.append(host);
   const action = vi.fn();
   const [current, setInventory] = createSignal(inventory(entry));
   dispose = render(() => <SystemPluginsPanel inventory={current()} registryOperations={registryOperations}
+    previewOperations={options.previewOperations} detailsRequest={options.detailsRequest?.()}
     authorityAvailable loading={false} error={undefined} busyPluginId={undefined}
     lifecycleError={undefined} lifecycleStatus={undefined} lifecycleFeedbackPluginId={undefined}
     activationConfirmation={undefined} runtimeVerificationRetryAvailable={false}
@@ -348,4 +353,119 @@ describe("Reviewed plugin batches and recovery", () => {
     expect(onFinishSetup).toHaveBeenCalledOnce();
   });
 
+});
+
+describe("Plugin preview artwork", () => {
+  const FIRST = `sha256:${"e".repeat(64)}`;
+  const SECOND = `sha256:${"f".repeat(64)}`;
+  const declared = (descriptorDigest = FIRST, pluginId = "ai.branespace.example"): PluginLifecycleProjection =>
+    ({ ...plugin(), pluginId, preview: { alt: "Example plugin in a workspace", descriptorDigest } });
+  const png = () => new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" });
+  const reader = (respond: (signal: AbortSignal) => Promise<Blob> = async () => png()) => ({
+    readPluginPreview: vi.fn((_request: { readonly pluginId: string; readonly descriptorDigest: string },
+      options?: { readonly signal?: AbortSignal }) => respond(options!.signal!)),
+  });
+  const artwork = () => document.body.querySelector<HTMLElement>(".plugin-detail-dialog__artwork");
+  const shown = () => artwork()?.querySelector("img") ?? null;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  // These tests wait while Kobalte dialogs open and close; its deferred frame callbacks need a frame clock.
+  beforeEach(() => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 1; });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  });
+  afterEach(async () => {
+    dispose?.();
+    dispose = undefined;
+    document.body.replaceChildren();
+    await settle();
+  });
+
+  test("loads the declared screenshot while prose and lifecycle controls stay usable", async () => {
+    const pending = deferred<Blob>();
+    const operations = reader(() => pending.promise);
+    const { host } = mount(declared(), undefined, { previewOperations: operations });
+    openDetails(host);
+    expect(operations.readPluginPreview).toHaveBeenCalledExactlyOnceWith(
+      { pluginId: "ai.branespace.example", descriptorDigest: FIRST }, { signal: expect.any(AbortSignal) });
+    expect(artwork()?.getAttribute("aria-busy")).toBe("true");
+    expect(artwork()?.textContent).not.toContain("No preview image");
+    const dialog = document.body.querySelector(".plugin-detail-dialog")!;
+    expect(dialog.textContent).toContain("Core lifecycle");
+    expect(button(dialog, "Disable").disabled).toBe(false);
+    pending.resolve(png());
+    await vi.waitFor(() => expect(shown()?.getAttribute("src")).toMatch(/^data:image\/png;base64,/));
+    expect(shown()?.getAttribute("alt")).toBe("Example plugin in a workspace");
+  });
+
+  test("keeps the placeholder when the read fails or the image cannot be decoded", async () => {
+    const failing = mount(declared(), undefined, {
+      previewOperations: reader(async () => { throw new Error("unavailable"); }),
+    });
+    openDetails(failing.host);
+    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+    dispose?.();
+    document.body.replaceChildren();
+    const decoding = mount(declared(), undefined, { previewOperations: reader() });
+    openDetails(decoding.host);
+    await vi.waitFor(() => expect(shown()).not.toBeNull());
+    shown()!.dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+  });
+
+  test("reads once per declaration and never for unchanged refreshes", async () => {
+    const operations = reader();
+    const { host, setInventory } = mount(declared(), undefined, { previewOperations: operations });
+    openDetails(host);
+    await vi.waitFor(() => expect(shown()).not.toBeNull());
+    setInventory(inventory(declared()));
+    setInventory(inventory({ ...declared(), runtimeDetail: "refreshed" }));
+    await settle();
+    expect(operations.readPluginPreview).toHaveBeenCalledTimes(1);
+    expect(shown()).not.toBeNull();
+    setInventory(inventory(declared(SECOND)));
+    await vi.waitFor(() => expect(operations.readPluginPreview).toHaveBeenCalledTimes(2));
+    expect(operations.readPluginPreview.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+    expect(operations.readPluginPreview.mock.calls[1]![0])
+      .toEqual({ pluginId: "ai.branespace.example", descriptorDigest: SECOND });
+    setInventory(inventory(plugin()));
+    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+    expect(operations.readPluginPreview).toHaveBeenCalledTimes(2);
+  });
+
+  test("aborts on plugin switch and close, ignores late results and reads again on reopen", async () => {
+    const pending: ReturnType<typeof deferred<Blob>>[] = [];
+    const operations = reader(() => { const next = deferred<Blob>(); pending.push(next); return next.promise; });
+    const [request, setRequest] = createSignal<{ id: number; pluginId: string }>();
+    const other = { ...declared(SECOND, "ai.branespace.other"), name: "Other plugin" };
+    const { host, setInventory } = mount(declared(), undefined,
+      { previewOperations: operations, detailsRequest: request });
+    setInventory({ ...inventory(declared()), entries: [declared(), other] });
+    openDetails(host);
+    const signal = (call: number) => operations.readPluginPreview.mock.calls[call]![1]!.signal!;
+    setRequest({ id: 1, pluginId: "ai.branespace.other" });
+    expect(signal(0).aborted).toBe(true);
+    expect(operations.readPluginPreview.mock.calls[1]![0])
+      .toEqual({ pluginId: "ai.branespace.other", descriptorDigest: SECOND });
+    pending[0]!.resolve(png());
+    await settle();
+    expect(artwork()?.getAttribute("aria-busy")).toBe("true");
+    pending[1]!.resolve(png());
+    await vi.waitFor(() => expect(shown()).not.toBeNull());
+    button(document.body, "Close").click();
+    expect(signal(1).aborted).toBe(true);
+    expect(artwork()).toBeNull();
+    openDetails(host);
+    expect(operations.readPluginPreview).toHaveBeenCalledTimes(3);
+  });
+
+  test("registry listings keep the placeholder and never read a preview", async () => {
+    const operations = registry("1.0.0");
+    const source = (await operations.listPluginRegistries()).sources[0]!;
+    const item = (await operations.listPluginRegistryCatalog({ sourceId: source.sourceId })).items[0]!;
+    const host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(() => <RegistryPluginDetailsDialog detail={{ item, source }} onClose={vi.fn()} />, host);
+    expect(artwork()?.textContent).toContain("No preview image");
+    expect(shown()).toBeNull();
+  });
 });

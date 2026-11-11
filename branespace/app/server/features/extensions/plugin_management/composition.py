@@ -43,6 +43,7 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmissionUnavailable,
     PluginLifecycleAgentActivity,
 )
+from branespace.app.services.extensions.management.lifecycle.preview import read_plugin_preview
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
     project_plugin_list,
@@ -101,6 +102,8 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginPreflightBlockerProjection,
     PluginPreflightEntryProjection,
     PluginPreflightProjection,
+    PluginPreviewContentProjection,
+    PluginPreviewProjection,
     PluginRecordPreparationProjection,
     PluginSettingsListProjection,
     PluginSettingsNotFound,
@@ -354,6 +357,19 @@ class AppPluginListReader:
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
         self._mounted_runtime = mounted_runtime
+
+    def read_plugin_preview(
+        self, *, plugin_id: str, descriptor_digest: str
+    ) -> PluginPreviewContentProjection | None:
+        """Read one bound preview from the configured sources, without storage or runtime."""
+        image = read_plugin_preview(
+            plugin_source_roots=self._plugin_source_roots,
+            plugin_id=plugin_id,
+            descriptor_digest=descriptor_digest,
+        )
+        if image is None:
+            return None
+        return PluginPreviewContentProjection(content=image.content, media_type=image.media_type)
 
     def list_plugins(self) -> PluginListProjection:
         """Project one configuration observation, including runtime reconciliation."""
@@ -751,6 +767,14 @@ def plugin_list_projection_from_result(
                 installed_release_activated=entry.installed_release_activated,
                 runtime_loaded=entry.runtime_loaded,
                 source_only=entry.source_only,
+                preview=(
+                    None
+                    if entry.preview is None
+                    else PluginPreviewProjection(
+                        alt=entry.preview.alt,
+                        descriptor_digest=entry.preview.descriptor_digest,
+                    )
+                ),
             )
             for entry in result.entries
         ),

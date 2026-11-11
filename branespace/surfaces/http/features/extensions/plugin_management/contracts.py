@@ -316,6 +316,18 @@ class PluginSourceConflictProjection:
 
 
 @dataclass(frozen=True)
+class PluginPreviewProjection:
+    alt: str
+    descriptor_digest: str
+
+
+@dataclass(frozen=True)
+class PluginPreviewContentProjection:
+    content: bytes
+    media_type: str
+
+
+@dataclass(frozen=True)
 class PluginListEntryProjection:
     plugin_id: str
     name: str
@@ -336,6 +348,7 @@ class PluginListEntryProjection:
     description: str | None = None
     runtime_reconciliation_required: bool | None = None
     source_only: bool = False
+    preview: PluginPreviewProjection | None = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +403,10 @@ class PluginPreflightProjection:
 
 class PluginListReader(Protocol):
     def list_plugins(self) -> PluginListProjection: ...
+
+    def read_plugin_preview(
+        self, *, plugin_id: str, descriptor_digest: str
+    ) -> PluginPreviewContentProjection | None: ...
 
 
 class PluginPreflightReader(Protocol):

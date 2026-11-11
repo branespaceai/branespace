@@ -235,6 +235,44 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
   });
 
+  test("parses Core's optional preview declaration strictly", async () => {
+    const documents = inventoryDocuments();
+    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    expect((await operations.inspectPluginInventory()).entries[0]?.preview).toBeNull();
+    list.entries[0]!.preview = { alt: "Studio with four viewports", descriptor_digest: DIGEST };
+    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+      preview: { alt: "Studio with four viewports", descriptorDigest: DIGEST },
+    }] });
+    for (const preview of ["Studio", { alt: "Studio" }, { alt: "Studio", descriptor_digest: DIGEST, path: "x.png" },
+      { alt: " padded", descriptor_digest: DIGEST }, { alt: "two\nlines", descriptor_digest: DIGEST },
+      { alt: "x".repeat(257), descriptor_digest: DIGEST }, { alt: "Studio", descriptor_digest: "sha256:abc" }]) {
+      list.entries[0]!.preview = preview;
+      await expect(operations.inspectPluginInventory()).rejects.toThrow();
+    }
+  });
+
+  test("reads one bounded preview image over the bearer binary route", async () => {
+    const getBinary = vi.fn<NonNullable<TrustedRouteClient["getBinary"]>>(
+      async () => new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" }),
+    );
+    const operations = createPluginInventoryOperations({ ...routeClient(vi.fn()), getBinary });
+    const request = { pluginId: "ai.branespace.example", descriptorDigest: DIGEST };
+    const signal = new AbortController().signal;
+    expect((await operations.readPluginPreview(request, { signal })).type).toBe("image/webp");
+    expect(getBinary).toHaveBeenCalledWith(
+      `/api/v1/plugins/ai.branespace.example/preview?descriptor_digest=${encodeURIComponent(DIGEST)}`,
+      { signal, maxResponseBytes: 524_288 },
+    );
+    for (const blob of [new Blob([], { type: "image/png" }), new Blob(["<svg/>"], { type: "image/svg+xml" }),
+      new Blob(["x"]), new Blob([new Uint8Array(524_289)], { type: "image/png" })]) {
+      getBinary.mockResolvedValueOnce(blob);
+      await expect(operations.readPluginPreview(request)).rejects.toThrow("Plugin preview is unavailable.");
+    }
+    await expect(createPluginInventoryOperations(routeClient(vi.fn())).readPluginPreview(request))
+      .rejects.toThrow("Plugin preview reads are unavailable.");
+  });
+
   test("preserves Core's source-only classification without inferring it for other plugins", async () => {
     const documents = inventoryDocuments();
     const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };

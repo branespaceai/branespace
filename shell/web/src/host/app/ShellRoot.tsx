@@ -285,6 +285,7 @@ function ProductShell(props: ProductShellProps) {
           defaultConnectionCredentials={props.commands}
           memoryRebuilds={props.commands}
           pluginRegistries={props.commands}
+          pluginPreviews={props.commands}
           connections={props.commands}
           remoteTools={props.commands}
           functionToolProfiles={props.commands}

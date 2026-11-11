@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
+from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
@@ -409,7 +409,7 @@ class OnboardingObservationTests(unittest.TestCase):
 
         def catalog_callback(*args):
             self.assertEqual(active, 0)
-            return read_plugin_catalog_metadata(*args)
+            return read_plugin_catalog(*args)
 
         def runtime_callback(**kwargs):
             self.assertEqual(active, 0)
@@ -440,7 +440,7 @@ class OnboardingObservationTests(unittest.TestCase):
             patches.enter_context(
                 patch(
                     "branespace.app.services.extensions.management.lifecycle.queries."
-                    "read_plugin_catalog_metadata",
+                    "read_plugin_catalog",
                     side_effect=catalog_callback,
                 )
             )

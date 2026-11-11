@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
+from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
@@ -48,6 +48,7 @@ from .dtos import (
     PluginSourceConflictResult,
     PluginSourceErrorResult,
 )
+from .preview import plugin_preview_descriptor
 
 
 def list_plugins(
@@ -277,23 +278,35 @@ def plugin_list_entry(
         activation_statuses=activation_statuses,
     )
 
-    metadata = (
-        {}
+    catalog = (
+        None
         if source_record is None
-        else read_plugin_catalog_metadata(source_record.manifest_path, plugin_id)
+        else read_plugin_catalog(source_record.manifest_path, plugin_id)
+    )
+    source_manifest_digest = (
+        None if source_record is None else manifest_contract_digest(source_record.manifest)
     )
     return PluginListEntry(
-        summary=metadata.get("summary"),
-        description=metadata.get("description"),
+        summary=None if catalog is None else catalog.summary,
+        description=None if catalog is None else catalog.description,
+        # The declaration only; inventory never opens, inspects or hashes the image.
+        preview=(
+            None
+            if source_record is None or catalog is None or catalog.preview is None
+            else plugin_preview_descriptor(
+                plugin_id=plugin_id,
+                manifest_path=source_record.manifest_path,
+                source_manifest_digest=source_manifest_digest,
+                preview=catalog.preview,
+            )
+        ),
         plugin_id=plugin_id,
         name=plugin_name(source_record, lifecycle_record),
         version=plugin_version(source_record, lifecycle_record),
         source_discovered=source_record is not None,
         manifest_path=None if source_record is None else source_record.manifest_path,
         source_version=None if source_record is None else source_record.manifest.version,
-        source_manifest_digest=(
-            None if source_record is None else manifest_contract_digest(source_record.manifest)
-        ),
+        source_manifest_digest=source_manifest_digest,
         installed=installed,
         lifecycle_version=None if lifecycle_record is None else lifecycle_record.version,
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,

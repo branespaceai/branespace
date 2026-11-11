@@ -145,6 +145,7 @@
 "tests.integration.extensions.catalogs.test_http_plugin_contracts" = "integration"
 "tests.integration.extensions.catalogs.test_http_remote_sources" = "integration"
 "tests.integration.extensions.catalogs.test_plugin_catalog_metadata" = "integration"
+"tests.integration.extensions.catalogs.test_plugin_catalog_preview" = "integration"
 "tests.integration.extensions.catalogs.test_remote_source_commands" = "integration"
 "tests.integration.extensions.catalogs.test_remote_source_current" = "integration"
 "tests.integration.extensions.catalogs.test_selected_catalog_discovery" = "integration"

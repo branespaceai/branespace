@@ -106,7 +106,10 @@ import type { PluginViewOperations } from "../../../contracts/plugins/pluginView
 import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
 import type { PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
-import type { PluginInventoryOperations } from "../../../contracts/plugins/pluginSystem";
+import type {
+  PluginInventoryOperations,
+  PluginPreviewOperations,
+} from "../../../contracts/plugins/pluginSystem";
 import { createPluginInventoryOperations } from "../../plugins/pluginSystemClient";
 import type {
   TrustedRouteBinaryPostOptions,
@@ -128,6 +131,7 @@ export interface TrustedCommandOperations
     PluginSettingsOperations,
     PluginLifecycleOperations,
     PluginInventoryOperations,
+    PluginPreviewOperations,
     PluginRegistryOperations,
     OnboardingOperations,
     AgenticHostOperations,

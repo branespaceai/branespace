@@ -96,19 +96,57 @@ Explicitly identify contract-only and placeholder plugins.
 }
 ```
 
-These are the only accepted keys. The ID must match the manifest. Summary and
-description are nonempty plain text bounded to 512 and 4096 UTF-8 bytes;
-the file is bounded to 8192 bytes. Duplicate keys, control characters other
-than newline/tab, symlinks and nonregular files are rejected. Missing or invalid
-prose leaves lifecycle inspection available with its existing fallback text.
+In version 1 these are the only accepted keys. The ID must match the manifest.
+Summary and description are nonempty plain text bounded to 512 and 4096 UTF-8
+bytes; the file is bounded to 8192 bytes. Duplicate keys, control characters
+other than newline/tab, symlinks and nonregular files are rejected. Missing or
+invalid prose leaves lifecycle inspection available with its existing fallback
+text.
 
-Descriptions are inert publisher information under ADR-007. They do not belong
-in `runtime_artifacts`, change release fingerprints, grant permissions, or
-establish runtime compatibility. Core reads them from explicitly configured
-source catalogs. The Registry development importer carries them into listing
-metadata during an explicit import; editing a sidecar does not update a running
-Registry database by itself. The development package remains byte-identical
-when only this prose changes.
+Version 2 accepts the same keys plus one optional `preview`, a screenshot for
+the plugin details dialog:
+
+```json
+{
+  "schema_version": 2,
+  "plugin_id": "example.plugin",
+  "summary": "A short explanation of what this plugin provides.",
+  "description": "Explain when to choose it, how to set it up and what it currently supports.",
+  "preview": {"path": "registry/preview.webp", "alt": "The example workspace with its toolbar"}
+}
+```
+
+`path` is relative to the folder that holds `plugin.json`, even when the sidecar
+is in `registry/`. It has at most 240 UTF-8 bytes and eight `/`-separated
+components in NFC form, with no empty, `.` or `..` component, backslash, colon,
+control character, trailing dot or space, or Windows device name, and no
+component may be a symlink. `alt` is 1-256 bytes of single-line plain text. The
+image must be a still PNG, JPEG or WebP of at most 524,288 bytes, 4,096 pixels
+per side and 4,194,304 pixels in total. Animated images are refused, including
+one-frame WebP animation containers. Core identifies the format from the bytes,
+not from the file name.
+
+In either version, unknown top-level keys and duplicate keys at any depth reject
+the whole sidecar. A malformed `preview`, including unknown keys inside it,
+drops only the preview and keeps the prose. Core versions without preview
+support reject a version 2 sidecar entirely and fall back to their generated
+description, so keep version 1 while a plugin must support those versions. The
+plugin list never opens the image: Core reads it only when the details dialog
+opens, and a missing or invalid image leaves the placeholder there. Previews come
+from local sources only; Registry listings and packages carry no standalone
+preview.
+
+Descriptions and preview declarations are inert publisher information under
+ADR-007. They introduce no new executable identity or authority, grant no
+permissions and establish no runtime compatibility, and prose does not belong in
+`runtime_artifacts`. Existing manifest, runtime-artifact and signed-package
+integrity rules still cover any included bytes: a `catalog.json` in a signed
+package is covered by that package, and a preview file that is also a declared
+runtime artifact stays part of that artifact's identity. Core reads them from
+explicitly configured source catalogs. The Registry development importer
+carries the prose, never the preview, into listing metadata during an explicit
+import; editing a sidecar does not update a running Registry database by itself.
+The development package remains byte-identical when only this prose changes.
 
 Prepare Core and the Web Shell once:
 

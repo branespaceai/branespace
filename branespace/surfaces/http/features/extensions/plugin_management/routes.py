@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -310,6 +311,39 @@ def get_plugins(
             detail="Plugin list service was not configured.",
         )
     return PluginListResponse.from_projection(reader.list_plugins())
+
+
+PLUGIN_PREVIEW_UNAVAILABLE = "plugin.preview_unavailable"
+
+
+@plugins_router.get("/plugins/{plugin_id}/preview")
+async def get_plugin_preview(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> Response:
+    """Serve one bound preview image; any mismatch or unusable file is one quiet 404."""
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    digests = request.query_params.getlist("descriptor_digest")
+    if len(digests) != 1 or re.fullmatch(r"sha256:[0-9a-f]{64}", digests[0]) is None:
+        raise_http_error(422, "descriptor_digest is invalid.")
+    reader = services.plugin_list_reader
+    if reader is None:
+        raise_http_error(503, "Plugin list service was not configured.")
+    preview = await run_in_threadpool(
+        reader.read_plugin_preview,
+        plugin_id=validated_plugin_id,
+        descriptor_digest=digests[0],
+    )
+    if preview is None:
+        raise_http_error(404, PLUGIN_PREVIEW_UNAVAILABLE)
+    return Response(
+        content=preview.content,
+        media_type=preview.media_type,
+        headers={**NO_STORE_HEADERS, "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @plugins_router.get("/plugins/preflight", response_model=PluginPreflightResponse)

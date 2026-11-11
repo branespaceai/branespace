@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import unittest
@@ -132,6 +133,32 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
 
         self.assertEqual(offenders, [])
+
+    def test_only_the_on_demand_preview_read_imports_pillow(self) -> None:
+        lifecycle = PACKAGE_ROOT / "app/services/extensions/management/lifecycle"
+
+        def pillow_imports(nodes) -> list[ast.AST]:
+            return [
+                node
+                for node in nodes
+                if (isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "PIL")
+                or (
+                    isinstance(node, ast.Import)
+                    and any(alias.name.split(".")[0] == "PIL" for alias in node.names)
+                )
+            ]
+
+        for path in (
+            PACKAGE_ROOT / "app/runtime/plugins/catalog_metadata.py",
+            PACKAGE_ROOT / "app/runtime/plugins/sources.py",
+            lifecycle / "queries.py",
+        ):
+            with self.subTest(path=path.name):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                self.assertEqual(pillow_imports(ast.walk(tree)), [])
+        preview = ast.parse((lifecycle / "preview.py").read_text(encoding="utf-8"))
+        self.assertEqual(pillow_imports(preview.body), [])
+        self.assertEqual(len(pillow_imports(ast.walk(preview))), 1)
 
     def test_core_settings_manifest_remains_source_only_contract_data(self) -> None:
         manifest_path = PROJECT_ROOT / "plugins" / "core.settings" / "plugin.json"

@@ -45,6 +45,7 @@ import type {
   PluginLifecycleOperations,
 } from "../../contracts/plugins/pluginLifecycle";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { PluginPreviewOperations } from "../../contracts/plugins/pluginSystem";
 import type { PluginViewOperations } from "../../contracts/plugins/pluginViews";
 import type { ChannelSetupOperations } from "../../contracts/channels/channelSetup";
 import type { ConnectionOperations } from "../../contracts/connections/connections";
@@ -109,6 +110,7 @@ interface SurfaceHostProps {
   notifications?: NotificationOperations;
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
+  pluginPreviews?: PluginPreviewOperations;
   pluginViews?: PluginViewOperations | undefined;
   channels?: ChannelSetupOperations;
   connections?: ConnectionOperations | undefined;
@@ -743,6 +745,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           pluginSettings={props.pluginSettings}
           memoryRebuilds={props.memoryRebuilds}
           pluginRegistries={props.pluginRegistries}
+          pluginPreviews={props.pluginPreviews}
           connections={props.connections}
           remoteTools={props.remoteTools}
           functionToolProfiles={props.functionToolProfiles}

@@ -7,6 +7,7 @@ import type {
   ContractProfileCatalog,
   PluginInventory,
   PluginLifecycleProjection,
+  PluginPreviewDescriptor,
 } from "../../contracts/plugins/pluginSystem";
 import { parsePluginRuntime } from "./pluginRuntimeInventoryParser";
 import {
@@ -123,13 +124,14 @@ function parsePluginList(value: unknown) {
         "enabled",
         "activated",
         "runtime_loaded",
-        ...["summary", "description", "runtime_reconciliation_required", "source_only", "installed_release_activated"].filter(key => Object.hasOwn(item, key)),
+        ...["summary", "description", "runtime_reconciliation_required", "source_only", "installed_release_activated", "preview"].filter(key => Object.hasOwn(item, key)),
       ]);
       const parsed = {
         pluginId: requirePluginId(item.plugin_id),
         name: requireInventoryOpaqueText(item.name, "Plugin name"),
         summary: optionalCatalogText(item.summary, 512),
         description: optionalCatalogText(item.description, 4096),
+        preview: optionalPluginPreview(item.preview),
         version: requirePluginVersion(item.version, "Plugin version"),
         sourceDiscovered: requireBoolean(
           item.source_discovered,
@@ -840,4 +842,24 @@ function optionalCatalogText(value: unknown, maximumBytes: number): string | nul
     throw new TypeError("Plugin description is invalid.");
   }
   return value;
+}
+
+function optionalPluginPreview(value: unknown): PluginPreviewDescriptor | null {
+  if (value === undefined || value === null) return null;
+  const record = requireRecord(value, "Plugin preview");
+  requireKeys(record, ["alt", "descriptor_digest"]);
+  const alt = record.alt;
+  if (
+    typeof alt !== "string" ||
+    !alt ||
+    alt !== alt.trim() ||
+    new TextEncoder().encode(alt).length > 256 ||
+    /[\x00-\x1f\x7f-\x9f]/.test(alt)
+  ) {
+    throw new TypeError("Plugin preview is invalid.");
+  }
+  return {
+    alt,
+    descriptorDigest: requireDigest(record.descriptor_digest, "Plugin preview digest"),
+  };
 }

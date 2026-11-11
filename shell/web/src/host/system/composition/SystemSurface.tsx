@@ -36,6 +36,7 @@ import type {
   PluginInventory,
   PluginInventoryOperations,
   PluginLifecycleProjection,
+  PluginPreviewOperations,
 } from "../../../contracts/plugins/pluginSystem";
 import type {
   PluginSettingsOperations,
@@ -133,6 +134,7 @@ interface SystemSurfaceProps {
   operationalIssueCount?: number;
   operationalStatusUnavailable?: boolean;
   pluginRegistries?: PluginRegistryOperations;
+  pluginPreviews?: PluginPreviewOperations;
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
   functionToolProfiles?: FunctionToolProfileOperations;
@@ -736,6 +738,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             detailsRequest={props.visible !== false && section() === "plugins" ? pluginDetailsRequest() : undefined}
             authorityAvailable={props.pluginLifecycle !== undefined && !managedRuntimeReconciliationPending()}
             registryOperations={props.pluginRegistries}
+            previewOperations={props.pluginPreviews}
             inventory={inventory()}
             error={inventoryError()}
             loading={systemLoading()}
