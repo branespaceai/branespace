@@ -30,12 +30,15 @@ from branespace.app.runtime.plugins.catalog_metadata import (
     read_plugin_catalog_metadata,
     read_plugin_catalog_preview,
 )
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.server.features.extensions.plugin_management import composition
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginListReader,
 )
 from branespace.app.services.extensions.management.lifecycle import preview
 from branespace.app.services.extensions.management.lifecycle.preview import (
+    plugin_preview_descriptor,
+    read_plugin_preview,
     static_webp_size,
     still_image_media_type,
 )
@@ -48,6 +51,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.plugin_management import routes
@@ -136,14 +140,6 @@ def png_with(png: bytes, kind: bytes, replacement: bytes) -> bytes:
         out += zlib.crc32(tag + body).to_bytes(4, "big")
         offset += 12 + length
     return bytes(out)
-
-
-def payload_png_reversed(png: bytes) -> bytes:
-    offset = 8
-    while png[offset + 4 : offset + 8] != b"IDAT":
-        offset += 12 + int.from_bytes(png[offset : offset + 4], "big")
-    length = int.from_bytes(png[offset : offset + 4], "big")
-    return png[offset + 8 : offset + 8 + length][::-1]
 
 
 @contextmanager
@@ -287,16 +283,35 @@ class PluginCatalogPreviewDeclarationTests(PreviewFixture):
         declared = self.catalog().preview
         self.assertEqual(declared.path, "registry/preview.png")
         self.assertEqual(
-            read_plugin_catalog_preview(self.manifest, declared), self.image.read_bytes()
+            read_plugin_catalog_preview(self.plugins, ("settings",), PLUGIN_ID, lambda _: True),
+            self.image.read_bytes(),
         )
         self.write("{")
         self.assertIsNone(self.catalog())
 
+    def test_alt_text_is_trimmed_exactly_as_the_shell_trims_it(self) -> None:
+        for alt in ("﻿Screenshot", "﻿ ﻿Screenshot　﻿"):
+            with self.subTest(alt=alt):
+                self.write(self.metadata | {"preview": {"path": "preview.png", "alt": alt}})
+                self.assertEqual(self.catalog().preview.alt, "Screenshot")
+        self.write(self.metadata | {"preview": {"path": "preview.png", "alt": "﻿ ﻿"}})
+        self.assertIsNone(self.catalog().preview)
+
 
 class PluginPreviewFileAccessTests(PreviewFixture):
-    def read(self, manifest: Path | None = None) -> bytes | None:
-        declared = PluginCatalogPreview("registry/preview.png", "A view")
-        return read_plugin_catalog_preview(manifest or self.manifest, declared)
+    def read(self, root: Path | None = None, folders=("settings",)) -> bytes | None:
+        return read_plugin_catalog_preview(root or self.plugins, folders, PLUGIN_ID, lambda _: True)
+
+    def test_admit_vets_the_declaration_before_the_image_is_opened(self) -> None:
+        seen: list[PluginCatalogPreview] = []
+        opened = Mock(wraps=catalog_metadata._read_stable_regular_file)
+        with patch.object(catalog_metadata, "_read_stable_regular_file", opened):
+            result = read_plugin_catalog_preview(
+                self.plugins, ("settings",), PLUGIN_ID, lambda declared: seen.append(declared)
+            )
+        self.assertIsNone(result)
+        self.assertEqual(seen, [PluginCatalogPreview("registry/preview.png", "The settings panel")])
+        opened.assert_not_called()
 
     def test_reads_regular_files_up_to_the_byte_limit(self) -> None:
         self.assertEqual(self.read(), self.image.read_bytes())
@@ -320,12 +335,13 @@ class PluginPreviewFileAccessTests(PreviewFixture):
         self.assertIsNone(self.read())
         real = self.root / "real" / "settings"
         (real / "registry").mkdir(parents=True)
-        (real / "plugin.json").write_bytes(MANIFEST)
+        (real / "catalog.json").write_text(json.dumps(self.metadata))
         (real / "registry" / "preview.png").write_bytes(b"image")
-        self.assertEqual(self.read(real / "plugin.json"), b"image")
-        linked = self.root / "linked"
-        linked.symlink_to(real, target_is_directory=True)
-        self.assertIsNone(self.read(linked / "plugin.json"))
+        self.assertEqual(self.read(self.root / "real"), b"image")
+        (self.root / "real" / "linked").symlink_to(real, target_is_directory=True)
+        self.assertIsNone(self.read(self.root / "real", ("linked",)))
+        (self.root / "linked-root").symlink_to(self.root / "real", target_is_directory=True)
+        self.assertIsNone(self.read(self.root / "linked-root"))
 
     def test_rejects_special_files_without_blocking(self) -> None:
         self.image.unlink()
@@ -384,6 +400,69 @@ class PluginPreviewFileAccessTests(PreviewFixture):
             self.assertIsNone(self.read())
 
 
+class SourceGroupingRaceTests(unittest.TestCase):
+    """A grouping folder replaced by a link at any point never yields an outside image."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.sources, self.group = self.root / "sources", self.root / "sources" / "group"
+        (self.group / "plugin").mkdir(parents=True)
+        (self.root / "outside" / "plugin").mkdir(parents=True)
+        (self.group / "plugin" / "plugin.json").write_bytes(MANIFEST)
+        sidecar = {"schema_version": 2, "plugin_id": PLUGIN_ID, "summary": "S", "description": "D"}
+        sidecar["preview"] = {"path": "preview.png", "alt": "Preview"}
+        (self.group / "plugin" / "catalog.json").write_text(json.dumps(sidecar))
+        self.inside = encode(solid(8, 8, color=(0, 0, 255)), "PNG")
+        (self.group / "plugin" / "preview.png").write_bytes(self.inside)
+        # The outside folder holds only an image: no manifest and no sidecar.
+        (self.root / "outside" / "plugin" / "preview.png").write_bytes(encode(solid(8, 8), "PNG"))
+        record = discover_source_plugins((self.sources,)).records[0]
+        self.digest = plugin_preview_descriptor(
+            plugin_id=PLUGIN_ID,
+            manifest_path=record.manifest_path,
+            source_manifest_digest=manifest_contract_digest(record.manifest),
+            preview=read_plugin_catalog(record.manifest_path, PLUGIN_ID).preview,
+        ).descriptor_digest
+
+    def serve(self, root: Path | None = None) -> bytes | None:
+        roots = (root or self.sources,)
+        image = read_plugin_preview(
+            plugin_source_roots=roots, plugin_id=PLUGIN_ID, descriptor_digest=self.digest
+        )
+        return None if image is None else image.content
+
+    def test_grouped_plugins_and_linked_roots_are_served_from_inside_the_root(self) -> None:
+        self.assertEqual(self.serve(), self.inside)
+        (self.root / "linked").symlink_to(self.sources, target_is_directory=True)
+        self.assertEqual(self.serve(self.root / "linked"), self.inside)
+
+    def test_replacing_the_grouping_folder_at_any_boundary_serves_no_outside_image(self) -> None:
+        def swapping(original):
+            def hook(*args, **kwargs):
+                self.group.rename(self.root / "saved-group")
+                self.group.symlink_to(self.root / "outside", target_is_directory=True)
+                return original(*args, **kwargs)
+
+            return hook
+
+        for module, name in (
+            (preview, "read_plugin_catalog_preview"),
+            (preview, "plugin_preview_descriptor"),
+            (catalog_metadata, "_read_stable_regular_file"),
+        ):
+            with self.subTest(boundary=name):
+                original = getattr(module, name)
+                with patch.object(module, name, side_effect=swapping(original)) as hook:
+                    self.assertIsNone(self.serve())
+                hook.assert_called_once()
+                self.assertTrue(self.group.is_symlink())
+                self.group.unlink()
+                (self.root / "saved-group").rename(self.group)
+                self.assertEqual(self.serve(), self.inside)
+
+
 class StillImageAdmissionTests(unittest.TestCase):
     def test_admits_bounded_still_png_and_jpeg_identified_from_their_bytes(self) -> None:
         for image_format, media_type in (("PNG", "image/png"), ("JPEG", "image/jpeg")):
@@ -391,6 +470,22 @@ class StillImageAdmissionTests(unittest.TestCase):
                 with self.subTest(image_format=image_format, size=size):
                     data = encode(solid(*size), image_format)
                     self.assertEqual(still_image_media_type(data), media_type)
+
+    def test_png_animation_containers_are_refused_even_with_one_frame(self) -> None:
+        still = encode(solid(8, 8), "PNG")
+
+        def png_chunk(tag: bytes, body: bytes) -> bytes:
+            crc = zlib.crc32(tag + body).to_bytes(4, "big")
+            return len(body).to_bytes(4, "big") + tag + body + crc
+
+        control = png_chunk(b"acTL", (1).to_bytes(4, "big") + bytes(4))
+        timing = (100).to_bytes(2, "big") + (1000).to_bytes(2, "big") + bytes(2)
+        frame = png_chunk(b"fcTL", bytes(4) + (8).to_bytes(4, "big") * 2 + bytes(8) + timing)
+        apng = still[:33] + control + frame + still[33:]
+        with Image.open(io.BytesIO(apng)) as image:
+            self.assertEqual((image.n_frames, image.get_format_mimetype()), (1, "image/apng"))
+        self.assertIsNone(still_image_media_type(apng))
+        self.assertEqual(still_image_media_type(still), "image/png")
 
     def test_rejects_oversized_animated_damaged_and_other_formats(self) -> None:
         noise = Image.effect_noise((64, 48), 80).convert("RGB")
@@ -410,7 +505,8 @@ class StillImageAdmissionTests(unittest.TestCase):
             ),
             "truncated PNG header": png[:20],
             "truncated JPEG header": jpeg[:10],
-            "PNG with damaged pixel data": png_with(png, b"IDAT", payload_png_reversed(png)),
+            # A zlib header over garbage: chunk CRCs and verify() pass, only the decode fails.
+            "PNG with damaged pixel data": png_with(png, b"IDAT", b"x\x9c" + bytes(range(256))),
             "JPEG cut inside its scan": jpeg[: len(jpeg) // 2],
             "GIF": encode(solid(8, 8), "GIF"),
             "BMP": encode(solid(8, 8), "BMP"),
@@ -666,6 +762,12 @@ class PluginPreviewRouteTests(PreviewFixture):
     def test_inventory_projects_the_declaration_and_its_derived_binding(self) -> None:
         with self.client() as client:
             entry = self.entry(client)
+            # Cross-boundary: the Shell consumes exactly this projection (pluginSystemClient.test).
+            self.metadata["preview"]["alt"] = "﻿Screenshot"
+            self.write()
+            canonical = self.entry(client)["preview"]
+            self.assertEqual(canonical["alt"], "Screenshot")
+            self.assertEqual(self.fetch(client, canonical["descriptor_digest"]).status_code, 200)
             self.write(self.prose)
             self.assertIsNone(self.entry(client)["preview"])
         binding = canonical_json_bytes(
@@ -827,30 +929,21 @@ class PluginPreviewRouteTests(PreviewFixture):
             import json, sys
             from pathlib import Path
             opened = []
-            def audit(event, args):
-                if event == "open" and str(args[0]).endswith("preview.png"):
-                    opened.append(str(args[0]))
-            sys.addaudithook(audit)
-            from branespace.app.server.features.extensions.plugin_management.composition import (
-                AppPluginListReader,
-            )
-            from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-                SQLiteConversationStorageProvider,
-            )
+            sys.addaudithook(lambda event, args: event == "open"
+                             and str(args[0]).endswith("preview.png") and opened.append(args[0]))
+            from branespace.app.server.features.extensions.plugin_management import composition
+            from branespace.data_layer.sqlite.agents.conversation_turns import provider
             from branespace.data_layer.sqlite.database.manager import database_path
             root, home = Path(sys.argv[1]), Path(sys.argv[2])
-            reader = AppPluginListReader(
-                storage_provider=SQLiteConversationStorageProvider(database_path(home)),
-                app_home=home,
-                plugin_source_roots=(root,),
-            )
+            storage = provider.SQLiteConversationStorageProvider(database_path(home))
+            reader = composition.AppPluginListReader(
+                storage_provider=storage, app_home=home, plugin_source_roots=(root,))
             before = "PIL" in sys.modules
             entry = reader.list_plugins().entries[0]
             result = {"before": before, "listed": "PIL" in sys.modules, "opens": list(opened)}
             opened.clear()
-            reader.read_plugin_preview(
-                plugin_id=entry.plugin_id, descriptor_digest=entry.preview.descriptor_digest
-            )
+            digest = entry.preview.descriptor_digest
+            reader.read_plugin_preview(plugin_id=entry.plugin_id, descriptor_digest=digest)
             result |= {"read_opens": len(opened), "read": "PIL" in sys.modules}
             print(json.dumps(result))
             """

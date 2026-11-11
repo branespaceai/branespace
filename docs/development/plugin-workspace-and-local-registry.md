@@ -120,11 +120,13 @@ the plugin details dialog:
 is in `registry/`. It has at most 240 UTF-8 bytes and eight `/`-separated
 components in NFC form, with no empty, `.` or `..` component, backslash, colon,
 control character, trailing dot or space, or Windows device name, and no
-component may be a symlink. `alt` is 1-256 bytes of single-line plain text. The
-image must be a still PNG, JPEG or WebP of at most 524,288 bytes, 4,096 pixels
-per side and 4,194,304 pixels in total. Animated images are refused, including
-one-frame WebP animation containers. Core identifies the format from the bytes,
-not from the file name.
+component may be a symlink, nor may the folders between the source root and
+`plugin.json`. `alt` is 1-256 bytes of single-line plain text; Core trims
+surrounding whitespace, including U+FEFF, as the Shell does. The image must be a
+still PNG, JPEG or WebP of at most 524,288 bytes, 4,096 pixels per side and
+4,194,304 pixels in total. Animated images are refused, including one-frame PNG
+and WebP animation containers. Core identifies the format from the bytes, not
+from the file name.
 
 In either version, unknown top-level keys and duplicate keys at any depth reject
 the whole sidecar. A malformed `preview`, including unknown keys inside it,

@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import unicodedata
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,85 +67,114 @@ def read_plugin_catalog(manifest_path: str | Path, plugin_id: str) -> PluginCata
     try:
         parent = os.open(Path(manifest_path).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-            try:
-                descriptor = os.open("catalog.json", flags, dir_fd=parent)
-            except FileNotFoundError:
-                registry = os.open(
-                    "registry", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
-                )
-                try:
-                    descriptor = os.open("catalog.json", flags, dir_fd=registry)
-                finally:
-                    os.close(registry)
+            return _read_catalog_at(parent, plugin_id)
         finally:
             os.close(parent)
-        with os.fdopen(descriptor, "rb") as source:
-            info = os.fstat(source.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
-                return None
-            raw = source.read(8193)
-        if len(raw) > 8192:
-            return None
-        # Duplicate keys at any depth, or unknown top-level keys, reject the whole sidecar.
-        value = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
-        if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
-            return None
-        version = value["schema_version"]
-        allowed = _SIDECAR_FIELDS | {"preview"} if version == 2 else _SIDECAR_FIELDS
-        if version not in (1, 2) or not _SIDECAR_FIELDS <= set(value) <= allowed:
-            return None
-        if value["plugin_id"] != plugin_id:
-            return None
-        for field, bound in (("summary", 512), ("description", 4096)):
-            text = value[field]
-            if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > bound:
-                return None
-            if any(ord(char) < 32 and char not in "\n\t" for char in text):
-                return None
-        return PluginCatalog(
-            summary=value["summary"].strip(),
-            description=value["description"].strip(),
-            preview=_catalog_preview(value.get("preview")),
-        )
     except OSError, ValueError, UnicodeError, RecursionError, NotImplementedError:
         return None
 
 
 def read_plugin_catalog_preview(
-    manifest_path: str | Path, preview: PluginCatalogPreview
+    source_root: str | Path,
+    plugin_directory: Sequence[str],
+    plugin_id: str,
+    admit: Callable[[PluginCatalogPreview], bool],
 ) -> bytes | None:
-    """Read one declared preview of at most PLUGIN_PREVIEW_MAX_BYTES without following links.
+    """Read a declared preview of at most PLUGIN_PREVIEW_MAX_BYTES from one verified chain.
 
-    Each component below the plugin folder is opened relative to its parent and
-    verified again afterwards. A missing primitive or any change leaves no preview.
+    The walk starts at the resolved source root. Grouping and plugin folders, the
+    sidecar and every preview path component are opened relative to their parents
+    without following links, and the chain is checked again after the read, so the
+    sidecar and the image come from the same folder inside the root. ``admit`` vets
+    the declaration before the image is opened. Any change leaves no preview.
     """
-    components = _preview_components(preview.path)
-    if components is None or not _has_native_flags():
+    folders = tuple(plugin_directory)
+    if not folders or any(part in {"", ".", ".."} or "/" in part for part in folders):
+        return None
+    if not _has_native_flags():
         return None
     try:
-        root = os.open(Path(manifest_path).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        root = os.open(source_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             with _open_directory_chain(
                 root_descriptor=root,
-                components=components[:-1],
+                components=folders,
                 error_type=PluginRuntimeArtifactError,
                 message=_PREVIEW_UNAVAILABLE,
-            ) as parent:
-                content, _ = _read_stable_regular_file(
-                    parent_descriptor=parent,
-                    name=components[-1],
+            ) as folder:
+                catalog = _read_catalog_at(folder, plugin_id)
+                declared = None if catalog is None else catalog.preview
+                components = None if declared is None else _preview_components(declared.path)
+                if declared is None or components is None or not admit(declared):
+                    return None
+                with _open_directory_chain(
+                    root_descriptor=folder,
+                    components=components[:-1],
                     error_type=PluginRuntimeArtifactError,
                     message=_PREVIEW_UNAVAILABLE,
-                    require_stage_mode=False,
-                    maximum_operation_bytes=PLUGIN_PREVIEW_MAX_BYTES,
-                    operation_limit_message=_PREVIEW_UNAVAILABLE,
-                )
+                ) as parent:
+                    content, _ = _read_stable_regular_file(
+                        parent_descriptor=parent,
+                        name=components[-1],
+                        error_type=PluginRuntimeArtifactError,
+                        message=_PREVIEW_UNAVAILABLE,
+                        require_stage_mode=False,
+                        maximum_operation_bytes=PLUGIN_PREVIEW_MAX_BYTES,
+                        operation_limit_message=_PREVIEW_UNAVAILABLE,
+                    )
         finally:
             os.close(root)
-    except OSError, PluginRuntimeArtifactError, NotImplementedError, ValueError:
+    except (
+        OSError,
+        PluginRuntimeArtifactError,
+        NotImplementedError,
+        ValueError,
+        UnicodeError,
+        RecursionError,
+    ):
         return None
     return content
+
+
+def _read_catalog_at(folder: int, plugin_id: str) -> PluginCatalog | None:
+    """Parse the sidecar in an open plugin folder, or in its registry folder if absent."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        descriptor = os.open("catalog.json", flags, dir_fd=folder)
+    except FileNotFoundError:
+        registry = os.open("registry", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+        try:
+            descriptor = os.open("catalog.json", flags, dir_fd=registry)
+        finally:
+            os.close(registry)
+    with os.fdopen(descriptor, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
+            return None
+        raw = source.read(8193)
+    if len(raw) > 8192:
+        return None
+    # Duplicate keys at any depth, or unknown top-level keys, reject the whole sidecar.
+    value = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
+    if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
+        return None
+    version = value["schema_version"]
+    allowed = _SIDECAR_FIELDS | {"preview"} if version == 2 else _SIDECAR_FIELDS
+    if version not in (1, 2) or not _SIDECAR_FIELDS <= set(value) <= allowed:
+        return None
+    if value["plugin_id"] != plugin_id:
+        return None
+    for field, bound in (("summary", 512), ("description", 4096)):
+        text = value[field]
+        if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > bound:
+            return None
+        if any(ord(char) < 32 and char not in "\n\t" for char in text):
+            return None
+    return PluginCatalog(
+        summary=value["summary"].strip(),
+        description=value["description"].strip(),
+        preview=_catalog_preview(value.get("preview")),
+    )
 
 
 def _catalog_preview(value: object) -> PluginCatalogPreview | None:
@@ -154,9 +184,21 @@ def _catalog_preview(value: object) -> PluginCatalogPreview | None:
     path, alt = value["path"], value["alt"]
     if not isinstance(path, str) or _preview_components(path) is None:
         return None
-    if not isinstance(alt, str) or not alt.strip() or not _plain_text(alt, 256):
+    if not isinstance(alt, str) or not _plain_text(alt, 256) or not _trimmed(alt):
         return None
-    return PluginCatalogPreview(path=path, alt=alt.strip())
+    return PluginCatalogPreview(path=path, alt=_trimmed(alt))
+
+
+def _trimmed(text: str) -> str:
+    """Trim edges exactly as JavaScript's trim() does for text without control characters.
+
+    Python's strip() keeps U+FEFF, the only such character trim() removes, so the
+    Shell receives alternative text it already considers canonical.
+    """
+    previous = None
+    while text != previous:
+        previous, text = text, text.strip().strip("﻿")
+    return text
 
 
 def _preview_components(path: str) -> tuple[str, ...] | None:

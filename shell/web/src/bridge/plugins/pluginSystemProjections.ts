@@ -844,22 +844,22 @@ function optionalCatalogText(value: unknown, maximumBytes: number): string | nul
   return value;
 }
 
+/** Optional artwork, as in Core: a declaration this Shell cannot use drops only the preview. */
 function optionalPluginPreview(value: unknown): PluginPreviewDescriptor | null {
-  if (value === undefined || value === null) return null;
-  const record = requireRecord(value, "Plugin preview");
-  requireKeys(record, ["alt", "descriptor_digest"]);
-  const alt = record.alt;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const { alt, descriptor_digest: digest } = record;
   if (
+    Object.keys(record).length !== 2 ||
     typeof alt !== "string" ||
     !alt ||
     alt !== alt.trim() ||
     new TextEncoder().encode(alt).length > 256 ||
-    /[\x00-\x1f\x7f-\x9f]/.test(alt)
+    /[\x00-\x1f\x7f-\x9f]/.test(alt) ||
+    typeof digest !== "string" ||
+    !/^sha256:[0-9a-f]{64}$/.test(digest)
   ) {
-    throw new TypeError("Plugin preview is invalid.");
+    return null;
   }
-  return {
-    alt,
-    descriptorDigest: requireDigest(record.descriptor_digest, "Plugin preview digest"),
-  };
+  return { alt, descriptorDigest: digest };
 }

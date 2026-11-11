@@ -16,7 +16,6 @@ from pathlib import Path
 from branespace.app.runtime.plugins.catalog_metadata import (
     PLUGIN_PREVIEW_MAX_BYTES,
     PluginCatalogPreview,
-    read_plugin_catalog,
     read_plugin_catalog_preview,
 )
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -68,18 +67,23 @@ def read_plugin_preview(
     if len(records) != 1:
         return None
     record = records[0]
-    catalog = read_plugin_catalog(record.manifest_path, plugin_id)
-    if catalog is None or catalog.preview is None:
+    try:
+        folders = Path(record.manifest_path).parent.relative_to(record.source_root).parts
+    except ValueError:
         return None
-    expected = plugin_preview_descriptor(
-        plugin_id=plugin_id,
-        manifest_path=record.manifest_path,
-        source_manifest_digest=manifest_contract_digest(record.manifest),
-        preview=catalog.preview,
-    )
-    if expected.descriptor_digest != descriptor_digest:
-        return None
-    content = read_plugin_catalog_preview(record.manifest_path, catalog.preview)
+    source_manifest_digest = manifest_contract_digest(record.manifest)
+
+    def admit(declared: PluginCatalogPreview) -> bool:
+        expected = plugin_preview_descriptor(
+            plugin_id=plugin_id,
+            manifest_path=record.manifest_path,
+            source_manifest_digest=source_manifest_digest,
+            preview=declared,
+        )
+        return expected.descriptor_digest == descriptor_digest
+
+    # One no-follow chain from the resolved root covers grouping, plugin and image paths.
+    content = read_plugin_catalog_preview(record.source_root, folders, plugin_id, admit)
     media_type = None if content is None else still_image_media_type(content)
     if content is None or media_type is None:
         return None
@@ -91,6 +95,8 @@ def still_image_media_type(content: bytes) -> str | None:
 
     The signature selects exactly one Pillow format, so WebP bytes reach Pillow only
     after their declared canvas is bounded. Size and frames are checked before any decode.
+    Pillow's media type must match exactly, which refuses animation containers such as
+    APNG and multi-picture JPEG even when they hold a single frame.
     """
     if type(content) is not bytes or not 0 < len(content) <= PLUGIN_PREVIEW_MAX_BYTES:
         return None
@@ -111,7 +117,7 @@ def still_image_media_type(content: bytes) -> str | None:
 
         with Image.open(io.BytesIO(content), formats=(image_format,)) as image:
             if (
-                image.format != image_format
+                image.get_format_mimetype() != _MEDIA_TYPES[image_format]
                 or not _within_limits(*image.size)
                 or (declared is not None and declared != image.size)
                 or getattr(image, "n_frames", 1) != 1

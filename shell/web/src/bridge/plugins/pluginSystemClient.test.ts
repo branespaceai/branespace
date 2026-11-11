@@ -235,21 +235,29 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
   });
 
-  test("parses Core's optional preview declaration strictly", async () => {
+  test("uses Core's canonical preview alt and drops only an unusable preview", async () => {
     const documents = inventoryDocuments();
     const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    Object.assign(list.entries[0]!, { summary: "What this plugin does", description: "How to set it up." });
     const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
     expect((await operations.inspectPluginInventory()).entries[0]?.preview).toBeNull();
-    list.entries[0]!.preview = { alt: "Studio with four viewports", descriptor_digest: DIGEST };
+    // Core trims "﻿Screenshot" to "Screenshot", the same edges JavaScript's trim() removes.
+    list.entries[0]!.preview = { alt: "Screenshot", descriptor_digest: DIGEST };
     await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
-      preview: { alt: "Studio with four viewports", descriptorDigest: DIGEST },
+      preview: { alt: "Screenshot", descriptorDigest: DIGEST },
     }] });
-    for (const preview of ["Studio", { alt: "Studio" }, { alt: "Studio", descriptor_digest: DIGEST, path: "x.png" },
-      { alt: " padded", descriptor_digest: DIGEST }, { alt: "two\nlines", descriptor_digest: DIGEST },
-      { alt: "x".repeat(257), descriptor_digest: DIGEST }, { alt: "Studio", descriptor_digest: "sha256:abc" }]) {
+    for (const preview of ["Studio", { alt: "﻿Screenshot", descriptor_digest: DIGEST }, { alt: "Studio" },
+      { alt: "Studio", descriptor_digest: DIGEST, path: "x.png" }, { alt: " padded", descriptor_digest: DIGEST },
+      { alt: "two\nlines", descriptor_digest: DIGEST }, { alt: "x".repeat(257), descriptor_digest: DIGEST },
+      { alt: "Studio", descriptor_digest: "sha256:abc" }]) {
       list.entries[0]!.preview = preview;
-      await expect(operations.inspectPluginInventory()).rejects.toThrow();
+      await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+        pluginId: "ai.branespace.example", summary: "What this plugin does", description: "How to set it up.",
+        activated: true, runtimeLoaded: true, preview: null,
+      }] });
     }
+    list.entries[0]!.description = "bad\u0000text";
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
   });
 
   test("reads one bounded preview image over the bearer binary route", async () => {
