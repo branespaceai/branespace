@@ -16,6 +16,7 @@ from branespace.app.services.extensions.domain_records.authority import (
 )
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
+    domain_record_types_from_activated,
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
@@ -135,33 +136,64 @@ class _DiscoveredRoute:
 class _ProductionRelevanceRouteDiscoveryMixin:
     """Exact activated route/scope/grant discovery for production preparation."""
 
-    def _discover_routes(self, *, resolve_grants: bool) -> tuple[_DiscoveredRoute, ...]:
+    def _discover_routes(
+        self, *, resolve_grants: bool, source_plugin_ids: tuple[str, ...] | None = None
+    ) -> tuple[_DiscoveredRoute, ...]:
         try:
             require_retained_query_selection(self)
             if getattr(self, "_storage_provider", None) is not None:
                 with query_storage_read(self) as storage:
                     routes = self._discover_routes_in_snapshot(
-                        resolve_grants=resolve_grants, storage=storage
+                        resolve_grants=resolve_grants, storage=storage,
+                        source_plugin_ids=source_plugin_ids,
                     )
                 return routes
-            return self._discover_routes_in_snapshot(resolve_grants=resolve_grants)
+            return self._discover_routes_in_snapshot(
+                resolve_grants=resolve_grants, source_plugin_ids=source_plugin_ids
+            )
         except Exception as exc:
             raise RelevancePreparationUnavailable(
                 "activated relevance source catalog is unavailable"
             ) from exc
 
-    def _discover_routes_in_snapshot(self, *, resolve_grants, storage=None):
-        selected = {} if storage is None else {"storage_session": storage.session}
-        sources = list_activated_relevance_sources(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            **selected,
-        )
-        record_types = list_activated_domain_record_types(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            **selected,
-        )
+    def _discover_routes_in_snapshot(self, *, resolve_grants, storage=None, source_plugin_ids=None):
+        if storage is None:
+            sources = list_activated_relevance_sources(
+                app_home=self._app_home, plugin_source_roots=self._plugin_source_roots
+            )
+            record_types = list_activated_domain_record_types(
+                app_home=self._app_home, plugin_source_roots=self._plugin_source_roots
+            )
+        else:
+            # Both catalogs project the same fresh, callback-free activation
+            # observation. Keep their global identity/cardinality checks while
+            # avoiding a second filesystem scan and lifecycle acquisition.
+            runtime = self._mounted_runtime.loading_result_for_host(
+                app_home=self._app_home, source_roots=self._plugin_source_roots,
+            )
+            publication = None if runtime is None else runtime._publication_metadata
+            # A source edit is a prospective release, not a replacement for the
+            # executable generation mounted by this process. Reuse that owner's
+            # inert declarations; activation and all scope/grant facts stay fresh.
+            if publication is None:
+                discovery = discover_source_plugins(self._plugin_source_roots)
+                candidates = None
+            else:
+                if (publication.home != self._app_home
+                        or publication.storage_provider is not self._storage_provider
+                        or publication.history != self._storage_history):
+                    raise RelevanceSourceCatalogUnavailable("Relevance publication owner changed.")
+                discovery = None
+                candidates = publication.materialize_activation_candidates()
+            candidates, records, statuses = read_relevance_catalog_configuration(
+                discovery, storage.session, candidates=candidates,
+            )
+            activated = currently_activated_plugin_manifests(
+                lifecycle_records=records, activation_candidates=candidates,
+                activation_statuses=statuses,
+            )
+            sources = relevance_sources_from_activated(activated, statuses)
+            record_types = domain_record_types_from_activated(activated)
         records_by_plugin: dict[str, list[ActivatedDomainRecordType]] = {}
         for record in record_types:
             records_by_plugin.setdefault(record.declaring_plugin_id, []).append(record)
@@ -175,6 +207,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                         storage=storage,
                     )
                     for source in sources
+                    if source_plugin_ids is None or source.source_plugin_id in source_plugin_ids
                 ),
                 key=lambda route: route.source.source_plugin_id,
             )
@@ -414,9 +447,12 @@ def list_activated_relevance_sources(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     storage_session=None,
+    _activation_candidates=None,
 ) -> tuple[ActivatedRelevanceSource, ...]:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
-    discovery = discover_source_plugins(source_roots)
+    candidates = _activation_candidates
+    if candidates is None:
+        candidates = discover_activation_manifest_candidates(discover_source_plugins(source_roots))
     if storage_session is None:
         (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
             configuration_facts_for_home(app_home)
@@ -437,15 +473,15 @@ def list_activated_relevance_sources(
         )
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,
-        activation_candidates=discover_activation_manifest_candidates(discovery),
+        activation_candidates=candidates,
         activation_statuses=activation_statuses,
     )
     return relevance_sources_from_activated(activated, activation_statuses)
 
 
-def read_relevance_catalog_configuration(discovery, session, read_configuration=None):
+def read_relevance_catalog_configuration(discovery, session, read_configuration=None, *, candidates=None):
     """Keep all declaring-plugin dependencies required by global catalog checks."""
-    candidates = discover_activation_manifest_candidates(discovery)
+    candidates = discover_activation_manifest_candidates(discovery) if candidates is None else candidates
     plugin_ids = tuple(
         sorted(
             {
@@ -516,6 +552,7 @@ def resolve_current_activated_relevance_source(
     source_manifest_digest: str,
     source_runtime_artifact_revision: str | None,
     storage_session=None,
+    _activation_candidates=None,
 ) -> ActivatedRelevanceSource:
     matches = tuple(
         source
@@ -523,6 +560,7 @@ def resolve_current_activated_relevance_source(
             app_home=app_home,
             storage_session=storage_session,
             plugin_source_roots=plugin_source_roots,
+            _activation_candidates=_activation_candidates,
         )
         if source.source_plugin_id == source_plugin_id
         and source.source_plugin_version == source_plugin_version

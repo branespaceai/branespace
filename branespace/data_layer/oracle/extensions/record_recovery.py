@@ -67,30 +67,124 @@ def _native_rows(connection, statement, parameters=None):
     return rows(connection, statement, parameters)
 
 
-def _native_row(connection, statement, parameters=None):
-    result = _native_rows(connection, statement, parameters)
-    require(len(result) <= 1)
-    return result[0] if result else None
+class _NativeDefinitions:
+    """One inspection's dictionary rows, grouped in bounded native reads.
+
+    This owner never escapes native_states or a single-object inspection. The
+    caller's coherent read owns its lifetime; subsequent inspections read anew.
+    """
+
+    def __init__(self, connection, objects):
+        self.connection = connection
+        self.objects = tuple(objects)
+        self._rows = {}
+
+    def read(self, view, name):
+        if view not in self._rows:
+            self._load(view)
+        require(name in self._rows[view])
+        return self._rows[view][name]
+
+    def one(self, view, name):
+        values = self.read(view, name)
+        require(len(values) <= 1)
+        return values[0] if values else None
+
+    def _load(self, view):
+        key, columns, order, kind = {
+            "objects": ("object_name", "object_type,status", "", None),
+            "tables": (
+                "table_name",
+                "temporary,partitioned,iot_type,nested,secondary",
+                "",
+                "table",
+            ),
+            "tab_cols": (
+                "table_name",
+                "column_name,data_type,char_length,char_used,nullable,hidden_column,"
+                "virtual_column,default_length,data_precision,data_scale,identity_column",
+                "column_id",
+                "table",
+            ),
+            "triggers": (
+                "trigger_name",
+                "table_name,trigger_type,triggering_event,when_clause,status,trigger_body",
+                "",
+                "trigger",
+            ),
+            "table_triggers": ("table_name", "trigger_name", "", "table"),
+            "errors": ("name", "line,position", "", "trigger"),
+            "lobs": ("table_name", "column_name,index_name,segment_name", "", "table"),
+            "indexes": (
+                "table_name",
+                "index_name,index_type,uniqueness,status,partitioned,visibility,funcidx_status",
+                "",
+                "table",
+            ),
+            "ind_columns": ("index_name", "column_name,descend", "column_position", "index"),
+            "constraints": (
+                "table_name",
+                "constraint_name,constraint_type,status,validated,deferrable,deferred,"
+                "rely,delete_rule,search_condition,r_owner,r_constraint_name,"
+                "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS current_owner",
+                "",
+                "table",
+            ),
+            "cons_columns": (
+                "constraint_name",
+                "constraint_name,table_name,column_name",
+                "position,column_name",
+                "constraint",
+            ),
+            "tab_privs_made": ("table_name", "grantee,privilege,grantable", "", "table"),
+            "col_privs_made": ("table_name", "column_name", "", "table"),
+            "metadata": ("object_name", "definition", "", "trigger"),
+        }[view]
+        names = {obj.name for obj in self.objects if kind is None or obj.kind == kind}
+        if kind in {"index", "constraint"}:
+            parent = "indexes" if kind == "index" else "constraints"
+            if parent not in self._rows:
+                self._load(parent)
+            definitions = [item for group in self._rows[parent].values() for item in group]
+            names = {
+                item["index_name" if kind == "index" else "constraint_name"] for item in definitions
+            }
+            if kind == "constraint":
+                names.update(
+                    item["r_constraint_name"]
+                    for item in definitions
+                    if item["r_constraint_name"] is not None
+                )
+        result = {name: [] for name in names}
+        keep_key = key in columns.split(",")
+        projection = columns if keep_key else f"{key},{columns}"
+        native_view = "user_triggers" if view == "table_triggers" else f"user_{view}"
+        if view == "metadata":
+            native_view = "plugin_record_object_metadata"
+        ordered = sorted(names)
+        for start in range(0, len(ordered), 256):
+            selected = tuple(ordered[start : start + 256])
+            binds = ",".join(f":{index}" for index in range(1, len(selected) + 1))
+            suffix = f" ORDER BY {key},{order}" if order else ""
+            for item in _native_rows(
+                self.connection,
+                f"SELECT {projection} FROM {native_view} WHERE {key} IN ({binds}){suffix}",
+                selected,
+            ):
+                name = item[key]
+                require(name in selected)
+                result[name].append(
+                    item if keep_key else {k: v for k, v in item.items() if k != key}
+                )
+        self._rows[view] = {name: tuple(values) for name, values in result.items()}
 
 
-def inspect_object(connection, obj):
+def inspect_object(connection, obj, *, definitions=None):
     """False means absent; every present but different definition refuses."""
-    present = _native_rows(
-        connection, "SELECT object_type,status FROM user_objects WHERE object_name=:1", (obj.name,)
-    )
-    if (
-        not present
-        and obj.kind == "trigger"
-        and _native_row(
-            connection, "SELECT trigger_name FROM user_triggers WHERE trigger_name=:1", (obj.name,)
-        )
-        is not None
-    ):
-        definition = row(
-            connection,
-            "SELECT definition FROM plugin_record_object_metadata WHERE object_name=:1",
-            (obj.name,),
-        )
+    definitions = definitions or _NativeDefinitions(connection, (obj,))
+    present = definitions.read("objects", obj.name)
+    if not present and obj.kind == "trigger" and definitions.one("triggers", obj.name) is not None:
+        definition = definitions.one("metadata", obj.name)
         if definition is not None:
             # Parse only bounded XML generated by Oracle for the recorded name.
             present = _trigger_object(definition["definition"], obj, connection)
@@ -98,12 +192,7 @@ def inspect_object(connection, obj):
         return False
     require(present == ({"object_type": obj.kind.upper(), "status": "VALID"},))
     if obj.kind == "trigger":
-        trigger = _native_row(
-            connection,
-            "SELECT table_name,trigger_type,triggering_event,when_clause,status,trigger_body "
-            "FROM user_triggers WHERE trigger_name=:1",
-            (obj.name,),
-        )
+        trigger = definitions.one("triggers", obj.name)
         require(
             trigger is not None
             and trigger["table_name"] == obj.table
@@ -113,26 +202,14 @@ def inspect_object(connection, obj):
             and trigger["status"] == "ENABLED"
             and _sql(trigger["trigger_body"]) == _sql(obj.body)
         )
-        require(
-            not _native_rows(connection, "SELECT 1 FROM user_errors WHERE name=:1", (obj.name,))
-        )
+        require(not definitions.read("errors", obj.name))
         return True
     require(obj.kind == "table")
     require(
-        _native_row(
-            connection,
-            "SELECT temporary,partitioned,iot_type,nested,secondary FROM user_tables WHERE table_name=:1",
-            (obj.name,),
-        )
+        definitions.one("tables", obj.name)
         == dict(temporary="N", partitioned="NO", iot_type=None, nested="NO", secondary="N")
     )
-    columns = _native_rows(
-        connection,
-        "SELECT column_name,data_type,char_length,char_used,nullable,hidden_column,virtual_column,"
-        "default_length,data_precision,data_scale,identity_column FROM user_tab_cols "
-        "WHERE table_name=:1 ORDER BY column_id",
-        (obj.name,),
-    )
+    columns = definitions.read("tab_cols", obj.name)
     require(len(columns) == len(obj.columns))
     for actual, (name, kind, nullable) in zip(columns, obj.columns, strict=True):
         require(
@@ -160,75 +237,13 @@ def inspect_object(connection, obj):
             )
         else:
             require(kind == actual["data_type"] == "CLOB")
-    constraints = _native_rows(
-        connection,
-        "SELECT c.constraint_name,c.constraint_type,c.status,c.validated,c.deferrable,c.deferred,"
-        "c.rely,c.delete_rule,c.search_condition,r.table_name AS referenced_table,r.owner AS referenced_owner,"
-        "r.constraint_name AS referenced_constraint FROM user_constraints c LEFT JOIN all_constraints r "
-        "ON r.owner=c.r_owner AND r.constraint_name=c.r_constraint_name WHERE c.table_name=:1",
-        (obj.name,),
-    )
-    by_name = {value["constraint_name"]: value for value in constraints}
-    require(
-        len(by_name) == len(obj.constraints)
-        and set(by_name) == {value[0] for value in obj.constraints}
-    )
-    for name, kind, cols, condition, target, target_columns in obj.constraints:
-        item = by_name[name]
-        require(
-            item["constraint_type"] == kind
-            and item["status"] == "ENABLED"
-            and item["validated"] == "VALIDATED"
-            and item["deferrable"] == "NOT DEFERRABLE"
-            and item["deferred"] == "IMMEDIATE"
-            and item["rely"] is None
-        )
-        actual_columns = tuple(
-            value["column_name"]
-            for value in _native_rows(
-                connection,
-                "SELECT column_name FROM user_cons_columns WHERE constraint_name=:1 ORDER BY position,column_name",
-                (name,),
-            )
-        )
-        require((set(actual_columns) == set(cols)) if kind == "C" else actual_columns == cols)
-        if kind == "C":
-            require(_sql(item["search_condition"]) == _sql(condition))
-        if kind == "R":
-            require(
-                item["referenced_table"] == target
-                and item["referenced_owner"]
-                == _native_row(
-                    connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name FROM dual"
-                )["name"]
-                and item["delete_rule"] == "NO ACTION"
-            )
-            require(
-                tuple(
-                    value["column_name"]
-                    for value in _native_rows(
-                        connection,
-                        "SELECT column_name FROM user_cons_columns WHERE constraint_name=:1 ORDER BY position",
-                        (item["referenced_constraint"],),
-                    )
-                )
-                == target_columns
-            )
+    _inspect_constraints(connection, obj, definitions=definitions)
     lob_columns = {name for name, kind, _ in obj.columns if kind == "CLOB"}
-    lobs = _native_rows(
-        connection,
-        "SELECT column_name,index_name,segment_name FROM user_lobs WHERE table_name=:1",
-        (obj.name,),
-    )
+    lobs = definitions.read("lobs", obj.name)
     require(
         len(lobs) == len(lob_columns) and {value["column_name"] for value in lobs} == lob_columns
     )
-    indexes = _native_rows(
-        connection,
-        "SELECT index_name,index_type,uniqueness,status,partitioned,visibility,funcidx_status "
-        "FROM user_indexes WHERE table_name=:1",
-        (obj.name,),
-    )
+    indexes = definitions.read("indexes", obj.name)
     expected_indexes = {
         name: cols for name, kind, cols, *_ in obj.constraints if kind in {"P", "U"}
     }
@@ -245,11 +260,7 @@ def inspect_object(connection, obj):
             and index["funcidx_status"] is None
         )
         if index["index_name"] in expected_indexes:
-            keys = _native_rows(
-                connection,
-                "SELECT column_name,descend FROM user_ind_columns WHERE index_name=:1 ORDER BY column_position",
-                (index["index_name"],),
-            )
+            keys = definitions.read("ind_columns", index["index_name"])
             require(
                 tuple(value["column_name"] for value in keys)
                 == expected_indexes[index["index_name"]]
@@ -260,28 +271,79 @@ def inspect_object(connection, obj):
     require(
         all(
             value["trigger_name"] == obj.name + "_G"
-            for value in _native_rows(
-                connection,
-                "SELECT trigger_name FROM user_triggers WHERE table_name=:1",
-                (obj.name,),
-            )
+            for value in definitions.read("table_triggers", obj.name)
         )
     )
     return True
 
 
-def inspect_grants(connection, table, runtime_user):
-    actual = _native_rows(
-        connection,
-        "SELECT grantee,privilege,grantable FROM user_tab_privs_made WHERE table_name=:1",
-        (table,),
+def _inspect_constraints(connection, obj, *, definitions=None):
+    # Read one table's definitions and exact ordered key columns as sets. A
+    # dictionary self-join and a round trip per constraint made ordinary runtime
+    # admission grow with every field in every installed record plugin. These
+    # facts belong only to this inspection; no native validation is cached.
+    definitions = definitions or _NativeDefinitions(connection, (obj,))
+    constraints = definitions.read("constraints", obj.name)
+    by_name = {value["constraint_name"]: value for value in constraints}
+    require(
+        len(constraints) == len(by_name) == len(obj.constraints)
+        and set(by_name) == {value[0] for value in obj.constraints}
+    )
+    names = set(by_name)
+    for item in constraints:
+        if item["constraint_type"] == "R":
+            require(item["r_owner"] == item["current_owner"] and item["r_constraint_name"])
+            names.add(item["r_constraint_name"])
+    columns = {
+        name: [
+            (item["table_name"], item["column_name"])
+            for item in definitions.read("cons_columns", name)
+        ]
+        for name in names
+    }
+    for name, kind, cols, condition, target, target_columns in obj.constraints:
+        item = by_name[name]
+        require(
+            item["constraint_type"] == kind
+            and item["status"] == "ENABLED"
+            and item["validated"] == "VALIDATED"
+            and item["deferrable"] == "NOT DEFERRABLE"
+            and item["deferred"] == "IMMEDIATE"
+            and item["rely"] is None
+            and all(table == obj.name for table, _ in columns[name])
+        )
+        actual_columns = tuple(column for _, column in columns[name])
+        require((set(actual_columns) == set(cols)) if kind == "C" else actual_columns == cols)
+        if kind == "C":
+            require(_sql(item["search_condition"]) == _sql(condition))
+        if kind == "R":
+            require(
+                item["delete_rule"] == "NO ACTION"
+                and tuple(columns[item["r_constraint_name"]])
+                == tuple((target, column) for column in target_columns)
+            )
+
+
+def inspect_grants(connection, table, runtime_user, *, definitions=None):
+    actual = (
+        definitions.read("tab_privs_made", table)
+        if definitions
+        else _native_rows(
+            connection,
+            "SELECT grantee,privilege,grantable FROM user_tab_privs_made WHERE table_name=:1",
+            (table,),
+        )
     )
     grants = {(value["grantee"], value["privilege"], value["grantable"]) for value in actual}
     expected = {(runtime_user, kind, "NO") for kind in ("SELECT", "INSERT")}
     require(not grants or grants == expected)
     require(
-        not _native_rows(
-            connection, "SELECT 1 FROM user_col_privs_made WHERE table_name=:1", (table,)
+        not (
+            definitions.read("col_privs_made", table)
+            if definitions
+            else _native_rows(
+                connection, "SELECT 1 FROM user_col_privs_made WHERE table_name=:1", (table,)
+            )
         )
     )
     return grants == expected
@@ -447,12 +509,15 @@ class SchemaCatalog:
 
     def native_states(self, plan, runtime_user):
         states = []
+        definitions = _NativeDefinitions(
+            self.connection, (obj for group in plan.objects for obj in group)
+        )
         for layout, objects in zip(plan.layouts, plan.objects, strict=True):
             current = self.layout(layout, objects)
             require(current is not None and current["runtime_user"] == runtime_user)
             complete = True
             for ordinal, obj in enumerate(objects):
-                present = inspect_object(self.connection, obj)
+                present = inspect_object(self.connection, obj, definitions=definitions)
                 entered = self.step(layout, objects, ordinal, "object", current)
                 require(
                     (not present)
@@ -468,7 +533,9 @@ class SchemaCatalog:
                 grant_state = "absent"
                 if obj.kind == "table":
                     grant = self.step(layout, objects, ordinal, "grant", current)
-                    granted = inspect_grants(self.connection, obj.name, runtime_user)
+                    granted = inspect_grants(
+                        self.connection, obj.name, runtime_user, definitions=definitions
+                    )
                     if self.captured_grants is not None:
                         require(not granted)
                         granted = self.captured_grants.get((runtime_user, obj.name), False)

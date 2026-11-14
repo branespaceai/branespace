@@ -107,18 +107,18 @@ function feedbackHarness(
 describe("record neighborhood lifetime", () => {
   afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  test("leaving a pending conversation lookup cannot start a hidden record query", async () => {
+  test("record lookup starts beside message lookup and its completion does not replay records", async () => {
     let active = true;
     const pending = deferred<ReturnType<typeof neighborhoodFixture>>();
     const queryMessages = vi.fn(() => pending.promise);
-    const queryRecords = vi.fn(async () => page(1));
+    const queryRecords = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>(async () => page(1));
     const { owner: records } = feedbackHarness(queryRecords);
     const session = sessionFixture();
     const messages = new SpatialNeighborhoodController({
       sessionId: session.summary.sessionId, query: queryMessages,
       candidateGeneration: new SpatialCandidateGeneration(), queryLane: new SpatialNeighborhoodQueryLane(),
       abortSignal: new AbortController().signal, isActive: () => active,
-      isDisposed: () => false, isProfileLoading: () => false,
+      isDisposed: () => false,
       getSession: () => session, request: requestFixture,
       onChange: () => records.sync({ ...context(1), active,
         focus: { sessionId: session.summary.sessionId, conversationRevision: 1 },
@@ -132,11 +132,12 @@ describe("record neighborhood lifetime", () => {
       messages.refresh(session);
       await flushPromises();
       expect(queryMessages).toHaveBeenCalledOnce();
-      expect(queryRecords).not.toHaveBeenCalled();
+      expect(queryRecords).toHaveBeenCalledOnce();
+      expect(queryRecords.mock.calls[0]?.[0]).toMatchObject({ presentationAnchorBraneId: "brane" });
       active = false;
       messages.release();
       await flushPromises();
-      expect(queryRecords).not.toHaveBeenCalled();
+      expect(queryRecords).toHaveBeenCalledOnce();
       active = true;
       messages.prepareActivation();
       messages.refresh(session);
@@ -277,7 +278,7 @@ describe("record neighborhood lifetime", () => {
       sessionId: session.summary.sessionId, query: queryMessages,
       candidateGeneration: candidates, queryLane: new SpatialNeighborhoodQueryLane(),
       abortSignal: new AbortController().signal, isActive: () => active,
-      isDisposed: () => false, isProfileLoading: () => false,
+      isDisposed: () => false,
       getSession: () => session, request: requestFixture,
       onChange: () => records.sync({ ...context(1),
         focus: { sessionId: session.summary.sessionId, conversationRevision: 1 },
@@ -690,6 +691,61 @@ describe("record neighborhood lifetime", () => {
     } finally { owner.dispose(); }
   });
 
+  test("defers optional record queries through an active turn and reads the final focus once", async () => {
+    vi.useFakeTimers();
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>(async () => page(4));
+    const records = domainOperations();
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records, semanticRecords: () => semantic,
+    }, vi.fn());
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
+    try {
+      for (const revision of [1, 2, 3]) {
+        owner.sync({ ...context(revision, "refreshing"), turnActive: true });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(query).not.toHaveBeenCalled();
+      }
+      owner.sync({ ...context(4), turnActive: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+      expect(query.mock.calls[0]?.[0]).toMatchObject({ conversationRevision: 4 });
+      expect(owner.freshness).toBe("current");
+      owner.sync({ ...context(4), turnActive: false });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(query).toHaveBeenCalledOnce();
+    } finally { owner.dispose(); }
+  });
+
+  test("pauses only undispatched retry admission during a turn and resumes on its settled snapshot", async () => {
+    vi.useFakeTimers();
+    const query = vi.fn().mockRejectedValueOnce(new SpatialRelevanceQueryBusy()).mockResolvedValue(page(3));
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    const records = domainOperations();
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records, semanticRecords: () => semantic,
+    }, vi.fn());
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync({ ...context(2, "refreshing"), turnActive: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync({ ...context(3), turnActive: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(owner.freshness).toBe("current");
+    } finally { owner.dispose(); }
+  });
+
   test("a catalog completing after disposal cannot start a query or publish", async () => {
     const catalog = deferred<DomainRecordTypeCatalog>();
     const records = domainOperations(() => catalog.promise);
@@ -738,7 +794,7 @@ describe("record neighborhood lifetime", () => {
       owner.sync(context(2, "refreshing"));
       expect(requests[0]?.signal?.aborted).toBe(true);
       expect(owner.freshness).toBe("refreshing");
-      expect(query).toHaveBeenCalledOnce();
+      expect(query).toHaveBeenCalledTimes(2);
       pending[0]!.resolve(page(1));
       await pending[0]!.promise;
       expect(owner.neighborhood).toBeNull();

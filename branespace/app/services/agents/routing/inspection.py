@@ -68,14 +68,15 @@ class RouterBinding:
     storage_provider: ConversationStorageProvider = field(repr=False)
 
     def require_current(self, session, *, scope=None):
-        self.require_runtime_current(self.home, self.source_roots)
+        self.require_runtime_current(self.home, self.source_roots, storage_session=session,
+                                     transaction_scope=scope)
         self.require_session_current(session, scope=scope)
 
     def require_session_current(self, session, *, scope=None):
         """Check canonical publication/settings using only the caller's snapshot.
 
-        Live runtime observation precedes a read snapshot: its independent
-        reader must not wait behind a writer whose commit that snapshot blocks.
+        Runtime observation joins this snapshot and uses the immutable
+        publication cursor, without borrowing or advancing another reader.
         """
         publication = self.runtime._publication_metadata
         if (
@@ -102,7 +103,8 @@ class RouterBinding:
         ):
             raise RouterBindingUnavailable("Router settings changed.")
 
-    def require_runtime_current(self, home, plugin_source_roots=()):
+    def require_runtime_current(self, home, plugin_source_roots=(), *, storage_session=None,
+                                transaction_scope=None):
         _revalidate_exact_provider_runtime_route(runtime_snapshot=self.runtime, seal=self.route)
         if self.classifier is not None:
             _revalidate_exact_provider_runtime_route(
@@ -111,7 +113,8 @@ class RouterBinding:
         if self.publication is None:
             raise RouterBindingUnavailable("Router runtime currentness is unavailable.")
         self.publication._require_current(
-            runtime_snapshot=self.runtime, home=home, plugin_source_roots=plugin_source_roots
+            runtime_snapshot=self.runtime, home=home, plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session, transaction_scope=transaction_scope,
         )
 
 
@@ -135,6 +138,8 @@ def inspect_router_binding(
     mounted_runtime=None,
     *,
     storage_provider: ConversationStorageProvider,
+    storage_session=None,
+    transaction_scope=None,
 ) -> RouterBinding:
     roots = tuple(Path(root) for root in plugin_source_roots)
     runtime = _runtime(Path(home), roots, mounted_runtime, storage_provider=storage_provider)
@@ -158,57 +163,60 @@ def inspect_router_binding(
         activation = route._activation
         manifest = _manifest(runtime, activation)
         with runtime_authority_snapshot(
-            home=home, runtime_loading_result=runtime, storage_provider=storage_provider
+            home=home, runtime_loading_result=runtime, storage_provider=storage_provider,
+            storage_session=storage_session, transaction_scope=transaction_scope,
         ) as session:
             snapshot = session.settings.get(plugin_id=activation.plugin_id)
-        if snapshot is not None and (
-            snapshot.plugin_version != manifest.version
-            or snapshot.manifest_digest != activation.manifest_digest
-        ):
-            raise ValueError
-        settings = {} if snapshot is None else snapshot.settings
-        schema = manifest.settings_schema
-        if schema:
-            validated = validate_plugin_settings_document(settings, schema)
-            if _classifier_selector_count(schema) > 1:
+            if snapshot is not None and (
+                snapshot.plugin_version != manifest.version
+                or snapshot.manifest_digest != activation.manifest_digest
+            ):
                 raise ValueError
-            settings = validated.settings
-            selectors = tuple(
-                item for item in validated.model_selectors if item.capability_name == "model.infer"
+            settings = {} if snapshot is None else snapshot.settings
+            schema = manifest.settings_schema
+            if schema:
+                validated = validate_plugin_settings_document(settings, schema)
+                if _classifier_selector_count(schema) > 1:
+                    raise ValueError
+                settings = validated.settings
+                selectors = tuple(
+                    item for item in validated.model_selectors if item.capability_name == "model.infer"
+                )
+            elif settings:
+                raise ValueError
+            else:
+                selectors = ()
+            if len(selectors) > 1:
+                raise ValueError
+            classifier = None if not selectors else _classifier(runtime, selectors[0])
+            selected = (activation.plugin_id,)
+            if classifier is not None:
+                selected += (classifier.provider_plugin_id,)
+            publication = _capture_published_runtime_participant(
+                home=home,
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime,
+                selected_plugin_ids=tuple(dict.fromkeys(selected)),
+                mounted_runtime=mounted_runtime,
+                storage_session=session,
+                transaction_scope=transaction_scope,
             )
-        elif settings:
-            raise ValueError
-        else:
-            selectors = ()
-        if len(selectors) > 1:
-            raise ValueError
-        classifier = None if not selectors else _classifier(runtime, selectors[0])
-        selected = (activation.plugin_id,)
-        if classifier is not None:
-            selected += (classifier.provider_plugin_id,)
-        publication = _capture_published_runtime_participant(
-            home=home,
-            plugin_source_roots=roots,
-            runtime_snapshot=runtime,
-            selected_plugin_ids=tuple(dict.fromkeys(selected)),
-            mounted_runtime=mounted_runtime,
-        )
-        return RouterBinding(
-            provider_id=provider.provider_id,
-            plugin_id=activation.plugin_id,
-            display_name=manifest.name,
-            manifest_digest=activation.manifest_digest,
-            runtime_artifact_revision=activation.runtime_artifact_revision,
-            settings_revision=None if snapshot is None else snapshot.revision,
-            plugin_settings=freeze_json_like({"settings": settings}),
-            classifier=classifier,
-            route=route,
-            runtime=runtime,
-            publication=publication,
-            home=Path(home),
-            source_roots=roots,
-            storage_provider=storage_provider,
-        )
+            return RouterBinding(
+                provider_id=provider.provider_id,
+                plugin_id=activation.plugin_id,
+                display_name=manifest.name,
+                manifest_digest=activation.manifest_digest,
+                runtime_artifact_revision=activation.runtime_artifact_revision,
+                settings_revision=None if snapshot is None else snapshot.revision,
+                plugin_settings=freeze_json_like({"settings": settings}),
+                classifier=classifier,
+                route=route,
+                runtime=runtime,
+                publication=publication,
+                home=Path(home),
+                source_roots=roots,
+                storage_provider=storage_provider,
+            )
     except Exception:
         raise RouterBindingUnavailable("Router binding is unavailable.") from None
 

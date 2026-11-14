@@ -153,27 +153,30 @@ class PostgreSQLMemoryNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _connection(self, identity):
-        with (
-            open_connection(self._runtime) as runtime_connection,
-            postgresql_read_snapshot(runtime_connection),
-        ):
-            require_runtime_privileges(runtime_connection, self._runtime)
-            extension_profile(runtime_connection)
-        namespace = self._operator.namespace
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, namespace, shared=True),
-            _custody_lock(connection, object_lock_key(namespace, identity)),
-        ):
-            extension = extension_profile(connection)
-            if not connection.execute(
-                "SELECT nspowner=current_user::regrole::oid AS owned FROM pg_namespace WHERE nspname=%s",
-                (namespace,),
-            ).fetchone()["owned"]:
-                raise CoreStorageUnavailable(
-                    "Memory vector operator does not own the selected schema."
-                )
-            yield connection, PostgreSQLUnitOfWork(connection), extension
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
+        with fence_local_storage_mutation(self._revision.identity):
+            with (
+                open_connection(self._runtime) as runtime_connection,
+                postgresql_read_snapshot(runtime_connection),
+            ):
+                require_runtime_privileges(runtime_connection, self._runtime)
+                extension_profile(runtime_connection)
+            namespace = self._operator.namespace
+            with (
+                open_connection(self._operator) as connection,
+                _initialization_lock(connection, namespace, shared=True),
+                _custody_lock(connection, object_lock_key(namespace, identity)),
+            ):
+                extension = extension_profile(connection)
+                if not connection.execute(
+                    "SELECT nspowner=current_user::regrole::oid AS owned FROM pg_namespace WHERE nspname=%s",
+                    (namespace,),
+                ).fetchone()["owned"]:
+                    raise CoreStorageUnavailable(
+                        "Memory vector operator does not own the selected schema."
+                    )
+                yield connection, PostgreSQLUnitOfWork(connection), extension
 
     @contextmanager
     def _custody(self, request, *, building_index=False):

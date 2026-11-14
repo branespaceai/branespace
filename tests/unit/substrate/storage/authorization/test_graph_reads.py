@@ -8,6 +8,56 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 
+class RelationSelectorBatchTests(unittest.TestCase):
+    def test_batch_partition_does_not_compile_a_statement_for_each_selector(self):
+        from branespace.data_layer.agent_custody.graph_sets import read
+        from branespace.kernel.domain.substrate.branes import RelationParticipant
+        from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+
+        selectors = (
+            RelationMatch(
+                "fixture.match",
+                (
+                    RelationParticipant("source", "brane", "one", 1),
+                    RelationParticipant("target", "brane", "two", 2),
+                ),
+            ),
+            RelationTargetWindow("brane", "one", ("fixture.match", "fixture.other"), 2),
+        ) * 100
+        for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
+            with self.subTest(dialect=dialect):
+                with patch.object(
+                    read, "_query", side_effect=AssertionError("per-selector SQL compilation")
+                ):
+                    batches = tuple(read._batches(selectors, dialect))
+                self.assertEqual(tuple(item for batch, _ in batches for item in batch), selectors)
+                for batch, oversized in batches:
+                    self.assertFalse(oversized)
+                    sql, _ = read._query(batch, dialect)
+                    self.assertLessEqual(read._binding_count(sql, dialect), 900)
+
+    def test_wide_window_batches_bound_actual_bindings_and_keep_oversized_order(self):
+        from branespace.data_layer.agent_custody.graph_sets import read
+        from branespace.kernel.ports.substrate.relations import RelationTargetWindow
+
+        selectors = tuple(
+            RelationTargetWindow(
+                "brane", str(index), tuple(f"fixture.type{kind}" for kind in range(width)), 2
+            )
+            for index, width in enumerate((1, 120, 120, 120, 1001, 1, 299, 2))
+        )
+        for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
+            with self.subTest(dialect=dialect):
+                batches = tuple(read._batches(selectors, dialect))
+                self.assertEqual(tuple(item for batch, _ in batches for item in batch), selectors)
+                self.assertEqual(len(batches), 1)
+                self.assertFalse(batches[0][1])
+                for batch, oversized in batches:
+                    if not oversized:
+                        sql, _ = read._query(batch, dialect)
+                        self.assertLessEqual(read._binding_count(sql, dialect), 900)
+
+
 class EmptyGraphBatchParityTests(unittest.TestCase):
     """SQLite and the shared four-native-engine batch avoid known-empty reads."""
 
@@ -34,9 +84,12 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
             return ceremony_graph._batch(graph, ("owner",), ("owner",), expected)
 
         def rows(sql, parameters, limit):
-            return tuple(dict(row) for row in self.database.execute(
-                sql + " LIMIT :fixture_limit", parameters | {"fixture_limit": limit}
-            ))
+            return tuple(
+                dict(row)
+                for row in self.database.execute(
+                    sql + " LIMIT :fixture_limit", parameters | {"fixture_limit": limit}
+                )
+            )
 
         return ceremony_graph_reads._GraphReadBatch(
             graph,
@@ -61,8 +114,10 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
             )
             self.database.executemany(
                 "INSERT INTO relation_participants VALUES (?,?,?,?,?)",
-                ((identity, 1, "subject", "brane", "owner"),
-                 (identity, 2, "other", "brane", "neighbor")),
+                (
+                    (identity, 1, "subject", "brane", "owner"),
+                    (identity, 2, "other", "brane", "neighbor"),
+                ),
             )
         for native in (False, True):
             with (
@@ -93,10 +148,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
                 self.assertIsNone(batch.get_relation("missing"))
                 self.assertEqual(batch.list_relations_for_brane("owner"), ())
                 self.assertFalse(
-                    any(
-                        "FROM relation_participants WHERE" in sql
-                        for sql in statements
-                    )
+                    any("FROM relation_participants WHERE" in sql for sql in statements)
                 )
 
     def test_unexpected_touching_relation_still_loads_participants_and_rejects_corruption(self):
@@ -118,10 +170,7 @@ class EmptyGraphBatchParityTests(unittest.TestCase):
                 self.assertTrue(batch.load())
                 self.assertEqual(batch.list_relations_for_brane("owner")[0].id, "foreign")
                 self.assertTrue(
-                    any(
-                        "FROM relation_participants WHERE" in sql
-                        for sql in statements
-                    )
+                    any("FROM relation_participants WHERE" in sql for sql in statements)
                 )
                 self.database.execute("UPDATE relations SET weight='invalid'")
                 corrupted = self.batch(native)
@@ -447,3 +496,123 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
             self.replay(batched=True)
 
 
+class ContextSourceSetTests(unittest.TestCase):
+    def test_source_graph_set_is_one_statement_and_preserves_competing_parents(self):
+        self._source_set(2)
+
+    def test_400_sources_keep_one_graph_acquisition(self):
+        self._source_set(400)
+
+    def _source_set(self, count):
+        import json
+        import sqlite3
+        from types import SimpleNamespace
+
+        from branespace.data_layer.agent_custody.context_currentness.sources import (
+            read_source_graphs,
+        )
+        from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+        from branespace.data_layer.sqlite.substrate.events.store import (
+            SQLiteEventStore,
+            event_from_row,
+        )
+        from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+        from branespace.data_layer.transactions.observations import graph_reader_implementations
+        from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
+
+        connection = sqlite3.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.row_factory = sqlite3.Row
+        connection.executescript("""
+            CREATE TABLE branes(id TEXT PRIMARY KEY,brane_type TEXT,source_event_id TEXT,created_at TEXT);
+            CREATE TABLE events(sequence INTEGER PRIMARY KEY,id TEXT,event_type TEXT,
+                actor_id TEXT,source TEXT,payload_json TEXT,created_at TEXT);
+            CREATE TABLE relations(id TEXT PRIMARY KEY,relation_type TEXT,source_event_id TEXT,
+                created_at TEXT,weight REAL,schema_version INTEGER);
+            CREATE TABLE relation_participants(relation_id TEXT,position INTEGER,
+                role TEXT,target_type TEXT,target_id TEXT);
+            CREATE INDEX target ON relation_participants(target_type,target_id);
+            CREATE INDEX member ON relation_participants(relation_id);
+        """)
+        session = SimpleNamespace(
+            _connection=connection,
+            require_coherent_read=lambda: None,
+            branes=SQLiteBraneStore(connection),
+            events=SQLiteEventStore(connection),
+            relations=SQLiteRelationStore(connection),
+        )
+        adapter = SimpleNamespace(
+            dialect="sqlite",
+            ownership=SimpleNamespace(_event=event_from_row),
+            source_readers=graph_reader_implementations(
+                SQLiteBraneStore, SQLiteEventStore, SQLiteRelationStore
+            ),
+        )
+        now = "2026-11-14T00:00:00+00:00"
+        messages = ("first", "second") + tuple(f"message-{i}" for i in range(2, count))
+        for sequence, message in enumerate(messages, 1):
+            connection.execute(
+                "INSERT INTO events VALUES(?,?,?,?,?,?,?)",
+                (
+                    sequence,
+                    message,
+                    "kernel.brane.created",
+                    "actor",
+                    "kernel.branes",
+                    json.dumps({"brane_id": message, "brane_type": "core.message"}),
+                    now,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO branes VALUES(?,?,?,?)", (message, "core.message", message, now)
+            )
+            for kind, target_type, parent in (
+                ("parent", "brane", "conversation"),
+                ("content", "object", "a" * 64),
+            ):
+                identity = message + kind
+                relation_type = (
+                    "core.conversation.has_message"
+                    if kind == "parent"
+                    else "core.message.has_content_object"
+                )
+                members = (
+                    (("conversation", "brane", parent), ("message", "brane", message))
+                    if kind == "parent"
+                    else (("message", "brane", message), ("content", target_type, parent))
+                )
+                connection.execute(
+                    "INSERT INTO relations VALUES(?,?,?,?,?,?)",
+                    (identity, relation_type, message, now, 1.0, 1),
+                )
+                connection.executemany(
+                    "INSERT INTO relation_participants VALUES(?,?,?,?,?)",
+                    [(identity, i, *member) for i, member in enumerate(members, 1)],
+                )
+        sources = tuple(ContextSourceSpan(message, "a" * 64, 0, 1) for message in messages)
+        statements = []
+        connection.set_trace_callback(statements.append)
+        facts = read_source_graphs(
+            session, sources, conversation_id="conversation", adapter=adapter
+        )
+        self.assertEqual(len(statements), 1)
+        self.assertEqual([fact.message.id for fact in facts], list(messages))
+        self.assertEqual([len(fact.parents) for fact in facts], [1] * count)
+        connection.execute(
+            "INSERT INTO relations SELECT 'competing',relation_type,source_event_id,created_at,weight,schema_version "
+            "FROM relations WHERE id='firstparent'"
+        )
+        connection.execute(
+            "INSERT INTO relation_participants SELECT 'competing',position,role,target_type,"
+            "CASE WHEN role='conversation' THEN 'other' ELSE target_id END "
+            "FROM relation_participants WHERE relation_id='firstparent'"
+        )
+        facts = read_source_graphs(
+            session, sources, conversation_id="conversation", adapter=adapter
+        )
+        self.assertEqual(len(facts[0].parents), 2)
+        session.branes.get_branes = lambda _ids: ()
+        self.assertIs(
+            read_source_graphs(session, sources, conversation_id="conversation", adapter=adapter),
+            NotImplemented,
+        )

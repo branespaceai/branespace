@@ -26,6 +26,12 @@ class SequentialAgentRunCompositionPresetEndpointToolsChanged(
     """Current canonical catalog evidence requires review of the saved tools."""
 
 
+class SequentialAgentRunCompositionPresetEndpointCatalogExpired(
+    SequentialAgentRunCompositionPresetEndpointConflict
+):
+    """An explicit tool-catalog refresh is required before permission review."""
+
+
 class SequentialAgentRunCompositionPresetEndpointNotFound(
     SequentialAgentRunCompositionPresetEndpointError
 ):

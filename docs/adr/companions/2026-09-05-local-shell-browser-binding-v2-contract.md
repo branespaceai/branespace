@@ -1,5 +1,7 @@
 # Local Shell Browser Binding V2 Contract
 
+The owner-approved 2026-11-12 in-place amendment in ADR-162 governs bounded host-only observation reuse; all effect/disclosure checks in this contract remain fresh.
+
 Status: Accepted normative companion to ADR-162
 
 This companion fixes only the mechanical v2 contract incorporated by ADR-162.

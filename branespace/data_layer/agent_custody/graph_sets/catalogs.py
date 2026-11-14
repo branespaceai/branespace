@@ -255,7 +255,9 @@ def _catalog_query(identities, dialect, *, revision=None):
         predicate = _identity(dialect) + "=requested.operation_id"
     else:
         native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
-        predicate = native.identity_match("operation_id", "cg_identity").replace(
+        match = (native.catalog_operation_match("cg_identity") if dialect == "oracle"
+                 else native.identity_match("operation_id", "cg_identity"))
+        predicate = match.replace(
             _bind(dialect, "cg_identity"), "requested.operation_id")
     bound = 3 * (len(identities) if revision is None else 1) + 1
     lineage = ("SELECT " + (f"TOP ({bound}) " if dialect == "sqlserver" else "") +
@@ -276,6 +278,34 @@ def _catalog_query(identities, dialect, *, revision=None):
         "participant": f"SELECT * FROM {_table(dialect, 'relation_participants')} "
                        "WHERE relation_id IN (SELECT id FROM cg_relation)",
     }
+    if dialect == "oracle":
+        # Locate the small identity set before joining complete rows. An OR
+        # between these two membership probes scans the relation inventory and
+        # repeats that cost when acquiring its participants. UNION keeps every
+        # adjacent relation while deduplicating identities, as the OR did.
+        ctes.append(
+            "cg_parent_keys AS (SELECT /*+ LEADING(requested p) USE_NL(p) INDEX(p) */ "
+            "DISTINCT p.target_id AS id FROM cg_requested requested "
+            "JOIN relation_participants p ON p.relation_id=requested.operation_id "
+            "WHERE p.target_type='event' AND p.role IN ('connection','grant'))"
+        )
+        queries["parent"] = (
+            "SELECT /*+ LEADING(k e) NO_MERGE(k) USE_NL(e) INDEX(e) */ e.* "
+            "FROM cg_parent_keys k JOIN events e ON e.id=k.id"
+        )
+        queries["relation"] = (
+            "SELECT /*+ LEADING(candidate r) USE_NL(r) INDEX(r) */ r.* FROM relations r JOIN ("
+            "SELECT operation_id AS id FROM cg_requested UNION "
+            "SELECT /*+ LEADING(requested p) USE_NL(p) "
+            "INDEX(p relation_participants_target_idx) */ p.relation_id AS id "
+            "FROM cg_requested requested JOIN relation_participants p "
+            "ON p.target_type='brane' AND p.target_id=requested.operation_id"
+            ") candidate ON r.id=candidate.id"
+        )
+        queries["participant"] = (
+            "SELECT /*+ LEADING(r p) USE_NL(p) INDEX(p) */ p.* "
+            "FROM cg_relation r JOIN relation_participants p ON p.relation_id=r.id"
+        )
     if dialect == "sqlite":
         queries["adjacency"] = ("SELECT *,ROW_NUMBER() OVER (ORDER BY relation_id,anchor_target_type,"
             "anchor_target_id,peer_role,peer_target_type,peer_target_id) AS ordinal "

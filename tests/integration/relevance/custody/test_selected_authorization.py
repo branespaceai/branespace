@@ -127,7 +127,7 @@ class SelectedAuthorizationContract:
         )
         before = self.events()
         proof = adapter.authorize(
-            observed, "query-adapter-test", {}, require_review_current=lambda: None
+            observed, "query-adapter-test", {}, require_review_current=lambda **_: None
         )
         record, revision = self.ceremony.read_grant_state(grant)
         self.assertEqual(proof, {grant: ("active", revision)})
@@ -145,7 +145,7 @@ class SelectedAuthorizationContract:
             with self.subTest(check=fail_at):
                 checks = []
 
-                def require_current(fail_at=fail_at, checks=checks):
+                def require_current(fail_at=fail_at, checks=checks, *, storage_session):
                     checks.append(True)
                     if len(checks) == fail_at:
                         raise RelevanceAuthorizationCeremonyConflict("Review expired.")

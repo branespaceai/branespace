@@ -1,5 +1,6 @@
 """Release only current-authorized, bounded canonical text to routing."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 
 from branespace.app.services.agents.routing.context import RoutingContextOwner
@@ -14,15 +15,17 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 from branespace.app.services.agents.sessions.personal.projections import candidate
 
 
-def routing_context(*, home, execution, record, profile, binding, generation_id):
+def routing_context(*, home, execution, record, profile, binding, generation_id, _storage_context=None):
     from branespace.app.services.agents.routing_profiles.authority import (
         require_routing_profile_authority,
     )
 
-    binding.require_runtime_current(home, binding.source_roots)
-    with routing_session(execution, readonly=True) as (attempts, context):
+    with (routing_session(execution, readonly=True) if _storage_context is None
+          else nullcontext(_storage_context)) as (attempts, context):
         session = context.session
-        binding.require_session_current(session)
+        binding.require_runtime_current(home, binding.source_roots, storage_session=session,
+                                        transaction_scope=context.scope)
+        binding.require_session_current(session, scope=context.scope)
         require_routing_profile_authority(
             session.scoped_permissions, record=profile, binding=binding
         )
@@ -40,7 +43,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id)
                 binding,
                 generation_id,
             )
-            owner.require_in_session(session)
+            owner.require_in_session(session, scope=context.scope)
             candidates = tuple(
                 candidate(turn)
                 for turn in iter_history_before(

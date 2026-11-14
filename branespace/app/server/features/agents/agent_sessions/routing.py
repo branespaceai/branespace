@@ -2,7 +2,7 @@
 
 import logging
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import asdict
 from threading import Event, RLock, Thread
 from uuid import UUID, uuid4, uuid5
@@ -120,7 +120,7 @@ class AppRoutingSessionEndpoint:
         with routing_session(self._execution, readonly=True) as (store, _):
             return store.by_request(_digest(validate_idempotency_key(key)))
 
-    def _profile(self, profile_id, revision):
+    def _profile(self, profile_id, revision, *, storage_session=None):
         from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 
         profile = RoutingProfiles(
@@ -128,7 +128,7 @@ class AppRoutingSessionEndpoint:
             plugin_source_roots=self._roots,
             mounted_runtime=self._mounted,
             storage_provider=self._storage,
-        ).get(profile_id)
+        ).get(profile_id, session=storage_session)
         if profile.revision != revision or profile.status != "active":
             raise RoutingSubmissionRejected()
         return profile
@@ -171,15 +171,6 @@ class AppRoutingSessionEndpoint:
                 with self._lock:
                     if self._closed:
                         raise RoutingSubmissionUnavailable()
-                    previous = self._by_key(key)
-                    if previous is not None:
-                        if (
-                            previous.request_digest != fingerprint
-                            or previous.session_id != session_id
-                        ):
-                            raise RoutingSubmissionRejected()
-                        return self._projection(previous, surface)
-                    profile = self._profile(router_profile_id, expected_revision)
                     record = RoutingAttempt(
                         attempt_id=str(uuid4()),
                         session_id=session_id,
@@ -193,15 +184,24 @@ class AppRoutingSessionEndpoint:
                     )
 
                     def reserve(store, context):
+                        previous = store.by_request(_digest(key))
+                        if previous is not None:
+                            if (previous.request_digest != fingerprint
+                                    or previous.session_id != session_id):
+                                raise RoutingSubmissionRejected()
+                            return previous, False, None
+                        profile = self._profile(router_profile_id, expected_revision,
+                                                storage_session=context.session)
                         session = require_session(context, session_id)
                         if session is None or session.archived:
                             raise RoutingSubmissionRejected()
                         if context.session.turns.active_for_conversation(session_id) is not None:
                             raise RoutingSubmissionRejected()
-                        return store.reserve(record)
+                        reserved, created = store.reserve(record)
+                        return reserved, created, profile
 
                     try:
-                        record, created = self._transaction(reserve)
+                        record, created, profile = self._transaction(reserve)
                     except TransactionOutcomeUnknownError:
                         # No provider was entered. Only exact canonical readback can
                         # close a reservation whose local acknowledgement was lost.
@@ -249,7 +249,11 @@ class AppRoutingSessionEndpoint:
                         finally:
                             admitted.close()
                         raise
-                return self._projection(record, surface)
+                # Newly reserved acceptance is already acknowledged. Progress
+                # belongs to subsequent observations, not another read racing
+                # the worker while still returning this reserved revision.
+                self.require_surface(**surface)
+                return self._project_record(record, submission=None, progress=None)
             except RoutingSubmissionRejected, RoutingSubmissionUnavailable:
                 raise
             except RoutingAttemptConflict as error:
@@ -332,8 +336,28 @@ class AppRoutingSessionEndpoint:
         except Exception as error:
             raise RoutingSubmissionUnavailable() from error
 
-    def _advance(self, attempt_id, **changes):
-        return self._transaction(lambda store, _: store.advance(store.get(attempt_id), **changes))
+    def _advance(self, attempt_id, *, _surface=None, **changes):
+        def advance(store, context):
+            if _surface is not None:
+                self.require_surface(**_surface, _storage_session=context.session)
+            return self._advance_in_session(store, attempt_id, **changes)
+        if _surface is not None:
+            # Reservation already takes this lock before its writer. Keep that
+            # order when the joined presenter check re-enters require_surface.
+            with self._lock:
+                return self._transaction(advance)
+        return self._transaction(advance)
+
+    @staticmethod
+    def _advance_in_session(store, attempt_id, **changes):
+        current = store.get(attempt_id)
+        if current is None:
+            raise RoutingSubmissionUnavailable()
+        if current.state not in ROUTING_ACTIVE_STATES:
+            return current
+        if current.cancellation_requested:
+            return store.advance(current, state="cancelled", reason_code="operator_cancelled")
+        return store.advance(current, **changes)
 
     def _finish(self, attempt_id, state, reason):
         def change(store, _):
@@ -355,37 +379,44 @@ class AppRoutingSessionEndpoint:
                 resolve_routing_candidates,
             )
 
-            binding = inspect_router_binding(
-                self._home,
-                profile.document.router_provider_id,
-                plugin_source_roots=self._roots,
-                mounted_runtime=self._mounted,
-                storage_provider=self._storage,
-            )
-            context, previous_alias = routing_context(
-                home=self._home,
-                execution=self._execution,
-                record=record,
-                profile=profile,
-                binding=binding,
-                generation_id=(
-                    None
-                    if binding.classifier is None
-                    else self._mounted.computer_resources.host_generation_id
-                ),
-            )
-            self.require_surface(**surface)
             invocation_id = str(uuid4())
-            record = self._advance(
-                record.attempt_id,
-                state="classifying",
-                router_invocation_id=invocation_id,
-                classifier_invocation_id=(
-                    None
-                    if binding.classifier is None
-                    else str(uuid5(UUID(invocation_id), "classifier"))
-                ),
-            )
+
+            def prepare_classification(attempts, storage):
+                self.require_surface(**surface, _storage_session=storage.session)
+                current = attempts.get(record.attempt_id)
+                if current is None:
+                    raise RoutingSubmissionUnavailable()
+                if current.state not in ROUTING_ACTIVE_STATES:
+                    return current, None, None, None
+                if current.cancellation_requested:
+                    return (attempts.advance(current, state="cancelled",
+                                             reason_code="operator_cancelled"), None, None, None)
+                binding = inspect_router_binding(
+                    self._home, profile.document.router_provider_id,
+                    plugin_source_roots=self._roots, mounted_runtime=self._mounted,
+                    storage_provider=self._storage, storage_session=storage.session,
+                    transaction_scope=storage.scope,
+                )
+                context, previous_alias = routing_context(
+                    home=self._home, execution=self._execution, record=record,
+                    profile=profile, binding=binding,
+                    generation_id=(None if binding.classifier is None else
+                                   self._mounted.computer_resources.host_generation_id),
+                    _storage_context=(attempts, storage),
+                )
+                current = attempts.advance(
+                    current, state="classifying", router_invocation_id=invocation_id,
+                    classifier_invocation_id=(None if binding.classifier is None else
+                                              str(uuid5(UUID(invocation_id), "classifier"))),
+                )
+                return current, binding, context, previous_alias
+
+            # These are host-owned facts only. Provider invocation starts after
+            # this writer acknowledges classification custody and closes.
+            with self._lock:
+                record, binding, context, previous_alias = self._transaction(prepare_classification)
+            if record.state != "classifying":
+                return
             result = invoke_profile_route(
                 app_home=self._home,
                 mounted_runtime=self._mounted,
@@ -403,6 +434,7 @@ class AppRoutingSessionEndpoint:
                 cancellation=cancellation,
                 invocation_id=invocation_id,
                 storage_provider=self._storage,
+                _binding=binding,
             )
             if result.state not in {"selected", "uncertain"}:
                 self._finish(
@@ -415,7 +447,10 @@ class AppRoutingSessionEndpoint:
                     result.reason_code or "routing_failed",
                 )
                 return
-            if cancellation.is_set() or self._read(record.attempt_id).cancellation_requested:
+            current = self._read(record.attempt_id)
+            if current is None:
+                raise RoutingSubmissionUnavailable()
+            if cancellation.is_set() or current.cancellation_requested:
                 self._finish(record.attempt_id, "cancelled", "operator_cancelled")
                 return
             if time.monotonic_ns() >= deadline:
@@ -433,30 +468,42 @@ class AppRoutingSessionEndpoint:
             target = RoutingTarget(
                 alias, candidate.family, candidate.preset_id, candidate.preset_revision
             )
-            record = self._advance(
-                record.attempt_id,
-                state="selected",
-                selected_target=target,
-                used_fallback=result.state == "uncertain",
-            )
-            self._profile(record.router_profile_id, record.router_profile_revision)
-            with self._storage.session(readonly=True) as session, session.read_snapshot():
-                selected = resolve_routing_candidates((candidate,), session=session)[0]
             from branespace.app.services.agents.routing_profiles.authority import (
                 require_routing_profile_authority,
             )
 
-            binding = inspect_router_binding(
-                self._home,
-                profile.document.router_provider_id,
-                plugin_source_roots=self._roots,
-                mounted_runtime=self._mounted,
-                storage_provider=self._storage,
-            )
-            with self._storage.session(readonly=True) as session, session.read_snapshot():
-                require_routing_profile_authority(
-                    session.scoped_permissions, record=profile, binding=binding
+            def select_and_inspect(attempts, context):
+                current = self._advance_in_session(
+                    attempts, record.attempt_id, state="selected", selected_target=target,
+                    used_fallback=result.state == "uncertain",
                 )
+                if current.state != "selected":
+                    return current, None, None
+                try:
+                    self._profile(current.router_profile_id, current.router_profile_revision,
+                                  storage_session=context.session)
+                    selected = resolve_routing_candidates((candidate,), session=context.session)[0]
+                    binding = inspect_router_binding(
+                        self._home, profile.document.router_provider_id,
+                        plugin_source_roots=self._roots, mounted_runtime=self._mounted,
+                        storage_provider=self._storage, storage_session=context.session,
+                        transaction_scope=context.scope,
+                    )
+                    require_routing_profile_authority(
+                        context.session.scoped_permissions, record=profile, binding=binding
+                    )
+                    return current, selected, None
+                except Exception as error:
+                    # Selection remains its own acknowledged transition even
+                    # when subsequent host metadata cannot admit the target.
+                    # No provider callback or target effect runs in this writer.
+                    return current, None, error
+
+            record, selected, selection_error = self._transaction(select_and_inspect)
+            if record.state != "selected":
+                return
+            if selection_error is not None:
+                raise selection_error
             if target.family == "agent.run.composition_preset.model_only.v1" and (
                 command["read_requests"] or command["response_construction"] is not None
             ):
@@ -483,11 +530,12 @@ class AppRoutingSessionEndpoint:
                     record.attempt_id, "failed", "routing_target_authorization_unavailable"
                 )
                 return
-            self.require_surface(**surface)
             if cancellation.is_set() or time.monotonic_ns() >= deadline:
                 self._finish(record.attempt_id, "failed", "routing_dispatch_expired")
                 return
-            record = self._advance(record.attempt_id, state="dispatching")
+            record = self._advance(record.attempt_id, state="dispatching", _surface=surface)
+            if record.state != "dispatching":
+                return
             if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
                 try:
                     self._prepare_catalogs(
@@ -571,53 +619,56 @@ class AppRoutingSessionEndpoint:
         )
         from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
 
-        def require_current():
+        def require_current(storage_context=None):
             with self._lock:
                 closed = self._closed
-            current = self._read(record.attempt_id)
-            if (
-                closed
-                or cancellation.is_set()
-                or (current is not None and current.cancellation_requested)
-            ):
+            if closed or cancellation.is_set():
                 raise RoutingCatalogPreflightFailed("cancelled")
             if time.monotonic_ns() >= deadline:
                 raise RoutingCatalogPreflightFailed("preparation_expired")
-            if (
-                current is None
-                or current.state != "dispatching"
-                or current.selected_target != record.selected_target
-            ):
-                raise RoutingCatalogPreflightFailed("unavailable")
-            self.require_surface(**surface)
             try:
-                profile_current = (
-                    self._profile(record.router_profile_id, record.router_profile_revision)
-                    == profile
-                )
-                with self._storage.session(readonly=True) as session, session.read_snapshot():
+                # Cancellation is read on every pass. All other local facts
+                # join this pass's coherent snapshot, including router custody.
+                with (routing_session(self._execution, readonly=True)
+                      if storage_context is None else nullcontext(storage_context)) as (attempts, context):
+                    session = context.session
+                    self.require_surface(**surface, _storage_session=session)
+                    current = attempts.get(record.attempt_id)
+                    if current is not None and current.cancellation_requested:
+                        raise RoutingCatalogPreflightFailed("cancelled")
+                    if (current is None or current.state != "dispatching"
+                            or current.selected_target != record.selected_target):
+                        raise RoutingCatalogPreflightFailed("unavailable")
+                    profile_current = self._profile(
+                        record.router_profile_id, record.router_profile_revision,
+                        storage_session=session,
+                    ) == profile
                     selected_current = resolve_routing_candidates((candidate,), session=session)[0]
+                    if not profile_current or selected_current != selected:
+                        raise RoutingCatalogPreflightFailed("tools_changed")
+                    binding = inspect_router_binding(
+                        self._home, profile.document.router_provider_id,
+                        plugin_source_roots=self._roots, mounted_runtime=self._mounted,
+                        storage_provider=self._storage, storage_session=session,
+                    )
+                    require_routing_profile_authority(
+                        session.scoped_permissions, record=profile, binding=binding,
+                    )
             except RoutingSubmissionRejected, RoutingProfileConflict:
                 raise RoutingCatalogPreflightFailed("tools_changed") from None
-            if not profile_current or selected_current != selected:
-                raise RoutingCatalogPreflightFailed("tools_changed")
-            binding = inspect_router_binding(
-                self._home,
-                profile.document.router_provider_id,
-                plugin_source_roots=self._roots,
-                mounted_runtime=self._mounted,
-                storage_provider=self._storage,
-            )
-            with self._storage.session(readonly=True) as session, session.read_snapshot():
-                require_routing_profile_authority(
-                    session.scoped_permissions, record=profile, binding=binding
-                )
+
+        @contextmanager
+        def read_stage():
+            with routing_session(self._execution, readonly=True) as storage_context:
+                require_current(storage_context)
+                yield storage_context[1].session
 
         refresh_routed_catalogs(
             self._catalog,
             profile=selected.record,
             attempt_id=record.attempt_id,
             require_current=require_current,
+            read_stage=read_stage,
         )
 
     def _dispatch(self, record, selected, command, surface):
@@ -700,6 +751,10 @@ class AppRoutingSessionEndpoint:
             progress = routing_context_progress(
                 context.session, require_personal_scope(context.session), current
             )
+        return self._project_record(record, submission=submission, progress=progress)
+
+    @staticmethod
+    def _project_record(record, *, submission, progress):
         return dict(
             schema_id="conversation.routing_submission.v1",
             schema_version=1,

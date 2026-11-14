@@ -50,7 +50,7 @@ def saved_binding_observation(
     )
 
     try:
-        if not require_readiness and (
+        if not require_readiness and readiness_revision is not None and (
             type(readiness_revision) is not int or readiness_revision <= 0
         ):
             raise ValueError
@@ -482,7 +482,7 @@ def _selected_reader(owner, storage_session):
         yield storage
 
 
-def selected_binding_observations(catalog, bindings):
+def selected_binding_observations(catalog, bindings, *, storage_session=None):
     """Join exact saved lineage even when its readiness has expired; never renew it."""
     from .bindings import _require_saved_binding_metadata
 
@@ -491,20 +491,18 @@ def selected_binding_observations(catalog, bindings):
         value = binding.payload
         key = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
         if key not in observations:
-            with catalog._provider.session(readonly=True) as storage, storage.read_snapshot():
-                _, readiness_revision, _, _ = (
-                    storage.catalog_operations.saved_observation_with_readiness_and_authorization(
-                        key[0]
-                    )
-                )
+            # Select current readiness inside the observation's owned snapshot.
+            # An earlier complete authority read only supplies a revision that
+            # the observation would have to validate again in a separate read.
             observations[key] = saved_binding_observation(
                 catalog,
                 key[0],
                 key[1],
                 maintenance=True,
-                readiness_revision=readiness_revision,
+                readiness_revision=None,
                 require_readiness=False,
                 source_id=value["source_id"],
+                storage_session=storage_session,
             )
         _require_saved_binding_metadata(binding, observations[key])
     return tuple(observations.values())
@@ -517,7 +515,8 @@ _PREPARATION_MATERIALIZERS = tuple(
     for module in (_preparation_authority, _preparation_options, _preparation_participants)
     for name, value in vars(module).items() if type(value) is FunctionType
 ) + tuple((globals(), name, globals()[name]) for name in (
-    "saved_binding_observation", "_original_source_pipeline", "_saved_source_reader", "_selected_reader",
+    "saved_binding_observation", "selected_binding_observations", "_original_source_pipeline",
+    "_saved_source_reader", "_selected_reader",
 ))
 
 

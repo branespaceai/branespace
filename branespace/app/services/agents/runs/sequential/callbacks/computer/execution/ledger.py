@@ -64,9 +64,14 @@ class SequentialComputerFactLedgerAdapter:
         self._require_live()
         return self._events.get_event(event_id)
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
+    def list_events_by_type(
+        self, *, event_types: tuple[str, ...], move_id: str | None = None,
+        operation_id: str | None = None,
+    ) -> tuple[Event, ...]:
         self._require_live()
-        return self._events.list_events_by_type(event_types=event_types)
+        return self._events.list_events_by_type(
+            event_types=event_types, move_id=move_id, operation_id=operation_id,
+        )
 
     def create_relation_in_current_transaction(
         self,

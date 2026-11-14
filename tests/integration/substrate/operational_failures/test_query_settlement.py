@@ -19,7 +19,6 @@ from branespace.app.services.operational_failures.query import (
     QueryAvailabilityCapture,
     capture_query_failure,
 )
-from branespace.app.services.relevance.persistence import operations as query_persistence
 from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
@@ -118,6 +117,19 @@ class QuerySettlementTests(unittest.TestCase):
     def active(self):
         with self.sessions.readonly() as connection:
             return SQLiteOperationalFailureStore(connection).list_active()
+
+    def assert_reporting_incomplete(self):
+        from branespace.data_layer.sqlite.operational_failures.reporting_health import (
+            require_reporting_complete,
+        )
+
+        status = AppOperationalEndpoint(
+            storage_provider=sqlite_storage_provider(self.home), app_home=self.home
+        ).status()
+        self.assertEqual(status["mode"], "incomplete")
+        self.assertFalse(status["reporting_coverage"]["acknowledged"])
+        with self.assertRaises(OperationalStatusUnavailable):
+            require_reporting_complete(self.home)
 
     def test_deadline_late_failure_and_new_success_preserve_one_exact_unknown(self):
         record = self.operation()
@@ -355,22 +367,28 @@ class QuerySettlementTests(unittest.TestCase):
         self.reject(first)
         (failure,) = self.active()
         current = self.operation(conversation=conversation)
-        original = query_persistence.QueryStorage.transaction
+        original = settlement._settlement_owner
         checked = []
+        interleaved = []
 
         @contextmanager
-        def interleave(storage):
-            # The proof finished, but the write fence has not been acquired.
-            self.assertEqual(checked, [True])
-            with self.sessions.existing() as other:
-                other.execute(
-                    "UPDATE relevance_query_operations SET updated_at = ? WHERE operation_id = ?",
-                    ("2026-09-25T10:00:01.000Z", first.operation_id),
-                )
-            with original(storage) as scope:
-                yield scope
+        def interleave(owner):
+            with original(owner) as (store, write):
+                @contextmanager
+                def writer():
+                    # The proof finished, but the write fence has not been acquired.
+                    self.assertEqual(checked, [True])
+                    with self.sessions.existing() as other:
+                        other.execute(
+                            "UPDATE relevance_query_operations SET updated_at = ? WHERE operation_id = ?",
+                            ("2026-09-25T10:00:01.000Z", first.operation_id),
+                        )
+                    interleaved.append(True)
+                    with write() as value:
+                        yield value
+                yield store, writer
 
-        with patch.object(query_persistence.QueryStorage, "transaction", interleave):
+        with patch.object(settlement, "_settlement_owner", interleave):
             self.owner._settle_query_operation(
                 current,
                 succeeded=True,
@@ -388,6 +406,7 @@ class QuerySettlementTests(unittest.TestCase):
                 availability_is_current=lambda: checked.append(True) or True,
                 provider_plugin_id="example.relevance",
             )
+        self.assertEqual(interleaved, [True])
         with self.sessions.readonly() as connection:
             receipt = SQLiteRelevanceQueryOperationStore(connection).get(current.operation_id)
         self.assertEqual(receipt.state, RelevanceQueryOperationState.SUCCEEDED)
@@ -487,10 +506,7 @@ class QuerySettlementTests(unittest.TestCase):
             receipt = SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id)
             self.assertEqual(receipt.state, RelevanceQueryOperationState.IN_FLIGHT)
             self.assertFalse(receipt.availability_proven)
-        with self.assertRaises(OperationalStatusUnavailable):
-            AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(self.home), app_home=self.home
-            ).status()
+        self.assert_reporting_incomplete()
 
     def test_busy_settlement_preserves_receipt_and_route_without_replaying_query(self):
         record = self.operation()
@@ -526,10 +542,7 @@ class QuerySettlementTests(unittest.TestCase):
             self.assertEqual(
                 SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id), record
             )
-        with self.assertRaises(OperationalStatusUnavailable):
-            AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(self.home), app_home=self.home
-            ).status()
+        self.assert_reporting_incomplete()
 
     def test_diagnostic_ignores_non_uuid_operation_identity(self):
         with self.assertLogs(settlement._LOGGER, level="WARNING") as logs:
@@ -667,16 +680,20 @@ class QuerySettlementTests(unittest.TestCase):
         recovery = self.enable_recovery()
         record = self.operation()
         self.reserve_receipt(recovery, record)
-        original = query_persistence.QueryStorage.transaction
+        original = settlement._settlement_owner
 
         @contextmanager
-        def lost_ack(storage):
-            with original(storage) as scope:
-                yield scope
-            raise RuntimeError("commit acknowledgement lost")
+        def lost_ack(owner):
+            with original(owner) as (store, write):
+                @contextmanager
+                def writer():
+                    with write() as value:
+                        yield value
+                    raise RuntimeError("commit acknowledgement lost")
+                yield store, writer
 
         with (
-            patch.object(query_persistence.QueryStorage, "transaction", lost_ack),
+            patch.object(settlement, "_settlement_owner", lost_ack),
             self.assertLogs(settlement._LOGGER, level="WARNING"),
         ):
             self.settle(record)
@@ -735,10 +752,7 @@ class QuerySettlementTests(unittest.TestCase):
         self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.SUCCEEDED)
         self.assertFalse(self.receipt(record).availability_proven)
         self.assertEqual(self.active(), (failure,))
-        with self.assertRaises(OperationalStatusUnavailable):
-            AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(self.home), app_home=self.home
-            ).status()
+        self.assert_reporting_incomplete()
 
     def test_missing_or_foreign_durable_receipt_keeps_continuation_custody(self):
         for mutation in ("missing", "foreign"):

@@ -378,8 +378,98 @@ class FunctionToolMemoryTests(unittest.TestCase):
     def test_real_worker_recalls_into_model_then_observes_one_completed_turn(self):
         self._exercise()
 
+    def test_memory_consumption_joins_the_run_creation_writer(self):
+        from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
+            SequentialBoundMemoryInitialOwner,
+        )
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        original = SequentialBoundMemoryInitialOwner.claim_for_consumption
+        claimed = []
+
+        def claim(owner, **values):
+            session, scope = values["storage_session"], values["transaction_scope"]
+            session.require_participant_lifetime(scope)
+            visits = StorageVisitCounter()
+            with visits.capture():
+                result = original(owner, **values)
+            self.assertEqual(visits.snapshot()["visits"], 0)
+            claimed.append(True)
+            return result
+
+        with patch.object(SequentialBoundMemoryInitialOwner, "claim_for_consumption", claim):
+            self._exercise()
+        self.assertEqual(claimed, [True])
+
     def test_native_generation_and_child_models_use_reviewed_context_consent(self):
         self._exercise(model_children=True)
+
+    def test_initial_capture_reuses_admitted_child_targets_without_creating_review_authority(self):
+        from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+            FunctionToolAuthorityUnavailable,
+        )
+
+        factory = FunctionToolProfileAuthority.__dict__["from_initial_consent"]
+        captures = []
+
+        def captured(kind, prepared, **arguments):
+            expected = FunctionToolProfileAuthority(
+                profile=prepared.profile, computer=prepared.computer, memory=prepared.memory,
+            )
+            try:
+                with patch.object(kind, "_prepare_memory_children",
+                                  side_effect=AssertionError("duplicate child preparation")):
+                    derived = factory.__func__(kind, prepared, **arguments)
+                self.assertIsNone(derived._memory_child_currentness)
+                self.assertEqual(derived._memory_children, expected._memory_children)
+                self.assertEqual(tuple(item.request for item in derived._requirements),
+                                 tuple(item.request for item in expected._requirements))
+                with self.assertRaises(FunctionToolAuthorityUnavailable):
+                    derived.inspect()
+                captures.append(True)
+                return derived
+            finally:
+                expected.close()
+
+        with patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(captured)):
+            self._exercise(model_children=True)
+        # Preparation and later consent consumption keep independent captures.
+        self.assertEqual(captures, [True, True])
+
+    def test_captured_memory_child_requirements_cannot_hide_a_revoked_child_grant(self):
+        from branespace.app.services.agents.runs.function_tools.preparation.owner import (
+            FunctionToolInitialOwnerUnavailable,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        factory = FunctionToolProfileAuthority.__dict__["from_initial_consent"]
+        providers = []
+
+        def revoked(kind, prepared, **arguments):
+            derived = factory.__func__(kind, prepared, **arguments)
+            self.assertIsNone(derived._memory_child_currentness)
+            grant = derived._requirements[-1].request.grant
+            self.assertEqual(grant.capability_name, "model.embed")
+            provider = prepared.profile.agent.generation._publication_metadata.storage_provider
+            with provider.session() as session:
+                before = tuple((job.id, job.state) for job in session.runtime.list_jobs())
+                ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                ).revoke(**asdict(grant), actor_id="fixture.operator")
+            providers.append((provider, before))
+            return derived
+
+        with (
+            patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(revoked)),
+            self.assertRaises(FunctionToolInitialOwnerUnavailable),
+        ):
+            self._exercise(model_children=True)
+        self.assertEqual(len(providers), 1)
+        provider, before = providers[0]
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(tuple((job.id, job.state) for job in session.runtime.list_jobs()), before)
 
     def test_memory_model_and_mcp_share_one_durable_move_prefix(self):
         self._exercise(with_remote=True)

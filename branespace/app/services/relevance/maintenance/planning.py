@@ -115,6 +115,7 @@ class RelevanceHostProjectionPlanner:
         complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
         revalidate_provider_plan: RelevanceHostProjectionPlanRevalidator | None = None,
         projection_storage=None,
+        inspection_configuration=None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -136,6 +137,7 @@ class RelevanceHostProjectionPlanner:
         self._resolve_embedding_preplan = resolve_embedding_preplan
         self._complete_provider_plan = complete_provider_plan
         self._revalidate_provider_plan = revalidate_provider_plan
+        self._inspection_configuration = inspection_configuration
 
     @contextmanager
     def _read_storage(self, *, current_request=None):
@@ -237,6 +239,15 @@ class RelevanceHostProjectionPlanner:
             source=source, records=records, storage=storage
         )
         _, sealed, coordinate = identity
+        build = storage.projections.get_build_for_source(
+            source_authority_id=coordinate.source_authority_id,
+            source_corpus_id=coordinate.source_corpus_id,
+            source_plugin_id=source.source_plugin_id,
+        )
+        if build is not None and build.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance maintenance requires exact recovery"
+            )
         if not any(
             relevance_host_projection_maintenance_scope_matches_route(
                 authority_scope=scope,

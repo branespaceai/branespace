@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from branespace.kernel.domain.substrate.operational_failures import identity
+from branespace.kernel.domain.substrate.operational_failures import identity, reporting_gap_id
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.routes import (
@@ -25,6 +25,33 @@ MAX_REQUEST_BYTES = 4_096
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
 
 
+@router.post("/operational-status/reporting-gap/acknowledge")
+async def acknowledge_reporting_gap(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    if request.query_params:
+        raise HTTPException(422, "Reporting acknowledgement is invalid.", headers=NO_STORE_HEADERS)
+    payload = await parse_bounded_json_body(request, maximum_bytes=MAX_REQUEST_BYTES,
+                                            reject_duplicate_keys=True, headers=NO_STORE_HEADERS)
+    try:
+        if type(payload) is not dict or set(payload) != {"gap_id", "history_digest"}:
+            raise ValueError
+        reporting_gap_id(payload["gap_id"])
+        reporting_gap_id(payload["history_digest"])
+    except ValueError:
+        raise HTTPException(422, "Reporting acknowledgement is invalid.", headers=NO_STORE_HEADERS) from None
+    try:
+        projection = await run_in_threadpool(_endpoint(services).acknowledge_reporting_gap, **payload)
+    except OperationalRequestConflict:
+        raise HTTPException(409, "Reporting changed; refresh before acknowledging.", headers=NO_STORE_HEADERS) from None
+    except OperationalUnavailable:
+        raise HTTPException(503, "Current reporting could not be verified.", headers=NO_STORE_HEADERS) from None
+    return JSONResponse(projection, headers=NO_STORE_HEADERS)
+
+
 @router.get("/operational-status")
 async def get_operational_status(
     request: Request,
@@ -39,9 +66,9 @@ async def get_operational_status(
         raise HTTPException(
             409, "Operational status changed; refresh it.", headers=NO_STORE_HEADERS
         ) from None
-    except OperationalUnavailable:
+    except OperationalUnavailable as error:
         raise HTTPException(
-            503, "Operational status is unavailable.", headers=NO_STORE_HEADERS
+            503, error.reason, headers=NO_STORE_HEADERS
         ) from None
     return JSONResponse(projection, headers=NO_STORE_HEADERS)
 

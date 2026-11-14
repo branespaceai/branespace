@@ -64,6 +64,16 @@ class InstalledStorageCodeTests(unittest.TestCase):
         self.assertEqual(installed_fact_components.cache_info().currsize, 0)
         self.assertIs(installed_fact_components("sqlite").manifest, installed_schema("sqlite")[1])
 
+    def test_native_mutation_guards_match_installed_migration_programs(self):
+        for dialect in ("mysql", "sqlserver"):
+            with self.subTest(dialect=dialect):
+                native = importlib.import_module(f"branespace.data_layer.{dialect}.database")
+                migrations = importlib.import_module(native.__name__ + ".migrations")
+                tracking = importlib.import_module(native.__name__ + ".change_tracking")
+                sources = {value.source for value in migrations.load_migrations()}
+                self.assertIn("turn_projection_changes", tracking._SUBSTRATE_TABLES)
+                self.assertFalse(set(tracking.change_tracking_statements()) - sources)
+
 
 class CurrentSchemaWitnessTests(unittest.TestCase):
     def connection(self):
@@ -162,3 +172,5 @@ class CurrentSchemaWitnessTests(unittest.TestCase):
                         f"branespace.data_layer.{dialect}.database.connection"
                     )
                     self.assertIn(table, connection._SUBSTRATE_TABLES)
+                    self.assertLessEqual(set(privileges.CORE_PROTECTED_TABLES),
+                                         connection._SUBSTRATE_TABLES)

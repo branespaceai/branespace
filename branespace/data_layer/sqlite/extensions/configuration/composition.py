@@ -165,6 +165,10 @@ class SQLitePluginConfigurationProvider:
     expected_history: CoreHistoryAdmission | None = None
     connection_owner: object = field(default=None, repr=False, compare=False)
 
+    @property
+    def local_changes(self):
+        return None if self.connection_owner is None else self.connection_owner.changes
+
     def runtime_catalog_facts(self, *, expected_history=None):
         from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
             SQLiteConversationStorageProvider,

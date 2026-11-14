@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { fetchJson } from "../transport/apiClient";
 import { createOperationalFailureOperations } from "./client";
 
 const failure = {
@@ -19,6 +20,36 @@ function setup() {
 }
 
 describe("operational status transport", () => {
+  test("keeps current failures visible with an exact unacknowledged gap", async () => {
+    const { get, post, operations } = setup();
+    const coverage = { gap_id: "a".repeat(64), history_digest: "b".repeat(64), acknowledged: false,
+      acknowledged_at: null, acknowledgement_event_id: null, stage: "unknown", report_digest: null,
+      diagnostics: ["unavailable", "unavailable", "unavailable"] };
+    get.mockResolvedValue({ ...status, mode: "incomplete", reporting_coverage: coverage });
+    expect((await operations.readOperationalStatus()).failures[0].id).toBe(failure.id);
+    get.mockResolvedValue({ ...status, mode: "normal", unresolved_count: 0, failures: [], next_cursor: null,
+      reporting_coverage: coverage });
+    await expect(operations.readOperationalStatus()).rejects.toBeInstanceOf(TypeError);
+    post.mockRejectedValue(new Error("lost acknowledgement"));
+    await expect(operations.acknowledgeReportingGap(coverage.gap_id, coverage.history_digest)).rejects.toThrow();
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith("/api/v1/operational-status/reporting-gap/acknowledge", {
+      body: { gap_id: coverage.gap_id, history_digest: coverage.history_digest }, maxResponseBytes: 262144,
+    });
+  });
+  test.each([
+    ['{"detail":"operational_reporting_incomplete"}', "operational_reporting_incomplete"],
+    ['{"detail":"private-provider-error"}', undefined],
+    ['{"detail":"operational_reporting_incomplete","token":"private"}', undefined],
+    ['{"detail":"private","detail":"operational_reporting_incomplete"}', undefined],
+  ])("retains only an exact admitted status reason: %s", async (body, detailCode) => {
+    const get: TrustedRouteClient["get"] = (path, options) => fetchJson(path, {
+      ...options, fetchImpl: vi.fn().mockResolvedValue(new Response(body, { status: 503 })),
+    });
+    const operations = createOperationalFailureOperations({ get } as TrustedRouteClient);
+    await expect(operations.readOperationalStatus()).rejects.toMatchObject({ kind: "http", status: 503, detailCode });
+  });
+
   test("uses fixed bounded local projection reads and preserves total count", async () => {
     const { get, post, operations } = setup();
     const result = await operations.readOperationalStatus("after one");
@@ -26,6 +57,17 @@ describe("operational status transport", () => {
     expect(result.failures).toHaveLength(1);
     expect(get).toHaveBeenCalledWith("/api/v1/operational-status?limit=50&after=after+one", expect.objectContaining({ maxResponseBytes: 262144 }));
     expect(post).not.toHaveBeenCalled();
+  });
+
+  test("admits an optional content-free projection revision for consistent attention counts", async () => {
+    const { get, operations } = setup();
+    get.mockResolvedValue({ ...status, projection: { history_id: "a".repeat(64), revision: 0 } });
+    expect((await operations.readOperationalStatus()).projection).toEqual({ historyId: "a".repeat(64), revision: 0 });
+    for (const projection of [{ history_id: "private-path", revision: 1 },
+      { history_id: "a".repeat(64), revision: -1 }, { history_id: "a".repeat(64), revision: 1, extra: true }]) {
+      get.mockResolvedValue({ ...status, projection });
+      await expect(operations.readOperationalStatus()).rejects.toBeInstanceOf(TypeError);
+    }
   });
 
   test.each([

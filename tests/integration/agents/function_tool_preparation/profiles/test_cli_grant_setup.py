@@ -203,6 +203,17 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
         ):
             tool_cli._review_missing_grants(resources, self.roles)
 
+    def test_custom_destination_getter_cannot_enter_shared_review_read(self):
+        tool = self.roles.profile.remote_tools[0]
+
+        def custom_destination(_):
+            self.fail("Eligibility invoked a replaceable destination getter")
+
+        with patch.object(type(tool), "_review_destination", property(custom_destination)):
+            self.assertIsNone(function_tool_grant_storage._review_provider(
+                self.roles.profile, self.roles.computer, self.roles.memory,
+            ))
+
     def test_original_review_joins_requirements_compaction_mcp_and_revisions(self):
         before = self.harness.events.list_events()
         normal = FunctionToolProfileAuthority(

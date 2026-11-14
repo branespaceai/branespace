@@ -181,6 +181,8 @@ class BoundSummaryModel:
             require_current=self.require_current,
             release_revision=activations[0].runtime_artifact_revision,
             vault=vault,
+            discovery=(None if runtime._publication_metadata is None else
+                       runtime._publication_metadata.model_fact_discovery()),
         )
         self.journal = None
 

@@ -1,0 +1,375 @@
+"""The diagnostic timer must preserve function identity and record no content."""
+
+import json
+import unittest
+from datetime import datetime
+from threading import Thread
+from types import ModuleType, SimpleNamespace
+
+from tests.support.agents.performance.timer import StageTimer, _duration
+
+
+class PromptStageTimerTests(unittest.TestCase):
+    def test_shared_driver_wrapper_is_observed_without_calling_its_documentation_function(self):
+        from functools import wraps
+
+        now = [0]
+
+        def sync_operation(f):
+            @wraps(f)
+            def wrapper(self, *args):
+                now[0] += 2_000_000
+                return self if f.__name__ == "execute" else [("private-result",)]
+
+            return wrapper
+
+        class Cursor:
+            @sync_operation
+            def execute(self):
+                raise AssertionError("The driver never calls this body.")
+
+            @sync_operation
+            def fetchall(self):
+                raise AssertionError("The driver never calls this body.")
+
+            @sync_operation
+            def close(self):
+                raise AssertionError("An unrelated wrapper must not become a statement.")
+
+        cursor, timer = Cursor(), StageTimer(clock=lambda: now[0])
+        timer.watch_native_statement(Cursor.execute)
+        timer.watch_native_statement(Cursor.fetchall)
+        with timer:
+            cursor.execute("SELECT private_column")
+            cursor.fetchall()
+            cursor.close()
+        result = timer.snapshot()
+        self.assertEqual(result["statements"][0]["executions"], 1)
+        self.assertEqual(result["statements"][0]["statement_ms"], 4)
+        self.assertEqual(result["statements"][0]["rows_fetched"], 1)
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_direct_native_sql_is_counted_without_double_counting_leased_calls(self):
+        now = [0]
+
+        class Cursor:
+            def execute(self, statement, parameters=None):
+                now[0] += 2_000_000
+                return self
+
+            def fetchall(self):
+                now[0] += 1_000_000
+                return [("private-result",)]
+
+        def invoke(call, *args):
+            return call(*args)
+
+        cursor, timer = Cursor(), StageTimer(clock=lambda: now[0])
+        timer.watch(Cursor.execute, kind="native_statement", label="execute")
+        timer.watch(Cursor.fetchall, kind="native_statement", label="fetchall")
+        timer.watch(invoke, kind="statement", label="leased_statement")
+        with timer:
+            cursor.execute("SELECT private_column", {"secret": "private-value"})
+            cursor.fetchall()
+            invoke(cursor.execute, "SELECT private_column", {"secret": "private-value"})
+            invoke(cursor.fetchall)
+        result = timer.snapshot(include_timeline=True)
+        self.assertEqual(result["statements"][0]["executions"], 2)
+        self.assertEqual(result["statements"][0]["statement_ms"], 6)
+        self.assertEqual(result["statements"][0]["rows_fetched"], 2)
+        self.assertEqual(len(result["timeline"]["statements_ns"]), 4)
+        self.assertEqual(len(result["timeline"]["executions_ns"]), 2)
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_nested_and_threaded_work_keeps_original_functions_and_no_arguments(self):
+        def decode(secret):
+            return secret.upper()
+
+        def stage(secret):
+            return decode(secret)
+
+        original = stage
+        timer = StageTimer()
+        timer.watch(stage, kind="stage", label="preparation")
+        timer.watch(decode, kind="decode", label="json_decode")
+        with timer:
+            timer.mark("request_received")
+            self.assertEqual(stage("private-sentinel"), "PRIVATE-SENTINEL")
+            thread = Thread(target=stage, args=("other-private-sentinel",))
+            thread.start()
+            thread.join()
+        result = timer.snapshot()
+        self.assertIs(stage, original)
+        self.assertNotIn("sentinel", json.dumps(result))
+        self.assertEqual(
+            next(row["calls"] for row in result["calls"] if row["boundary"] == "preparation"), 2
+        )
+        self.assertGreaterEqual(result["stages"][0]["wall_ms"], result["stages"][0]["decode_ms"])
+
+    def test_failed_stage_is_closed_and_failure_text_is_not_recorded(self):
+        def stage():
+            raise ValueError("private-failure")
+
+        timer = StageTimer()
+        timer.watch(stage, kind="stage", label="preparation")
+        with timer, self.assertRaises(ValueError):
+            stage()
+        result = timer.snapshot()
+        self.assertNotIn("private-failure", json.dumps(result))
+        self.assertEqual(
+            result["failures"],
+            [dict(stage="preparation", error_type="ValueError", source_sites=[])],
+        )
+
+    def test_interval_union_does_not_double_count_overlap(self):
+        self.assertEqual(_duration([(0, 10), (2, 5), (8, 12), (20, 25)]), 17)
+
+    def test_overflow_cannot_be_reported_as_complete(self):
+        def stage():
+            pass
+
+        timer = StageTimer(maximum_intervals=1)
+        timer.watch(stage, kind="stage", label="preparation")
+        with timer:
+            stage()
+            stage()
+        with self.assertRaisesRegex(RuntimeError, "overflowed"):
+            timer.snapshot()
+
+    def test_windows_cover_unwatched_gaps_and_partition_all_elapsed_time(self):
+        tick = iter((0, 1_000_000, 4_000_000, 10_000_000))
+        timer = StageTimer(clock=lambda: next(tick))
+        with timer:
+            timer.mark("request_received")
+            timer.mark("provider_request_sent")
+        result = timer.snapshot()
+        datetime.fromisoformat(result["wall_started_at"])
+        windows = timer.windows([])
+        self.assertEqual([row["wall_ms"] for row in windows], [4, 6])
+        self.assertEqual(sum(row["remainder_ms"] for row in windows), 10)
+
+    def test_classifier_and_destination_sends_are_distinct_and_failed_sends_do_not_count(self):
+        def send(self):
+            if self.fail:
+                raise OSError("private-network-error")
+
+        timer = StageTimer()
+        timer.watch(send, kind="send", label="model_request")
+        timer.model_ports((12345,))
+        connection = SimpleNamespace(
+            host="127.0.0.1", port=12345, fail=True, _buffer=[b"POST /route HTTP/1.1"]
+        )
+        with timer:
+            with self.assertRaises(OSError):
+                send(connection)
+            self.assertNotIn("classifier_request_sent", timer._marks)
+            connection.fail = False
+            send(connection)
+            connection._buffer = [b"POST /tools HTTP/1.1"]
+            send(connection)
+        result = timer.snapshot()
+        self.assertLess(
+            result["markers_ms"]["classifier_request_sent"],
+            result["markers_ms"]["provider_request_sent"],
+        )
+        self.assertNotIn("private-network-error", json.dumps(result))
+
+    def test_network_is_separate_and_terminal_window_requires_terminal_evidence(self):
+        now = [0]
+
+        def network(secret):
+            now[0] += 4_000_000
+
+        def stage():
+            network("private-network-content")
+            now[0] += 1_000_000
+
+        timer = StageTimer(clock=lambda: now[0])
+        timer.watch(stage, kind="stage", label="tool")
+        timer.watch(network, kind="network", label="network_receive")
+        with timer:
+            stage()
+        result = timer.snapshot()
+        self.assertEqual(result["stages"][0]["network_ms"], 4)
+        self.assertEqual(result["stages"][0]["remainder_ms"], 1)
+        at = result["wall_started_at"]
+        events = [dict(event_type="kernel.job.state_changed", created_at=at, job_terminal=False)]
+        self.assertFalse(any("job_terminal" in row["stage"] for row in timer.windows(events)))
+        events.append(dict(event_type="kernel.job.state_changed", created_at=at, job_terminal=True))
+        self.assertTrue(any("job_terminal" in row["stage"] for row in timer.windows(events)))
+        self.assertNotIn("private-network-content", json.dumps(result))
+
+    def test_optional_timeline_retains_only_offsets_labels_and_counts(self):
+        now = [0]
+
+        def stage(secret):
+            now[0] += 5_000_000
+
+        timer = StageTimer(clock=lambda: now[0])
+        timer.watch(stage, kind="stage", label="tool")
+        with timer:
+            stage("private-sentinel")
+        self.assertNotIn("timeline", timer.snapshot())
+        result = timer.snapshot(include_timeline=True)
+        self.assertEqual(
+            result["timeline"]["intervals_ns"], [(0, 5_000_000, "tool", "stage", ("tool",))]
+        )
+        self.assertNotIn("sentinel", json.dumps(result))
+
+    def test_private_mcp_module_discovery_does_not_require_sys_modules(self):
+        import sys
+        import weakref
+
+        from tests.support.agents.performance.timer import retained_mcp_modules
+
+        class PrivateModule(ModuleType):
+            pass
+
+        module = PrivateModule("_synthetic_private_mcp")
+        module.__file__ = "/synthetic/branespace_mcp_http.py"
+        proxy = weakref.proxy(module)
+        self.assertNotIn(module.__name__, sys.modules)
+        found = retained_mcp_modules()
+        self.assertIn(module, found)
+        self.assertTrue(all(item is not proxy for item in found))
+
+
+class PromptBudgetTests(unittest.TestCase):
+    def sample(self, scenario="routed_mcp", *, send_ms=1, executions=1, rows=1, events=1):
+        return dict(
+            scenario=scenario,
+            state="completed",
+            durable_milestones=[{}] * events,
+            timer=dict(
+                stages=[dict(stage="input_admission", wall_ms=1)],
+                timeline=dict(
+                    markers_ns=dict(
+                        request_received=0,
+                        provider_request_sent=int(send_ms * 1_000_000),
+                        turn_completed=int((send_ms + 1) * 1_000_000),
+                    ),
+                    executions_ns=[(0, "input_admission", "digest")] * executions,
+                    rows_ns=[(0, rows)],
+                    intervals_ns=[],
+                ),
+            ),
+        )
+
+    def test_counts_separate_execution_from_fetch_and_clip_at_completed_turn(self):
+        from tests.support.agents.performance.budgets import sample_counts
+
+        sample = self.sample(send_ms=2)
+        timeline = sample["timer"]["timeline"]
+        timeline["executions_ns"] += [
+            (2_500_000, "input_claim", "other"),
+            (3_500_000, "unattributed", "after"),
+        ]
+        timeline["statements_ns"] = [(0, 1, "input_admission", "fetch")] * 10
+        timeline["rows_ns"] += [(2_500_000, 4), (3_500_000, 20)]
+        value = sample_counts(sample)
+        self.assertEqual(
+            (value["executions"], value["before_send_executions"], value["rows"]), (2, 1, 5)
+        )
+        self.assertEqual(value["stages"], {"input_admission": 1, "input_claim": 1})
+
+    def test_each_scenario_enforces_every_frozen_ceiling(self):
+        from tests.support.agents.performance.budgets import SCENARIOS, require_scenario_budget
+
+        for scenario, limits in SCENARIOS.items():
+            require_scenario_budget([self.sample(scenario) for _ in range(3)], scenario)
+            for field in ("executions", "rows", "events", "local_send_ms"):
+                values = {"send_ms" if field == "local_send_ms" else field: limits[field] + 1}
+                with (
+                    self.subTest(scenario=scenario, field=field),
+                    self.assertRaisesRegex(AssertionError, field),
+                ):
+                    require_scenario_budget(
+                        [self.sample(scenario, **values) for _ in range(3)], scenario
+                    )
+            with (
+                self.subTest(scenario=scenario, field="before_send"),
+                self.assertRaisesRegex(
+                    AssertionError,
+                    "before_send_executions",
+                ),
+            ):
+                require_scenario_budget(
+                    [
+                        self.sample(scenario, executions=limits["before_send_executions"] + 1)
+                        for _ in range(3)
+                    ],
+                    scenario,
+                )
+
+    def test_stage_limits_and_unknown_stage_cannot_hide_behind_total(self):
+        from tests.support.agents.performance.budgets import (
+            STAGE_EXECUTIONS,
+            require_scenario_budget,
+        )
+
+        for stage, limit in (*STAGE_EXECUTIONS.items(), ("unclassified_new_stage", 0)):
+            sample = self.sample(executions=0)
+            sample["timer"]["timeline"]["executions_ns"] = [(0, stage, "digest")] * (limit + 1)
+            with (
+                self.subTest(stage=stage),
+                self.assertRaisesRegex(AssertionError, "stage " + stage),
+            ):
+                require_scenario_budget([sample] * 3, "routed_mcp")
+
+    def test_three_samples_completion_and_scale_are_required(self):
+        from tests.support.agents.performance.budgets import (
+            require_scale_budget,
+            require_scenario_budget,
+        )
+
+        normal = [self.sample() for _ in range(3)]
+        require_scale_budget(normal, normal, normal)
+        with self.assertRaises(AssertionError):
+            require_scenario_budget(normal[:2], "routed_mcp")
+        failed = self.sample()
+        failed["state"] = "failed"
+        with self.assertRaises(AssertionError):
+            require_scenario_budget([failed, *normal[:2]], "routed_mcp")
+        large = [self.sample() for _ in range(3)]
+        for sample in large:
+            sample["timer"]["stages"][0]["wall_ms"] = 1.11
+        with self.assertRaisesRegex(AssertionError, "input_admission"):
+            require_scale_budget(normal, large, normal)
+        with self.assertRaisesRegex(AssertionError, "conversation growth"):
+            require_scale_budget(normal, normal, [self.sample(send_ms=302) for _ in range(3)])
+
+    def test_child_and_loopback_time_remain_in_local_fixture_budget(self):
+        from tests.support.agents.performance.budgets import sample_counts
+
+        sample = self.sample(send_ms=1501)
+        sample["timer"]["timeline"]["intervals_ns"] = [(0, 1_500_000_000, "context", "child", ())]
+        self.assertEqual(sample_counts(sample)["local_send_ms"], 1501)
+
+
+class CompleteMatrixBudgetTests(unittest.TestCase):
+    def test_missing_cases_are_failures_for_each_home_and_scenario(self):
+        from tests.support.agents.performance.budgets import SCENARIOS, require_matrix_budget
+
+        measured, failures = require_matrix_budget({})
+        self.assertFalse(measured)
+        for scenario in SCENARIOS:
+            for scale in ("small", "large", "short"):
+                self.assertTrue(
+                    any(item.startswith(scale + "-" + scenario + ":") for item in failures)
+                )
+            self.assertTrue(any(item.startswith(scenario + " scaling:") for item in failures))
+
+    def test_scenario_caps_are_at_least_as_strict_as_the_routed_reduction(self):
+        from tests.support.agents.performance.budgets import SCENARIOS
+
+        baseline = {
+            "fixed_basic": (3585, 25282, 1048, 2731.671),
+            "fixed_tools": (6357, 57614, 1050, 5044.298),
+            "routed_plain": (5877, 41843, 1869, 4151.877),
+        }
+        ratios = (1000 / 11651, 8000 / 90243, 200 / 2725, 1500 / 7160)
+        for scenario, before in baseline.items():
+            for name, previous, ratio in zip(
+                ("executions", "rows", "events", "local_send_ms"), before, ratios, strict=True
+            ):
+                self.assertLessEqual(SCENARIOS[scenario][name] / previous, ratio)

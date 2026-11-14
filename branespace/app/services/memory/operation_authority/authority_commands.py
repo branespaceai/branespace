@@ -8,7 +8,10 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
+from branespace.app.services.governance.permissions.storage import (
+    runtime_authority_snapshot,
+    runtime_authority_transaction,
+)
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationAuthorityCommandResult,
 )
@@ -229,6 +232,8 @@ def _grant_prepared_memory_operation_authority(
     command_origin: str | None,
     actor_id: str | None,
     runtime_snapshot: PluginRuntimeLoadingResult,
+    _storage_session=None,
+    _transaction_scope=None,
 ) -> MemoryOperationAuthorityCommandResult:
     """Grant one already profile-derived exact Memory participant."""
 
@@ -245,7 +250,7 @@ def _grant_prepared_memory_operation_authority(
             failure_reason=AUTHORITY_GRANT_FAILED_REASON,
             runtime_snapshot=runtime_snapshot,
         ),
-        actor_id=actor_id,
+        actor_id=actor_id, storage_session=_storage_session, transaction_scope=_transaction_scope,
     )
 
 
@@ -428,17 +433,28 @@ def _grant_authority(
     derived: _DerivedMemoryOperationAuthority,
     *,
     actor_id: str | None,
+    storage_session=None,
+    transaction_scope=None,
 ) -> MemoryOperationAuthorityCommandResult:
     binding, scope = _binding_and_scope(
         derived.prepared,
         failure_reason=AUTHORITY_GRANT_FAILED_REASON,
     )
     try:
-        with runtime_authority_transaction(
+        if (storage_session is None) != (transaction_scope is None):
+            raise TypeError("Memory authority requires the caller's active writer.")
+        owned = runtime_authority_transaction(
             home=derived.app_home,
             runtime_loading_result=derived.runtime,
             storage_provider=derived.storage_provider,
-        ) as (session, transaction):
+        ) if storage_session is None else runtime_authority_snapshot(
+            home=derived.app_home, runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+            storage_session=storage_session, transaction_scope=transaction_scope,
+        )
+        with owned as acquired:
+            session, transaction = (acquired if storage_session is None else
+                                    (acquired, transaction_scope))
             grant_store = session.scoped_permissions
             existing = grant_store.get(
                 caller_plugin_id=binding.caller_plugin_id,

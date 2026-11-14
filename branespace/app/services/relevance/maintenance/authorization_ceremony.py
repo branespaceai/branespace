@@ -300,7 +300,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
         expected_grant_state: RelevanceGrantState | None = None,
         expected_configuration_state=None,
         return_grant_state: bool = False,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> (
         RelevanceMaintenanceAuthorizationInspection
         | tuple[RelevanceMaintenanceAuthorizationInspection, RelevanceGrantState]
@@ -380,7 +380,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
         expected_grant_state: RelevanceGrantState | None = None,
         expected_configuration_state=None,
         return_grant_state: bool = False,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> (
         RelevanceMaintenanceAuthorizationInspection
         | tuple[RelevanceMaintenanceAuthorizationInspection, RelevanceGrantState]
@@ -468,7 +468,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
         *,
         expected_grant_state: RelevanceGrantState | None = None,
         expected_configuration=None,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> RelevanceGrantState:
         return self._mutate(
             lambda service, transaction: service.grant_in_current_transaction(
@@ -529,12 +529,12 @@ class RelevanceMaintenanceAuthorizationCeremony:
         expected_grant: ScopedPermissionGrant | None = None,
         expected_grant_state: RelevanceGrantState | None = None,
         expected_configuration=None,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> RelevanceGrantState:
         try:
             with self._storage.open() as storage, storage.transaction() as transaction:
                 if require_review_current is not None:
-                    require_review_current()
+                    require_review_current(storage_session=storage.source.session)
                 if expected_configuration is not None:
                     plugin_ids, configuration = expected_configuration
                     if _configuration_state(storage, plugin_ids) != configuration:
@@ -570,7 +570,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
                     if applied_state[0] != record or type(applied_state[1]) is not int:
                         raise ScopedPermissionValidationError("Permission readback changed.")
                 if require_review_current is not None:
-                    require_review_current()
+                    require_review_current(storage_session=storage.source.session)
                 # Return this writer's occurrence after commit, never a later read
                 # that could adopt a concurrent revoke/regrant as this command's work.
                 return applied_state

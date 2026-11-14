@@ -409,6 +409,41 @@ class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
             **kwargs,
         )
 
+    def test_inert_handle_and_metadata_do_not_acquire_authority_but_reads_do(self):
+        from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+            ProjectionStorageUnavailable,
+        )
+
+        _, sealed = self.sealed_route(
+            handler=lambda _request, _context: self.response, authority_kind="core_query",
+        )
+        operation = query_invocations._operation_binding_context(
+            request=self.request, sealed_route=sealed,
+        )
+        calls = []
+
+        def denied():
+            calls.append(True)
+            return False
+
+        context = self.binding._open(operation, query_text_inputs=("query",),
+                                     operation_authority_guard=denied)
+        self.addCleanup(context._revoke)
+        database = context.projection_storage
+        self.assertEqual(context.vector_space, self.binding.vector_space)
+        self.assertEqual(calls, [])
+        touched = []
+        with self.assertRaises(ProjectionStorageUnavailable):
+            database.with_snapshot(lambda _snapshot: touched.append(True))
+        self.assertEqual(touched, [])
+        self.assertEqual(calls, [True])
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            context.embed_query()
+        self.assertEqual(self.embed_calls, [])
+        context._revoke()
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            _ = context.projection_storage
+
     def test_completed_local_query_is_proven_only_after_its_context_is_revoked(self) -> None:
         retained: list[RelevanceQueryProviderContext] = []
         revoked_at_validation: list[bool] = []

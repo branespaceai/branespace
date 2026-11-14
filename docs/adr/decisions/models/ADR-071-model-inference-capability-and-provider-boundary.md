@@ -6,6 +6,16 @@ Date: 2026-07-01
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175:
+model-fact discovery may be retained across builds for an exact provider release,
+connection binding, model and authority scope. Only normalized model constraints
+and accounting identity are retained; never counts, requests or an allocation
+observed from a running model. Every distinct payload is still measured under
+fresh disclosure authority and re-proves the retained facts. A mismatch fails the
+current build and evicts discovery for a later build, without replay. Ambiguous
+allocation provenance prevents retention. Unchanged selections render once within
+a build; changed handles and compaction candidates retain distinct measurements.
+
 Clarified 2026-11-04 with ADR-121/175: constructing a bound inference child
 retains exact loaded publication and binding metadata without opening storage.
 Construction checks local identity and lifetime, grants no authority and advances

@@ -49,6 +49,15 @@ _SOURCES = (
     "relevance/0033_multimodal_vector_spaces",
     "relevance/0034_message_raster_facets",
     "relevance/0035_projection_no_entry",
+    "agents/0036_turn_work_heads",
+    "agents/0037_worker_wake_heads",
+    "substrate/0038_corpus_revision_heads",
+    "substrate/0039_event_correlations",
+    "agents/0040_agent_relation_targets",
+    "substrate/0041_queue_event_locators",
+    "agents/0042_input_inventory_changes",
+    "agents/0043_recovery_owner_lookup",
+    "context/0044_generation_evidence_lookup",
 )
 
 

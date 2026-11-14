@@ -1,7 +1,7 @@
 """MySQL identity lookups preserve typed, complete keys and canonical ordering."""
 
 from branespace.data_layer.mysql.database.statements import rows
-from branespace.data_layer.mysql.substrate.events import _event
+from branespace.data_layer.mysql.substrate.events import _correlation, _event
 
 
 def identity_match(field: str, parameter: str | None = None) -> str:
@@ -59,6 +59,7 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
     parameters = {f"kind{i}": kind for i, kind in enumerate(kinds)}
     placeholders = ",".join("%(" + key + ")s" for key in parameters)
     order = "ASC" if first else "DESC"
+    match = _correlation(field).replace(f"%({field})s", "%(identity)s")
     return tuple(
         _event(record)
         for record in rows(
@@ -67,7 +68,7 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
                 f"SELECT * FROM events WHERE event_type IN ("
                 f"{placeholders}"
                 f") AND "
-                f"{identity_match(field, 'identity')}"
+                f"{match}"
                 f" ORDER BY sequence "
                 f"{order}"
                 f" LIMIT %(limit)s"

@@ -104,6 +104,42 @@ class TurnObservationContract:
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.events.read_event_windows((window,)), ((first, second),))
 
+    def test_agent_event_window_correlations_are_exact_strings(self):
+        fields = ("agent_run_invocation_id", "child_model_invocation_id", "relation_type")
+        values = (7, True, ["chosen"], {"nested": "chosen"}, "chosen ", "CHOSEN", "chosen")
+        provider = self.event_provider()
+        expected = []
+        with provider.session() as session, session.transaction():
+            for field in fields:
+                for value in values:
+                    event = session.events.append(event_type="fixture.event.agent.window",
+                        actor_id="fixture.actor", source="fixture.test",
+                        payload={"schema_version": 1, field: value})
+                expected.append((event,))
+        windows = tuple(EventReadWindow(("fixture.event.agent.window",), 256,
+                                       **{field: "chosen"}) for field in fields)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.read_event_windows(windows), tuple(expected))
+
+    def test_native_identity_point_reads_preserve_types_order_and_duplicates(self):
+        if self.dialect not in {"mysql", "oracle", "sqlserver"}:
+            self.skipTest("This native point reader is owned by these three adapters.")
+        queries = import_module(f"branespace.data_layer.{self.dialect}.database.event_queries")
+        provider = self.event_provider()
+        values = (7, True, ["chosen"], "chosen ", "CHOSEN", "chosen", "chosen")
+        with provider.session() as session, session.transaction():
+            events = tuple(session.events.append(event_type="fixture.event.point",
+                actor_id="fixture.actor", source="fixture.test", payload={"run_id": value},
+            ) for value in values)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            def read(value, first, limit):
+                return queries.identity_facts(session._connection, ("fixture.event.point",),
+                    "run_id", value, first=first, limit=limit)
+
+            self.assertEqual(read("chosen", True, 2), events[-2:])
+            self.assertEqual(read("chosen", False, 1), (events[-1],))
+            self.assertEqual(read("missing", True, 2), ())
+
     def test_committed_events_share_point_sequence_and_batch_reads_across_native_owners(self):
         provider = self.event_provider()
         with provider.session() as session, session.transaction():
@@ -296,6 +332,74 @@ class TurnObservationContract:
             with patch.object(personal_reads, "_read", wraps=personal_reads._read) as acquired:
                 self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
                 self.assertEqual(acquired.call_count, 1)
+
+    def test_personal_inventory_batch_preserves_all_selected_records_with_three_reads(self):
+        if self.dialect not in ("sqlite", "oracle"):
+            self.skipTest("Other native inventories retain scalar acquisition.")
+        from types import SimpleNamespace
+
+        first = self.create()
+        expected = [turns.PersonalTurnContract._cancel_for_history(self, first)]
+        same_conversation = SimpleNamespace(session=SimpleNamespace(session_id=first.conversation_id))
+        for index in range(7):
+            with patch.object(turns, "create_session", return_value=same_conversation):
+                queued = self.create()
+            expected.append(self.claim(queued) if index == 6
+                            else turns.PersonalTurnContract._cancel_for_history(self, queued))
+        expected = tuple(expected)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            personal = session.personal_turns
+            with personal._snapshot(**self.args()) as current:
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with meter.enabled(), meter.measure("inventory"):
+                    facts = personal_reads._inventory_rows(
+                        session._connection, tuple(record.turn_id for record in expected),
+                        dialect=self.dialect,
+                    )
+                actual = tuple(personal._read_adapter._decode(
+                    personal, rows, self.principal, current,
+                    personal._ownership.get_owned(record.conversation_id, self.principal),
+                ) for record, rows in zip(expected, facts, strict=True))
+                self.assertEqual(actual, expected)
+                self.assertEqual(actual, tuple(personal._read(
+                    record.turn_id, self.principal, current,
+                ) for record in expected))
+                self.assertEqual(meter.report()["windows"]["inventory"]["product"]["execute"], 3)
+            with patch.object(personal_reads, "_inventory_rows", wraps=personal_reads._inventory_rows) as acquired:
+                self.assertEqual(personal.list_for_conversation(
+                    conversation_id=expected[0].conversation_id, limit=10, **self.args(),
+                ), expected)
+                self.assertEqual(personal.history_before(
+                    conversation_id=first.conversation_id, before_sequence=None,
+                    limit=100, **self.args(),
+                ), tuple(reversed(expected[:-1])))
+                self.assertEqual(acquired.call_count, 2)
+
+    def test_personal_inventory_batch_preserves_custom_reader_and_lifecycle_overflow(self):
+        if self.dialect not in ("sqlite", "oracle"):
+            self.skipTest("Other native inventories retain scalar acquisition.")
+        queued = self.create()
+        selectors = dict(conversation_id=queued.conversation_id, limit=10, **self.args())
+        with self.storage.session() as session, session.transaction():
+            personal = session.personal_turns
+            self.assertEqual(personal.list_for_conversation(**selectors), (queued,))
+            with (patch.object(personal, "_read_inventory_record", side_effect=RuntimeError("custom inventory")),
+                  self.assertRaisesRegex(RuntimeError, "custom inventory")):
+                personal.list_for_conversation(**selectors)
+            accepted = session.events.get_event(queued.accepted_event_id)
+            for _ in range(10):
+                session.events.append(event_type=accepted.event_type, actor_id=accepted.actor_id,
+                                      source=accepted.source, payload=accepted.payload | {
+                                          "submitted_message_id": str(uuid4()),
+                                      })
+            with self.assertRaises(AgentSessionTurnValidationError):
+                personal.list_for_conversation(**selectors)
+            with personal._snapshot(**self.args()) as current:
+                facts = personal_reads._inventory_rows(session._connection, (queued.turn_id,), dialect=self.dialect)
+                self.assertEqual(sum(row["record_role"] == "ctx_lifecycle" for row in facts[0]), 9)
+                with self.assertRaises(AgentSessionTurnValidationError):
+                    personal._read_adapter._decode(personal, facts[0], self.principal, current,
+                        personal._ownership.get_owned(queued.conversation_id, self.principal))
 
     def test_personal_composition_cannot_hide_removed_projection_or_ownership(self):
         queued, unowned = self.create(), self.create()

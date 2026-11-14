@@ -70,7 +70,7 @@ class _ToolOperationPresenterSessions:
             monotonic = owner._monotonic_snapshot()
             now = owner._utc_snapshot()
             for identity, record in tuple(self._records.items()):
-                self._active_locked(identity, record.job_id, now)
+                self._active_locked(identity, record.job_id, now, preliminary=True)
             if not self._parent_current_locked(parent, now):
                 raise _unavailable()
             existing = [record for record in self._records.values() if record.job_id == job_id]
@@ -125,12 +125,13 @@ class _ToolOperationPresenterSessions:
             self._issued.add(identity)
             return session
 
-    def resolve(self, *, job_id, presenter_session_id, for_review=False):
+    def resolve(self, *, job_id, presenter_session_id, for_review=False, preliminary=False):
         job_id = _uuid("job_id", job_id)
         identity = _uuid("presenter_session_id", presenter_session_id)
         with self._owner._lock:
             record = self._active_locked(
-                identity, job_id, self._owner._utc_snapshot(), for_review=for_review
+                identity, job_id, self._owner._utc_snapshot(), for_review=for_review,
+                preliminary=preliminary and not for_review,
             )
             return None if record is None else record.binding
 
@@ -138,7 +139,7 @@ class _ToolOperationPresenterSessions:
         job_id = _uuid("job_id", job_id)
         identity = _uuid("presenter_session_id", presenter_session_id)
         with self._owner._lock:
-            record = self._active_locked(identity, job_id, self._owner._utc_snapshot())
+            record = self._active_locked(identity, job_id, self._owner._utc_snapshot(), preliminary=True)
             return (
                 None if record is None else _public_metadata(job_id, record.parent, record.binding)
             )
@@ -153,7 +154,7 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return True
 
-    def run_while_active(self, *, job_id, binding, operation, for_review=False):
+    def run_while_active(self, *, job_id, binding, operation, for_review=False, preliminary=False):
         if type(binding) is not WebShellPresenterSessionBinding or not callable(operation):
             raise _unavailable()
         job_id = _uuid("job_id", job_id)
@@ -163,22 +164,23 @@ class _ToolOperationPresenterSessions:
                 job_id,
                 self._owner._utc_snapshot(),
                 for_review=for_review,
+                preliminary=preliminary and not for_review,
             )
             if record is None or record.binding != binding:
                 raise _unavailable()
             return operation()
 
-    def _parent_current_locked(self, parent, now):
+    def _parent_current_locked(self, parent, now, *, preliminary=False):
         owner = self._owner
-        record = owner._active_record(parent.presenter_session_id, now=now)
+        record = owner._live_record(parent.presenter_session_id, now=now)
         return (
             record is not None
             and record.binding == parent
             and _timestamp("issued_at", parent.issued_at) <= now
-            and owner._presenter_authority_is_active(parent)
+            and owner._presenter_authority_is_active(parent, preliminary=preliminary)
         )
 
-    def _active_locked(self, identity, job_id, now, *, for_review=False):
+    def _active_locked(self, identity, job_id, now, *, for_review=False, preliminary=False):
         record = self._records.get(identity)
         if record is None or record.job_id != job_id:
             return None
@@ -192,7 +194,7 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return None
         record.last_monotonic = monotonic
-        if not self._parent_current_locked(record.parent, now):
+        if not self._parent_current_locked(record.parent, now, preliminary=preliminary):
             # A failed binding read denies this use without proving retirement.
             # Keep the original deadline and nonces; never follow a new parent.
             parent = self._owner._sessions.get(record.parent.presenter_session_id)

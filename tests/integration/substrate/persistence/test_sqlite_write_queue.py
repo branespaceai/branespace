@@ -100,6 +100,29 @@ class SQLiteWriteQueueTests(unittest.TestCase):
         with write_queue._registry.condition:
             self.assertEqual(write_queue._registry.entries, {})
 
+    def test_deferred_writer_uses_zero_begin_wait_and_restores_original_timeout(self):
+        with closing(self._connect()) as blocked, closing(self._connect()) as other:
+            manager = SQLiteUnitOfWork(blocked)
+            other.execute("BEGIN IMMEDIATE")
+            try:
+                with (
+                    self.assertRaises(sqlite3.OperationalError),
+                    manager.transaction(defer_unstarted=True),
+                ):
+                    self.fail("A contended writer entered its body")
+                self.assertFalse(blocked.in_transaction)
+                self.assertEqual(blocked.begin_timeouts, [0])
+                self.assertEqual(blocked.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+            finally:
+                other.execute("ROLLBACK")
+            with manager.transaction(defer_unstarted=True):
+                self.assertEqual(blocked.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+                blocked.execute("INSERT INTO records VALUES ('accepted once')")
+            self.assertEqual(blocked.begin_timeouts, [0, 0])
+            with manager.transaction():
+                self.assertGreater(blocked.begin_timeouts[-1], 0)
+                self.assertEqual(blocked.execute("SELECT COUNT(*) FROM records").fetchone()[0], 1)
+
     def _wait_for_tickets(self, count):
         registry = write_queue._registry
         with registry.condition:

@@ -17,7 +17,11 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
-from branespace.app.services.agents.conversations.messages.content import MessageContentReader
+from branespace.app.services.agents.conversations.messages.content import (
+    MessageContentDecode,
+    MessageContentReader,
+    message_content_batch,
+)
 from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
@@ -42,9 +46,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
-    message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import (
+    MAX_CONTENT_BATCH_ITEM_BYTES,
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
@@ -58,6 +62,26 @@ from branespace.kernel.ports.substrate.relations import (
 )
 
 __all__: tuple[str, ...] = ()
+
+
+def _read_history_content(reader, object_id):
+    """Read small exact bodies once; preserve full coverage for larger bodies.
+
+    The content port verifies both the reference and stored size/hash on read.
+    Metadata is needed only to bound a body beyond the small initial probe.
+    """
+    content = reader.get_bounded(object_id, max_bytes=MAX_CONTENT_BATCH_ITEM_BYTES)
+    if content is not None:
+        if len(content) > MAX_CONTENT_BATCH_ITEM_BYTES:
+            raise ObjectStoreIntegrityError("Conversation history read exceeded its bound.")
+        return content
+    metadata = reader.inspect_metadata(object_id)
+    content = reader.get_bounded(object_id, max_bytes=metadata.size_bytes)
+    if content is None or len(content) != metadata.size_bytes:
+        raise AgentSessionUnavailable(
+            "a selected conversation history object changed during materialization."
+        )
+    return content
 
 
 def iter_history_before(read_page, *, conversation_id, before_sequence, **scope):
@@ -97,77 +121,82 @@ def _materialize_bounded_conversation_history(
         ]
     ] = []
 
-    for candidate in candidates:
-        _require_history_candidate_graph(
-            branes=branes,
-            relations=relations,
-            conversation_id=conversation_id,
-            candidate=candidate,
+    _require_history_candidate_graphs(
+        branes=branes,
+        relations=relations,
+        conversation_id=conversation_id,
+        candidates=candidates,
+    )
+    selectors = tuple(
+        (message, value)
+        for candidate in candidates
+        for message, value in (
+            (candidate.submitted_message_id, candidate.submitted_content_object_id),
+            (candidate.output_message_id, candidate.output_content_object_id),
         )
-        message_ids = [candidate.submitted_message_id]
-        object_ids = [candidate.submitted_content_object_id]
-        if candidate.output_content_object_id is not None:
-            object_ids.append(candidate.output_content_object_id)
-            message_ids.append(candidate.output_message_id)
-        try:
-            selected_objects = tuple(ObjectId(value) for value in object_ids)
-            readers = tuple(MessageContentReader(objects, identity) for identity in message_ids)
-            metadata = tuple(
-                reader.inspect_metadata(value)
-                for reader, value in zip(readers, selected_objects, strict=True)
-            )
-        except (ValueError, OSError, ObjectNotFoundError, ObjectStoreIntegrityError) as exc:
-            raise AgentSessionUnavailable(
-                "a selected conversation history object is unavailable."
-            ) from exc
-        turn_object_bytes = sum(item.size_bytes for item in metadata)
-        try:
-            messages, turn_text_characters = [], 0
-            for index, (reader, object_id, item) in enumerate(
-                zip(readers, selected_objects, metadata, strict=True)
-            ):
-                content = reader.get_bounded(object_id, max_bytes=item.size_bytes)
-                if content is None or len(content) != item.size_bytes:
-                    raise AgentSessionUnavailable(
-                        "a selected conversation history object changed during materialization."
-                    )
-                payload = message_content_payload_from_bytes(content)
-                blocks = tuple(block["text"] for block in payload["blocks"])
-                text = "\n\n".join(blocks)
-                encoded = text.encode("utf-8")
-                turn_text_characters += sum(map(len, blocks))
-                messages.append(
-                    AgentRunConversationHistorySourceMessage(
-                        message_id=message_ids[index],
-                        role="user" if index == 0 else "assistant",
-                        text_blocks=() if defer_bodies else blocks,
-                        content_object_id=str(object_id),
-                        text_metadata=(len(text), len(encoded), sha256(encoded).hexdigest())
-                        if defer_bodies
-                        else None,
-                    )
+        if message is not None
+    )
+    with message_content_batch(objects, selectors) as content_store:
+        decoded = MessageContentDecode()
+        for candidate in candidates:
+            message_ids = [candidate.submitted_message_id]
+            object_ids = [candidate.submitted_content_object_id]
+            if candidate.output_content_object_id is not None:
+                object_ids.append(candidate.output_content_object_id)
+                message_ids.append(candidate.output_message_id)
+            try:
+                selected_objects = tuple(ObjectId(value) for value in object_ids)
+                readers = tuple(
+                    MessageContentReader(content_store, identity) for identity in message_ids
                 )
-                # The next source may be large; do not retain its predecessor.
-                del content, payload, blocks, text, encoded
-        except AgentSessionError:
-            raise
-        except (
-            OSError,
-            ObjectNotFoundError,
-            ObjectStoreIntegrityError,
-            MessageContentValidationError,
-        ) as exc:
-            raise AgentSessionUnavailable(
-                "a selected conversation history message is malformed."
-            ) from exc
-        selected.append(
-            (
-                candidate,
-                tuple(messages),
-                turn_object_bytes,
-                turn_text_characters,
+            except (ValueError, OSError, ObjectNotFoundError, ObjectStoreIntegrityError) as exc:
+                raise AgentSessionUnavailable(
+                    "a selected conversation history object is unavailable."
+                ) from exc
+            try:
+                messages, turn_text_characters, turn_object_bytes = [], 0, 0
+                for index, (reader, object_id) in enumerate(
+                    zip(readers, selected_objects, strict=True)
+                ):
+                    content = _read_history_content(reader, object_id)
+                    turn_object_bytes += len(content)
+                    blocks = decoded.blocks(content)
+                    text = "\n\n".join(blocks)
+                    encoded = text.encode("utf-8")
+                    turn_text_characters += sum(map(len, blocks))
+                    messages.append(
+                        AgentRunConversationHistorySourceMessage(
+                            message_id=message_ids[index],
+                            role="user" if index == 0 else "assistant",
+                            text_blocks=() if defer_bodies else blocks,
+                            content_object_id=str(object_id),
+                            text_metadata=(len(text), len(encoded), sha256(encoded).hexdigest())
+                            if defer_bodies
+                            else None,
+                        )
+                    )
+                    # The next source may be large; do not retain its predecessor.
+                    del content, blocks, text, encoded
+            except AgentSessionError:
+                raise
+            except (
+                ValueError,
+                OSError,
+                ObjectNotFoundError,
+                ObjectStoreIntegrityError,
+                MessageContentValidationError,
+            ) as exc:
+                raise AgentSessionUnavailable(
+                    "a selected conversation history message is malformed."
+                ) from exc
+            selected.append(
+                (
+                    candidate,
+                    tuple(messages),
+                    turn_object_bytes,
+                    turn_text_characters,
+                )
             )
-        )
     ordered = tuple(reversed(selected))
     source_messages: list[AgentRunConversationHistorySourceMessage] = []
     selected_turns: list[Mapping[str, Any]] = []
@@ -201,13 +230,22 @@ def _materialize_bounded_conversation_history(
     )
 
 
-def _require_history_candidate_graph(
-    *,
-    branes: BraneStore,
-    relations: RelationStore,
-    conversation_id: str,
-    candidate: ConversationHistoryTurnCandidate,
-) -> None:
+def _require_history_candidate_graph(*, branes, relations, conversation_id, candidate):
+    return _require_history_candidate_graphs(
+        branes=branes,
+        relations=relations,
+        conversation_id=conversation_id,
+        candidates=(candidate,),
+    )
+
+
+def _require_history_candidate_graphs(*, branes, relations, conversation_id, candidates):
+    for candidate in candidates:
+        _require_history_candidate_state(candidate)
+    _require_history_graphs(branes, relations, conversation_id, candidates)
+
+
+def _require_history_candidate_state(candidate):
     completed = candidate.state is AgentSessionTurnState.COMPLETED
     if candidate.state not in {
         AgentSessionTurnState.COMPLETED,
@@ -222,24 +260,23 @@ def _require_history_candidate_graph(
         candidate.output_message_id is not None or candidate.output_content_object_id is not None
     ):
         raise AgentSessionUnavailable("unfinished assistant context is forbidden.")
-    _require_turn_content_graph(
-        branes=branes, relations=relations, conversation_id=conversation_id, candidate=candidate
-    )
 
 
 def _require_turn_content_graph(*, branes, relations, conversation_id, candidate):
-    """Prove text graph custody for an exact, already validated turn record."""
+    _require_history_graphs(branes, relations, conversation_id, (candidate,))
+
+
+def _history_graph_selectors(conversation_id, candidate):
+    """Exact required projections and relations; this creates no authority."""
     completed = candidate.state is AgentSessionTurnState.COMPLETED
     if completed != (candidate.output_message_id is not None):
         raise AgentSessionUnavailable("Turn output graph does not match its canonical state.")
     if (candidate.output_message_id is None) != (candidate.output_content_object_id is None):
         raise AgentSessionUnavailable("Turn output graph is incomplete.")
-    conversation = branes.get_brane(conversation_id)
-    turn = branes.get_brane(candidate.turn_id)
-    if conversation is None or conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-        raise AgentSessionUnavailable("conversation history owner is unavailable.")
-    if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
-        raise AgentSessionUnavailable("a conversation history turn is unavailable.")
+    required_branes = [
+        (conversation_id, CORE_CONVERSATION_BRANE_TYPE),
+        (candidate.turn_id, CORE_CONVERSATION_TURN_BRANE_TYPE),
+    ]
     required_relations = [
         (
             CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
@@ -266,12 +303,19 @@ def _require_turn_content_graph(*, branes, relations, conversation_id, candidate
         )
     windows = []
     if not completed:
-        windows.append((RelationTargetWindow("brane", candidate.turn_id,
-            (CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,), 1), 0))
+        windows.append(
+            (
+                RelationTargetWindow(
+                    "brane",
+                    candidate.turn_id,
+                    (CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,),
+                    1,
+                ),
+                0,
+            )
+        )
     for message_id, object_id, role_relation in messages:
-        message = branes.get_brane(message_id)
-        if message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE:
-            raise AgentSessionUnavailable("a conversation history message is unavailable.")
+        required_branes.append((message_id, CORE_MESSAGE_BRANE_TYPE))
         required_relations.extend(
             (
                 (
@@ -302,26 +346,91 @@ def _require_turn_content_graph(*, branes, relations, conversation_id, candidate
                 ),
             )
         )
-        windows.extend((RelationTargetWindow(target.value, identity, (kind,), 2), 1)
+        windows.extend(
+            (RelationTargetWindow(target.value, identity, (kind,), 2), 1)
             for kind, targets in (
-                (role_relation, ((RelationTargetType.BRANE, candidate.turn_id),
-                    (RelationTargetType.BRANE, message_id))),
-                (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    ((RelationTargetType.BRANE, message_id),)),
-            ) for target, identity in targets)
-    matches = tuple(RelationMatch(kind, participants) for kind, participants in required_relations)
-    selectors = tuple(window for window, _ in windows) + matches
+                (
+                    role_relation,
+                    (
+                        (RelationTargetType.BRANE, candidate.turn_id),
+                        (RelationTargetType.BRANE, message_id),
+                    ),
+                ),
+                (
+                    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    ((RelationTargetType.BRANE, message_id),),
+                ),
+            )
+            for target, identity in targets
+        )
+    selectors = [window for window, _ in windows]
+    expected = [(count, "window", None) for _, count in windows]
+    # A uniqueness window already returns the complete relation. When it has
+    # exactly one row, check its participants directly instead of querying the
+    # same relation a second time. Both checks share this one acquisition; no
+    # fact survives a callback, mutation, transaction or authority boundary.
+    unique = {
+        (window.relation_types[0], window.target_type, window.target_id): index
+        for index, (window, count) in enumerate(windows)
+        if count == 1
+    }
+    for kind, participants in required_relations:
+        index = next(
+            (
+                unique[key]
+                for participant in participants
+                if (key := (kind, participant.target_type.value, participant.target_id)) in unique
+            ),
+            None,
+        )
+        if index is None:
+            selectors.append(RelationMatch(kind, participants))
+            expected.append((1, "match", None))
+        else:
+            expected[index] = (1, "window", participants)
+    return required_branes, tuple(selectors), tuple(expected)
+
+
+def _require_history_graphs(branes, relations, conversation_id, candidates):
+    plans = tuple(_history_graph_selectors(conversation_id, candidate) for candidate in candidates)
+    required = tuple(item for brane_set, _, _ in plans for item in brane_set)
+    identities = tuple(dict.fromkeys(identity for identity, _ in required))
+    read = getattr(branes, "get_branes", None)
+    values = (
+        read(identities)
+        if callable(read)
+        else tuple(branes.get_brane(identity) for identity in identities)
+    )
+    if len(values) != len(identities):
+        raise AgentSessionUnavailable("conversation history brane evidence is incomplete.")
+    found = dict(zip(identities, values, strict=True))
+    if any(
+        found[identity] is None
+        or found[identity].id != identity
+        or found[identity].brane_type != kind
+        for identity, kind in required
+    ):
+        raise AgentSessionUnavailable("a conversation history brane is unavailable.")
+    selectors = tuple(selector for _, group, _ in plans for selector in group)
+    expected_counts = tuple(count for _, _, counts in plans for count in counts)
     facts = _history_relation_sets(relations, selectors)
     if len(facts) != len(selectors):
         raise AgentSessionUnavailable("conversation history graph evidence is incomplete.")
-    for index, (_, expected) in enumerate(windows):
-        matching = facts[index]
+    for selector, matching, (expected, kind, participants) in zip(
+        selectors, facts, expected_counts, strict=True
+    ):
         if len(matching) != expected:
             raise AgentSessionUnavailable(
-                "unfinished conversation history has generated output." if expected == 0 else
-                "a conversation history graph has competing relations.")
-    for matching in facts[len(windows):]:
-        if len(matching) != 1:
+                "unfinished conversation history has generated output."
+                if expected == 0
+                else "a conversation history graph has competing relations."
+                if kind == "window"
+                else "a conversation history graph is incomplete."
+            )
+        if participants is not None and (
+            matching[0].relation_type != selector.relation_types[0]
+            or matching[0].participants != participants
+        ):
             raise AgentSessionUnavailable("a conversation history graph is incomplete.")
 
 

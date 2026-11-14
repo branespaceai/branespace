@@ -8,7 +8,6 @@ and transfer the prepared custody before creating a worker or dispatching effect
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
@@ -45,7 +44,6 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
-from branespace.app.services.agents.tools.preparation.storage import profile_read_session
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
@@ -132,6 +130,11 @@ class PreparedFunctionToolInitialConsent:
         try:
             if _transaction_scope is not None and _storage_session is None:
                 raise ValueError
+            if _storage_session is None:
+                from .initial_observation import require_consent_in_owned_read
+
+                if require_consent_in_owned_read(self, now=now):
+                    return
             issued = _instant(now)
             plan = self.prepare_result.plan.payload
             agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
@@ -262,9 +265,9 @@ def _prepare_initial_consent(**inputs):
     from .initial_observation import owned_initial_observation
 
     try:
-        with owned_initial_observation(inputs) as (session, readiness):
+        with owned_initial_observation(inputs) as (session, readiness, scope):
             return _prepare_initial_consent_in_storage(
-                **inputs, _storage_session=session,
+                **inputs, _storage_session=session, _transaction_scope=scope,
                 **({} if readiness is None else {"_readiness": readiness}),
             )
     except Exception:
@@ -288,7 +291,9 @@ def _prepare_initial_consent_in_storage(
     response_construction=None,
     require_remote_presenter=False,
     _storage_session=None,
+    _transaction_scope=None,
     _readiness=None,
+    _expected_unbound_turn=None,
 ) -> PreparedFunctionToolInitialConsent:
     """The entrypoint selects a surface; actual computer custody must agree."""
     memory_owner = None
@@ -319,14 +324,13 @@ def _prepare_initial_consent_in_storage(
             else "local.cli"
         )
         issued = _instant(now)
-        with (
-            profile_read_session(profile.home, profile.agent.generation)
-            if _storage_session is None else nullcontext(_storage_session)
-        ) as session:
-            model_policy = session.agent_run_policy.inspect()
         if _storage_session is None:
-            binding = profile.bind(computer=computer, memory=memory)
+            from .initial_observation import prepare_policy_binding
+
+            model_policy, binding = prepare_policy_binding(
+                profile, computer, memory, expected_turn=_expected_unbound_turn)
         else:
+            model_policy = _storage_session.agent_run_policy.inspect()
             # The closed owner constructs detached candidates, then validates
             # their complete current authority once before releasing the result.
             binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
@@ -512,6 +516,7 @@ def _prepare_initial_consent_in_storage(
                 request=AgentRunRequest.from_sequential_payload(request),
                 command_origin=origin,
                 remote=remote,
+                expected_turn=_expected_unbound_turn,
             )
         result = PreparedFunctionToolInitialConsent(
             profile,
@@ -531,11 +536,19 @@ def _prepare_initial_consent_in_storage(
             ),
             remote=remote,
         )
-        result.require_current(
-            now=issued,
-            **({} if _storage_session is None else {"_storage_session": _storage_session}),
-            **({} if _readiness is None else {"_readiness": _readiness}),
-        )
+        if _expected_unbound_turn is None:
+            result.require_current(
+                now=issued,
+                **({} if _storage_session is None else {"_storage_session": _storage_session}),
+                **({} if _readiness is None else {"_readiness": _readiness}),
+            )
+        else:
+            from .initial_observation import require_consent_for_turn
+
+            require_consent_for_turn(
+                result, expected=_expected_unbound_turn, now=issued,
+                storage_session=_storage_session, transaction_scope=_transaction_scope,
+            )
         return result
     except Exception:
         if memory_owner is not None:

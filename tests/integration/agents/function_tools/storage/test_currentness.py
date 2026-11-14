@@ -252,6 +252,87 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         self.assertEqual(self.requests(), [])
         self.assertEqual(self.durable_moves(), ())
 
+    def test_read_boundary_uses_its_owned_snapshot_for_profile_metadata(self):
+        self.arrange()
+        tracker = self.profile._configuration.lease._owner._tracker
+        with (
+            self.storage.read("fixture_owned_profile_read") as phase,
+            patch.object(
+                tracker, "changes_since", side_effect=AssertionError("independent Profile read")
+            ),
+        ):
+            evidence = self.outer.read_current_boundary(None, (), phase=phase)
+        self.assertIs(evidence.runtime, self.profile.agent.generation)
+        self.assertEqual(self.requests(), [])
+
+    def test_read_boundary_observes_revocation_after_previous_snapshot_closed(self):
+        self.arrange()
+        with self.storage.read("fixture_profile_before_revocation") as phase:
+            self.outer.read_current_boundary(None, (), phase=phase)
+        self.revoke_model()
+        with (
+            self.storage.read("fixture_profile_after_revocation") as phase,
+            self.assertRaises(FunctionToolSessionUnavailable),
+        ):
+            self.outer.read_current_boundary(None, (), phase=phase)
+        self.assertEqual(self.requests(), [])
+
+    def test_custom_composition_keeps_independent_profile_observations(self):
+        self.arrange()
+        selected = type(self.outer._selected)
+        composition = selected.composition
+        tracker = self.profile._configuration.lease._owner._tracker
+
+        def callback(owner, *args, **kwargs):
+            return composition(owner, *args, **kwargs)
+
+        with (
+            self.storage.read("fixture_custom_profile_read") as phase,
+            patch.object(selected, "composition", callback),
+            patch.object(tracker, "changes_since", wraps=tracker.changes_since) as reads,
+        ):
+            self.outer.read_current_boundary(None, (), phase=phase)
+        self.assertGreaterEqual(reads.call_count, 2)
+
+    def test_custom_composition_cannot_change_profile_during_read(self):
+        self.arrange()
+        selected = type(self.outer._selected)
+        composition = selected.composition
+
+        def callback(owner, *args, **kwargs):
+            result = composition(owner, *args, **kwargs)
+            object.__setattr__(self.profile, "worker_settings", {"unexpected": True})
+            return result
+
+        with (
+            self.storage.read("fixture_changed_profile_read") as phase,
+            patch.object(selected, "composition", callback),
+            self.assertRaises(FunctionToolSessionUnavailable),
+        ):
+            self.outer.read_current_boundary(None, (), phase=phase)
+        self.assertEqual(self.requests(), [])
+
+    def test_post_write_boundary_uses_fresh_readers_and_observes_grant_revocation(self):
+        self.arrange()
+        for revoked in (False, True):
+            if revoked:
+                self.revoke_model()
+            with self.storage.write("fixture_post_write_authority") as phase:
+                session, scope = phase.session, phase.scope
+                session.events.append_in_current_transaction(
+                    scope=scope, event_type="fixture.unrelated", source="fixture",
+                    actor_id="fixture.operator", payload={},
+                )
+                with (
+                    patch.object(
+                        session, "read_function_tool_invocation_currentness",
+                        side_effect=AssertionError("Cannot reuse initial admission after a write"),
+                    ),
+                    self.assertRaises(FunctionToolSessionUnavailable) if revoked else nullcontext(),
+                ):
+                    self.outer.read_current_boundary(scope, (), phase=phase)
+        self.assertEqual(self.requests(), [])
+
     def test_real_worker_model_callback_checks_currentness_and_delivers_one_settled_move(self):
         self.arrange()
         self.execute()

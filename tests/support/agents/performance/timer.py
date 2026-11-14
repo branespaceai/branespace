@@ -1,0 +1,386 @@
+"""Content-free stage timing without replacing guarded production functions.
+
+Python monitoring observes selected code objects, including imported aliases.
+It never changes their identity, which matters to native acquisition fast paths.
+Intervals are unioned: nested decoding and concurrent work are not added twice.
+SQL text and parameters are neither retained nor emitted by this timer.
+"""
+
+import gc
+import re
+import sys
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from hashlib import sha256
+from threading import RLock, get_ident
+from time import perf_counter_ns
+from types import ModuleType
+
+
+def _duration(intervals):
+    total, low, high = 0, None, None
+    for start, stop in sorted(intervals):
+        if low is None:
+            low, high = start, stop
+        elif start <= high:
+            high = max(high, stop)
+        else:
+            total += high - low
+            low, high = start, stop
+    return total + (0 if low is None else high - low)
+
+
+@dataclass(frozen=True)
+class _Watch:
+    kind: str
+    label: str
+
+
+class StageTimer:
+    """One bounded diagnostic run, explicitly installed by the test runner.
+
+    Stage times are inclusive wall intervals. Components and remainder are
+    interval unions within each stage, so overlapping components are exposed
+    separately and are not incorrectly summed into elapsed latency.
+    """
+
+    def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None):
+        self._clock, self._limit = clock, maximum_intervals
+        self._lock = RLock()
+        self._watches, self._active = {}, {}
+        self._stacks = defaultdict(list)
+        self._intervals, self._marks = [], {}
+        self._rows, self._calls = Counter(), Counter()
+        self._statements = Counter()
+        self._statement_time, self._statement_rows = Counter(), Counter()
+        self._cursor_statements = {}
+        self._statement_sites = {}
+        self._statement_intervals = []
+        self._execution_receipts = []
+        self._tool = None
+        self._start = self._stop = None
+        self._overflow = False
+        self._model_ports = frozenset()
+        self._row_receipts = []
+        self._stage_sites = Counter()
+        self._failures = []
+        self._observe_statement = observe_statement
+        self._native_statement_methods = {}
+
+    def watch_native_statement(self, function):
+        # python-oracledb 26 shares one sync wrapper and does not execute its
+        # wrapped documentation function. Observe the real wrapper and admit
+        # only the exact five method closures registered by the caller.
+        closure = dict(zip(function.__code__.co_freevars, function.__closure__ or (), strict=True))
+        if "f" in closure:
+            self._native_statement_methods[id(closure["f"].cell_contents)] = function.__name__
+            self.watch(function, kind="native_statement", label="native_cursor")
+        else:
+            self.watch(function, kind="native_statement", label=function.__name__)
+
+    def watch(self, function, *, kind, label):
+        if self._tool is not None:
+            raise RuntimeError("Register timer boundaries before starting it.")
+        if kind not in {"stage", "decode", "statement", "native_statement", "cursor_next", "child", "send", "network"}:
+            raise ValueError("Unknown diagnostic interval kind.")
+        if re.fullmatch(r"[a-z][a-z0-9_.-]{0,99}", label) is None:
+            raise ValueError("Diagnostic labels must be fixed content-free names.")
+        code = function.__code__
+        if code in self._watches and self._watches[code] != _Watch(kind, label):
+            raise ValueError("A diagnostic function has conflicting boundaries.")
+        self._watches[code] = _Watch(kind, label)
+
+    def model_ports(self, ports):
+        if self._tool is not None or any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
+            raise ValueError("Model transport ports must be configured before timing.")
+        self._model_ports = frozenset(ports)
+
+    def mark(self, name):
+        if name not in {"request_received", "model_claim", "provider_request_sent", "classifier_request_sent",
+                        "job_terminal", "turn_completed"}:
+            raise ValueError("Unknown timing marker.")
+        with self._lock:
+            self._marks.setdefault(name, self._clock())
+
+    def _enter(self, code, offset):
+        watch = self._watches.get(code)
+        if watch is None:
+            return
+        frame = sys._getframe(1)
+        if frame.f_code is not code:
+            raise RuntimeError("Monitoring did not expose the observed frame.")
+        kind, label, statement = watch.kind, watch.label, None
+        native_cursor = None
+        if kind == "native_statement":
+            # Oracle admission/cleanup also execute on the private native
+            # connection before/after a repository lease. Observe those calls
+            # without counting a leased call twice or replacing driver methods.
+            if any(self._active[item][1] in {"statement", "cursor_next"}
+                   for item in self._stacks[get_ident()]):
+                return
+            if label == "native_cursor":
+                label = self._native_statement_methods.get(id(frame.f_locals.get("f")))
+                if label is None:
+                    return
+            native_cursor = frame.f_locals["self"]
+            kind = "statement"
+        if kind == "stage":
+            sites, caller = [], frame.f_back
+            while caller is not None and len(sites) < 8:
+                module = caller.f_globals.get("__name__", "")
+                if module.startswith("branespace."):
+                    sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
+                caller = caller.f_back
+            self._stage_sites[(label, tuple(sites))] += 1
+        if kind == "statement":
+            call = frame.f_locals.get("call")
+            method = label if native_cursor is not None else getattr(call, "__name__", "")
+            if method not in {"execute", "executemany", "fetchone", "fetchmany", "fetchall"}:
+                return
+            label = method
+            arguments = (frame.f_locals.get("args", ()) if watch.label == "native_cursor"
+                         or native_cursor is None else
+                         (frame.f_locals.get("statement"), frame.f_locals.get("parameters")))
+            cursor = native_cursor if native_cursor is not None else getattr(call, "__self__", None)
+            if method in {"execute", "executemany"} and arguments and type(arguments[0]) is str:
+                statement = sha256(arguments[0].encode()).hexdigest()
+                self._cursor_statements[id(cursor)] = statement
+                if self._observe_statement is not None:
+                    self._observe_statement(arguments, many=method == "executemany")
+            else:
+                statement = self._cursor_statements.get(id(cursor))
+        if kind == "cursor_next":
+            statement = self._cursor_statements.get(id(frame.f_locals["self"]._native))
+        if kind == "send":
+            connection = frame.f_locals.get("self")
+            if getattr(connection, "host", None) not in {"127.0.0.1", "localhost", "::1"}:
+                return
+            if getattr(connection, "port", None) not in self._model_ports:
+                return
+            if getattr(connection, "_buffer", ())[:1] == [b"POST /route HTTP/1.1"]:
+                label = "classifier_request"
+        thread, identity, now = get_ident(), id(frame), self._clock()
+        with self._lock:
+            stack = self._stacks[thread]
+            parents = tuple(dict.fromkeys(self._active[item][2] for item in stack
+                                          if self._active[item][1] == "stage"))
+            if kind == "stage":
+                parents = (*parents, label)
+            parents = tuple(dict.fromkeys(parents)) or ("unattributed",)
+            stage = parents[-1]
+            if statement is not None and (stage, statement) not in self._statement_sites:
+                sites, caller = [], frame.f_back
+                while caller is not None and len(sites) < 8:
+                    module = caller.f_globals.get("__name__", "")
+                    if module.startswith("branespace."):
+                        sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
+                    caller = caller.f_back
+                self._statement_sites[(stage, statement)] = sites
+            self._active[identity] = (now, kind, label, stage, statement, thread, parents)
+            stack.append(identity)
+            self._calls[(stage, kind, label)] += 1
+
+    def _leave(self, code, offset, result=None):
+        if code not in self._watches:
+            return
+        self._finish(id(sys._getframe(1)), result, failed=False)
+
+    def _unwind(self, code, offset, error):
+        if code in self._watches:
+            watch = self._watches[code]
+            if watch.kind == "stage" and len(self._failures) < 64:
+                frames, current = [], error.__traceback__
+                while current is not None:
+                    frame = current.tb_frame
+                    module = frame.f_globals.get("__name__", "")
+                    if module.startswith("branespace."):
+                        frames.append(f"{module}:{frame.f_code.co_name}:{current.tb_lineno}")
+                    current = current.tb_next
+                self._failures.append(dict(stage=watch.label,
+                    error_type=type(error).__name__, source_sites=frames[-12:]))
+            self._finish(id(sys._getframe(1)), None, failed=True)
+
+    def _finish(self, identity, result, *, failed):
+        now = self._clock()
+        with self._lock:
+            current = self._active.pop(identity, None)
+            if current is None:
+                return
+            start, kind, label, stage, statement, thread, parents = current
+            self._stacks[thread].remove(identity)
+            if len(self._intervals) >= self._limit:
+                self._overflow = True
+            else:
+                self._intervals.append((start, now, stage, kind, parents))
+            if statement is not None:
+                if not self._overflow:
+                    self._statement_intervals.append((start, now, stage, statement))
+                self._statement_time[(stage, statement)] += now - start
+                self._statements[(stage, statement)] += int(label in {"execute", "executemany"})
+                if label in {"execute", "executemany"} and not self._overflow:
+                    self._execution_receipts.append((start, stage, statement))
+                if not failed and label == "execute" and result is not None:
+                    self._cursor_statements[id(result)] = statement
+            if not failed:
+                count = 0
+                if kind == "cursor_next" or kind == "statement" and label == "fetchone":
+                    count = int(result is not None)
+                    for parent in parents:
+                        self._rows[parent] += count
+                elif kind == "statement" and label in {"fetchmany", "fetchall"}:
+                    count = len(result)
+                    for parent in parents:
+                        self._rows[parent] += count
+                if count:
+                    self._row_receipts.append((now, count))
+                    if statement is not None:
+                        self._statement_rows[(stage, statement)] += count
+                if kind == "send":
+                    marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
+                    self._marks.setdefault(marker, now)
+                if kind == "stage" and label == "turn_completion":
+                    self._marks.setdefault("turn_completed", now)
+
+    def __enter__(self):
+        if self._start is not None:
+            raise RuntimeError("Each timing run needs a new timer.")
+        monitor, events = sys.monitoring, sys.monitoring.events
+        tool = next((value for value in (2, 3, 4) if monitor.get_tool(value) is None), None)
+        if tool is None:
+            raise RuntimeError("No monitoring slot is available; existing tools are preserved.")
+        monitor.use_tool_id(tool, "branespace-fixed-home-stage-timer")
+        self._tool, self._start = tool, self._clock()
+        self._wall_start = datetime.now(UTC)
+        try:
+            for event in (events.PY_START, events.PY_RESUME):
+                monitor.register_callback(tool, event, self._enter)
+            for event in (events.PY_RETURN, events.PY_YIELD):
+                monitor.register_callback(tool, event, self._leave)
+            monitor.register_callback(tool, events.PY_UNWIND, self._unwind)
+            monitor.set_events(tool, events.PY_UNWIND)
+            for code in self._watches:
+                monitor.set_local_events(tool, code,
+                    events.PY_START | events.PY_RESUME | events.PY_RETURN | events.PY_YIELD)
+        except BaseException:
+            monitor.free_tool_id(tool)
+            self._tool = None
+            raise
+        return self
+
+    def __exit__(self, *error):
+        sys.monitoring.free_tool_id(self._tool)
+        self._tool, self._stop = None, self._clock()
+        if self._active:
+            raise RuntimeError("A watched operation outlived the timing scope.")
+
+    def snapshot(self, *, include_timeline=False):
+        if self._stop is None:
+            raise RuntimeError("Finish the run before reporting it.")
+        if self._overflow:
+            raise RuntimeError("The bounded timer overflowed; no complete result is available.")
+        stages = []
+        for stage in sorted({row[2] for row in self._intervals}):
+            rows = [row for row in self._intervals if stage in row[4]]
+            wall = [(start, stop) for start, stop, label, kind, _ in rows
+                    if kind == "stage" and label == stage]
+            if not wall:
+                wall = [(start, stop) for start, stop, *_ in rows]
+            components = {kind: [(start, stop) for start, stop, _, k, _ in rows if k in kinds]
+                          for kind, kinds in {"statement": {"statement", "cursor_next"},
+                                              "decode": {"decode"}, "child": {"child"},
+                                              "network": {"network"}}.items()}
+            accounted = _duration([interval for group in components.values() for interval in group])
+            wall_ns = _duration(wall)
+            stages.append(dict(stage=stage, wall_ms=round(wall_ns / 1e6, 3),
+                **{kind + "_ms": round(_duration(intervals) / 1e6, 3)
+                   for kind, intervals in components.items()},
+                remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3), rows_fetched=self._rows[stage]))
+        result = dict(schema_version=1, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
+            wall_started_at=self._wall_start.isoformat(), failures=list(self._failures),
+            markers_ms={name: round((value - self._start) / 1e6, 3)
+                        for name, value in sorted(self._marks.items())}, stages=stages,
+            calls=[dict(stage=s, kind=k, boundary=b, calls=n)
+                   for (s, k, b), n in sorted(self._calls.items())],
+            stage_callers=[dict(stage=s, source_sites=sites, calls=n)
+                           for (s, sites), n in sorted(self._stage_sites.items())],
+            statements=[dict(stage=s, statement_sha256=d, executions=n,
+                        source_sites=self._statement_sites.get((s, d), []),
+                        statement_ms=round(self._statement_time[(s, d)] / 1e6, 3),
+                        rows_fetched=self._statement_rows[(s, d)])
+                        for (s, d), n in sorted(self._statements.items())])
+        if include_timeline:
+            # Explicit live diagnostics can join durable milestones afterwards.
+            # Retain only fixed labels, offsets and counts, never arguments/SQL.
+            result["timeline"] = dict(
+                intervals_ns=[(low - self._start, high - self._start, stage, kind, parents)
+                              for low, high, stage, kind, parents in self._intervals],
+                rows_ns=[(point - self._start, count) for point, count in self._row_receipts],
+                markers_ns={name: value - self._start for name, value in self._marks.items()},
+                statements_ns=[(low - self._start, high - self._start, stage, digest)
+                               for low, high, stage, digest in self._statement_intervals],
+                executions_ns=[(point - self._start, stage, digest)
+                               for point, stage, digest in self._execution_receipts],
+            )
+        return result
+
+    def windows(self, milestones):
+        """Partition the entire run, including gaps outside watched functions.
+
+        Canonical event timestamps are millisecond-resolution wall timestamps;
+        transport/completion markers use the monotonic clock. Components are
+        clipped to each window; fetched rows belong to their completed fetch.
+        """
+        self.snapshot()  # Require a complete, bounded run.
+        names = {
+            "kernel.conversation.turn.accepted": "accepted",
+            "kernel.conversation.turn.dispatch_started": "dispatch",
+            "kernel.job.created": "job_created",
+            "kernel.move.created": "move_created",
+            "kernel.conversation.turn.context_selected": "context_selected",
+            "kernel.agent.move.model_inference.intent_recorded": "model_claim",
+            "kernel.model.invocation.completed": "model_result",
+            "kernel.context.generation.used": "result_used",
+            "kernel.agent_tool.invocation.dispatch_started": "tool_dispatch",
+            "kernel.agent_tool.invocation.settled": "tool_settled",
+        }
+        points = [(self._start, "request_received")]
+        seen = set()
+        for event in milestones:
+            name = ("job_terminal" if event.get("job_terminal") is True
+                    and event["event_type"] == "kernel.job.state_changed"
+                    else names.get(event["event_type"]))
+            if name is not None and name not in seen:
+                delta = datetime.fromisoformat(event["created_at"]) - self._wall_start
+                point = self._start + int(delta.total_seconds() * 1e9)
+                points.append((min(self._stop, max(self._start, point)), name))
+                seen.add(name)
+        points.extend((value, name) for name, value in self._marks.items()
+                      if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"})
+        points.append((self._stop, "finished"))
+        points.sort()
+        rows = []
+        for (start, name), (stop, next_name) in zip(points, points[1:], strict=False):
+            groups = {"statement": [], "decode": [], "child": [], "network": []}
+            for low, high, _, kind, _ in self._intervals:
+                kind = "statement" if kind == "cursor_next" else kind
+                if kind in groups and high > start and low < stop:
+                    groups[kind].append((max(low, start), min(high, stop)))
+            accounted = _duration([span for spans in groups.values() for span in spans])
+            rows.append(dict(stage=name + "_to_" + next_name,
+                wall_ms=round((stop - start) / 1e6, 3),
+                **{kind + "_ms": round(_duration(spans) / 1e6, 3) for kind, spans in groups.items()},
+                remainder_ms=round(max(0, stop - start - accounted) / 1e6, 3),
+                rows_fetched=sum(n for point, n in self._row_receipts if start < point <= stop)))
+        return rows
+
+def retained_mcp_modules():
+    """One diagnostic discovery, including private modules absent from sys.modules.
+
+    Private runtime owners retain these module objects between callbacks. No
+    plugin is imported or invoked, and no discovery runs during the sample.
+    """
+    return tuple(module for module in gc.get_objects()
+                 if issubclass(type(module), ModuleType)
+                 and str(ModuleType.__getattribute__(module, "__dict__").get("__file__", ""))
+                 .endswith("/branespace_mcp_http.py"))

@@ -112,10 +112,15 @@ class FunctionToolStartDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("secret", message)
         with self.assertLogs(subject._LOGGER, level="WARNING") as captured:
             subject.report_run_failure(
-                stage="execution", tool_phase="private secret phase", elapsed_seconds=float("nan")
+                stage="execution", tool_phase="private secret phase", elapsed_seconds=float("nan"),
+                tool_response_code="private response detail",
             )
-        self.assertNotIn("private", captured.output[0])
-        self.assertNotIn("nan", captured.output[0])
+            subject.report_run_failure(
+                stage="execution", tool_phase="response_validation",
+                tool_response_code="private response detail",
+            )
+        self.assertNotIn("private", "\n".join(captured.output))
+        self.assertNotIn("nan", "\n".join(captured.output))
         with patch.object(subject.time, "monotonic", side_effect=RuntimeError("private clock")):
             self.assertIsNone(subject.diagnostic_monotonic())
             self.assertIsNone(subject.diagnostic_elapsed(1.0))

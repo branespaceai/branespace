@@ -110,7 +110,7 @@ class AppFunctionToolWebEndpoint:
         self._owners = OrderedDict()
         self.scheduled_owners = lambda: ()
 
-    def require_surface(self, *, authority_scope, shell_origin, presenter_session_id):
+    def require_surface(self, *, authority_scope, shell_origin, presenter_session_id, _storage_session=None):
         """Check real presenter authority before a route reads a command body."""
         with _errors():
             # Same-Origin GET requests may omit Origin. Mutations require it
@@ -126,6 +126,8 @@ class AppFunctionToolWebEndpoint:
                 or self._presenters is None
                 or self._mounted is None
                 or self._presenters.resolve_active_successor(
+                    preliminary=True,
+                    storage_session=_storage_session,
                     presenter_session_id=presenter_session_id,
                     shell_origin=origin,
                     actor_id="local.node.operator",

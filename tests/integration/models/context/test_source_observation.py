@@ -272,6 +272,47 @@ class ContextSourceObservationContract:
             for source in sources:
                 owner.validate_source(session, scope, source)
 
+    def test_history_render_uses_one_owned_snapshot_and_confirms_cleanup(self):
+        import json
+        from contextlib import contextmanager
+        from hashlib import sha256
+
+        from branespace.app.services.models.context import readback
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.app.services.models.context.sources import conversation_units
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        owner, _, sources = self.local_message_sources()
+        texts = ("first source", "second source")
+        messages = tuple(SimpleNamespace(
+            message_id=source.source_id, content_object_id=source.source_revision,
+            text_blocks=(), role="user",
+            text_metadata=(len(text), len(text.encode()), sha256(text.encode()).hexdigest()),
+        ) for source, text in zip(sources, texts, strict=True))
+        units = conversation_units(messages, owner=owner)
+        original, sessions = readback._context_read_session, []
+
+        @contextmanager
+        def observed(provider):
+            with original(provider) as session:
+                sessions.append(session)
+                yield session
+
+        with patch.object(readback, "_context_read_session", observed):
+            rendered = history_text(units)
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(tuple(item["text"] for item in json.loads(rendered)["conversation_history"]), texts)
+
+        @contextmanager
+        def unconfirmed(provider):
+            with original(provider) as session:
+                yield session
+            raise ContextBudgetError("context read cleanup is unconfirmed")
+
+        with (patch.object(readback, "_context_read_session", unconfirmed),
+              self.assertRaisesRegex(ContextBudgetError, "cleanup is unconfirmed")):
+            history_text(units)
+
     def test_message_source_loop_denies_substitution_and_keeps_unknown_fallback(self):
         from branespace.app.services.models.context.journal import _brane
         from branespace.app.services.models.context.sources import try_validate_message_sources
@@ -302,6 +343,43 @@ class ContextSourceObservationContract:
                     self.assertRaises(ContextBudgetError),
                 ):
                     try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+            finally:
+                object.__setattr__(owner, "claimed", claimed)
+
+    def test_mixed_tool_source_keeps_message_groups_batched_and_rechecks_after_callback(self):
+        from branespace.app.services.models.context import tool_retention
+        from branespace.app.services.models.context.journal import _brane
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_TOOL_SOURCE_BRANE
+
+        owner, journal, sources = self.local_message_sources()
+        with journal.provider.session() as session, session.transaction() as scope:
+            tool_id = _brane(session, scope, journal.principal, CONTEXT_TOOL_SOURCE_BRANE, journal.actor_id)
+            tool = replace(sources[0], source_id=tool_id)
+            selected = (*sources * 8, tool, *sources * 8)
+            turn_reader, calls = type(session.personal_turns).get, []
+
+            def counted(store, *args, **kwargs):
+                calls.append(True)
+                return turn_reader(store, *args, **kwargs)
+
+            with (patch.object(type(session.personal_turns), "get", counted),
+                  patch.object(tool_retention, "read_tool_source", return_value="tool") as tool_read):
+                self.assertTrue(try_validate_message_sources(journal, session, scope,
+                                                             selected, owner.validate_source))
+            self.assertEqual(tool_read.call_count, 1)
+            self.assertEqual(len(calls), 4)
+            claimed = owner.claimed
+
+            def substitute(*args):
+                object.__setattr__(owner, "claimed", replace(claimed))
+                return "tool"
+
+            try:
+                with (patch.object(tool_retention, "read_tool_source", substitute),
+                      self.assertRaises(ContextBudgetError)):
+                    try_validate_message_sources(journal, session, scope, selected, owner.validate_source)
             finally:
                 object.__setattr__(owner, "claimed", claimed)
 
@@ -378,13 +456,75 @@ class ContextSourceObservationContract:
         for index in range(0, 8, 2):
             self.assertEqual(observations[index], observations[index + 1])
             if index:
-                self.assertNotEqual(observations[index - 1], observations[index])
+                # Publication applies its writes after these callbacks. Fresh
+                # observations of that unchanged prefix may have equal values.
+                self.assertIsNot(observations[index - 1], observations[index])
         self.assertEqual(callbacks, [(1, 2), (2, 4), (1, 6), (2, 8)])
         actual_generation, units, _ = read_generation(journal, read_source=owner.read_source)
         self.assertEqual(actual_generation, publication.generation_id)
         self.assertEqual(tuple(unit.materialized_text for unit in units), ("Summary 1.", "Summary 2."))
         self.assertTrue(all(unit.sources == sources for unit in units))
         self.assertEqual(journal.read_status().phase, "completed")
+
+    def test_plain_publication_validates_all_message_units_in_one_observation(self):
+        from branespace.app.services.models.context import journal as journals
+        from branespace.app.services.models.context.readback import read_generation
+        from branespace.kernel.domain.model_context.budgets import (
+            ContextBudgetPolicy,
+            ModelContextFacts,
+            ModelContextTarget,
+            resolve_context_budget,
+        )
+        from branespace.kernel.domain.model_context.compaction import (
+            CompactionProgress,
+            ContextUnit,
+        )
+        from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
+
+        owner, _, sources = self.local_message_sources()
+        target = ModelContextTarget("model.provider", "connection", "model-x", "release")
+        budget = resolve_context_budget(target, ModelContextFacts("facts", 32000),
+            ContextBudgetPolicy("settings", 32000, 4000, 10, 70,
+                                preparation_source_bytes=1_048_576, output_reserve_percent=50))
+        journal = journals.ContextJournal.begin(
+            storage_provider=owner.storage_provider, principal=owner.principal,
+            conversation_id=owner.conversation_id, actor_id="local.node.operator",
+            require_authority=lambda session, **_: session.require_coherent_read(), model_target=target,
+            compaction_provider_id="compaction.provider", profile_revision=owner.claimed.selection.preset_revision,
+            turn_id=owner.claimed.turn_id, process_generation=owner.generation_id,
+        )
+        journal.record_progress(CompactionProgress(
+            journal.operation_id, "measuring", input_tokens=100, count_kind="measured"))
+        originals = tuple(ContextUnit(f"source-{index}", text, "user", (source,), True, True)
+                          for index, (source, text) in enumerate(zip(
+                              sources, ("first source", "second source"), strict=True)))
+        with owner.storage_provider.session() as session:
+            session_type, turn_type = type(session), type(session.personal_turns)
+        observe, read_turn, observations, turn_reads = (
+            session_type.observe_core_writer_reads, turn_type.get, [], [])
+
+        def observed(session, **values):
+            result = observe(session, **values)
+            observations.append(result)
+            return result
+
+        def turn(store, *args, **values):
+            turn_reads.append(True)
+            return read_turn(store, *args, **values)
+
+        with (patch.object(session_type, "observe_core_writer_reads", observed),
+              patch.object(turn_type, "get", turn)):
+            publication = journal.publish(originals, (),
+                ModelRequestMeasurement("a" * 64, 30, "measured", "fixture"), budget=budget,
+                validate_source=owner.validate_source,
+                require_authority=lambda session, **_: session.require_coherent_read())
+        self.assertEqual(len(observations), 2)
+        self.assertEqual(observations[0], observations[1])
+        self.assertEqual(len(turn_reads), 1)
+        generation, units, summaries = read_generation(journal, read_source=owner.read_source)
+        self.assertEqual(generation, publication.generation_id)
+        self.assertEqual(units, originals)
+        self.assertEqual(summaries, {})
 
     def test_source_observation_binds_exact_writer_and_tracks_owned_writes(self):
         provider = self.selected_provider()
@@ -625,6 +765,30 @@ class MySQLContextSourceObservationTests(ContextSourceObservationContract, MySQL
 
 class OracleContextSourceObservationTests(ContextSourceObservationContract, OracleRestoreFixture):
     dialect = "oracle"
+
+    def test_upgrade_guard_spelling_admits_a_fresh_writer_observation(self):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.migrations import load_migrations
+        from branespace.data_layer.oracle.database.statements import execute
+
+        provider = self.selected_provider()
+        migration = next(item for item in load_migrations()
+                         if item.source.startswith("CREATE TRIGGER ORACLE_CHANGED_")
+                         and " ON worker_wake_state\n" in item.source)
+        # Fresh provisioning regenerates guards; an upgraded home keeps the
+        # original migration body. Exercise that installed form explicitly.
+        with open_connection(self.operator) as operator:
+            execute(operator, migration.source.replace(
+                "CREATE TRIGGER", "CREATE OR REPLACE TRIGGER", 1,
+            ))
+        with provider.session() as session, session.transaction() as scope:
+            before = session.observe_core_writer_reads(scope=scope)
+            self.assertEqual(before, session.observe_core_writer_reads(scope=scope))
+            session.events.append_in_current_transaction(
+                scope=scope, event_type="fixture.clock_probe", source="fixture",
+                actor_id=None, payload={},
+            )
+            self.assertNotEqual(before, session.observe_core_writer_reads(scope=scope))
 
 
 class SQLServerContextSourceObservationTests(ContextSourceObservationContract, SQLServerRestoreFixture):

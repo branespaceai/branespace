@@ -54,7 +54,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(len(observations), 4)
         self.assertEqual(observations[0], observations[1])
         self.assertEqual(observations[2], observations[3])
-        self.assertNotEqual(observations[1], observations[2])
+        self.assertIsNot(observations[1], observations[2])
 
     def test_observed_source_loops_keep_substituted_turn_callback_generic(self):
         from branespace.app.services.models.context import journal
@@ -159,32 +159,24 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         def publish_after_revocation(journal, units, derivations, *args, **kwargs):
             if not derivations:
                 return original_publish(journal, units, derivations, *args, **kwargs)
-            original_current = journal._current
-            compactor = original_current.__self__
-
-            def check_then_revoke():
-                original_current()
-                with compactor.storage.session() as session:
-                    revoked.append(
-                        ScopedPermissionGrantService(
-                            grants=session.scoped_permissions,
-                            events=session.events,
-                            transactions=session.transactions,
-                        ).revoke(
-                            caller_plugin_id=compactor.caller,
-                            capability_name="context.compact",
-                            risk_class="high",
-                            authority_scope_schema_id=compactor.authority.schema_id,
-                            authority_scope_digest=compactor.authority.digest,
-                            actor_id="fixture",
-                        )
+            compactor = kwargs["require_authority"].__self__
+            compactor.require_current()
+            with compactor.storage.session() as session:
+                revoked.append(
+                    ScopedPermissionGrantService(
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session.transactions,
+                    ).revoke(
+                        caller_plugin_id=compactor.caller,
+                        capability_name="context.compact",
+                        risk_class="high",
+                        authority_scope_schema_id=compactor.authority.schema_id,
+                        authority_scope_digest=compactor.authority.digest,
+                        actor_id="fixture",
                     )
-
-            journal._current = check_then_revoke
-            try:
-                return original_publish(journal, units, derivations, *args, **kwargs)
-            finally:
-                journal._current = original_current
+                )
+            return original_publish(journal, units, derivations, *args, **kwargs)
 
         with patch.object(ContextJournal, "publish", publish_after_revocation):
             second = execute_function_tool_cli_turn(self.consume())

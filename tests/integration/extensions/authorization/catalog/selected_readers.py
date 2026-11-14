@@ -1,6 +1,7 @@
 """Fault concrete SQLite closure only at the catalog's selected session boundary."""
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from unittest.mock import patch
 
 from branespace.app.services.governance.connections.catalog import credentials
@@ -9,7 +10,8 @@ from branespace.data_layer.sqlite.database import manager
 
 @contextmanager
 def selected_readers(catalog, connect):
-    provider = catalog._provider
+    # Fault a fresh native close, rather than a healthy pooled transport return.
+    provider = replace(catalog._provider, connection_owner=None)
 
     class Readers:
         @contextmanager
@@ -18,7 +20,7 @@ def selected_readers(catalog, connect):
                 # Only this owner's session creation uses the concrete fixture.
                 # Provider callbacks and unrelated readers keep their own composition.
                 with patch.object(
-                    manager, "connect_readonly_database", lambda path, **_: connect(path)
+                    manager, "connect_readonly_database", connect
                 ):
                     session = cleanup.enter_context(provider.session(**kwargs))
                 yield session

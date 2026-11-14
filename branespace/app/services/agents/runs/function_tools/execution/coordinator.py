@@ -640,6 +640,7 @@ def _operation_presenter(
         raise RuntimeError(_UNAVAILABLE)
     deadline = claim.delegation.scope.expires_at
     parent = web.registry.resolve_active_successor(
+        preliminary=True,
         presenter_session_id=web.session.presenter_session_id,
         shell_origin=web.shell_origin,
         actor_id=web.session.actor_id,

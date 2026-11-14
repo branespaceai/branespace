@@ -1,5 +1,7 @@
 # Profile-Bound Agent Tools v1 Contract
 
+The owner-approved 2026-11-12 in-place amendment in ADR-159 governs bounded host-only observation reuse; all effect/disclosure checks in this contract remain fresh.
+
 Date: 2026-09-06
 
 Status: Accepted normative companion to ADR-159

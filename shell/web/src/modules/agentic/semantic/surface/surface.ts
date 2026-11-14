@@ -61,11 +61,10 @@ export class SpatialSurfacePublisher {
         return {
           sessionId: selected.summary.sessionId,
           sourceTitle: selected.summary.title,
-          ...(latestCompletedTurn === undefined
-            ? {}
-            : {
-              conversationRevision: latestCompletedTurn.latestEventSequence,
-            }),
+          ...(latestCompletedTurn === undefined ? {} : {
+            turnId: latestCompletedTurn.turnId,
+            conversationRevision: latestCompletedTurn.latestEventSequence,
+          }),
         };
       },
       loadMoreSemanticNeighborhood: () => this.options.neighborhood.loadMore(),

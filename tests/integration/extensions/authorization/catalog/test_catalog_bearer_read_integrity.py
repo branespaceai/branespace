@@ -8,7 +8,11 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
     SQLiteAuthorizationCeremonyStore,
@@ -35,17 +39,6 @@ from .selected_readers import bearer_readers
 
 class _RollbackFixtureMutation(Exception):
     pass
-
-
-class _LostRollbackConnection(sqlite3.Connection):
-    lost_acknowledgements = 0
-
-    def execute(self, sql, parameters=()):
-        result = super().execute(sql, parameters)
-        if sql == "ROLLBACK":
-            self.lost_acknowledgements += 1
-            raise sqlite3.OperationalError("fixture lost read rollback acknowledgement")
-        return result
 
 
 def _unavailable(*_):
@@ -120,20 +113,24 @@ class CatalogBearerReadIntegrityTests(unittest.TestCase):
 
     def test_unconfirmed_read_rollback_withholds_credentials_and_catalog_response(self):
         readers = []
+        lost_acknowledgements = []
+        execute = SQLiteUnitOfWork._execute_owned_transaction
 
-        def connect(path):
-            database = sqlite3.connect(
-                path.resolve().as_uri() + "?mode=ro",
-                uri=True,
-                isolation_level=None,
-                factory=_LostRollbackConnection,
-            )
-            database.row_factory = sqlite3.Row
+        def connect(path, **kwargs):
+            database = connect_readonly_database(path, **kwargs)
             readers.append(database)
             return database
 
+        def lose_rollback(owner, statement):
+            result = execute(owner, statement)
+            if owner._connection in readers and statement == "ROLLBACK":
+                lost_acknowledgements.append(owner._connection)
+                raise sqlite3.OperationalError("fixture lost read rollback acknowledgement")
+            return result
+
         with (
             bearer_readers(self.f.catalog, connect),
+            patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_rollback),
             patch.object(
                 self.f.vault,
                 "read_secret",
@@ -144,7 +141,7 @@ class CatalogBearerReadIntegrityTests(unittest.TestCase):
             result = self.f.discover()
 
         self.assertTrue(readers)
-        self.assertEqual(sum(reader.lost_acknowledgements for reader in readers), 1)
+        self.assertEqual(len(lost_acknowledgements), 1)
         self.assertEqual(len(requests), 0)
         vault.assert_not_called()
         self.assertNotEqual(result.status, "observed")

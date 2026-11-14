@@ -17,6 +17,36 @@ describe("Skill invocation picker", () => {
     }
   });
 
+  test("restoring inactive composers does not fetch skills; focusing one reads a fresh catalog", async () => {
+    const controller = new AbortController();
+    const list = vi.fn().mockResolvedValue([skill("local.first")]);
+    const goals = Array.from({ length: 12 }, (_, index) => {
+      const goal = document.createElement("textarea");
+      goal.id = `restored-goal-${index}`;
+      document.body.append(goal);
+      bindSkillMentions(goal, { list }, controller.signal);
+      return goal;
+    });
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+    const selected = goals[4]!;
+    selected.focus();
+    selected.value = "$rev";
+    selected.setSelectionRange(4, 4);
+    selected.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(1));
+    expect(list).toHaveBeenCalledTimes(1);
+    selected.blur();
+    list.mockResolvedValue([]);
+    selected.focus();
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(0));
+    expect(list).toHaveBeenCalledTimes(2);
+    controller.abort();
+    selected.blur();
+    selected.focus();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   test("Enter selects a skill without submitting the conversation; collisions insert qualified identity", async () => {
     const goal = document.createElement("textarea"); goal.id = "goal";
     document.body.append(goal);

@@ -7,15 +7,10 @@ from contextlib import contextmanager
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.context_journal import (
-    begin as context_begin,
-)
-from branespace.data_layer.agent_custody.context_journal import (
-    publication as context_publication,
-)
-from branespace.data_layer.agent_custody.context_journal import (
-    tool_sources as context_tool_sources,
-)
+from branespace.data_layer.agent_custody.context_journal import begin as context_begin
+from branespace.data_layer.agent_custody.context_journal import publication as context_publication
+from branespace.data_layer.agent_custody.context_journal import tool_sources as context_tool_sources
+from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
 from branespace.data_layer.postgresql.agents.composition.adapters import (
     _CONTEXT_GRAPH,
     _INVOCATION_GRAPH,
@@ -235,42 +230,15 @@ from branespace.kernel.domain.substrate.storage import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 
+from .authority_readers import SessionAuthorityReaders
 
-class PostgreSQLConversationSession(_RelevanceSessionFacts):
-    def oauth_resource_reader(self):
-        from branespace.data_layer.authorization_journal.resource.observation import (
-            ResourcePhaseReader,
-        )
 
-        from .closed_refresh import refresh_components
-
-        return ResourcePhaseReader(self, refresh_components(self._namespace_pin))
-
-    def oauth_source_reader(self):
-        """Bind native sign-in input routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.source_observation import (
-            SourcePhaseReader,
-        )
-
-        from .closed_refresh import refresh_components
-
-        return SourcePhaseReader(self, refresh_components(self._namespace_pin))
-
-    def oauth_refresh_reader(self):
-        """Bind closed native refresh routines to this session's captured admission."""
-        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-
-        from .closed_refresh import refresh_components
-
-        return RefreshPhaseReader(self, refresh_components(self._namespace_pin))
-
+class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFacts):
     @property
     def admitted_history(self):
         return self._expected_history
 
-    def require_observed_history(
-        self, expected: CoreHistoryAdmission | None
-    ) -> CoreHistoryAdmission:
+    def require_observed_history(self, expected: CoreHistoryAdmission | None) -> CoreHistoryAdmission:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
@@ -299,9 +267,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self._namespace_pin = namespace_pin
         self._preparation_snapshot_active = False
         self.transactions = PostgreSQLUnitOfWork(connection, namespace_pin=namespace_pin)
-        self.agent_run_policy = PostgreSQLAgentRunPolicyStore(
-            connection, transactions=self.transactions
-        )
+        self.agent_run_policy = PostgreSQLAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = PostgreSQLComputerDelegationPolicyStore(
             connection, transactions=self.transactions
         )
@@ -312,9 +278,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self._expected_history = expected_history
         self._expected_revision = expected_revision
         self._checked_admission = None
-        self.history = PostgreSQLHistoryReader(
-            connection, self.transactions, expected_store_id=expected_store_id
-        )
+        self.history = PostgreSQLHistoryReader(connection, self.transactions, expected_store_id=expected_store_id)
         self.deletions = PostgreSQLAgentSessionDeletionStore(connection, self.transactions)
         self.events = PostgreSQLEventStore(connection, self.transactions)
         self.preparation_changes = PostgreSQLProfilePreparationSessionReader(
@@ -332,9 +296,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self.relations = PostgreSQLRelationStore(connection, self.transactions)
         self.notifications = PostgreSQLNotificationRepository(connection, self.transactions)
         self.idempotency = PostgreSQLCommandIdempotencyRegistry(connection, self.transactions)
-        self.local_identity = PostgreSQLLocalIdentityStore(
-            connection, transactions=self.transactions
-        )
+        self.local_identity = PostgreSQLLocalIdentityStore(connection, transactions=self.transactions)
         self.ownership = PostgreSQLResourceOwnershipStore(
             connection, self.transactions, local_identity=self.local_identity
         )
@@ -344,27 +306,13 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self.record_fields = PostgreSQLDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
-        self.origin_attempts = PostgreSQLOriginAttemptStore(
-            connection, transactions=self.transactions
-        )
-        self.managed_contexts = PostgreSQLManagedContextStore(
-            connection, transactions=self.transactions
-        )
-        self.local_node_bindings = PostgreSQLLocalNodeBindingStore(
-            connection, transactions=self.transactions
-        )
-        self.managed_identities = PostgreSQLManagedIdentityStore(
-            connection, transactions=self.transactions
-        )
-        self.conversations = PostgreSQLConversationMetadataStore(
-            connection, self.transactions, self.ownership
-        )
+        self.origin_attempts = PostgreSQLOriginAttemptStore(connection, transactions=self.transactions)
+        self.managed_contexts = PostgreSQLManagedContextStore(connection, transactions=self.transactions)
+        self.local_node_bindings = PostgreSQLLocalNodeBindingStore(connection, transactions=self.transactions)
+        self.managed_identities = PostgreSQLManagedIdentityStore(connection, transactions=self.transactions)
+        self.conversations = PostgreSQLConversationMetadataStore(connection, self.transactions, self.ownership)
         self.turns = PostgreSQLAgentSessionTurnStore(
-            connection,
-            self.transactions,
-            self.conversations,
-            history=self.history,
-            expected_history=expected_history,
+            connection, self.transactions, self.conversations, history=self.history, expected_history=expected_history
         )
         self.personal_turns = PostgreSQLPersonalTurnStore(
             connection,
@@ -386,29 +334,17 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             presets=self.presets,
             require_readable=self.require_coherent_read,
         )
-        self.embedding_presets = PostgreSQLModelEmbeddingTargetPresetStore(
-            connection, self.transactions
-        )
+        self.embedding_presets = PostgreSQLModelEmbeddingTargetPresetStore(connection, self.transactions)
         self.sequential_presets = PostgreSQLSequentialAgentRunCompositionPresetStore(
             connection, self.transactions, legacy_only=True
         )
-        self.agent_profile_presets = PostgreSQLSequentialAgentRunCompositionPresetStore(
-            connection, self.transactions
-        )
+        self.agent_profile_presets = PostgreSQLSequentialAgentRunCompositionPresetStore(connection, self.transactions)
         self.sequential_revision_use = PostgreSQLSequentialPresetRevisionUse(
-            connection,
-            self.transactions,
-            turns=self.turns,
-            history=self.history,
-            expected_history=expected_history,
+            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
         )
         self.computer_quarantine = PostgreSQLComputerQuarantineReader(connection, self.transactions)
-        self.computer_executions = PostgreSQLComputerExecutionStore(
-            connection, transactions=self.transactions
-        )
-        self.sequential_challenges = PostgreSQLSequentialRunChallengeStore(
-            connection, transactions=self.transactions
-        )
+        self.computer_executions = PostgreSQLComputerExecutionStore(connection, transactions=self.transactions)
+        self.sequential_challenges = PostgreSQLSequentialRunChallengeStore(connection, transactions=self.transactions)
         self.function_tool_turns = PostgreSQLFunctionToolTurnStore(
             connection,
             self.transactions,
@@ -424,12 +360,13 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             runtime=self.runtime, events=self.events, transactions=self.transactions
         )
         self.brane_commands = ObservedBraneCommands(
-            branes=self.branes, relations=self.relations, events=self.events,
-            transactions=self.transactions, dialect="postgresql",
+            branes=self.branes,
+            relations=self.relations,
+            events=self.events,
+            transactions=self.transactions,
+            dialect="postgresql",
         )
-        self.memory_authorizations = PostgreSQLMemoryRevectorizeJobAuthorizationStore(
-            connection, self.transactions
-        )
+        self.memory_authorizations = PostgreSQLMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
         self.artifact_approvals = PostgreSQLComputerArtifactApprovalStore(
             connection,
             self.transactions,
@@ -438,19 +375,11 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             history=self.history,
             expected_history=expected_history,
         )
-        self.sequential_diagnostics = PostgreSQLSequentialDiagnosticReader(
-            self._connection, self.transactions
-        )
+        self.sequential_diagnostics = PostgreSQLSequentialDiagnosticReader(self._connection, self.transactions)
         self.client_setups = PostgreSQLOAuthClientSetupStore(self._connection, self.transactions)
-        self.native_tool_checks = PostgreSQLNativeToolCheckStore(
-            self._connection, transactions=self.transactions
-        )
-        self.tool_approvals = PostgreSQLToolOperationApprovalStore(
-            connection, transactions=self.transactions
-        )
-        self.tool_invocations = PostgreSQLToolInvocationStore(
-            connection, transactions=self.transactions
-        )
+        self.native_tool_checks = PostgreSQLNativeToolCheckStore(self._connection, transactions=self.transactions)
+        self.tool_approvals = PostgreSQLToolOperationApprovalStore(connection, transactions=self.transactions)
+        self.tool_invocations = PostgreSQLToolInvocationStore(connection, transactions=self.transactions)
         self.plugin_view_results = PostgreSQLPluginViewResultStore(
             connection,
             self.transactions,
@@ -464,24 +393,12 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self.direct_resource_invocations = PostgreSQLDirectResourceInvocationStore(
             self._connection, transactions=self.transactions
         )
-        self.catalog_operations = PostgreSQLCatalogOperationStore(
-            connection, transactions=self.transactions
-        )
-        self.recipient_acceptance = PostgreSQLRecipientAcceptanceStore(
-            connection, transactions=self.transactions
-        )
-        self.remote_client_selections = PostgreSQLRemoteClientSelectionStore(
-            connection, transactions=self.transactions
-        )
-        self.remote_sources = PostgreSQLRemoteSourceStore(
-            connection, transactions=self.transactions
-        )
-        self.tool_rejections = PostgreSQLToolProposalRejectionStore(
-            connection, transactions=self.transactions
-        )
-        self.sequential_delegations = PostgreSQLSequentialRunDelegationStore(
-            connection, transactions=self.transactions
-        )
+        self.catalog_operations = PostgreSQLCatalogOperationStore(connection, transactions=self.transactions)
+        self.recipient_acceptance = PostgreSQLRecipientAcceptanceStore(connection, transactions=self.transactions)
+        self.remote_client_selections = PostgreSQLRemoteClientSelectionStore(connection, transactions=self.transactions)
+        self.remote_sources = PostgreSQLRemoteSourceStore(connection, transactions=self.transactions)
+        self.tool_rejections = PostgreSQLToolProposalRejectionStore(connection, transactions=self.transactions)
+        self.sequential_delegations = PostgreSQLSequentialRunDelegationStore(connection, transactions=self.transactions)
         self.sequential_computer_operations = PostgreSQLSequentialComputerOperationStore(
             connection,
             self.transactions,
@@ -500,11 +417,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             expected_history=expected_history,
         )
         self.plugin_activity = PostgreSQLPluginLifecycleActivityReader(
-            connection,
-            self.transactions,
-            turns=self.turns,
-            history=self.history,
-            expected_history=expected_history,
+            connection, self.transactions, turns=self.turns, history=self.history, expected_history=expected_history
         )
         self.routing_profiles = PostgreSQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = PostgreSQLRoutingAttemptStore(connection, self.transactions)
@@ -536,12 +449,8 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             idempotency=self.idempotency,
             delegations=self.sequential_delegations,
         )
-        self.relevance_queries = PostgreSQLRelevanceQueryOperationStore(
-            connection, self.transactions
-        )
-        self.relevance_messages = PostgreSQLMessageRelevanceSource(
-            connection, transactions=self.transactions
-        )
+        self.relevance_queries = PostgreSQLRelevanceQueryOperationStore(connection, self.transactions)
+        self.relevance_messages = PostgreSQLMessageRelevanceSource(connection, transactions=self.transactions)
         self.relevance_journal = PostgreSQLRelevanceProjectionJournalStore(
             connection,
             self.transactions,
@@ -566,9 +475,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         self.memory_corpus = PostgreSQLMemoryCorpusStore(
             connection, self.transactions, require_readable=self.require_coherent_read
         )
-        self.spatial_candidates = PostgreSQLSpatialCandidateReader(
-            connection, ownership=self.ownership
-        )
+        self.spatial_candidates = PostgreSQLSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = PostgreSQLDomainRecordRelevanceChangeStore(connection)
         self.feedback = PostgreSQLFeedbackStore(connection, self.transactions)
         self.pending_inputs = PostgreSQLPendingInputStore(
@@ -579,9 +486,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             history=self.history,
             expected_history=expected_history,
         )
-        self.intake = PostgreSQLDirectIntakeGuard(
-            connection, self.transactions, self.pending_inputs
-        )
+        self.intake = PostgreSQLDirectIntakeGuard(connection, self.transactions, self.pending_inputs)
         self.personal_inputs = PostgreSQLPersonalPendingInputStore(
             connection,
             self.transactions,
@@ -600,15 +505,12 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             models=self.managed_input_content,
             require_readable=self.require_coherent_read,
             expected_history=expected_history,
+            input_prefix=None if idle_proof is None else idle_proof.inputs,
         )
         self.permissions = PostgreSQLPermissionGrantStore(connection, self.transactions)
-        self.scoped_permissions = PostgreSQLScopedPermissionGrantStore(
-            connection, self.transactions
-        )
+        self.scoped_permissions = PostgreSQLScopedPermissionGrantStore(connection, self.transactions)
         self.connections = PostgreSQLConnectionStore(connection, self.transactions)
-        self.enrolled_nodes = PostgreSQLEnrolledNodeStore(
-            connection, transactions=self.transactions
-        )
+        self.enrolled_nodes = PostgreSQLEnrolledNodeStore(connection, transactions=self.transactions)
 
     def transaction(self):
         return self._transaction()
@@ -638,15 +540,9 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
     def sequential_initialization_commands(self, *, scope, job_id, run_id):
         self.require_active(scope)
         runtime = PostgreSQLSequentialInitializationRuntimeStore(
-            self._connection,
-            transactions=self.transactions,
-            scope=scope,
-            job_id=job_id,
-            run_id=run_id,
+            self._connection, transactions=self.transactions, scope=scope, job_id=job_id, run_id=run_id
         )
-        return ObservedRuntimeCommands(
-            runtime=runtime, events=self.events, transactions=self.transactions,
-        )
+        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions)
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -679,16 +575,12 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
 
     def registration_store(self, *, require_origin_current):
         return PostgreSQLAuthorizationRegistrationStore(
-            self._connection,
-            transactions=self.transactions,
-            require_origin_current=require_origin_current,
+            self._connection, transactions=self.transactions, require_origin_current=require_origin_current
         )
 
     def registration_selection_store(self, *, require_choice_current):
         return PostgreSQLAuthorizationRegistrationSelectionStore(
-            self._connection,
-            transactions=self.transactions,
-            require_choice_current=require_choice_current,
+            self._connection, transactions=self.transactions, require_choice_current=require_choice_current
         )
 
     def require_participant_lifetime(self, scope: TransactionScope) -> None:
@@ -719,13 +611,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             phase.require_scope(scope)
             return
         self.transactions.require_active_for_connection(scope, connection=self._connection)
-        key = (
-            scope,
-            self.history,
-            self._expected_store_id,
-            self._expected_revision,
-            self._expected_history,
-        )
+        key = (scope, self.history, self._expected_store_id, self._expected_revision, self._expected_history)
         if self._checked_admission != key or not self.transactions.pristine_writer(scope):
             self._checked_admission = None
             self._require_current_admission()
@@ -843,13 +729,19 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
 
         return read_memory_participant_facts(self, request, dialect="postgresql", scope=scope)
 
+    def context_message_graphs(self, sources, *, conversation_id):
+        from branespace.data_layer.agent_custody.context_currentness.sources import (
+            read_source_graphs,
+        )
+
+        return read_source_graphs(self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH)
+
     def context_currentness_facts(self, request, *, scope):
         from branespace.data_layer.agent_custody.context_currentness.read import (
             read_context_writer_facts,
         )
 
-        return read_context_writer_facts(self, request, scope=scope, dialect="postgresql",
-                                         graph_adapter=_CONTEXT_GRAPH)
+        return read_context_writer_facts(self, request, scope=scope, dialect="postgresql", graph_adapter=_CONTEXT_GRAPH)
 
     def apply_context_begin(self, command, *, scope):
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="postgresql")
@@ -863,13 +755,18 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
     def apply_context_tool_sources(self, command, *, scope):
         return context_tool_sources.apply_tool_sources(self, command, scope=scope, dialect="postgresql")
 
-    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id,
-                                    expected_move_count, scope):
+    def prepare_sequential_terminal(self, *, job_id, run_id, delegation_id, expected_move_count, scope):
         from branespace.data_layer.agent_custody.terminal.facts import prepare_sequential_terminal
 
-        return prepare_sequential_terminal(self, job_id=job_id, run_id=run_id,
-            delegation_id=delegation_id, expected_move_count=expected_move_count,
-            scope=scope, dialect="postgresql")
+        return prepare_sequential_terminal(
+            self,
+            job_id=job_id,
+            run_id=run_id,
+            delegation_id=delegation_id,
+            expected_move_count=expected_move_count,
+            scope=scope,
+            dialect="postgresql",
+        )
 
     def apply_sequential_terminal(self, command, *, scope):
         return _TERMINAL_COMMAND.apply(self, command, scope=scope)
@@ -877,8 +774,9 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
 
-        return prepare_model_start(self, job_id=job_id, run_id=run_id,
-                                   delegation_id=delegation_id, scope=scope, dialect="postgresql")
+        return prepare_model_start(
+            self, job_id=job_id, run_id=run_id, delegation_id=delegation_id, scope=scope, dialect="postgresql"
+        )
 
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
@@ -891,7 +789,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
     def apply_function_tool_native_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.native import apply_native_move
 
-        return apply_native_move(self, command, scope=scope, dialect='postgresql')
+        return apply_native_move(self, command, scope=scope, dialect="postgresql")
 
     def inspect_model_move_receipt(self, request, *, scope):
         from branespace.data_layer.agent_custody.currentness.model_receipt import (
@@ -901,12 +799,9 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
         return inspect_model_receipt(self, request, scope=scope, dialect="postgresql")
 
     def observe_core_writer_reads(self, *, scope):
-        from branespace.data_layer.transactions.observations import (
-            observe_core_writer_reads,
-        )
+        from branespace.data_layer.transactions.observations import observe_core_writer_reads
 
         return observe_core_writer_reads(self, scope=scope, dialect="postgresql")
-
 
     def require_coherent_read(self):
         from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
@@ -948,9 +843,7 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             )
             if writer
             else read_boundary,
-            read_active=lambda: (
-                self._connection.info.transaction_status == TransactionStatus.INTRANS
-            ),
+            read_active=lambda: self._connection.info.transaction_status == TransactionStatus.INTRANS,
             write_active=self.transactions.require_active,
         )
 
@@ -984,8 +877,9 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
             read_invocation_currentness,
         )
 
-        return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="postgresql",
-                                           graph_adapter=_INVOCATION_GRAPH)
+        return read_invocation_currentness(
+            self, request, scope=scope, checkpoint=checkpoint, dialect="postgresql", graph_adapter=_INVOCATION_GRAPH
+        )
 
     def _preparation_snapshot_current(self):
         return self._preparation_snapshot_active
@@ -997,3 +891,12 @@ class PostgreSQLConversationSession(_RelevanceSessionFacts):
 _CONSENT_READS, _PENDING_REVIEW_INPUTS = conversation_adapters(PostgreSQLConversationSession)
 
 _PLANNING_READERS = planning_reader_implementations("postgresql")
+
+
+_MODEL_CLAIM_INPUTS = ModelClaimInputAdapter(
+    PostgreSQLConversationSession,
+    _INVOCATION_GRAPH,
+    PostgreSQLPersonalPendingInputStore,
+    PostgreSQLRuntimeStore,
+    PostgreSQLSequentialRunDelegationStore,
+)

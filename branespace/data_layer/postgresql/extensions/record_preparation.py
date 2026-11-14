@@ -320,8 +320,10 @@ class PostgreSQLRecordSchemaMaintenance:
             return self._preparation_inputs(connection, plugin_id)
 
     def prepare(self, request, *, expected_inputs=None):
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
         with (
-            open_connection(self.operator) as connection,
+            fence_local_storage_mutation(self.revision.identity), open_connection(self.operator) as connection,
             _initialization_lock(connection, self.operator.namespace),
         ):
 

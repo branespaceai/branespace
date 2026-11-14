@@ -816,28 +816,31 @@ def invoke_bound_model_for_agent(
             ),
         )
 
-    def revalidate_before_provider() -> str | None:
-        state, revalidated = revalidate_agent_run_child_authority(
-            app_home=app_home,
-            prepared=prepared,
-            runtime_loading_result=runtime_loading_result,
-            storage_provider=storage_provider,
-        )
-        if revalidated is None:
-            return state
-        if agent_run_execution_profile_uses_conversation_history(revalidated.execution_profile):
-            try:
-                require_prepared_agent_run_conversation_history_authority(
-                    home=app_home,
-                    runtime_snapshot=runtime_loading_result,
-                    prepared=revalidated,
-                    storage_provider=storage_provider,
+    def revalidate_before_provider(context_request=None):
+        # Model, history and Context authority belong to this one fresh
+        # disclosure boundary. No reader or permission result survives it.
+        try:
+            with permission_read_session(
+                app_home, storage_provider, runtime_loading_result=runtime_loading_result,
+            ) as session:
+                state, revalidated = revalidate_agent_run_child_authority(
+                    app_home=app_home, prepared=prepared,
+                    runtime_loading_result=runtime_loading_result,
+                    storage_provider=storage_provider, storage_session=session,
                 )
-            except AgentRunModelAuthorityRejected:
-                return "authority_denied"
-            except AgentRunModelAuthorityUnavailable:
-                return "unavailable"
-        return None
+                if revalidated is None:
+                    return state
+                if agent_run_execution_profile_uses_conversation_history(revalidated.execution_profile):
+                    require_prepared_agent_run_conversation_history_authority_in_transaction(
+                        grants=session.scoped_permissions,
+                        runtime_snapshot=runtime_loading_result, prepared=revalidated,
+                    )
+                return (None if context_request is None else
+                        session.context_currentness_facts(context_request, scope=None))
+        except AgentRunModelAuthorityRejected:
+            return "authority_denied"
+        except AgentRunModelAuthorityUnavailable, PermissionGrantReadError:
+            return "unavailable"
 
     native, journal, validate_connection = None, None, None
     if context_layout is not None:
@@ -854,6 +857,8 @@ def invoke_bound_model_for_agent(
                 request=child.request_envelope,
                 model_scope=current.model_authority_scope,
                 require_model_current=revalidate_before_provider,
+                read_model_context_current=revalidate_before_provider,
+                read_model_context_dispatch=revalidate_before_provider,
                 activity_sink=activity_sink,
                 usage_scope=AgentRunStatsScope(
                     agent_run_invocation_id, lifecycle.job_id, lifecycle.run_id
@@ -878,9 +883,8 @@ def invoke_bound_model_for_agent(
             return incomplete_attempt("unavailable")
 
     def native_guard():
+        # Dispatch now checks model and Context facts together in its own read.
         native.require_dispatch()
-        if revalidate_before_provider() is not None:
-            raise ValueError("model authority changed")
         return True
 
     return execute_strict_model_child(

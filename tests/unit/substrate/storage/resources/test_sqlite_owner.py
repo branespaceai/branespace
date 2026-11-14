@@ -82,6 +82,19 @@ class SQLiteOwnerTests(unittest.TestCase):
         native.set_trace_callback(None)
         self.assertEqual(statements, ["SELECT value FROM sample"])
 
+    def test_owned_transports_configure_page_cache_without_changing_durability(self):
+        from branespace.data_layer.sqlite.transactions.resources import _SQLiteConnectionProfile
+
+        for readonly in (False, True):
+            profile = _SQLiteConnectionProfile(readonly, False, 5000)
+            with self.owner._open(profile, self.owner._binding()) as native:
+                # Inspect the pre-lease connection settings; no repository or
+                # authority scope is admitted through this private opener.
+                native.set_authorizer(None)
+                self.assertEqual(native.execute("PRAGMA cache_size").fetchone()[0], -16384)
+                self.assertEqual(native.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+                self.assertEqual(native.execute("PRAGMA synchronous").fetchone()[0], 2)
+
     def test_confirmation_reuses_idle_profiles_but_keeps_live_physical_independence(self):
         for closed in (False, True):
 

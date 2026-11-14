@@ -50,6 +50,7 @@ _MANAGED_IDENTITY_ROUTES = {
             "/query",
             "/enqueue",
             "/control",
+            "/recipient",
             "/{input_id}/inspect",
             "/{input_id}/edit",
             "/{input_id}/reorder",

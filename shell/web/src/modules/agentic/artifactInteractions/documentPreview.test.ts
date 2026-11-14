@@ -5,6 +5,7 @@ import { completedSessionTurn, completedSubmission, SESSION_ID, sessionWithTurn,
 import type { ImportedLocalArtifact, AgentSessionTurn, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { queryButton, waitFor, queryArtifactContextButton, waitForElement, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
 import { PRESET_ID, SEQUENTIAL_PRESET_ID, SEQUENTIAL_PRESET_REVISION, MODEL_ID } from "../interactionFixtures/profiles.test.fixture";
+import type { LocalPdfPreviewRenderOptions } from "../artifacts/presentation/pdfPreview";
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 
@@ -60,11 +61,13 @@ describe("Agentic workspace interaction boundary", () => {
     const createObjectURL = vi
       .spyOn(URL, "createObjectURL")
       .mockReturnValue("blob:generated-pdf");
-    const renderPdfPage = vi.fn(async (_options: unknown) => ({
+    const renderPdfPage = vi.fn(async (options: LocalPdfPreviewRenderOptions) => ({
       cssWidth: 612,
       cssHeight: 792,
       pixelWidth: 612,
       pixelHeight: 792,
+      scale: options.scale ?? 1.5,
+      maxScale: 4,
     }));
     const destroyPdf = vi.fn(async () => undefined);
     pdfPreviewMocks.openLocalPdfPreview.mockResolvedValue({
@@ -116,6 +119,8 @@ describe("Agentic workspace interaction boundary", () => {
           signal: expect.any(AbortSignal),
         }),
       );
+      expect(renderPdfPage.mock.calls[0]?.[0].maxCssHeight).toBeUndefined();
+      expect(renderPdfPage.mock.calls[0]?.[0].scale).toBeUndefined();
       expect(dialog?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
         .toBe("Page 1 / 2");
       const previous = queryButton(dialog!, "Previous page");
@@ -136,12 +141,34 @@ describe("Agentic workspace interaction boundary", () => {
       expect(canvas?.getAttribute("aria-label")).toBe(
         "Rendered PDF page 2 of 2 from john-von-neumann.pdf",
       );
+      const zoomIn = queryButton(dialog!, "Zoom in");
+      const zoomOut = queryButton(dialog!, "Zoom out");
+      const fit = queryButton(dialog!, "Fit to width");
+      expect(zoomIn?.dataset.uiTooltip).toBe("Zoom in");
+      expect(fit?.getAttribute("aria-pressed")).toBe("true");
+      expect(dialog?.querySelector('[aria-label="PDF zoom"]')?.textContent).toBe("150%");
+      zoomIn?.click();
+      await waitFor(() => renderPdfPage.mock.calls.length === 3 && !zoomOut?.disabled);
+      expect(renderPdfPage.mock.calls[2]?.[0]).toMatchObject({ pageNumber: 2, scale: 2 });
+      expect(fit?.getAttribute("aria-pressed")).toBe("false");
+      expect(dialog?.querySelector('[aria-label="PDF zoom"]')?.textContent).toBe("200%");
+      previous?.click();
+      await waitFor(() => renderPdfPage.mock.calls.length === 4 && !zoomOut?.disabled);
+      expect(renderPdfPage.mock.calls[3]?.[0]).toMatchObject({ pageNumber: 1, scale: 2 });
+      zoomOut?.click();
+      await waitFor(() => renderPdfPage.mock.calls.length === 5 && !fit?.disabled);
+      expect(renderPdfPage.mock.calls[4]?.[0].scale).toBe(1.5);
+      fit?.click();
+      await waitFor(() => renderPdfPage.mock.calls.length === 6 && !fit?.disabled);
+      expect(renderPdfPage.mock.calls[5]?.[0].scale).toBeUndefined();
+      expect(fit?.getAttribute("aria-pressed")).toBe("true");
       expect(queryButton(dialog!, "Download")?.disabled).toBe(false);
       expect(replace).not.toHaveBeenCalled();
       expect(close).not.toHaveBeenCalled();
 
       queryButton(dialog!, "Close file preview")?.click();
       await waitFor(() => !dialog?.isConnected);
+      expect(destroyPdf).toHaveBeenCalledTimes(1);
       queryButton(host, "Print…")?.click();
       await waitFor(() => getContent.mock.calls.length === 2);
       expect(open).toHaveBeenCalledTimes(1);

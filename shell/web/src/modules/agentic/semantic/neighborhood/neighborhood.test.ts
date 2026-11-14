@@ -24,6 +24,36 @@ type Query = NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood
 afterEach(() => vi.useRealTimers());
 
 describe("view-owned semantic neighborhoods", () => {
+  test.each([true, false])("first viewing an existing session respects corpus monitoring: %s", async corpusMonitored => {
+    const query = vi.fn<Query>().mockResolvedValue(neighborhoodFixture());
+    const candidates = new SpatialCandidateGeneration({ corpusMonitored });
+    const current = fixture(query, undefined, undefined, candidates);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    current.setActive(false);
+    current.owner.release();
+    const other = sessionFixture([turnFixture({ sessionId: "other-session" })]).summary;
+    candidates.observe(other);
+    current.setActive(true);
+    current.owner.prepareActivation();
+    current.owner.refresh(current.session);
+    await flushPromises();
+    expect(query).toHaveBeenCalledTimes(corpusMonitored ? 1 : 2);
+    expect(current.owner.freshness).toBe("current");
+    const initialReads = query.mock.calls.length;
+    candidates.observe({ ...other, latestTurnId: "new-completed-turn", turnCount: 2 });
+    await flushPromises();
+    expect(query).toHaveBeenCalledTimes(initialReads + 1);
+    candidates.observeCorpus("changed");
+    await flushPromises();
+    expect(query).toHaveBeenCalledTimes(initialReads + 2);
+    candidates.observeCorpus("unavailable");
+    expect(current.owner.freshness).toBe("degraded");
+    candidates.observeCorpus("recovered");
+    await flushPromises();
+    expect(query).toHaveBeenCalledTimes(initialReads + 3);
+  });
+
   test("reuses a settled projection and cursor when returning to an unchanged view", async () => {
     const original = neighborhoodFixture();
     const query = vi.fn<Query>().mockResolvedValueOnce(original)
@@ -573,21 +603,6 @@ describe("view-owned semantic neighborhoods", () => {
     expect(query).toHaveBeenCalledTimes(2);
   });
 
-  test("defers startup queries until required profile work settles", async () => {
-    const query = vi.fn<Query>(async () => neighborhoodFixture());
-    const current = fixture(query);
-    current.setProfileLoading(true);
-    current.owner.refresh(current.session);
-    await flushPromises();
-    expect(query).not.toHaveBeenCalled();
-    expect(current.owner.freshness).toBe("refreshing");
-    current.setProfileLoading(false);
-    current.owner.refresh(current.session);
-    await flushPromises();
-    expect(query).toHaveBeenCalledOnce();
-    expect(current.owner.freshness).toBe("current");
-  });
-
   test("only retries indexing-pending and cancels that retry when released", async () => {
     vi.useFakeTimers();
     const query = vi.fn<Query>().mockRejectedValueOnce(new SpatialRelevanceIndexingPending())
@@ -628,13 +643,12 @@ describe("view-owned semantic neighborhoods", () => {
   });
 });
 
-function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane(), requestScope?: RequestScope) {
+function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane(), requestScope?: RequestScope,
+  candidates = new SpatialCandidateGeneration()) {
   let session = sessionFixture();
-  const candidates = new SpatialCandidateGeneration();
   const requests: (ReturnType<typeof requestFixture> | ReturnType<RequestScope["request"]>)[] = [];
   const changes = vi.fn();
   let active = true;
-  let profileLoading = false;
   const owner = new SpatialNeighborhoodController({
     sessionId: session.summary.sessionId,
     query,
@@ -643,7 +657,6 @@ function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane(), reques
     abortSignal: new AbortController().signal,
     isActive: () => active,
     isDisposed: () => false,
-    isProfileLoading: () => profileLoading,
     getSession: () => session,
     request: (deadlineMs) => {
       const request = requestScope?.request(deadlineMs) ?? requestFixture();
@@ -656,6 +669,5 @@ function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane(), reques
     owner, session, candidates, requests, changes,
     setSession(value: typeof session) { session = value; },
     setActive(value: boolean) { active = value; },
-    setProfileLoading(value: boolean) { profileLoading = value; },
   };
 }

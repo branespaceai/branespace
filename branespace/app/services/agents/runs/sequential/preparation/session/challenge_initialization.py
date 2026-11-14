@@ -35,8 +35,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
 )
 from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSnapshot
 from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
 )
@@ -54,7 +52,6 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageSession,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
-from branespace.kernel.ports.extensions.plugins import PluginLifecycleStore
 from branespace.kernel.ports.governance.authority_storage import AuthorityScopedPermissions
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
@@ -71,10 +68,6 @@ from .contracts import (
 
 _CONSUMPTION_AUTHORITY_UNAVAILABLE = "sequential consumption authority unavailable."
 _CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD = object()
-_ACTIVATION_EVENT_TYPES = (
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -253,14 +246,12 @@ def _capture_sequential_run_consumption_authority_snapshot(
         if function_tool_consent is not None:
             _require_unbound_turn_in_session(session, function_tool_consent)
         lifecycle_store = session.lifecycle
-        statuses = activation_statuses_from_events(
-            session.events.list_events_by_type(
-                event_types=_ACTIVATION_EVENT_TYPES,
-            )
+        lifecycles, statuses = _current_participant_facts(
+            lifecycle_store, tuple(item.activation.plugin_id for item in normalized_activations),
         )
         participant_snapshots = tuple(
             _capture_participant_snapshot(
-                lifecycle_store=lifecycle_store,
+                lifecycles=lifecycles,
                 statuses=statuses,
                 expectation=expectation,
             )
@@ -346,14 +337,24 @@ def _normalize_grant_expectations(
     return tuple(by_key[key] for key in sorted(by_key, key=repr))
 
 
+def _current_participant_facts(lifecycle_store, plugin_ids):
+    facts = lifecycle_store.current_activation_facts(plugin_ids=tuple(dict.fromkeys(plugin_ids)))
+    return (
+        {item.lifecycle.plugin_id: item.lifecycle for item in facts},
+        activation_statuses_from_events(
+            item.activation_event for item in facts if item.activation_event is not None
+        ),
+    )
+
+
 def _capture_participant_snapshot(
     *,
-    lifecycle_store: PluginLifecycleStore,
+    lifecycles: Mapping[str, PluginLifecycleRecord],
     statuses: Mapping[str, PluginActivationStatus],
     expectation: _SequentialConsumptionActivationExpectation,
 ) -> _SequentialConsumptionParticipantSnapshot:
     activation = expectation.activation
-    lifecycle = lifecycle_store.get(activation.plugin_id)
+    lifecycle = lifecycles.get(activation.plugin_id)
     status = statuses.get(activation.plugin_id)
     if (
         lifecycle is None
@@ -649,16 +650,15 @@ def _consumption_authority_drift_in_current_transaction(
     if connection is not None:
         raise TypeError("Selected consumption cannot mix storage participants.")
     storage.history.require_current(sealed.history)
-    lifecycle_store, events, grant_store = (
+    lifecycle_store, grant_store = (
         storage.lifecycle,
-        storage.events,
         storage.scoped_permissions,
     )
-    statuses = activation_statuses_from_events(
-        events.list_events_by_type(event_types=_ACTIVATION_EVENT_TYPES)
+    lifecycles, statuses = _current_participant_facts(
+        lifecycle_store, tuple(item.activation.plugin_id for item in sealed.participants),
     )
     for participant in sealed.participants:
-        lifecycle = lifecycle_store.get(participant.activation.plugin_id)
+        lifecycle = lifecycles.get(participant.activation.plugin_id)
         status = statuses.get(participant.activation.plugin_id)
         if lifecycle != participant.lifecycle or status != participant.status:
             return participant.invalidation_code

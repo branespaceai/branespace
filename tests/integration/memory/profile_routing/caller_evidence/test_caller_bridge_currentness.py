@@ -11,10 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    RuntimePublicationObservation,
+)
 from branespace.app.services.memory.operation_authority import (
     caller_evidence,
     caller_runtime_bridge,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.memory.profile_coordination import (
     test_sequential_seal_validation as sequential_fixture,
 )
@@ -26,8 +31,11 @@ from tests.support.memory.profiles.profile_scoped_callers import (
 
 
 @contextmanager
-def _discoveries():
-    target = discover_source_plugins.__code__
+def _runtime_reads(outer):
+    captured = getattr(outer, type(outer).__name__ + "__evidence")
+    source = getattr(captured, "source_preparation", None)
+    target = (discover_source_plugins.__code__ if source is None
+              else source.publication._state.reader.read.__func__.__code__)
     previous = sys.getprofile()
     calls = []
 
@@ -81,7 +89,7 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
             ),
         )
         for name, read, expected in bridges:
-            with self.subTest(bridge=name), _discoveries() as calls:
+            with self.subTest(bridge=name), _runtime_reads(outer) as calls:
                 read()
                 self.assertEqual(len(calls), expected)
                 read()
@@ -130,7 +138,7 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
             with (
                 self.subTest(field=field),
                 patch.object(evidence, field, replacement),
-                _discoveries() as calls,
+                _runtime_reads(outer) as calls,
             ):
                 with self.assertRaises(RuntimeError):
                     activation()
@@ -141,23 +149,33 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
             caller_runtime_bridge._caller_activation_for_exact_mounted_runtime(
                 **(values | {"app_home": captured.app_home / "wrong-home"})
             )
-        manifest = next(
-            path
-            for root in captured.source_roots
-            for path in root.glob("*/plugin.json")
-            if json.loads(path.read_text())["id"] == captured.agent.activation.plugin_id
-        )
-        before = manifest.read_bytes()
-        try:
-            changed = json.loads(before)
-            changed["name"] += " changed after inspection"
-            manifest.write_text(json.dumps(changed))
+        if getattr(captured, "source_preparation", None) is not None:
+            # Loaded publications are pinned; a normal lifecycle change must
+            # invalidate the next observation, without rescanning source files.
+            disable_plugin(
+                home=captured.app_home, plugin_source_roots=captured.source_roots,
+                plugin_id=captured.agent.activation.plugin_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
             for name, read, _ in bridges:
-                with self.subTest(changed_source=name), self.assertRaises(RuntimeError):
+                with self.subTest(changed_runtime=name), self.assertRaises(RuntimeError):
                     read()
-        finally:
-            manifest.write_bytes(before)
-        activation()
+        else:
+            manifest = next(
+                path for root in captured.source_roots for path in root.glob("*/plugin.json")
+                if json.loads(path.read_text())["id"] == captured.agent.activation.plugin_id
+            )
+            before = manifest.read_bytes()
+            try:
+                changed = json.loads(before)
+                changed["name"] += " changed after inspection"
+                manifest.write_text(json.dumps(changed))
+                for name, read, _ in bridges:
+                    with self.subTest(changed_source=name), self.assertRaises(RuntimeError):
+                        read()
+            finally:
+                manifest.write_bytes(before)
+            activation()
         outer._revoke()
         for name, read, _ in bridges:
             with self.subTest(revoked=name), self.assertRaises(RuntimeError):
@@ -166,7 +184,30 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
     def test_sequential_bridges_preserve_separate_construction_custody(self):
         with self.arranged() as (_, lanes):
             evidence = lanes[0]["seal"]._FinalizedProfileCallerSeal__evidence
-            self.check_bridges(evidence, stored_reads=2)
+            self.check_bridges(evidence, stored_reads=1)
+
+    def test_stored_observation_failure_closes_custody_and_withholds_return(self):
+        with self.arranged() as (_, lanes):
+            evidence = lanes[0]["seal"]._FinalizedProfileCallerSeal__evidence
+            observations = []
+            finish = RuntimePublicationObservation.finish
+
+            def unavailable(observed, *, publish=True):
+                observations.append(observed)
+                finish(observed, publish=publish)
+                raise RuntimeError("fixture observation failure")
+
+            with (
+                patch.object(RuntimePublicationObservation, "finish", unavailable),
+                self.assertRaises(RuntimeError),
+            ):
+                caller_evidence._revalidate_stored_caller_evidence(evidence)
+            self.assertEqual(len(observations), 1)
+            with self.assertRaises(ValueError):
+                observations[0]._require_open()
+            with _runtime_reads(evidence.outer_prebinding) as reads:
+                caller_evidence._revalidate_stored_caller_evidence(evidence)
+            self.assertEqual(len(reads), 1)
 
     def test_memory_aware_bridges_keep_fresh_owner_validation(self):
         with tempfile.TemporaryDirectory(prefix="branespace-caller-bridge-") as temporary:

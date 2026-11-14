@@ -55,6 +55,33 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PublishedModelProviderOptionsTests(unittest.TestCase):
+    def test_connection_type_joins_callback_admission_and_settings_use_one_fresh_read(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        counter = StorageVisitCounter()
+        with counter.capture():
+            option = resolve_model_provider_option(**self.arguments)
+        self.assertEqual(option.availability, "available")
+        # Fresh admission, connection settings disclosure, and post-callback
+        # validation each own one read; declaration checks add no extra visit.
+        self.assertEqual(counter.snapshot()["visits"], 3, counter.snapshot())
+
+    def test_cold_options_copy_only_the_bound_connection_declarations(self):
+        inputs = published_model_inputs(
+            self.fixture.app_home, (self.fixture.plugin_source_root,), self.runtime,
+            _select_model_provider(self.runtime, provider_id=PROVIDER_ID),
+        )
+        self.assertEqual(
+            tuple(record.manifest.id for record in inputs["_source_discovery"].records),
+            (PROVIDER_PLUGIN_ID,),
+        )
+        self.assertEqual(
+            tuple(record.plugin_id for record in inputs["_activation_candidates"]),
+            (PROVIDER_PLUGIN_ID,),
+        )
+        option = resolve_model_provider_option(**self.arguments)
+        self.assertEqual((option.model_id, option.availability), (MODEL_ID, "available"))
+
     def model_currentness(self):
         mounted = mount_plugin_runtime(
             home=self.fixture.app_home,

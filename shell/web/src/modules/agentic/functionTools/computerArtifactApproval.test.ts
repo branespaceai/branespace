@@ -107,6 +107,10 @@ test.each(["read", "disclose"] as const)("explicit refresh restores the unchange
   await vi.advanceTimersByTimeAsync(0);
   expect(f.operations.observeComputerArtifact.mock.calls[2]![0]).toMatchObject({ afterRevision: 7, waitMilliseconds: 0 });
   expect(f.root.textContent).toContain(stage === "read" ? "Read this file?" : "Send this file to the model?");
+  expect(f.button("Approval details").getAttribute("aria-expanded")).toBe("false");
+  expect(f.root.querySelector<HTMLElement>(".br-collapsible__content")?.hidden).toBe(true);
+  f.button("Approval details").click();
+  await vi.advanceTimersByTimeAsync(0);
   expect(f.root.textContent).toContain(`Fingerprint ${current.review!.fingerprint} · Expires ${current.review!.expiresAt}`);
   expect(f.button(stage === "read" ? "Read file once" : "Send file once").disabled).toBe(false);
   expect(f.operations.observeComputerArtifact.mock.calls[3]![0]).toMatchObject({ afterRevision: 7, waitMilliseconds: 20_000 });

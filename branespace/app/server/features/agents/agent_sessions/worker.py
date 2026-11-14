@@ -144,6 +144,9 @@ class AgentSessionWorker:
             raise RuntimeError("agent session worker is already stopped.")
         self._event_loop = asyncio.get_running_loop()
         await asyncio.to_thread(self._service.reconcile_pending_content_deletions)
+        prepare = getattr(self._service, "prepare_worker_inventory", None)
+        if callable(prepare):
+            await asyncio.to_thread(prepare)
         recovery = await asyncio.to_thread(self._service.reconcile_interrupted_turns)
         # Recovery can release durable revision fences. Complete dependent
         # reconciliation before this worker is able to claim queued work.
@@ -286,7 +289,10 @@ class AgentSessionWorker:
         try:
             claimed = self._service.claim_next_turn(generation_id=self._generation_id)
         except BaseException:
-            self._queue_may_have_work = False
+            # The failed claim did not prove the queue empty. After the bounded
+            # idle back-off, retry the current writer without consuming another
+            # subscription value that might not change until reconciliation.
+            self._queue_may_have_work = True
             raise
         self._queue_may_have_work = claimed is not None
         return claimed

@@ -19,6 +19,7 @@ import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 const STEP_MS = 120_000;
 const PREFLIGHT_MS = 300_000;
 const READINESS_MARGIN_MS = 60_000;
+const SEND_HINT_MS = 60_000;
 type Request = Parameters<FunctionToolGrantOperations["refreshFunctionToolCatalogs"]>[0];
 
 /** Explicit host action only. Ordinary grant inspection never calls this owner. */
@@ -40,6 +41,9 @@ export function createFunctionToolCatalogReadiness(
   }>();
   let preparationTail = Promise.resolve();
   let pendingCount = 0;
+  // One bounded UI hint, never a permission or catalog witness for Core. Its
+  // original wall and monotonic deadlines cannot be renewed by another Send.
+  let recent: { key: string; observedAt: number; expiresAt: number; until: number } | undefined;
 
   return {
     async refreshFunctionToolCatalogs(options: Request) {
@@ -53,8 +57,12 @@ export function createFunctionToolCatalogReadiness(
         throw new FunctionToolCatalogReadinessError("unavailable");
       }
       const key = JSON.stringify([presenter, presetId, expected]);
+      if (options.reuseRecentReadiness === true && pendingCount === 0 && unknown.size === 0 &&
+          recent?.key === key && performance.now() < recent.until &&
+          Date.now() >= recent.observedAt && Date.now() + READINESS_MARGIN_MS < recent.expiresAt) return;
       let preparation = preparations.get(key);
       if (!preparation) {
+        recent = undefined;
         if (pendingCount >= 16) throw new FunctionToolCatalogReadinessError("unavailable");
         pendingCount += 1;
         const cutoff = performance.now() + PREFLIGHT_MS;
@@ -65,7 +73,11 @@ export function createFunctionToolCatalogReadiness(
         // may overlap; each reads current metadata before any new dispatch.
         pending.promise = preparationTail.then(() => {
           pending.started = true;
-          return prepare({ presetId, expectedRevision: expected, signal: pending.request.signal }, presenter, cutoff);
+          return prepare({ presetId, expectedRevision: expected, signal: pending.request.signal }, presenter, cutoff)
+            .then((hint) => { recent = { key, ...hint }; });
+        }).catch((error) => {
+          recent = undefined;
+          throw error;
         }).finally(() => {
           pendingCount -= 1;
           pending.settled = true;
@@ -102,8 +114,9 @@ export function createFunctionToolCatalogReadiness(
     },
   };
 
-  async function prepare(options: Request, presenter: string, cutoff: number): Promise<void> {
+  async function prepare(options: Request, presenter: string, cutoff: number) {
     const presetId = options.presetId, expected = options.expectedRevision;
+    const observedAt = Date.now(), startedAt = performance.now();
     let recoveryTarget: RemoteTarget | undefined;
     function fence() {
       if (options.signal?.aborted)
@@ -237,6 +250,9 @@ export function createFunctionToolCatalogReadiness(
         throw new FunctionToolCatalogReadinessError("conflict");
       if (freshnessDeadlines.some((deadline) => deadline - Date.now() <= READINESS_MARGIN_MS))
         throw new FunctionToolCatalogReadinessError("unavailable");
+      const expiresAt = Math.min(observedAt + SEND_HINT_MS + READINESS_MARGIN_MS, ...freshnessDeadlines);
+      return { observedAt, expiresAt,
+        until: startedAt + Math.min(SEND_HINT_MS, expiresAt - observedAt - READINESS_MARGIN_MS) };
     } catch (error) {
       if (error instanceof RemoteCatalogAccessReviewError)
         throw new FunctionToolCatalogReadinessError(error.reason, undefined, recoveryTarget);

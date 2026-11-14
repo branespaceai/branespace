@@ -67,6 +67,12 @@ class AgentSessionSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionCatalog:
+    sessions: tuple[AgentSessionSummary, ...]
+    corpus_revision: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionTurnView:
     turn_id: str
     session_id: str

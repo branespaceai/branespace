@@ -206,6 +206,147 @@ class SelectedRetrievalContract:
             operation = session.relevance_queries.get(record["operation_id"])
             self.assertEqual(operation.state.value, "succeeded")
 
+    def test_warm_query_reuses_model_planning_but_observes_revoked_maintenance_access(self):
+        from branespace.app.services.relevance.runtime import embedding_plans
+
+        self.prepare_index()
+        self.authorize_query()
+        self.assertEqual(self.query().status_code, 200)
+        with patch.object(
+            embedding_plans, "resolve_projection_embedding_binding",
+            side_effect=AssertionError("Repeated planning metadata"),
+        ):
+            result = self.query()
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIn(self.target, result.text)
+            self.revoke(self.maintenance_authorization)
+            result = self.query()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertNotIn(self.target, result.text)
+
+    def test_binding_preparation_shares_source_grant_and_dependency_observation(self):
+        from branespace.app.services.relevance.runtime import query_binding
+
+        self.prepare_index()
+        self.authorize_query()
+        self.assertEqual(self.query().status_code, 200)
+        resolver = self.composition.query_service._resolve_host_local_execution_binding.__self__
+        select = resolver._select_embedding
+        selections = {}
+        observed, configurations = {}, []
+        authorize = query_binding.require_relevance_host_projection_maintenance_authorization
+        capture = query_binding.prepare_query_recovery_revalidation
+
+        def check_authority(**values):
+            observed[threading.get_ident()] = values["storage"]
+            return authorize(**values)
+
+        def capture_dependencies(**values):
+            configuration = values["configuration"]
+            self.assertIs(configuration.storage, observed[threading.get_ident()])
+            self.assertIs(configuration, selections[threading.get_ident()])
+            configurations.append(configuration)
+            return capture(**values)
+
+        def select_embedding(**values):
+            self.assertIsNotNone(values.get("configuration"))
+            selections[threading.get_ident()] = values["configuration"]
+            return select(**values)
+
+        with (
+            patch.object(resolver, "_select_embedding", select_embedding),
+            patch.object(query_binding, "require_relevance_host_projection_maintenance_authorization", check_authority),
+            patch.object(query_binding, "prepare_query_recovery_revalidation", capture_dependencies),
+        ):
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.target, response.text)
+        self.assertTrue(configurations)
+        for configuration in configurations:
+            with self.assertRaises(ValueError):
+                configuration.read_configuration(())
+
+    def test_lane_currentness_shares_one_snapshot_and_rejects_failed_cleanup(self):
+        from branespace.app.services.relevance.query import preparation
+
+        self.prepare_index()
+        self.authorize_query()
+        owner = self.composition.query_service
+        original = owner._lane_is_current
+        captured = []
+
+        def capture(*args, **kwargs):
+            captured.append((args, kwargs))
+            return original(*args, **kwargs)
+
+        with patch.object(owner, "_lane_is_current", capture):
+            result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        args, kwargs = captured[-1]
+        kwargs.pop("storage", None)  # The original phase has already closed.
+        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
+            self.assertTrue(original(*args, **kwargs))
+        self.assertEqual(phases.call_count, 1)
+        read = preparation.query_storage_read
+
+        @contextmanager
+        def unsettled(value):
+            with read(value) as storage:
+                yield storage
+            raise RuntimeError("synthetic cleanup failure")
+
+        with patch.object(preparation, "query_storage_read", unsettled):
+            self.assertFalse(original(*args, **kwargs))
+
+    def test_dispatch_and_release_share_one_closed_read_each(self):
+        from branespace.app.services.relevance.query.response_validation import (
+            RelevanceQueryValidation,
+        )
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        self.prepare_index()
+        self.authorize_query()
+        original, lease = RelevanceQueryValidation.check, ConnectionOwner.lease
+        counts, phases, owners = {}, [], set()
+        matching = self.composition.query_service._matching_active_grant
+
+        def grant(scope, *, storage=None):
+            self.assertIsNotNone(storage, "Preparation already captured the exact grant")
+            return matching(scope, storage=storage)
+
+        @contextmanager
+        def borrow(owner, *args, **kwargs):
+            key = threading.get_ident()
+            counts[key] = counts.get(key, 0) + 1
+            owners.add(owner)
+            with lease(owner, *args, **kwargs) as selected:
+                yield selected
+
+        def check(validator, request, route, response=None):
+            key = threading.get_ident()
+            before = counts.get(key, 0)
+            result = original(validator, request, route, response)
+            phases.append((response is not None, counts.get(key, 0) - before))
+            return result
+
+        with patch.object(ConnectionOwner, "lease", borrow), patch.object(
+            RelevanceQueryValidation, "check", check,
+        ), patch.object(
+            self.composition.query_service, "_matching_active_grant", grant,
+        ):
+            result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn(self.target, result.text)
+        self.assertEqual(phases, [(False, 1), (True, 1)])
+        self.assertTrue(all(owner.state().active == 0 for owner in owners))
+
+    def test_revoke_regrant_after_preparation_prevents_dispatch(self):
+        from tests.integration.relevance.commands.prepared_grant import (
+            assert_prepared_grant_revocation,
+        )
+
+        assert_prepared_grant_revocation(self)
+
     def test_large_source_catalog_reuses_parsing_during_real_retrieval(self):
         self.prepare_index()
         for index in range(65):

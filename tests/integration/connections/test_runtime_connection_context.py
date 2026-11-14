@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
 from types import MappingProxyType
+from unittest.mock import patch
 
 from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
@@ -70,7 +71,9 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 storage_provider=provider,
             )
             context = ProviderInvocationContext(**common, vault=vault)
-            connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            with patch.object(FalseyProvider, "session", wraps=provider.session) as reads:
+                connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            reads.assert_called_once_with(readonly=True)
             self.assertEqual(connection.connection_id, created.connection_id)
             self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
             self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
@@ -726,8 +729,8 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 "sqlite leaked OPENAI_API_KEY raw-secret-value /tmp/leaky-branespace.db"
             )
 
-        original_default_resolution = runtime_connection_queries.resolve_global_default_connection
-        runtime_connection_queries.resolve_global_default_connection = leaky_default_resolution
+        original_default_resolution = runtime_connection_queries.resolve_global_default_connection_in_session
+        runtime_connection_queries.resolve_global_default_connection_in_session = leaky_default_resolution
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = initialized_home(tmpdir)
@@ -743,7 +746,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 with self.assertRaises(RuntimeConnectionResolutionError) as error:
                     context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
         finally:
-            runtime_connection_queries.resolve_global_default_connection = (
+            runtime_connection_queries.resolve_global_default_connection_in_session = (
                 original_default_resolution
             )
 

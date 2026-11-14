@@ -191,7 +191,34 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
                         "context_operation_key",
                         "accepted_conversation_prefix",
                         "accepted_turn_prefix",
+                        "correlation_job_id",
+                        "correlation_move_id",
+                        "correlation_invocation_id",
+                        "correlation_run_id",
+                        "correlation_operation_id",
+                        "correlation_parent_operation_id",
+                        "correlation_capability_name",
+                        "correlation_agent_run_invocation_id",
+                        "correlation_child_model_invocation_id",
+                        "correlation_turn_id",
+                        "correlation_conversation_id",
+                        "correlation_brane_id",
+                        "correlation_relation_id",
+                        "correlation_source_id",
+                        "correlation_failure_id",
+                        "correlation_session_id",
+                        "correlation_input_id",
+                        "correlation_attempt_id",
+                        "correlation_generation_id",
+                        "permission_coordinate",
+                        "scoped_permission_coordinate",
+                        "ownership_resource_candidate",
                     }
+                    and item["extra"] == "STORED GENERATED"
+                )
+                or (
+                    item["table_name"] == "operational_failures"
+                    and item["column_name"] in {"scope_operation", "scope_scope_id", "scope_plugin_id"}
                     and item["extra"] == "STORED GENERATED"
                 )
             )

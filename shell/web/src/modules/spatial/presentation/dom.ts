@@ -1,4 +1,47 @@
+import { createIconElement } from "@brane-uikit";
+import type { SpatialSemanticFilePreview } from "../../../contracts/relevance/spatial";
 import type { SpatialMediaPreview } from "../media/types";
+
+/** Bounded file tiles; preserve their buttons so a dialog can return focus. */
+export function renderSpatialArtifactStrip(
+  container: HTMLElement,
+  files: readonly SpatialSemanticFilePreview[],
+  media: readonly SpatialMediaPreview[],
+): void {
+  const retained = new Set(files.map(file => file.versionId));
+  const buttons = new Map([...container.querySelectorAll<HTMLButtonElement>("button")]
+    .map(open => [open.dataset.versionId, open]));
+  for (const [versionId, open] of buttons) {
+    if (!retained.has(versionId!)) open.remove();
+  }
+  files.forEach((file, index) => {
+    let open = buttons.get(file.versionId);
+    if (!open) {
+      open = button("", "spatial-reader-semantic-card__artifact");
+      open.dataset.versionId = file.versionId;
+      open.dataset.variant = "quiet";
+      open.setAttribute("aria-haspopup", "dialog");
+    }
+    open.setAttribute("aria-label", `Preview ${file.displayName}`);
+    const preview = media.find(item => item.versionId === file.versionId);
+    if (preview) {
+      let image = open.querySelector("img");
+      if (!image) {
+        image = element("img", "spatial-reader-semantic-card__thumbnail");
+        image.alt = "";
+        image.draggable = false;
+        open.replaceChildren(image);
+      }
+      if (image.getAttribute("src") !== preview.url) image.src = preview.url;
+    } else if (open.dataset.displayName !== file.displayName || open.querySelector("img")) {
+      open.replaceChildren(createIconElement("file"),
+        element("span", "spatial-reader-semantic-card__file-name", file.displayName));
+    }
+    open.dataset.displayName = file.displayName;
+    // Avoid reparenting unchanged controls during projection/hover updates.
+    if (container.children[index] !== open) container.insertBefore(open, container.children[index] ?? null);
+  });
+}
 
 export function renderSpatialMediaStrip(
   container: HTMLElement,

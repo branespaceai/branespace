@@ -25,6 +25,7 @@ from branespace.surfaces.http.features.agents.agent_run_composition_presets.rout
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
 from .contracts import (
+    SequentialAgentRunCompositionPresetEndpointCatalogExpired,
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired,
     SequentialAgentRunCompositionPresetEndpointNotFound,
@@ -233,6 +234,8 @@ async def _call(operation, **values):
         raise_http_error(409, "connection_tools_review_required")
     except SequentialAgentRunCompositionPresetEndpointToolsChanged:
         raise_http_error(409, "profile_tools_changed")
+    except SequentialAgentRunCompositionPresetEndpointCatalogExpired:
+        raise_http_error(409, "profile_catalog_expired")
     except SequentialAgentRunCompositionPresetEndpointConflict:
         raise_http_error(409, "Function tool selection or profile revision changed; refresh first.")
     except SequentialAgentRunCompositionPresetEndpointNotFound:

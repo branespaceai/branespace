@@ -191,6 +191,7 @@ class _MemoryOperationAppInvocationArchitectureCases:
             "command_origin",
             "vault",
             "revalidate_outer_flow",
+            "proven_intent",
         )
         self.assertEqual(profile_entrypoint.args.posonlyargs, [])
         self.assertEqual(profile_entrypoint.args.args, [])
@@ -201,9 +202,13 @@ class _MemoryOperationAppInvocationArchitectureCases:
             expected_profile_parameters,
         )
         self.assertEqual(
-            profile_entrypoint.args.kw_defaults,
-            [None] * len(expected_profile_parameters),
+            profile_entrypoint.args.kw_defaults[:-1],
+            [None] * (len(expected_profile_parameters) - 1),
         )
+        proven_intent_default = profile_entrypoint.args.kw_defaults[-1]
+        self.assertIsInstance(proven_intent_default, ast.Constant)
+        assert isinstance(proven_intent_default, ast.Constant)
+        self.assertIsNone(proven_intent_default.value)
         self.assertIsNotNone(profile_entrypoint.returns)
         assert profile_entrypoint.returns is not None
         self.assertEqual(

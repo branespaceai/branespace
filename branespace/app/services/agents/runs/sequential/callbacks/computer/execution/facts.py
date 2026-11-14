@@ -682,7 +682,7 @@ def _matching_operation_events(
 ) -> tuple[Event, ...]:
     return tuple(
         event
-        for event in persistence.ledger.list_events_by_type(event_types=(event_type,))
+        for event in persistence.ledger.list_events_by_type(event_types=(event_type,), operation_id=operation_id)
         if event.source == SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE
         and event.payload.get("operation_id") == operation_id
     )

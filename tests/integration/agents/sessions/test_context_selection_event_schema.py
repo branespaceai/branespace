@@ -49,7 +49,7 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
             tuple(event.payload["turn_id"] for event in events),
             (completed.turn_id, claimed.turn_id),
         )
-        self.assertEqual(events[0].payload["selected_turn_count"], 0)
+        self.assertEqual(events[0].payload["record"]["count"], 0)
         payload = events[1].payload
         self.assertEqual(
             set(payload),
@@ -64,8 +64,8 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
                 "candidate_watermark",
                 "selection_contract_digest",
                 "truncated",
-                "selected_turn_count",
-                "selected_turn_digest",
+                "parent_operation_id",
+                "record",
             },
         )
         self.assertEqual(

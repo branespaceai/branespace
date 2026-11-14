@@ -130,6 +130,12 @@ class AgentSessionSummaryProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionCatalogProjection:
+    sessions: tuple[AgentSessionSummaryProjection, ...]
+    corpus_revision: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionProjection:
     summary: AgentSessionSummaryProjection
     turns: tuple[AgentSessionTurnProjection, ...]
@@ -238,7 +244,7 @@ class AgentSessionEndpoint(Protocol):
         *,
         limit: int,
         include_archived: bool,
-    ) -> tuple[AgentSessionSummaryProjection, ...]: ...
+    ) -> AgentSessionCatalogProjection: ...
 
     def rename(
         self,

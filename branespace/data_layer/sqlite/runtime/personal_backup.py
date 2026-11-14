@@ -67,45 +67,48 @@ class SQLitePersonalCoreBackup:
         self._path, self._revision, self._migrations = path, revision, migrations
 
     def enroll_anchor(self, enrollment):
-        if (
-            type(enrollment) is not CoreAnchorEnrollment
-            or enrollment.identity != self._revision.identity
-        ):
-            raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
-        _require_target_file(self._path)
-        try:
-            with closing(
-                sqlite3.connect(
-                    self._path.as_uri() + "?mode=rw",
-                    uri=True,
-                    isolation_level=None,
-                    timeout=0,
-                )
-            ) as connection:
-                connection.row_factory = sqlite3.Row
-                connection.execute("PRAGMA foreign_keys=ON")
-                if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
-                    raise CoreStorageUnavailable(
-                        "SQLite backup enrollment requires DELETE journal mode."
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
+        with fence_local_storage_mutation(self._revision.identity):
+            if (
+                type(enrollment) is not CoreAnchorEnrollment
+                or enrollment.identity != self._revision.identity
+            ):
+                raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
+            _require_target_file(self._path)
+            try:
+                with closing(
+                    sqlite3.connect(
+                        self._path.as_uri() + "?mode=rw",
+                        uri=True,
+                        isolation_level=None,
+                        timeout=0,
                     )
-                transactions = SQLiteUnitOfWork(connection)
-                with transactions.transaction() as scope:
-                    _require_target_file(self._path)
-                    history = SQLiteHistoryReader(connection, transactions).current(scope=scope)
-                    _require_personal_namespace(connection, expected_history=history)
-                    require_selected_revision(
-                        connection,
-                        self._revision,
-                        migration_digest=migration_manifest_digest(self._migrations),
-                        expected_history=history,
-                    )
-                    return SQLiteHistoryStore(connection, transactions).enroll_anchor(
-                        enrollment, scope=scope
-                    )
-        except sqlite3.Error, OSError:
-            raise CoreStorageUnavailable(
-                "SQLite backup enrollment could not be confirmed."
-            ) from None
+                ) as connection:
+                    connection.row_factory = sqlite3.Row
+                    connection.execute("PRAGMA foreign_keys=ON")
+                    if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
+                        raise CoreStorageUnavailable(
+                            "SQLite backup enrollment requires DELETE journal mode."
+                        )
+                    transactions = SQLiteUnitOfWork(connection)
+                    with transactions.transaction() as scope:
+                        _require_target_file(self._path)
+                        history = SQLiteHistoryReader(connection, transactions).current(scope=scope)
+                        _require_personal_namespace(connection, expected_history=history)
+                        require_selected_revision(
+                            connection,
+                            self._revision,
+                            migration_digest=migration_manifest_digest(self._migrations),
+                            expected_history=history,
+                        )
+                        return SQLiteHistoryStore(connection, transactions).enroll_anchor(
+                            enrollment, scope=scope
+                        )
+            except sqlite3.Error, OSError:
+                raise CoreStorageUnavailable(
+                    "SQLite backup enrollment could not be confirmed."
+                ) from None
 
     @contextmanager
     def capture(self, *, expected_history, native_tool_directory, archive_path, boundary=None):

@@ -195,6 +195,51 @@ class ProfilePreparationIndexTests(unittest.TestCase):
         # A later committed read remains valid after the provisional writer rolls back.
         configuration.lease.require_current()
 
+    def test_existing_snapshot_uses_publication_baseline_after_shared_index_advances(self):
+        configuration = self.prepare()
+        publication = self.index._cursor
+        self.profile_changed(_OTHER_PROFILE, revision="B")
+        earlier = self.index._tracker.changes_since(publication)
+        self.profile_changed(_OTHER_PROFILE, revision="C")
+        configuration.lease.require_current()
+        latest = self.index._cursor
+
+        observation = configuration.lease.capture_storage_observation(configuration)
+        self.assertEqual(observation.cursor, publication)
+        configuration.lease.reconcile_observation(observation, earlier, publish=False)
+        self.assertEqual(self.index._cursor, latest)
+        self.assertEqual(configuration.lease.capture_observation(configuration).cursor, latest)
+
+        # An old native snapshot cannot resurrect known invalidation.
+        pending = configuration.lease.capture_storage_observation(configuration)
+        self.profile_changed()
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.require_current()
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.reconcile_observation(pending, earlier, publish=False)
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.capture_storage_observation(configuration)
+
+    def test_existing_snapshot_rejects_changes_and_history_before_publication(self):
+        self.profile_changed(_OTHER_PROFILE)
+        configuration = self.prepare()
+        observation = configuration.lease.capture_storage_observation(configuration)
+        baseline = self.index._tracker.changes_since(observation.cursor)
+        for cursor in (
+            replace(baseline.cursor, sequence=baseline.cursor.sequence - 1),
+            replace(baseline.cursor, history_id=str(uuid4())),
+            replace(baseline.cursor, event_id=str(uuid4())),
+        ):
+            with self.subTest(cursor=cursor), self.assertRaises(ProfilePreparationStale):
+                configuration.lease.reconcile_observation(
+                    configuration.lease.capture_storage_observation(configuration),
+                    replace(baseline, cursor=cursor), publish=False,
+                )
+        self.profile_changed()
+        changed = self.index._tracker.changes_since(observation.cursor)
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.reconcile_observation(observation, changed, publish=False)
+
     def test_detached_observation_rejects_foreign_history_and_stays_invalid(self):
         configuration = self.prepare()
         observation = configuration.lease.capture_observation(configuration)
@@ -421,8 +466,8 @@ class ProfilePreparationIndexTests(unittest.TestCase):
         def fail_final_read(cursor):
             nonlocal reads
             reads += 1
-            # Entry observation, post-build observation, then build-frontier join.
-            if reads == 3:
+            # Entry observation, then the single final build-frontier read.
+            if reads == 2:
                 raise ProfilePreparationChangesUnavailable("fixture")
             return original(cursor)
 
@@ -431,7 +476,7 @@ class ProfilePreparationIndexTests(unittest.TestCase):
             self.assertRaises(ProfilePreparationStale),
         ):
             self.prepare(_OTHER_PROFILE)
-        self.assertEqual(reads, 3)
+        self.assertEqual(reads, 2)
         with self.assertRaises(ProfilePreparationStale):
             old.lease.require_current()
         self.prepare(_OTHER_PROFILE).lease.require_current()
@@ -604,3 +649,99 @@ class PreparationStorageLifetimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreparationObservationTests(unittest.TestCase):
+    def setUp(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.data_layer.transactions.connections import LocalStorageChanges
+
+        changes = LocalStorageChanges()
+        class Provider:
+            local_changes = changes
+            visits = 0
+            @contextmanager
+            def phase_session(inner, **_kwargs):
+                inner.visits += 1
+                yield inner
+            @contextmanager
+            def admitted_read(inner):
+                yield SimpleNamespace(require_coherent_read=lambda: None,
+                    _fact_cleanup_receipt=SimpleNamespace(confirmed=True)), "history"
+        self.provider = Provider()
+        self.owner = PreparationObservations(provider=self.provider, history="history", require_local=lambda: None)
+        self.addCleanup(self.owner.close)
+        self.read, self.local, self.cancel = Mock(return_value="fact"), Mock(), Mock()
+        self.time = self.enterContext(patch(
+            "branespace.app.services.agents.tools.preparation.observations.monotonic", return_value=10.0))
+
+    def answer(self, **kwargs):
+        with self.owner.stage(read_cancellation=self.cancel) as stage:
+            return stage.answer("one", dependencies=(("profile", "one"),),
+                                read=self.read, require_local=self.local, **kwargs)
+
+    def test_once_while_valid_but_cancellation_and_stage_admission_are_always_fresh(self):
+        self.assertEqual(self.answer(), "fact")
+        self.time.return_value = 19.9
+        self.assertEqual(self.answer(), "fact")
+        self.assertEqual(self.provider.visits, 2)
+        self.assertEqual(self.cancel.call_count, 2)
+        self.read.assert_called_once()
+        self.assertEqual(self.local.call_count, 2)
+        self.time.return_value = 20.0
+        self.assertEqual(self.answer(), "fact")
+        self.assertEqual(self.read.call_count, 2)
+
+    def test_precise_change_preserves_other_dependency_unknown_invalidates_all(self):
+        self.answer()
+        changes = self.provider.local_changes
+        changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "other"),))
+        self.answer()
+        self.read.assert_called_once()
+        changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "one"),))
+        self.answer()
+        self.assertEqual(self.read.call_count, 2)
+        changes.settle(changes.begin(), outcome="unknown", dependencies=())
+        self.answer()
+        self.assertEqual(self.read.call_count, 3)
+
+    def test_caught_local_failure_still_ends_preparation(self):
+        self.answer()
+        self.local.side_effect = ValueError("changed")
+        with self.assertRaisesRegex(ValueError, "observation_unavailable"), self.owner.stage() as stage:
+            with self.assertRaisesRegex(ValueError, "changed"):
+                stage.answer("one", dependencies=(("profile", "one"),),
+                             read=self.read, require_local=self.local)
+            self.assertEqual(self.owner._answers, {})
+
+    def test_overlapping_writer_and_precommit_read_cannot_publish(self):
+        changes = self.provider.local_changes
+        writer = changes.begin()
+        self.answer()
+        self.assertEqual(self.owner._answers, {})
+        changes.settle(writer, outcome="committed", dependencies=())
+        def read(_session):
+            changes.settle(changes.begin(), outcome="committed", dependencies=())
+            return "fact"
+        self.read.side_effect = read
+        self.answer()
+        self.assertEqual(self.owner._answers, {})
+
+    def test_existing_deadline_failure_and_end_of_preparation_cannot_extend_reuse(self):
+        self.answer(deadline=lambda _value: 11.0)
+        self.time.return_value = 11.0
+        self.answer()
+        self.assertEqual(self.read.call_count, 2)
+        self.local.side_effect = ValueError("local identity changed")
+        with self.assertRaises(ValueError):
+            self.answer()
+        self.assertEqual(self.owner._answers, {})
+        self.owner.close()
+        with self.assertRaises(ValueError):
+            self.answer()

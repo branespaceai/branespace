@@ -205,13 +205,14 @@ class FunctionToolOperationPresenter:
         revision = _revision(after_revision, allow_zero=True)
         cutoff = self._wait_deadline(wait_ms)
         if wait_ms == 0:
-            return self._active_call(lambda: self._read_snapshot(revision))
+            snapshot = self._active_call(lambda: self._read_snapshot(revision), preliminary=True)
+            return self._deliver_snapshot(snapshot, revision)
         self._enter_waiter()
         admitted = False
         try:
             while True:
                 try:
-                    snapshot = self._active_call(lambda: self._read_snapshot(revision))
+                    snapshot = self._active_call(lambda: self._read_snapshot(revision), preliminary=True)
                 except FunctionToolPresenterUnavailable:
                     with self._condition:
                         if not admitted or self._closed_receipt is None:
@@ -223,7 +224,7 @@ class FunctionToolOperationPresenter:
                     or time.monotonic() >= cutoff
                     or snapshot.state == "closed"
                 ):
-                    return snapshot
+                    return self._deliver_snapshot(snapshot, revision)
                 with self._condition:
                     if self._snapshot.approval_revision == snapshot.approval_revision:
                         self._condition.wait(
@@ -318,12 +319,20 @@ class FunctionToolOperationPresenter:
         ):
             raise FunctionToolPresenterUnavailable("tool_presenter_selector_unavailable")
 
-    def _active_call(self, operation):
+    def _deliver_snapshot(self, snapshot, revision):
+        # Wake-ups confer no authority. Re-read the exact binding once when a
+        # response carries a review, under registry -> snapshot lock ordering.
+        if snapshot.review is not None:
+            return self._active_call(lambda: self._read_snapshot(revision), for_review=True)
+        return snapshot
+
+    def _active_call(self, operation, *, preliminary=False, for_review=False):
         try:
             return self._owner._presenters.run_while_tool_operation_session_active(
                 job_id=self._owner._admission._job_id,
                 binding=self._owner._presenter,
                 operation=operation,
+                preliminary=preliminary, for_review=for_review,
             )
         except WebShellPresenterUnavailableError:
             raise FunctionToolPresenterUnavailable("tool_presenter_session_unavailable") from None

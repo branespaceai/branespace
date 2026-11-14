@@ -33,6 +33,8 @@ describe("spatial reader CSS contract", () => {
     expect(
       ruleBody(".spatial-enhancement--full .spatial-alternative"),
     ).not.toContain("display: none");
+    expect(CSS).not.toContain(".spatial-alternative--docked");
+    expect(CSS).not.toMatch(/\[data-source-pending="true"\][^{]*:not\(\.spatial-enhancement--full\)[^{]*\.spatial-alternative\s*\{/);
   });
 
   test("does not restore Related in the reduced-motion reader", () => {
@@ -41,19 +43,6 @@ describe("spatial reader CSS contract", () => {
     expect(reducedMotion).not.toContain("display: block");
     expect(reducedMotion).not.toContain(".spatial-three-canvas");
     expect(reducedMotion).not.toContain("opacity: 0.28");
-  });
-
-  test("keeps pending source coverage reachable in the narrow reader without duplicating cards", () => {
-    const narrow = mediaBody("@media (max-width: 1039px)");
-    expect(ruleBody('.product-shell .spatial-enhancement[data-source-pending="true"]:not(.spatial-enhancement--full) .spatial-alternative', narrow))
-      .toContain("display: block");
-    expect(ruleBody(".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__list", narrow))
-      .toContain("display: none");
-  });
-
-  test("keeps pending coverage reachable with no current targets, regardless of earlier particles", () => {
-    expect(ruleBody('.product-shell .spatial-enhancement[data-source-pending="true"][data-related-empty="true"]:not(.spatial-enhancement--full) .spatial-alternative'))
-      .toContain("display: block !important");
   });
 
   test("gives the opened pending disclosure a readable theme surface", () => {

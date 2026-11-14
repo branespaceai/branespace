@@ -1,13 +1,13 @@
 import { createWorkspaceFixture } from "../../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { sessionWithTurn, emptySessionFor, SESSION_ID, completedTurnForSession, emptySession, completedSessionTurn, completedSubmission } from "../../interactionFixtures/sessions.test.fixture";
-import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView, ModelOnlyCompositionPresetCatalog } from "../../../../contracts/agents/agentic";
+import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../../contracts/agents/agentic";
 import { semanticNeighborhood, pagedSemanticNeighborhood } from "../../interactionFixtures/semantics.test.fixture";
 import { waitForAbort, waitFor, deferred } from "../../interactionFixtures/browser.test.fixture";
 import { testSessionOperations, testHostOperations, moduleContext, viewContext } from "../../interactionFixtures/workspace.test.fixture";
 import { createAgenticModule } from "../../workspace/module";
 import { AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "../../workspace/descriptor";
-import { defaultCatalog } from "../../interactionFixtures/profiles.test.fixture";
+import { defaultSequentialCatalog } from "../../interactionFixtures/profiles.test.fixture";
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import type { SpatialSemanticNeighborhood, AgenticSpatialSurfaceV3 } from "../../../../contracts/relevance/spatial";
 import { SpatialRelevanceQueryError, SpatialRelevanceIndexingPending } from "../../../../contracts/relevance/spatial";
@@ -178,8 +178,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(query).toHaveBeenCalledOnce();
   });
 
-  test("defers the initial semantic neighborhood until required profile loading settles", async () => {
-    const catalog = deferred<ModelOnlyCompositionPresetCatalog>();
+  test("loads the semantic neighborhood while required profile loading is pending", async () => {
+    const catalog = deferred<ReturnType<typeof defaultSequentialCatalog>>();
     const durableSession = sessionWithTurn(
       emptySession(),
       completedSessionTurn(["Find related work."], completedSubmission()),
@@ -191,7 +191,7 @@ describe("Agentic workspace interaction boundary", () => {
     const { host, getSpatialSurface } = await renderAgentic({
       awaitReady: false,
       durableSession,
-      listModelOnlyCompositionPresets: () => catalog.promise,
+      listSequentialCompositionPresets: () => catalog.promise,
       querySpatialSemanticNeighborhood: query,
     });
 
@@ -201,12 +201,14 @@ describe("Agentic workspace interaction boundary", () => {
         true,
     );
     expect(host.textContent).toContain("Find related work.");
-    expect(query).not.toHaveBeenCalled();
-    expect(getSpatialSurface().getSemanticNeighborhoodFreshness()).toBe("refreshing");
+    await waitFor(() => getSpatialSurface().getSemanticNeighborhoodFreshness() === "current");
+    expect(query).toHaveBeenCalledOnce();
     expect(getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBeUndefined();
+    expect(host.querySelector(".agentic-form")?.getAttribute("aria-busy")).toBe("true");
 
-    catalog.resolve(defaultCatalog());
-    await waitFor(() => query.mock.calls.length === 1);
+    catalog.resolve(defaultSequentialCatalog());
+    await waitFor(() => host.querySelector(".agentic-form")?.getAttribute("aria-busy") !== "true");
+    expect(query).toHaveBeenCalledOnce();
     expect(query.mock.calls[0]?.[0]).toMatchObject({
       focusSessionId: SESSION_ID,
       pageSize: 24,

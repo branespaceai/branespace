@@ -15,13 +15,27 @@ _GUARD_BODY = (
     "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20023, "
     "'Core mutation clock is unavailable'); END IF; END;"
 )
-# Existing Core migrations contain these two exact spellings of the same
-# generated program. Keep both complete bodies; no arbitrary SQL normalization
-# or partial/prefix match may attest a mutation guard.
-_GUARD_BODIES = frozenset((_GUARD_BODY, _GUARD_BODY.replace("-20023, '", "-20023,'")))
+# Core upgrades retain their installed spelling. Match each complete program;
+# arbitrary whitespace normalization or a prefix cannot attest a guard.
+_GUARD_BODIES = frozenset((
+    _GUARD_BODY,
+    _GUARD_BODY.replace("-20023, '", "-20023,'"),
+    "BEGIN\n"
+    "    UPDATE oracle_storage_changes SET revision=revision+1 WHERE singleton=1;\n"
+    "    IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20023, "
+    "'Core mutation clock is unavailable'); END IF;\n"
+    "END;",
+))
 
 
 def _trigger(table):
+    if table == "TURN_PROJECTION_CHANGES":
+        return "TURN_PROJECTION_CHANGE_CLOCK"
+    # Migration 0046 already installed these names using lowercase table
+    # spellings. Keep that exact identity on upgrades and fresh installations;
+    # eligibility still checks the entire program and its exact target table.
+    if table in {"EVENT_TYPE_HEADS", "JOB_EVENT_HEADS"}:
+        table = table.lower()
     return "ORACLE_CHANGED_" + sha256(table.encode("ascii")).hexdigest()[:12].upper()
 
 

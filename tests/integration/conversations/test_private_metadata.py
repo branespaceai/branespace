@@ -710,7 +710,7 @@ class OracleMetadataTests(MetadataContract, unittest.TestCase):
     def test_existing_metadata_port_signatures_and_validation(self):
         import inspect
 
-        from branespace.kernel.ports.agents.conversation_storage import ConversationMetadataStore
+        from branespace.kernel.ports.agents.personal_turns import ConversationMetadataStore
 
         def shape(method):
             return tuple(

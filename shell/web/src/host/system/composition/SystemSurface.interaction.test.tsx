@@ -56,6 +56,9 @@ describe("SystemSurface Core projection boundary", () => {
       compositionPresets={operations} visible={visible()} sectionRequest={request()}
       onInventoryStateChange={inventoryChanged} />, host));
     await waitFor(() => inventoryChanged.mock.calls.some(([state]) => state.inventory && !state.loading));
+    const catalogReads = () => fetchMock.mock.calls.filter(([input]) =>
+      ["/api/v1/activated-plugin-contracts", "/api/v1/plugin-contracts"].includes(String(input)));
+    expect(catalogReads()).toHaveLength(0);
     expect(operations.listCompositionPresets).not.toHaveBeenCalled();
     expect(operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
     expect(host.querySelector("#system-panel-profiles")?.childElementCount).toBe(0);
@@ -64,6 +67,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
     setVisible(true);
     await waitFor(() => vi.mocked(operations.listSequentialCompositionPresets).mock.calls.length > 0);
+    expect(catalogReads()).toHaveLength(2);
     const content = host.querySelector("#system-panel-profiles")!.firstElementChild;
     expect(content).not.toBeNull();
     setVisible(false);

@@ -21,6 +21,16 @@ from branespace.kernel.domain.governance.identity import (
 
 
 class ClosedCursorRecordsTests(unittest.TestCase):
+    def test_owner_cannot_replace_the_closed_acquisition_bound(self):
+        from branespace.data_layer.transactions.query_parts import statement
+
+        part = (["fixture AS (SELECT 1 AS id FROM dual)"],
+                ["SELECT 'fixture' AS record_role,'1' AS record_key,0 AS record_position FROM fixture"],
+                ["v.id AS value"], ["LEFT JOIN fixture v ON 1=1"],
+                {"closed_maximum_rows": 1000})
+        with self.assertRaisesRegex(ValueError, "collides"):
+            statement((part,), dialect="oracle", maximum_rows=1)
+
     def test_wide_rows_preserve_values_for_sequence_and_mapping_drivers(self):
         from branespace.data_layer.transactions.query_parts import cursor_records
 

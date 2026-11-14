@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
+from time import monotonic
 
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
@@ -25,6 +26,7 @@ from branespace.app.services.governance.connections.catalog.credentials import (
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryBusy,
     RemoteCatalogDiscoveryConflict,
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
@@ -209,7 +211,20 @@ class AppRemoteToolEndpoint:
 
     def discover_catalog(self, **values):
         with _endpoint_errors():
-            result = self.catalog.discover_command(**values, command_origin="local.http")
+            deadline = monotonic() + 10
+            while True:
+                try:
+                    result = self.catalog.discover_command(**values, command_origin="local.http")
+                    break
+                except RemoteCatalogDiscoveryBusy as busy:
+                    # This command has not been admitted and owns no effect.
+                    # Keep its exact reviewed inputs and idempotency key while
+                    # waiting for the other command's bounded preparation.
+                    remaining = deadline - monotonic()
+                    if remaining <= 0 or not busy.wait_for_owner(remaining):
+                        raise RemoteCatalogDiscoveryUnavailable(
+                            "remote_catalog_discovery_busy"
+                        ) from None
             return self._catalog_operation(
                 result, source_id=values["source_id"], connection_id=values["connection_id"]
             )

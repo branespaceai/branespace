@@ -88,11 +88,12 @@ export class FunctionToolProfileToolsChangedError extends Error {
 type Request = { readonly signal?: AbortSignal; readonly presetId: string };
 export class FunctionToolCatalogReadinessError extends Error {
   constructor(
-    readonly state: "unavailable" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "oauth_recovery_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
+    readonly state: "unavailable" | "expired" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "oauth_recovery_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
     readonly idempotencyKey?: string,
     readonly target?: { readonly sourceId: string; readonly connectionId: string },
   ) {
     super({
+      expired: "Tool information has expired. Refresh tools to review current permissions.",
       unavailable: "Tool options could not be refreshed. Check the connection's Tools setup before continuing.",
       authorization_required: "Catalog access is required. Review access in the connection's Tools setup before continuing.",
       client_selection_required: "The connection changed. Open its Tools setup and confirm the connection method, then review profile permissions again.",
@@ -111,7 +112,11 @@ type Command = Request & {
 };
 export interface FunctionToolGrantOperations extends RememberedToolConsentOperations {
   refreshFunctionToolCatalogs(
-    options: Request & { readonly expectedRevision: string },
+    options: Request & {
+      readonly expectedRevision: string;
+      /** Send-only hint; Core still admits the Run using current authority. */
+      readonly reuseRecentReadiness?: boolean;
+    },
   ): Promise<void>;
   inspectFunctionToolGrants(
     options: Request & {

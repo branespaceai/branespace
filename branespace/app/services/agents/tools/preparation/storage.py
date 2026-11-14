@@ -5,7 +5,7 @@ compilation. These snapshots also reject a changed runtime/history before
 reading a Profile, settings or connection dependencies from that provider.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -62,8 +62,10 @@ def require_profile_readiness_after_read(profile, observations):
         tool._require_route_current()
 
 
-def read_active_profile(home, generation, preset_id, revision):
-    with profile_read_session(home, generation) as session:
+def read_active_profile(home, generation, preset_id, revision, *, storage_session=None):
+    with (profile_read_session(home, generation) if storage_session is None
+          else nullcontext(storage_session)) as session:
+        session.require_coherent_read()
         record = session.agent_profile_presets.get(preset_id)
     if (
         type(record) is not SequentialAgentRunCompositionPresetRecord
@@ -75,9 +77,11 @@ def read_active_profile(home, generation, preset_id, revision):
     return record
 
 
-def read_worker_settings(home, generation, agent):
+def read_worker_settings(home, generation, agent, *, storage_session=None):
     activation = agent.caller_activation
-    with profile_read_session(home, generation) as session:
+    with (profile_read_session(home, generation) if storage_session is None
+          else nullcontext(storage_session)) as session:
+        session.require_coherent_read()
         snapshot = session.settings.get(plugin_id=activation.plugin_id)
     if snapshot is not None and (
         snapshot.plugin_version != activation.version

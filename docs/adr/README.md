@@ -145,6 +145,20 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-095/105/138/175's owner-approved 2026-11-14 in-place amendments replace
+repeated Context unit and history-selection writes with verified parent/change
+records and full checkpoints every 32 records. Old records remain readable;
+exact provenance and fresh source/effect/disclosure authority remain unchanged.
+
+ADR-071/159/160/161/162/175's owner-approved 2026-11-12 in-place amendments
+permit explicitly owned, bounded host-only preparation observations, immutable
+model-fact discovery, preliminary two-second pairing observations, and local
+commit signals with one ten-second reconciliation. Immediate local invalidation
+covers writer settlement; effect/disclosure boundaries and maintenance stay fresh.
+These bounded exceptions replace unconditional freshness only in their named
+host-only lanes; no cached permission, unknown-effect replay or timeout increase
+is admitted.
+
 ADR-123's 2026-11-05 cancellation-authority amendment assigns an original Run
 owner's durable turn request to its cancellation writer. That writer selects
 operator cancellation or known authority revocation from fresh facts. Once its
@@ -1138,6 +1152,11 @@ enter the shared kernel lifecycle. Historical unknown effects remain unchanged.
 Its 2026-09-27 clarification permits recovery of reporting completeness through
 the existing operation owner's exact custody and atomic startup reconciliation.
 It admits no effect replay or automatic removal of anonymous lost-report evidence.
+Its owner-approved 2026-11-10 amendment separates historical reporting coverage
+from the verified current list. A canonical operator acknowledgement binds exact
+gap and history identities after audit and owner reconciliation; it restores
+current-status availability, never missing facts or uncertain effect outcomes.
+New gaps remain visible, and failed optional pre-execution lookups create no gap.
 Its further 2026-09-27 clarification makes provider independence mandatory for the
 kernel, operational-status backend and dialog: typed contract owners validate
 scoped facts; the shared algorithm applies identity/revision checks and lifecycle.

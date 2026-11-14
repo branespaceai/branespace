@@ -100,7 +100,7 @@ class RoutingProfilesTests(unittest.TestCase):
             settings_revision=None,
             require_current=self.require_current,
             require_session_current=self.require_current,
-            require_runtime_current=lambda *_: self.require_current(None),
+            require_runtime_current=lambda *_, **__: self.require_current(None),
             classifier=SimpleNamespace(
                 provider_id="fixture.model",
                 provider_plugin_id="fixture.model.plugin",
@@ -142,6 +142,22 @@ class RoutingProfilesTests(unittest.TestCase):
     def presenter(self, **kwargs):
         if not self.present:
             raise RoutingProfileUnavailable("fixture_presenter_changed")
+
+    def test_grant_rechecks_binding_in_its_writer_and_rolls_back_on_revocation(self):
+        record, _ = self.create()
+        review = self.review(record)
+        writers = []
+        def presenter(*, _storage_session=None, **_surface):
+            if _storage_session is not None:
+                _storage_session.require_coherent_read()
+                writers.append(_storage_session)
+                raise RoutingProfileUnavailable("binding_revoked_after_preliminary_read")
+        self.reviews._presenter = presenter
+        with self.assertRaises(RoutingProfileUnavailable):
+            self.authorize(record, review)
+        self.assertEqual(len(writers), 1)
+        with closing(connect_existing_database(self.database)) as database:
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM scoped_permission_grants").fetchone()[0], 0)
 
     def create_target(self):
         with closing(connect_existing_database(self.database)) as database:
@@ -354,7 +370,7 @@ class RoutingProfilesTests(unittest.TestCase):
         for stop_at in (1, 2):
             checks = []
 
-            def guard(checks=checks, stop_at=stop_at):
+            def guard(checks=checks, stop_at=stop_at, *, storage_session):
                 checks.append(True)
                 if len(checks) == stop_at:
                     raise RoutingProfileConflict("combined_review_expired")
@@ -367,7 +383,7 @@ class RoutingProfilesTests(unittest.TestCase):
             self.assertEqual(adapter.observe(row, {}, self.surface).states, before.states)
         fresh = adapter.observe(row, {}, self.surface, actionable=True)
         proof = adapter.authorize(
-            fresh, "combined-allow", self.surface, require_review_current=lambda: None
+            fresh, "combined-allow", self.surface, require_review_current=lambda **_: None
         )
         after = adapter.observe(row, {}, self.surface)
         self.assertEqual(
@@ -382,7 +398,7 @@ class RoutingProfilesTests(unittest.TestCase):
         )
         with self.assertRaises(RoutingProfileConflict):
             adapter.authorize(
-                fresh, "combined-allow", self.surface, require_review_current=lambda: None
+                fresh, "combined-allow", self.surface, require_review_current=lambda **_: None
             )
 
     def test_expiry_revocation_aba_and_parent_retirement_refuse_authorization(self):

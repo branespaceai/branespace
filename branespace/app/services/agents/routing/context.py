@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from branespace.app.services.agents.routing.inspection import RouterBinding
 from branespace.app.services.agents.routing_profiles.authority import (
     compaction_grants,
     compaction_grants_for_selection,
@@ -39,8 +40,9 @@ class RoutingContextOwner:
         return {"routing_attempt_id": self.attempt_id}
 
     def require_current(self):
-        self.binding.require_runtime_current(self.binding.home, self.binding.source_roots)
-        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+        with self.storage_provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            self.binding.require_runtime_current(self.binding.home, self.binding.source_roots,
+                                                 storage_session=session)
             return self.require_in_session(session)
 
     def require_in_session(self, session, *, scope=None):
@@ -151,3 +153,89 @@ class RoutingContextOwner:
 
 
 _ROUTING_PROFILE_AUTHORITY = RoutingContextOwner.require_in_session
+_ROUTING_SOURCE_VALIDATOR = RoutingContextOwner.validate_source
+_ROUTING_HISTORY_METHODS = (
+    ("read_source", RoutingContextOwner.read_source),
+    ("require_in_session", _ROUTING_PROFILE_AUTHORITY),
+)
+
+_ROUTING_BINDING_METHODS = tuple((name, getattr(RouterBinding, name)) for name in (
+    "require_current", "require_runtime_current", "require_session_current",
+))
+_ROUTING_CLOSED_FACTS = RoutingContextOwner.require_closed_facts
+
+
+def read_routing_context_current(*, owner, binding, request):
+    """One fresh closed acquisition for the original routing and Context owners.
+
+    The existing Context contract already includes routing Profile, settings,
+    classifier/disclosure grants, cancellation and the complete runtime suffix.
+    Reapply host policy to those facts after cleanup instead of acquiring the
+    same evidence through scalar readers first. Custom owners retain their path.
+    """
+    from branespace.app.services.extensions.runtime.loading.queries import (
+        _revalidate_exact_provider_runtime_route,
+    )
+    from branespace.app.services.extensions.runtime.mounted.observations import (
+        _require_publication_changes,
+    )
+    from branespace.app.services.models.context.provider import _require_scoped_context_grant
+    from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityFacts
+    from branespace.kernel.ports.models.currentness import (
+        ContextCurrentnessFacts,
+        ContextCurrentnessRequest,
+    )
+
+    if (type(owner) is not RoutingContextOwner or type(binding) is not RouterBinding
+            or any(getattr(RouterBinding, name) is not method for name, method in _ROUTING_BINDING_METHODS)
+            or RoutingContextOwner.require_closed_facts is not _ROUTING_CLOSED_FACTS
+            or RoutingContextOwner.require_in_session is not _ROUTING_PROFILE_AUTHORITY):
+        return NotImplemented
+    publication = binding.runtime._publication_metadata
+    if (type(request) is not ContextCurrentnessRequest or publication is None
+            or binding.publication is None or owner.storage_provider is not binding.storage_provider
+            or owner.binding.runtime is not binding.runtime
+            or request.principal != owner.principal or request.conversation_id != owner.conversation_id
+            or request.owner != owner.currentness_selector()
+            or request.history != publication.history
+            or publication.cursor not in request.authority.runtime_cursors
+            or binding.plugin_id not in request.authority.settings_plugin_ids):
+        raise ContextBudgetError("routing context selectors changed")
+    grants = routing_profile_grant_requests(record=owner.profile, binding=binding)
+    if any(value.grant not in request.authority.scoped_grants for _, value, _, _ in grants):
+        raise ContextBudgetError("routing context grants unavailable")
+
+    def require_local():
+        if binding.runtime._publication_metadata is not publication:
+            raise ContextBudgetError("routing context publication changed")
+        for route in (binding.route, None if binding.classifier is None else binding.classifier.route):
+            if route is not None:
+                _revalidate_exact_provider_runtime_route(runtime_snapshot=binding.runtime, seal=route)
+        binding.publication._require_local_identity(
+            runtime_snapshot=binding.runtime, home=binding.home, plugin_source_roots=binding.source_roots,
+        )
+
+    require_local()
+    facts = owner.storage_provider.context_currentness_facts(request)
+    require_local()
+    if (type(facts) is not ContextCurrentnessFacts or facts.request != request
+            or type(facts.authority) is not RuntimeAuthorityFacts
+            or facts.authority.request != request.authority
+            or len(facts.authority.runtime_changes) != len(request.authority.runtime_cursors)
+            or tuple(key for key, _ in facts.authority.settings) != request.authority.settings_plugin_ids
+            or tuple(value.selector for value in facts.authority.scoped_grants) != request.authority.scoped_grants
+            or facts.authority.permissions is not None):
+        raise ContextBudgetError("routing context facts changed")
+    for cursor, change in zip(request.authority.runtime_cursors, facts.authority.runtime_changes, strict=True):
+        _require_publication_changes(cursor, change)
+        if change.invalidate_all or change.changed_keys:
+            raise ContextBudgetError("routing context runtime changed")
+    settings = dict(facts.authority.settings)[binding.plugin_id]
+    if ((None if settings is None else settings.revision) != binding.settings_revision
+            or settings is not None and (settings.manifest_digest != binding.manifest_digest
+                or settings.settings != binding.plugin_settings["settings"])):
+        raise ContextBudgetError("routing context settings changed")
+    owner.require_closed_facts(facts)
+    for _, grant, _, _ in grants:
+        _require_scoped_context_grant(facts.authority, grant.grant, grant.authority_scope)
+    return facts

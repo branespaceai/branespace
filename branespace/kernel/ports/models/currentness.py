@@ -21,13 +21,23 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_uuid,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
-from branespace.kernel.domain.substrate.branes import Brane
+from branespace.kernel.domain.substrate.branes import Brane, Relation
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.governance.authority_storage import (
     RuntimeAuthorityFacts,
     RuntimeAuthorityRequest,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ContextMessageGraphFacts:
+    """Raw per-source graph and creation facts; no source-access decision."""
+
+    message: Brane | None
+    creation: Event | None
+    parents: tuple[tuple[Relation, Event | None], ...]
+    contents: tuple[tuple[Relation, Event | None], ...]
 
 
 @dataclass(frozen=True, slots=True, repr=False)

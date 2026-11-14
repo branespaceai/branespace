@@ -9,48 +9,10 @@
   display: none;
 }
 
-.domain-record-create-menu__summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
-  color: var(--br-text);
-  background: var(--br-raised);
-  cursor: pointer;
-  font-size: 0.69rem;
-  font-weight: 550;
-  list-style: none;
-  user-select: none;
-}
-
-.domain-record-create-menu__summary::-webkit-details-marker {
-  display: none;
-}
-
-.domain-record-create-menu__panel {
-  position: absolute;
-  z-index: 180;
-  top: calc(100% + 7px);
-  right: 0;
-  display: grid;
-  min-width: 210px;
-  max-width: min(320px, calc(100vw - 28px));
-  padding: 6px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
-  color: var(--br-text);
-  background: var(--br-popup);
-  box-shadow: var(--br-shadow-panel);
-}
-
-.domain-record-create-menu:not([open]) .domain-record-create-menu__panel {
-  display: none;
-}
-
-.domain-record-create-menu__item {
-  text-align: left;
+.domain-record-create-menu__content {
+  max-width: min(22rem, calc(100vw - 1rem));
+  max-height: min(28rem, var(--kb-popper-content-available-height));
+  overflow-y: auto;
 }
 
 .domain-record-dialog__surface,
@@ -108,11 +70,6 @@
 .domain-record-action.ui-async-button {
   position: relative;
   padding-inline: calc(16px + 1em);
-}
-
-.domain-record-create-menu__summary:focus-visible {
-  outline: 2px solid var(--br-focus);
-  outline-offset: 2px;
 }
 
 @media (max-width: 560px) {

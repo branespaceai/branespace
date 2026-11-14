@@ -90,6 +90,7 @@ def submit_turn(
     attachment_egress_confirmed=False,
     routing_attempt_id=None,
     remote_admission=None,
+    pending_input_request=None,
 ):
     from branespace.app.services.agents.sessions.lifecycle.submission import (
         claim_turn_in_current_transaction,
@@ -118,6 +119,7 @@ def submit_turn(
             or attachments
             or attachment_egress_confirmed
             or routing_attempt_id is not None
+            or pending_input_request is not None
             or idempotency_key != remote_admission.idempotency_key
         ):
             raise AgentSessionConflict("remote turn selection is invalid.")
@@ -142,12 +144,14 @@ def submit_turn(
     if presenter is not None:
         presenter = validate_uuid("web_presenter_session_id", presenter)
     preparation = profile if web_roles is None else web_roles
-    service._require_ready()
+    # Acceptance below opens personal_turn_session and proves selected storage
+    # and local identity there. An earlier readiness-only visit proves no part
+    # of the later claim and needlessly repeats its admission.
     service._require_source_contract()
     owner = prepare_submission_owner(
         execution=service._execution, profile=profile, preparation=preparation, remote=remote,
     )
-    if owner is None:
+    if owner is None and web_roles is None:
         preparation.require_current()
     text_blocks = tuple(text_blocks)
     try:
@@ -203,8 +207,14 @@ def submit_turn(
             owner = prepare_submission_owner(execution=service._execution, profile=profile,
                 preparation=preparation, remote=remote)
         if owner is None:
-            with profile_read_session(profile.home, profile.agent.generation) as source:
-                expected_history = source.history.current()
+            publication = profile.agent.generation._publication_metadata
+            if publication is None:
+                with profile_read_session(profile.home, profile.agent.generation) as source:
+                    expected_history = source.history.current()
+            else:
+                # The acceptance writer below proves the original publication's
+                # history; a preliminary read must not silently adopt a new one.
+                expected_history = publication.history
         else:
             expected_history = owner.history
         with (
@@ -273,12 +283,28 @@ def submit_turn(
                 content_id=content_id.value,
                 family="function_tools",
             )
-            if route is None and scheduled is None:
+            queue_store = queue_record = None
+            if pending_input_request is not None:
+                from branespace.app.services.agents.sessions.inputs.admission import (
+                    require_function_tool_input,
+                )
+
+                if route is not None or scheduled is not None:
+                    raise AgentSessionConflict("Pending Agent input cannot borrow another intake.")
+                queue_store, queue_record = require_function_tool_input(
+                    context, request=pending_input_request, roles=web_roles,
+                    session_id=session_id, text_blocks=text_blocks, attachments=attachments,
+                    attachment_egress_confirmed=attachment_egress_confirmed,
+                    idempotency_key=idempotency_key,
+                )
+            elif route is None and scheduled is None:
                 session.intake.require_direct_submission_available(
                     session_id, idempotency_key, scope=scope
                 )
             if owner is None:
-                preparation.require_current()
+                preparation.require_current(**({} if web_roles is None else {
+                    "_storage_session": session, "_transaction_scope": scope,
+                }))
             if session.agent_profile_presets.get(selection.preset_id) != profile.record:
                 raise AgentSessionConflict(
                     "function-tool run profile changed before turn acceptance."
@@ -368,11 +394,14 @@ def submit_turn(
                 now=receipt_now,
             )
             complete_scheduled_submission(context, scheduled, record.turn_id)
+            if queue_store is not None:
+                queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
             if route is not None:
                 session.routing_attempts.advance(
                     route, state="submitted", turn_id=record.turn_id, scope=scope
                 )
             record = claim_turn_in_current_transaction(
+                transaction_scope=scope,
                 turns=turns,
                 events=session.events,
                 record=record,
@@ -381,7 +410,9 @@ def submit_turn(
                 actor_id=actor,
             )
             if owner is None:
-                preparation.require_current()
+                preparation.require_current(**({} if web_roles is None else {
+                    "_storage_session": session, "_transaction_scope": scope,
+                }))
             session.require_participants(scope)
             result = AgentSessionTurnSubmissionResult(
                 turn=turn_view(service, context, record), duplicate=False

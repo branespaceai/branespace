@@ -50,7 +50,7 @@ def change_query_authority(
         raise RelevanceAuthorizationCeremonyConflict("Relevance authority scope changed.")
     with query_storage(owner) as storage, storage.transaction() as transaction:
         if require_review_current is not None:
-            require_review_current()
+            require_review_current(storage_session=storage.session)
         if storage.session is None:
             raise CoreStorageUnavailable("Selected query authority storage is unavailable.")
         routes = owner._discover_routes_in_snapshot(resolve_grants=True, storage=storage)
@@ -108,5 +108,5 @@ def change_query_authority(
         if not settled:
             raise CoreStorageUnavailable("Query authority mutation could not be verified.")
         if require_review_current is not None:
-            require_review_current()
+            require_review_current(storage_session=storage.session)
         return applied_state

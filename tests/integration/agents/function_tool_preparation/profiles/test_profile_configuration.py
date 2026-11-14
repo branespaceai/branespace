@@ -97,6 +97,66 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
+    def test_warm_preparation_validates_candidate_in_its_own_single_read(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        case, harness = self.arranged(native=False)
+        arguments = case.arguments(harness)
+        configuration = warm_function_tool_profile_configuration(**arguments)
+        before = harness.events.list_events()
+        visits = StorageVisitCounter()
+        with (
+            patch.object(configuration.lease._owner._tracker, "changes_since",
+                         side_effect=AssertionError("standalone currentness read")),
+            visits.capture(),
+        ):
+            profile = prepare_function_tool_profile(**arguments)
+        self.assertIs(profile._configuration, configuration)
+        self.assertEqual(visits.snapshot()["visits"], 1)
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+
+    def test_changed_candidate_rebuilds_after_its_validation_read_closes(self):
+        from contextlib import contextmanager
+
+        case, harness = self.arranged(native=False)
+        arguments = case.arguments(harness)
+        old = prepare_function_tool_profile(**arguments)
+        case.replace_worker_settings(harness, old.agent.caller_activation)
+        active = 0
+        provider = old.agent.generation._publication_metadata.storage_provider
+        original_read = type(provider).phase_session
+        tracker = old._configuration.lease._owner._tracker
+        original_observe = tracker.changes_since
+        observations = []
+
+        @contextmanager
+        def read(owner, *args, **kwargs):
+            nonlocal active
+            with original_read(owner, *args, **kwargs) as session:
+                active += 1
+                try:
+                    yield session
+                finally:
+                    active -= 1
+
+        def observe(*args, **kwargs):
+            self.assertEqual(active, 0)
+            observations.append(True)
+            return original_observe(*args, **kwargs)
+
+        with (
+            patch.object(type(provider), "phase_session", read),
+            patch.object(tracker, "changes_since", observe),
+        ):
+            current = prepare_function_tool_profile(**arguments)
+        self.assertNotEqual(current.worker_settings, old.worker_settings)
+        self.assertTrue(observations)
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            old.require_current()
+        current.require_current()
+        self.assertEqual(harness.requests(), [])
+
     def test_mutated_consumer_cannot_change_cached_configuration_or_another_consumer(self):
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)
@@ -196,6 +256,41 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
               owner.admitted_read() as (session, _), self.assertRaises(FunctionToolProfileUnavailable),
               profile._configuration_in_storage(session, scope=None)):
             object.__setattr__(profile.record, "document", replace(profile.record.document, display_name="forged"))
+
+    def test_open_snapshot_keeps_valid_configuration_when_another_reader_advances_index(self):
+        case, harness = self.arranged(native=False)
+        # Permit a writer to commit while this disposable reader retains its
+        # snapshot, matching the overlapping native Oracle phases.
+        self.assertEqual(harness.connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        publication = profile.agent.generation._publication_metadata
+        provider, index = publication.storage_provider, profile._configuration.lease._owner
+
+        def advance():
+            with (
+                provider.phase_session(expected_history=publication.history) as writer,
+                writer.admitted_transaction() as (session, scope, _),
+            ):
+                session.events.append_in_current_transaction(
+                    scope=scope, event_type="fixture.unrelated", source="fixture.concurrent",
+                    actor_id=None, payload={},
+                )
+            profile._require_configuration_metadata_current()
+
+        with (
+            patch("branespace.data_layer.sqlite.database.manager.DATABASE_JOURNAL_MODE", "WAL"),
+            provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+            owner.admitted_read() as (session, _),
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            snapshot = session.preparation_changes.read().cursor
+            executor.submit(advance).result(timeout=5)
+            newer = index._cursor
+            self.assertGreater(newer.sequence, snapshot.sequence)
+            with profile._configuration_in_storage(session, scope=None):
+                pass
+            self.assertEqual(index._cursor, newer)
+        profile.require_current()
 
     def test_provisional_profile_change_denies_operation_without_retaining_rolled_back_frontier(self):
         from branespace.kernel.domain.agents.presets.sequential_composition_presets import (

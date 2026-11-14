@@ -14,6 +14,7 @@ from branespace.app.services.agents.runs.core.context import (
 from branespace.app.services.agents.sessions.context import preset_selection
 from branespace.app.services.agents.sessions.contracts.dtos import (
     AgentSessionArtifactContent,
+    AgentSessionCatalog,
     AgentSessionCreateResult,
     AgentSessionDeletionResult,
     AgentSessionMutationResult,
@@ -383,11 +384,17 @@ class AgentSessionService:
         limit: int = DEFAULT_AGENT_SESSION_LIMIT,
         include_archived: bool = False,
     ) -> tuple[AgentSessionSummary, ...]:
+        return self.session_catalog(limit=limit, include_archived=include_archived).sessions
+
+    def session_catalog(
+        self, *, limit: int = DEFAULT_AGENT_SESSION_LIMIT, include_archived: bool = False,
+    ) -> AgentSessionCatalog:
+        """Read session summaries and their invalidation watermark in one snapshot."""
         normalized_limit = _limit(limit, maximum=MAX_AGENT_SESSION_LIMIT)
         if type(include_archived) is not bool:
             raise AgentSessionConflict("include_archived is invalid.")
         self._require_ready()
-        return queries.list_sessions(
+        return queries.read_session_catalog(
             storage_provider=self._execution.provider,
             app_home=self._app_home,
             include_archived=include_archived,
@@ -556,6 +563,14 @@ class AgentSessionService:
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
 
         return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id))
+
+    def prepare_worker_inventory(self) -> None:
+        """Audit the initial closure prefix before the worker accepts prompts."""
+        from branespace.app.services.agents.sessions.personal.operations import (
+            prepare_worker_inventory,
+        )
+
+        prepare_worker_inventory(self)
 
     def poll_next_turn(self, *, generation_id: str) -> AgentSessionTurnRecord | None:
         from branespace.app.services.agents.sessions.personal.operations import poll_next_turn

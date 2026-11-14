@@ -1,18 +1,23 @@
 """One fresh canonical private identity and exact query grant observation."""
 
 from contextlib import contextmanager
+from importlib import import_module
 from threading import get_ident
 
+from branespace.data_layer.transactions.admission import read_history_pin
 from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
     closed_read_boundary,
     closed_read_phase,
+    decode_heads,
+    grant_value,
+    identity_value,
     installed_fact_components,
 )
+from branespace.data_layer.transactions.fact_retention import FactRetentionScope
 from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import (
     DeferredStorageSession,
-    read_history_pin,
     require_observation,
 )
 from branespace.data_layer.transactions.query_parts import statement
@@ -31,10 +36,21 @@ def acquire_relevance_query_authority(provider, request, *, dialect):
     request.__post_init__()
     with (
         _query_fact_owner(provider, request.history, dialect=dialect) as (session, components),
-        closed_read_boundary(session, dialect),
+        _authority_read_boundary(session, dialect),
     ):
         result = _acquire(session, request, components)
     return detached(result)
+
+
+def _authority_read_boundary(session, dialect):
+    # This is a closed native program: no repository callback, session or
+    # executable provider escapes it. Keep the adapter's fixed snapshot and
+    # maintenance custody without installing generic callback witnesses.
+    owner = getattr(session.transactions, "_structural_profile_owner", None)
+    if dialect == "oracle" and owner is not None:
+        native = import_module("branespace.data_layer.oracle.transactions.fixed_reads")
+        return native.read_boundary(session, namespace=owner.destination.namespace)
+    return closed_read_boundary(session, dialect)
 
 
 @contextmanager
@@ -90,26 +106,51 @@ def _query_fact_owner(provider, history, *, dialect, snapshot=False):
 
 
 def _acquire(session, request, components):
-    # These are the original canonical decoders/query components, not simplified
-    # projection rows. The result is fresh on every call, with no retained allow.
-    grant_part = components.grants.current_grant_query_parts(request.grant)
+    # Reuse only decoded payloads behind fresh protected heads, in this same
+    # native observation. No permission verdict or earlier admission is reused.
+    scope = getattr(session, "_fact_retention_scope", None)
+    if scope is not None and (
+        type(scope) is not FactRetentionScope or not scope.readonly
+        or scope.namespace.history != request.history
+        or scope.namespace.revision != session._expected_revision
+        or scope.namespace.schema != components.manifest
+    ):
+        raise TransactionScopeError("Query facts changed their retained namespace.")
+    identity = None if scope is None else scope.known("identity")
+    grant = None if scope is None else scope.known(request.grant)
+    grant_part = components.grants.current_grant_query_parts(request.grant, **(
+        {} if scope is None else {"known_head": (-1, -1) if grant is None else grant.head}
+    ))
     grant_part = (grant_part[0], [key.replace("SELECT 'operation_grant','1',NULL",
         "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position")
         for key in grant_part[1]], *grant_part[2:])
-    parts = (components.identity_parts(), grant_part)
+    identity_part = components.identity_parts(**(
+        {} if scope is None else {"known_revision": -1 if identity is None else identity.head[0]}
+    ))
+    parts = (identity_part, grant_part)
+    if scope is not None:
+        parts = (components.head_parts(identity=True, grant=request.grant), *parts)
     observation, records = _read_admitted_parts(session, request.history, components, parts)
-    identity_rows, grant_rows = [], []
+    identity_rows, grant_rows, heads = [], [], []
     for row in records:
-        if row["record_role"].startswith("identity_"):
+        if scope is not None and row["record_role"].startswith("retention_"):
+            heads.append(row)
+        elif row["record_role"].startswith("identity_"):
             identity_rows.append(row)
         elif row["record_role"] == "operation_grant":
             grant_rows.append(row)
         else:
             raise ValueError("Query authority returned unrequested facts.")
-    identity = components.identity_decode(tuple(identity_rows))
+    if scope is None:
+        identity = components.identity_decode(tuple(identity_rows))
+        record, revision = components.grants.decode_current_grant_records(tuple(grant_rows), request.grant)
+    else:
+        identity_head, grant_head = decode_heads(heads, identity=True, grant=request.grant)
+        identity = identity_value(scope, identity_head, identity, tuple(identity_rows), components.identity_decode)
+        record, revision = grant_value(scope, request.grant, grant_head, grant, tuple(grant_rows),
+            components.grants.decode_current_grant_records)
     if identity is None or PrincipalScope(identity.principal_id, identity.private_space_id) != request.principal:
         raise TransactionScopeError("Query authority belongs to another private scope.")
-    record, revision = components.grants.decode_current_grant_records(tuple(grant_rows), request.grant)
     return RelevanceQueryAuthorityFacts(request, observation.cursor, identity, record, revision)
 
 

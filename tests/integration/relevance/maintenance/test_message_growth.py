@@ -56,7 +56,9 @@ class MessageGrowthWorkerTests(unittest.TestCase):
             response=lambda *_: dict(_receipt(record=self.record, operation=self.operation).payload)
         )
         object.__setattr__(
-            self.prepared, "source", SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID)
+            self.prepared, "source", SimpleNamespace(
+                source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID, semantic_facets=(),
+            )
         )
         self.planner = _ordinary_planner(harness._storage, self.prepared)
         self.invoker = RelevanceHostProjectionWorkerInvoker(
@@ -102,9 +104,9 @@ class MessageGrowthWorkerTests(unittest.TestCase):
                 batch_digest=self.operation.batch_digest,
             ),
         )
-        prefix = "branespace.app.services.relevance.maintenance.worker_protocol."
-        with (
-            patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
+        with patch(
+            "branespace.app.services.relevance.maintenance.authorization."
+            "require_relevance_host_projection_maintenance_authorization"
         ):
             return self.invoker.invoke(
                 record=self.record,

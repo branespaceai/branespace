@@ -5,6 +5,8 @@ import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "
 import { waitForAbort, waitFor, waitForElement } from "../../interactionFixtures/browser.test.fixture";
 import type { SpatialSemanticNavigationTarget } from "../../../../contracts/relevance/spatial";
 import type { AgenticModuleBindings } from "../../workspace/module";
+import { defaultCatalog } from "../../interactionFixtures/profiles.test.fixture";
+import { neighborhoodFixture } from "../projection/testFixtures";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
@@ -77,6 +79,27 @@ describe("Agentic workspace interaction boundary", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  test("loads related items while the profile chooser is pending without repeating the query", async () => {
+    const completed = completedSessionTurn(["Saved question"], completedSubmission());
+    let finishProfiles!: (value: ReturnType<typeof defaultCatalog>) => void;
+    const profiles = new Promise<ReturnType<typeof defaultCatalog>>(resolve => { finishProfiles = resolve; });
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>(async () => ({
+      ...neighborhoodFixture(), focusSessionId: SESSION_ID,
+    }));
+    const { host, getSpatialSurface } = await renderAgentic({
+      awaitReady: false,
+      durableSession: sessionWithTurn(emptySession(), completed),
+      listModelOnlyCompositionPresets: () => profiles,
+      querySpatialSemanticNeighborhood: query,
+    });
+    await waitFor(() => getSpatialSurface().getSemanticNeighborhoodFreshness() === "current");
+    expect(query).toHaveBeenCalledOnce();
+    expect(host.querySelector("form")?.getAttribute("aria-busy")).toBe("true");
+    finishProfiles(defaultCatalog());
+    await waitFor(() => host.querySelector("form")?.getAttribute("aria-busy") !== "true");
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   test("advances the whole-conversation semantic fence when a new turn completes", async () => {
     const first = completedSessionTurn(
       ["A durable first topic."],
@@ -145,6 +168,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
       sourceTitle: first.submittedTextBlocks[0],
+      turnId: first.turnId,
       conversationRevision: first.latestEventSequence,
     });
 
@@ -155,6 +179,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
       sourceTitle: first.submittedTextBlocks[0],
+      turnId: first.turnId,
       conversationRevision: first.latestEventSequence,
     });
 
@@ -166,6 +191,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(surface.getSemanticFocus?.()).toEqual({
       sessionId: SESSION_ID,
       sourceTitle: first.submittedTextBlocks[0],
+      turnId: secondCompleted.turnId,
       conversationRevision: secondCompleted.latestEventSequence,
     });
   });

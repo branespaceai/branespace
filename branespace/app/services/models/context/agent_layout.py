@@ -6,15 +6,17 @@ from dataclasses import dataclass
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 
-from .sources import conversation_units
+from .sources import conversation_units, history_texts
 
 
 def history_text(units):
     """Serialize typed data only. The engine supplies instructions and placement."""
+    units = tuple(units)
     return native_request_bytes(
         {
             "conversation_history": [
-                {"role": unit.role, "text": unit.materialized_text} for unit in units
+                {"role": unit.role, "text": text}
+                for unit, text in zip(units, history_texts(units), strict=True)
             ]
         }
     ).decode("utf-8")

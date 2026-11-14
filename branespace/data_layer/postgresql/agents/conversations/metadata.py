@@ -124,6 +124,7 @@ class PostgreSQLConversationMetadataStore:
 
     def read_context_operation_candidates(self, **values):
         parameters = context_operation_parameters(**values)
+        summaries = parameters.pop("context_summaries")
         fields = (
             ("conversation_id", "context_conversation"),
             ("model_target.provider_id", "context_provider"),
@@ -150,8 +151,14 @@ class PostgreSQLConversationMetadataStore:
                 )
         if parameters["context_before"] is not None:
             predicates.append("sequence < %(context_before)s")
+        if summaries:
+            from branespace.data_layer.agent_custody.inputs.context_operations import (
+                summary_candidate_predicate,
+            )
+
+            predicates.append(summary_candidate_predicate("postgresql"))
         records = self._connection.execute(
-            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events WHERE "
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events context_operation WHERE "
             + " AND ".join(predicates)
             + " ORDER BY sequence DESC LIMIT %(context_limit)s",
             parameters,
@@ -161,26 +168,15 @@ class PostgreSQLConversationMetadataStore:
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
     ) -> tuple[int, int]:
-        normalized = [require_non_empty("event_type", value) for value in event_types]
-        feedback_event_type = require_non_empty("feedback_event_type", feedback_event_type)
-        projection_job_type = require_non_empty("projection_job_type", projection_job_type)
-        row = self._connection.execute(
-            """
-            SELECT
-                (SELECT COALESCE(MAX(sequence), 0) FROM events
-                 WHERE event_type = ANY(%s)) AS corpus_revision,
-                (SELECT COALESCE(MAX(sequence), 0) FROM events
-                 WHERE event_type = %s) AS feedback_revision,
-                (SELECT COALESCE(MAX(e.sequence), 0) FROM events e
-                 JOIN jobs j ON j.id = e.payload_json::json->>'job_id'
-                 WHERE e.source = 'kernel.runtime'
-                   AND e.event_type IN ('kernel.job.created', 'kernel.job.state_changed')
-                   AND j.job_type = %s) AS projection_revision
-            """,
-            (normalized, feedback_event_type, projection_job_type),
-        ).fetchone()
-        non_feedback = max(int(row["corpus_revision"]), int(row["projection_revision"]))
-        return max(non_feedback, int(row["feedback_revision"])), non_feedback
+        from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
+
+        return read_watermarks(
+            self._connection,
+            dialect="postgresql",
+            event_types=event_types,
+            feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type,
+        )
 
     def latest_metadata_events(self, conversation_id: str):
         rows = self._connection.execute(

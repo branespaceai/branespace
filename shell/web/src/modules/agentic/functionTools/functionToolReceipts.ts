@@ -126,6 +126,14 @@ export class FunctionToolReceiptControls {
   private queue(entry: Entry): void {
     if (this.#disposed) return;
     clearTimeout(entry.timer);
+    // A preparing turn cannot have tool activity before its Run exists.
+    // Canonical session updates start discovery; uncertain recovery stays live.
+    if (!entry.page && entry.turn.runId === null &&
+      (entry.turn.state === "queued" || entry.turn.state === "running")) {
+      entry.queued = false;
+      entry.root.hidden = entry.summary.hidden = true;
+      return;
+    }
     entry.queued = true;
     this.drain();
   }

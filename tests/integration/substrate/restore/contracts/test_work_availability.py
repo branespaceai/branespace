@@ -32,6 +32,66 @@ class WorkAvailabilityContract:
             history = session.history.current()
         return replace(provider, expected_history=history)
 
+    def test_settled_turn_chain_stops_waking_but_invalid_terminal_remains_work(self):
+        from tests.integration.substrate.persistence.test_personal_turn_storage import (
+            PersonalTurnContract,
+        )
+
+        class TurnFixture(PersonalTurnContract, TestCase):
+            pass
+
+        provider = self.selected_work_provider()
+        fixture = TurnFixture()
+        fixture.storage = provider
+        fixture.home = Path(self.enterContext(TemporaryDirectory()))
+        fixture.initialize()
+        turn = fixture.create()
+        self.assertTrue(self.combined(provider).queued_turns)
+        fixture._cancel_for_history(turn)
+        self.assertFalse(self.combined(provider).queued_turns)
+        with provider.session() as session, session.transaction():
+            session.events.append(event_type="kernel.conversation.turn.cancelled",
+                actor_id="local.node.operator", source="kernel.conversation.runtime",
+                payload={"schema_version": 1, "conversation_id": turn.conversation_id,
+                         "turn_id": turn.turn_id, "previous_revision": 7})
+        self.assertTrue(self.combined(provider).queued_turns)
+
+    def test_rollback_does_not_publish_work_or_wake_revision(self):
+        provider = self.selected_work_provider()
+        initial = self.combined(provider)
+        with (self.assertRaisesRegex(RuntimeError, "rollback fixture"),
+              provider.session() as session, session.transaction()):
+            session.events.append(event_type=INPUT_EVENT, actor_id=None,
+                source="test.worker_availability", payload={"malformed": True})
+            raise RuntimeError("rollback fixture")
+        current = self.combined(provider)
+        self.assertEqual(current.pending_revision, initial.pending_revision)
+        self.assertFalse(current.pending_inputs)
+
+    def test_wake_heads_distinguish_bookkeeping_from_new_input_and_configuration(self):
+        from branespace.kernel.domain.extensions.plugin_settings import (
+            PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+        )
+
+        provider = self.selected_work_provider()
+        initial = self.combined(provider)
+        if initial.pending_revision is None:
+            self.skipTest("Adapter uses conservative shared wake observations.")
+        for kind, pending_changed, relevance_changed in (
+            ("fixture.internal_progress", False, False),
+            (INPUT_EVENT, True, False),
+            (PLUGIN_SETTINGS_REPLACED_EVENT_TYPE, True, True),
+        ):
+            with self.subTest(kind=kind):
+                with provider.session() as session, session.transaction():
+                    session.events.append(event_type=kind, actor_id=None,
+                        source="test.worker_availability", payload={"malformed": True})
+                value = self.combined(provider)
+                self.assertNotEqual(initial.change_clock, value.change_clock)
+                self.assertEqual(initial.pending_revision != value.pending_revision, pending_changed)
+                self.assertEqual(initial.relevance_revision != value.relevance_revision, relevance_changed)
+                initial = value
+
     def test_empty_workers_observe_new_canonical_work_without_authority_or_retention(self):
         provider = self.selected_work_provider()
         # Deliberately no local identity: the negative probe discloses no data
@@ -56,6 +116,44 @@ class WorkAvailabilityContract:
                 source="test.worker_availability", payload={"malformed": True})
         self.assertIs(provider.queued_turn_work_available(), True)
         self.assertTrue(self.combined(provider).queued_turns)
+
+    def test_routing_progress_does_not_wake_intake_but_settlement_does(self):
+        from branespace.kernel.domain.agents.routing.attempts import ROUTING_ATTEMPT_EVENT
+
+        provider = self.selected_work_provider()
+        initial = self.combined(provider)
+        if initial.pending_revision is None:
+            self.skipTest("Adapter uses conservative shared wake observations.")
+        for state, wakes in (("reserved", False), ("classifying", False),
+                             ("selected", False), ("dispatching", False),
+                             ("submitted", True), ("unexpected", True), (None, True)):
+            with self.subTest(state=state):
+                with provider.session() as session, session.transaction():
+                    session.events.append(event_type=ROUTING_ATTEMPT_EVENT,
+                        actor_id="local.node.operator", source="kernel.profile_routing",
+                        payload={"state": state})
+                current = self.combined(provider)
+                self.assertEqual(initial.pending_revision != current.pending_revision, wakes)
+                initial = current
+
+    def test_owned_input_progress_does_not_rescan_the_whole_intake(self):
+        provider = self.selected_work_provider()
+        initial = self.combined(provider)
+        if initial.pending_revision is None:
+            self.skipTest("Adapter uses conservative shared wake observations.")
+        for state, wakes in (("pending", True), ("dispatching", False),
+                             ("running", False), ("applied", False), ("completed", False),
+                             ("held", True), ("removed", True), ("unknown", True), (None, True)):
+            with self.subTest(state=state):
+                with provider.session() as session, session.transaction():
+                    session.events.append(event_type=INPUT_EVENT, actor_id="local.node.operator",
+                        source="kernel.conversation_inputs", payload={"state": state})
+                current = self.combined(provider)
+                self.assertEqual(initial.pending_revision != current.pending_revision, wakes)
+                # The deliberately incomplete event remains candidate work even
+                # when its progress hint is suppressed. No authority is cached.
+                self.assertTrue(current.pending_inputs)
+                initial = current
 
     def test_malformed_worker_presence_never_certifies_no_work(self):
         provider = self.selected_work_provider()

@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
+from branespace.app.services.governance.permissions.storage import (
+    runtime_authority_snapshot,
+    runtime_authority_transaction,
+)
 from branespace.app.services.memory.operation_authority.authority_commands import (
+    AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
+    MemoryOperationAuthorityOutcomeUnknown,
     _grant_prepared_memory_operation_authority,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
@@ -21,8 +31,25 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__: tuple[str, ...] = ()
+
+
+@contextmanager
+def _pair_writer(*, home, runtime, provider, session, scope):
+    if session is None:
+        if scope is not None:
+            raise ValueError("Memory pair writer is incomplete.")
+        with runtime_authority_transaction(home=home, runtime_loading_result=runtime,
+                                           storage_provider=provider) as current:
+            yield current
+    else:
+        if scope is None:
+            raise ValueError("Memory pair writer is incomplete.")
+        with runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
+                storage_provider=provider, storage_session=session, transaction_scope=scope) as current:
+            yield current, scope
 
 
 def _grant_sequential_memory_profile_pair_authority(
@@ -35,6 +62,8 @@ def _grant_sequential_memory_profile_pair_authority(
     command_origin: str | None,
     actor_id: str | None = None,
     runtime_snapshot: PluginRuntimeLoadingResult,
+    _storage_session=None,
+    _transaction_scope=None,
 ) -> tuple[
     MemoryOperationAuthorityCommandResult,
     MemoryOperationAuthorityCommandResult,
@@ -48,7 +77,6 @@ def _grant_sequential_memory_profile_pair_authority(
             or type(observe_plan) is not PreparedMemoryObservePlan
         ):
             raise TypeError("sequential Memory pair authority unavailable")
-        execution_identity._revalidate_currentness()
         _, _, retained_recall, retained_observe = (
             execution_identity._sequential_evidence_structure()
         )
@@ -65,30 +93,43 @@ def _grant_sequential_memory_profile_pair_authority(
             or type(observe_plan.participants[0]) is not PreparedMemoryObserveParticipant
         ):
             raise RuntimeError("sequential Memory pair authority unavailable")
-        recall = _grant_prepared_memory_operation_authority(
-            storage_provider=storage_provider,
-            home=home,
-            prepared=recall_plan.participants[0],
-            command_origin=command_origin,
-            actor_id=actor_id,
-            runtime_snapshot=runtime_snapshot,
-        )
-        execution_identity._revalidate_pair_structure(
-            recall_plan=recall_plan,
-            observe_plan=observe_plan,
-        )
-        observe = _grant_prepared_memory_operation_authority(
-            storage_provider=storage_provider,
-            home=home,
-            prepared=observe_plan.participants[0],
-            command_origin=command_origin,
-            actor_id=actor_id,
-            runtime_snapshot=runtime_snapshot,
-        )
-        execution_identity._revalidate_pair_structure(
-            recall_plan=recall_plan,
-            observe_plan=observe_plan,
-        )
+        # The pair is one host-owned authority operation. Both grants and the
+        # execution identity use the same fresh writer; no result escapes before
+        # its acknowledged commit, and a failed second grant rolls back both.
+        try:
+            with _pair_writer(home=home, runtime=runtime_snapshot, provider=storage_provider,
+                              session=_storage_session, scope=_transaction_scope) as (session, transaction):
+                with observe_runtime_publications(execution_identity._runtime_publications(),
+                        storage_session=session, transaction_scope=transaction) as observed:
+                    execution_identity._revalidate_currentness(runtime_observation=observed)
+                recall = _grant_prepared_memory_operation_authority(
+                    storage_provider=storage_provider,
+                    home=home,
+                    prepared=recall_plan.participants[0],
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                    runtime_snapshot=runtime_snapshot,
+                    _storage_session=session, _transaction_scope=transaction,
+                )
+                execution_identity._revalidate_pair_structure(
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+                observe = _grant_prepared_memory_operation_authority(
+                    storage_provider=storage_provider,
+                    home=home,
+                    prepared=observe_plan.participants[0],
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                    runtime_snapshot=runtime_snapshot,
+                    _storage_session=session, _transaction_scope=transaction,
+                )
+                execution_identity._revalidate_pair_structure(
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+        except TransactionOutcomeUnknownError as exc:
+            raise MemoryOperationAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
         return recall, observe
     except BaseException:
         if type(execution_identity) is _MemoryProfileCallerExecutionIdentity:

@@ -479,6 +479,19 @@ class PublishedCurrentnessTests(unittest.TestCase):
         )
         self.assertIs(self.inspect(), self.loading)
 
+    def test_manifest_digest_reuses_encoding_and_detects_backing_array_mutation(self):
+        from branespace.kernel.services.extensions.plugins import activation
+
+        manifest = self.loading._published_source_discovery.records[0].manifest
+        original = activation.manifest_contract_digest(manifest)
+        with patch.object(activation, "manifest_contract_payload",
+                          wraps=activation.manifest_contract_payload) as encode:
+            self.assertEqual(activation.manifest_contract_digest(manifest), original)
+            encode.assert_not_called()
+            manifest.settings_schema["properties"]["mode"]["enum"]._values = ("changed",)
+            self.assertNotEqual(activation.manifest_contract_digest(manifest), original)
+            encode.assert_called_once()
+
     def test_publication_parses_each_manifest_once_and_lends_independent_graphs(self):
         from branespace.kernel.domain.extensions.plugins import PluginManifest
 

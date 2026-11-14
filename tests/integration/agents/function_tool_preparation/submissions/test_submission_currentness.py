@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -18,6 +17,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
     AGENT_SESSION_TURN_SUBMIT_COMMAND,
 )
+from branespace.app.services.agents.sessions.personal import function_tools as selected_submission
 from branespace.app.services.agents.sessions.runtime import (
     function_tool_preparation as roles_module,
 )
@@ -78,15 +78,27 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
             )
         self.assert_no_effects()
 
-    def test_web_roles_and_acceptance_perform_five_full_preparations(self):
+    def test_web_roles_and_acceptance_prepare_once_and_validate_both_writer_boundaries(self):
         prepare = Mock(wraps=profile_module.prepare_function_tool_profile)
+        boundaries = []
+        original = roles_module.PreparedFunctionToolRunRoles.require_current
+
+        def validate(roles, **values):
+            boundaries.append((values.get("_storage_session"), values.get("_transaction_scope")))
+            return original(roles, **values)
+
         with (
             patch.object(roles_module, "prepare_function_tool_profile", prepare),
             patch.object(profile_module, "prepare_function_tool_profile", prepare),
         ):
             roles, _ = self.f.web_roles()
-            result, claimed = self.f.submit_web(roles)
-        self.assertEqual(prepare.call_count, 5)
+            with patch.object(roles_module.PreparedFunctionToolRunRoles, "require_current", validate):
+                result, claimed = self.f.submit_web(roles)
+        self.assertEqual(prepare.call_count, 1)
+        self.assertEqual(len(boundaries), 2)
+        self.assertTrue(all(session is not None and scope is not None for session, scope in boundaries))
+        self.assertIs(boundaries[0][0], boundaries[1][0])
+        self.assertIs(boundaries[0][1], boundaries[1][1])
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.state.value, "running")
         self.assertEqual(claimed.revision, 2)
@@ -157,19 +169,21 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
 
     def test_profile_change_between_initial_and_prewrite_check_rejects_acceptance(self):
         roles, _ = self.f.web_roles()
-        original = submission.prepare_text_blocks_content
+        original = selected_submission.personal_turn_session
         after_change = []
 
+        @contextmanager
         def changed(*args, **values):
-            stored = original(*args, **values)
+            # A competing commit lands before the actual accepting writer.
             profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
                 self.f.f, self.h, display_name="Changed before acceptance write"
             )
             after_change.extend(self.h.events.list_events())
-            return stored
+            with original(*args, **values) as session:
+                yield session
 
         with (
-            patch.object(submission, "prepare_text_blocks_content", side_effect=changed) as store,
+            patch.object(selected_submission, "personal_turn_session", side_effect=changed) as store,
             self.assertRaises(AgentSessionConflict),
         ):
             self.f.submit_web(roles)
@@ -177,18 +191,16 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
         self.assertTrue(after_change)
         self.assert_acceptance_absent(tuple(after_change))
 
-    def test_provider_drift_after_claim_rolls_back_final_acceptance_and_command(self):
+    def test_profile_drift_after_claim_rolls_back_final_acceptance_and_command(self):
         roles, _ = self.f.web_roles()
-        path = self.h.root / roles.profile.record.document.agent_provider_plugin_id / "plugin.json"
-        original_source = path.read_text()
+        original_record = roles.profile.record
         before = self.h.events.list_events()
         original = SQLiteAgentSessionTurnStore.mark_running
 
         def changed(store, **values):
             claimed = original(store, **values)
-            path.write_text(
-                json.dumps(json.loads(original_source) | {"name": "Changed before final check"})
-            )
+            object.__setattr__(roles.profile, "record", replace(original_record,
+                document=replace(original_record.document, display_name="Changed before final check")))
             return claimed
 
         with (
@@ -202,7 +214,7 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
         self.assert_acceptance_absent(before)
         # Proven rollback leaves the original command available; no duplicate
         # turn is silently retained when an explicit later attempt is admitted.
-        path.write_text(original_source)
+        object.__setattr__(roles.profile, "record", original_record)
         result, claimed = self.f.submit_web(roles)
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.revision, 2)

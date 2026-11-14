@@ -4,16 +4,27 @@ Only selector batches are bounded. Every selected relation keeps its complete
 participant rows and the original decoder, including malformed-row failures.
 """
 
+import json
 import re
 from importlib import import_module
 
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
-_CHUNK_SIZE = 16
+from .rowsets import packed_rows, selector_table, unpack
+
+_CHUNK_SIZE = 64
 _BIND_LIMIT = 900
 _FIELDS = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
 _PARTICIPANTS = ("role", "target_type", "target_id", "position")
+
+
+def _anchor(selector):
+    # A content-addressed object or provider can be shared by an entire home.
+    # Prefer the last brane participant (e.g. this message/turn) as the indexed
+    # candidate key. All participants, cardinality and ordering still validate.
+    return next((p for p in reversed(selector.participants) if p.target_type.value == "brane"),
+                selector.participants[-1])
 
 
 def _equal(field, parameter, dialect):
@@ -27,7 +38,9 @@ def _equal(field, parameter, dialect):
 def _rows(connection, sql, parameters, dialect):
     if dialect in ("mysql", "oracle", "sqlserver"):
         native = import_module(f"branespace.data_layer.{dialect}.database.statements")
-        return native.rows(connection, sql, parameters)
+        options = {} if dialect != "oracle" else {"clob_parameters": tuple(
+            name for name, value in parameters.items() if type(value) is str and len(value.encode("utf-8")) > 4000)}
+        return native.rows(connection, sql, parameters, **options)
     cursor = connection.execute(sql, parameters)
     try:
         return cursor.fetchall()
@@ -35,8 +48,30 @@ def _rows(connection, sql, parameters, dialect):
         cursor.close()
 
 
+def read_exact_branes(connection, identities, *, dialect, decode):
+    """A bounded set of primary-key probes, preserving caller order and holes."""
+    from branespace.kernel.domain.substrate.branes import require_non_empty
+
+    if type(identities) is not tuple or any(type(value) is not str for value in identities):
+        raise BraneValidationError("Brane set selectors are invalid.")
+    for value in identities:
+        require_non_empty("brane_id", value)
+    found = {}
+    unique = tuple(dict.fromkeys(identities))
+    requested = set(unique)
+    for row in _exact_rows(connection, unique, table="branes",
+                           fields=("id", "brane_type", "source_event_id", "created_at"), dialect=dialect):
+        brane = decode(row)
+        if brane.id not in requested or brane.id in found:
+            raise BraneValidationError("Brane set differs from its selectors.")
+        found[brane.id] = brane
+    return tuple(found.get(identity) for identity in identities)
+
+
 def relation_selection_parts(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
     """Original ordered point/window selection, without materializing its rows."""
+    if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
+        return _set_selection_parts(selectors, dialect)
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: "%(" + name + ")s"
     )
@@ -49,7 +84,7 @@ def relation_selection_parts(selectors, dialect, *, after=None, participant_coun
             return bind(prefix + name)
 
         if type(selector) is RelationMatch:
-            anchor = selector.participants[-1]
+            anchor = _anchor(selector)
             target_type, target_id = anchor.target_type.value, anchor.target_id
             predicates = [_equal("r.relation_type", value("kind", selector.relation_type), dialect)]
             predicates.append("(SELECT COUNT(*) FROM relation_participants p "
@@ -95,13 +130,110 @@ def relation_selection_parts(selectors, dialect, *, after=None, participant_coun
     return ctes, parameters
 
 
+def _set_selection_parts(selectors, dialect):
+    """Drive one graph join from a bounded selector table.
+
+    A separate graph and sort for every selector inflated statement planning to
+    thousands of nodes. These rows carry the same exact predicates and each
+    selector's own limit, including repeated selectors and complete participants.
+    """
+    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    parameters = {}
+    suffix = " FROM dual" if dialect == "oracle" else ""
+
+    def value(content):
+        name = f"rel_set_value_{len(parameters)}"
+        parameters[name] = content
+        return bind(name)
+
+    requested_rows, expected_rows = [], []
+    for index, selector in enumerate(selectors):
+        if type(selector) is RelationMatch:
+            anchor = _anchor(selector)
+            target_type, target_id = anchor.target_type.value, anchor.target_id
+            kinds, limit, count = (selector.relation_type,), 1, len(selector.participants)
+            for participant in selector.participants:
+                expected_rows.append((index, participant.position, participant.role,
+                                      participant.target_type.value, participant.target_id))
+        else:
+            target_type, target_id = selector.target_type, selector.target_id
+            kinds, limit, count = selector.relation_types, selector.limit, -1
+        for kind in kinds:
+            requested_rows.append((index, limit, count, kind, target_type, target_id))
+    ctes = []
+    for name, rows, fields in (
+        ("requested", requested_rows, ("selector_index", "maximum_rows", "match_count",
+                                      "relation_type", "target_type", "target_id")),
+        ("expected", expected_rows, ("selector_index", "position", "role", "target_type", "target_id")),
+    ):
+        if not rows and name != "requested":
+            continue
+        if _compact_selectors(selectors):
+            table, bindings = selector_table(name, rows, fields, dialect=dialect)
+            ctes.append(table)
+            parameters.update(bindings)
+        elif dialect == "sqlite":
+            # Do not build native UNION SQL only to discard it for these two
+            # inert rowsets. Their exact text/position predicates are unchanged.
+            parameter = "rel_set_" + name + "_json"
+            parameters[parameter] = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+            materialized = "MATERIALIZED " if name == "expected" else ""
+            ctes.append("rel_set_" + name + " AS " + materialized + "(SELECT " + ",".join(
+                f"json_extract(value,'$[{index}]') AS {field}"
+                for index, field in enumerate(fields)
+            ) + " FROM json_each(:" + parameter + "))")
+        else:
+            ctes.append("rel_set_" + name + " AS (" + " UNION ALL ".join(
+                "SELECT " + ",".join(
+                    (str(content) if type(content) is int else value(content)) + " AS " + field
+                    for field, content in zip(fields, row, strict=True)
+                ) + suffix for row in rows
+            ) + ")")
+    exact = ""
+    if expected_rows:
+        comparisons = " AND ".join(_equal("p." + name, "q." + name, dialect)
+                                    for name in ("role", "target_type", "target_id"))
+        exact = (" AND (s.match_count<0 OR ((SELECT COUNT(*) FROM relation_participants p "
+                 "WHERE p.relation_id=r.id)=s.match_count AND NOT EXISTS ("
+                 "SELECT 1 FROM rel_set_expected q WHERE q.selector_index=s.selector_index "
+                 "AND NOT EXISTS (SELECT 1 FROM relation_participants p WHERE p.relation_id=r.id "
+                 "AND p.position=q.position AND " + comparisons + "))))")
+    join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+    hint = ("/*+ LEADING(s a r) USE_NL(a r) INDEX(a (target_type target_id)) INDEX(r (id)) */ "
+            if dialect == "oracle" else "")
+    ctes.append("rel_set_candidates AS (SELECT " + hint
+        + "DISTINCT s.selector_index,s.maximum_rows,r.id,r.created_at "
+        "FROM rel_set_requested s " + join + " relation_participants a ON "
+        + _equal("a.target_type", "s.target_type", dialect) + " AND "
+        + _equal("a.target_id", "s.target_id", dialect)
+        + " " + join + " relations r ON r.id=a.relation_id WHERE "
+        + _equal("r.relation_type", "s.relation_type", dialect) + exact + ")")
+    ctes.append("rel_set_ranked AS (SELECT selector_index,id,maximum_rows,ROW_NUMBER() OVER "
+                 "(PARTITION BY selector_index ORDER BY created_at,id) AS ordinal FROM rel_set_candidates)")
+    ctes.append("rel_set_selected AS (SELECT selector_index,id,ordinal FROM rel_set_ranked "
+                 "WHERE ordinal<=maximum_rows)")
+    return ctes, parameters
+
+
 def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
     ctes, parameters = relation_selection_parts(
         selectors, dialect, after=after, participant_count=participant_count,
         unfiltered_types=unfiltered_types,
     )
+    if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
+        references = packed_rows((("selector_index", "x.selector_index"), ("ordinal", "x.ordinal")),
+                                 "rel_set_selected x", "x.id=r.id", dialect=dialect)
+        participants = packed_rows(tuple((name, "p." + name) for name in _PARTICIPANTS),
+                                   "relation_participants p", "p.relation_id=r.id", dialect=dialect)
+        hint = "/*+ LEADING(s r) USE_NL(r) INDEX(r (id)) */ " if dialect == "oracle" else ""
+        sql = ("WITH " + ",".join(ctes) + " SELECT " + hint + ",".join("r." + field for field in _FIELDS)
+               + "," + references + " AS selector_refs," + participants + " AS participant_rows "
+               "FROM (SELECT DISTINCT id FROM rel_set_selected) s JOIN relations r ON r.id=s.id")
+        return sql, parameters
+    hint = ("/*+ LEADING(s r p) USE_NL(r p) INDEX(r (id)) INDEX(p (relation_id)) */ "
+            if dialect == "oracle" else "")
     sql = ("WITH " + ",".join(ctes)
-        + " SELECT s.selector_index,s.ordinal,"
+        + " SELECT " + hint + "s.selector_index,s.ordinal,"
         + ",".join("r." + field for field in _FIELDS) + ","
         + ",".join("p." + field for field in _PARTICIPANTS)
         + " FROM rel_set_selected s JOIN relations r ON r.id=s.id "
@@ -115,12 +247,39 @@ def _binding_count(sql, dialect):
     return len(re.findall(pattern, sql))
 
 
-def _batches(selectors, dialect):
-    batch, count = [], 0
+def _compact_selectors(selectors):
+    # Preserve the original unbounded text semantics: never truncate a selector
+    # to a native JSON_TABLE scalar width. Exceptional wide values keep binds.
     for selector in selectors:
-        sql, _ = _query((selector,), dialect)
-        required = _binding_count(sql, dialect)
-        if batch and (len(batch) == _CHUNK_SIZE or count + required > _BIND_LIMIT):
+        values = ((selector.relation_type, *(value for p in selector.participants for value in
+                  (p.role, p.target_type.value, p.target_id))) if type(selector) is RelationMatch else
+                  (selector.target_type, selector.target_id, *selector.relation_types))
+        if any(len(value.encode("utf-8")) > 4000 for value in values):
+            return False
+    return True
+
+
+def _batches(selectors, dialect):
+    if len(selectors) > 1 and _compact_selectors(selectors):
+        yield selectors, False
+        return
+    batch, count = [], 0
+    text_bindings = 2 if dialect == "sqlserver" else 1
+    for selector in selectors:
+        # Bound both representations without compiling a full statement for
+        # every selector. Native set windows repeat their anchor per type;
+        # SQL Server point predicates repeat text binds for DATALENGTH.
+        if type(selector) is RelationMatch:
+            participants = len(selector.participants)
+            required = 1 + participants + text_bindings * (3 + 3 * participants)
+        else:
+            kinds = len(selector.relation_types)
+            required = max(text_bindings * (kinds + 2), 3 * kinds)
+        # SQLite's set form binds two JSON rowsets, regardless of selector
+        # count. Its point-form parameter count only matters for an oversized
+        # single selector; splitting ordinary sets by that count wastes reads.
+        if batch and (len(batch) == _CHUNK_SIZE or required > _BIND_LIMIT or
+                      dialect != "sqlite" and count + required > _BIND_LIMIT):
             yield tuple(batch), False
             batch, count = [], 0
         if required > _BIND_LIMIT:
@@ -154,6 +313,31 @@ def _group(rows, count):
     return groups, positions
 
 
+def _packed_groups(rows, count, decode):
+    results = [{} for _ in range(count)]
+    seen = set()
+    for row in rows:
+        identity = row["id"]
+        if identity in seen:
+            raise BraneValidationError("Relation set returned a duplicate graph.")
+        seen.add(identity)
+        participants = unpack(row["participant_rows"])
+        if any(type(item.get("position")) is not int for item in participants):
+            raise BraneValidationError("Relation participant position is invalid.")
+        participants.sort(key=lambda item: item["position"])
+        relation = decode({field: row[field] for field in _FIELDS}, participants)
+        for selected in unpack(row["selector_refs"]):
+            index, ordinal = selected.get("selector_index"), selected.get("ordinal")
+            if (type(index) is not int or not 0 <= index < count or type(ordinal) is not int
+                    or ordinal < 1 or ordinal in results[index]):
+                raise BraneValidationError("Relation selector result is invalid.")
+            results[index][ordinal] = relation
+    for result in results:
+        if sorted(result) != list(range(1, len(result) + 1)):
+            raise BraneValidationError("Relation selector order is invalid.")
+    return tuple(tuple(result[i] for i in sorted(result)) for result in results)
+
+
 def _oversized(connection, selector, dialect, decode):
     """Page indexed candidates without an arity cap or padded point fallback.
 
@@ -162,7 +346,7 @@ def _oversized(connection, selector, dialect, decode):
     """
     matching = type(selector) is RelationMatch
     if matching:
-        anchor = selector.participants[-1]
+        anchor = _anchor(selector)
         window = RelationTargetWindow(anchor.target_type.value, anchor.target_id,
             (selector.relation_type,), 101)
         expected = tuple((p.role, p.target_type.value, p.target_id, p.position)
@@ -212,9 +396,13 @@ def read_relation_matches(connection, selectors, *, dialect, decode):
             acquired.append(_oversized(connection, batch[0], dialect, decode))
             continue
         sql, parameters = _query(batch, dialect)
-        groups, positions = _group(_rows(connection, sql, parameters, dialect), len(batch))
-        acquired.extend(tuple(decode(*groups[index, ordinal]) for ordinal in ordinals)
-            for index, ordinals in enumerate(positions))
+        rows = _rows(connection, sql, parameters, dialect)
+        if len(batch) > 1:
+            acquired.extend(_packed_groups(rows, len(batch), decode))
+        else:
+            groups, positions = _group(rows, len(batch))
+            acquired.extend(tuple(decode(*groups[index, ordinal]) for ordinal in ordinals)
+                for index, ordinals in enumerate(positions))
     result = [()] * len(selectors)
     for (index, _), values in zip(selected, acquired, strict=True):
         result[index] = values
@@ -230,24 +418,36 @@ def read_exact_events(connection, identities, *, dialect, decode):
     if type(identities) is not tuple:
         raise ValueError("Event identities must be an exact tuple.")
     identities = tuple(require_non_empty("event_id", value) for value in identities)
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-        lambda name: "%(" + name + ")s"
-    )
-    results = []
+    found, unique = {}, tuple(dict.fromkeys(identities))
+    requested = set(unique)
+    for row in _exact_rows(connection, unique, table="events", fields=(
+            "sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at"), dialect=dialect):
+        event = decode(row)
+        if event.id not in requested or event.id in found:
+            raise EventValidationError("Exact event lookup returned conflicting identities.")
+        found[event.id] = event
+    return tuple(found.get(identity) for identity in identities)
+
+
+def _exact_rows(connection, identities, *, table, fields, dialect):
+    """Transport ordinary identities as one inert set, independent of bind limits."""
+    if not identities:
+        return ()
+    columns = ",".join("t." + field for field in fields)
+    if all(len(value.encode("utf-8")) <= 4000 for value in identities):
+        cte, parameters = selector_table("ids", [(value,) for value in identities], ("identity_id",), dialect=dialect)
+        # SQLite's CROSS JOIN fixes the small selector side as the outer loop.
+        join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+        query = "WITH " + cte + " SELECT " + columns + f" FROM rel_set_ids s {join} {table} t ON "
+        query += _equal("t.id", "s.identity_id", dialect)
+        return _rows(connection, query, parameters, dialect)
+    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else lambda name: f"%({name})s"
+    result = []
+    # Exceptional unbounded identities retain the original exact scalar binds;
+    # rowset text limits must never truncate or silently exclude their values.
     for offset in range(0, len(identities), 256):
-        batch = identities[offset:offset + 256]
-        parameters = {f"event_set_{index}": identity for index, identity in enumerate(batch)}
-        sql = "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events "
-        sql += "WHERE (" + " OR ".join(
-            _equal("id", bind(name), dialect) for name in parameters
-        ) + ")" if dialect == "sqlserver" else (
-            "WHERE id IN (" + ",".join(bind(name) for name in parameters) + ")"
-        )
-        found = {}
-        for row in _rows(connection, sql, parameters, dialect):
-            event = decode(row)
-            if event.id in found:
-                raise EventValidationError("Exact event lookup returned duplicate identities.")
-            found[event.id] = event
-        results.extend(found.get(identity) for identity in batch)
-    return tuple(results)
+        parameters = {f"exact_id_{i}": value for i, value in enumerate(identities[offset:offset + 256])}
+        query = "SELECT " + columns + f" FROM {table} t WHERE " + " OR ".join(
+            _equal("t.id", bind(name), dialect) for name in parameters)
+        result.extend(_rows(connection, query, parameters, dialect))
+    return result

@@ -13,6 +13,13 @@ export function createOperationalFailureOperations(client: TrustedRouteClient): 
     async readOperationalStatus(after?: string, signal?: AbortSignal) {
       return parseOperationalStatus(await client.get(`/api/v1/operational-status?${pageQuery(after)}`, {
         signal, maxResponseBytes: 262144,
+        errorDetails: { 503: ["operational_reporting_incomplete", "operational_startup_check_failed",
+          "operational_reporting_pending", "operational_status_unavailable"] },
+      }));
+    },
+    async acknowledgeReportingGap(gapId: string, historyDigest: string) {
+      return parseOperationalStatus(await client.post("/api/v1/operational-status/reporting-gap/acknowledge", {
+        body: { gap_id: gapId, history_digest: historyDigest }, maxResponseBytes: 262144,
       }));
     },
     async readOperationalFailureHistory(id: string, after?: string, signal?: AbortSignal) {

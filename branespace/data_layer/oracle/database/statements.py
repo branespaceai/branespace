@@ -32,7 +32,9 @@ def rows(
             statement, _read_parameters(connection, parameters, clob_parameters), fetch_lobs=False
         )
         names = tuple(column.name.lower() for column in cursor.description)
-        return tuple(dict(zip(names, values, strict=True)) for values in cursor)
+        # This API already materializes the complete result. Fetch it as one
+        # native batch rather than crossing the driver/lease boundary per row.
+        return tuple(dict(zip(names, values, strict=True)) for values in cursor.fetchall())
 
 
 def row(

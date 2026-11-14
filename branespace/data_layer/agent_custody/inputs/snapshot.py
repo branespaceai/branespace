@@ -2,12 +2,32 @@
 
 from dataclasses import replace
 
+from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.kernel.domain.agents.sessions.metadata import require_conversation_metadata
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.kernel.ports.agents.personal_pending_inputs import (
     PersonalQueueControl,
     PersonalQueueSnapshotFacts,
 )
+
+
+def read_history_pair(connection, event_type, key, identity, *, dialect, decode):
+    """One indexed acquisition of the first and last canonical queue facts."""
+    if key not in {"input_id", "session_id"}:
+        raise PendingInputConflict("Invalid personal queue lookup.")
+    native = _Native(dialect)
+    table, bind = native.table, native.bind
+    match = native.match(key, value=bind("pair_identity"))
+    suffix = (" OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY" if dialect == "sqlserver" else
+              " FETCH FIRST 1 ROWS ONLY" if dialect == "oracle" else " LIMIT 1")
+    query = (f"SELECT e.sequence FROM {table('events')} e WHERE e.event_type={bind('pair_kind')} "
+             f"AND ({match}) ORDER BY e.sequence ")
+    records = _read(connection, f"SELECT * FROM {table('events')} WHERE sequence IN (("
+        + query + "ASC" + suffix + "),(" + query + "DESC" + suffix + ")) ORDER BY sequence",
+        {"pair_identity": identity, "pair_kind": event_type}, dialect=dialect, bound=2)
+    values = tuple(decode(record) for record in records)
+    return (values[0], values[-1]) if values else (None, None)
 
 
 def _selected_turn(store, turn_id, turns):

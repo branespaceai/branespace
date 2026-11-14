@@ -207,7 +207,8 @@ class AppFunctionToolPresetEndpoint:
 
     def get_preset(self, *, preset_id: str) -> FunctionToolPresetProjection:
         with _endpoint_errors():
-            return self._projection(self._service.get(preset_id))
+            result, connections = self._service.inspect_with_connections(preset_id)
+            return _projection(result, connection_ids=connections)
 
     def create_preset(self, **values) -> FunctionToolPresetMutationProjection:
         with _endpoint_errors():

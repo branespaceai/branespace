@@ -150,9 +150,14 @@ describe("Core-owned prompt queue", () => {
     expect(queue!.list.children).toHaveLength(0);
   });
 
-  it("pauses inactive polling and refreshes immediately on activation", async () => {
+  it.each([
+    { paused: false, items: [] },
+    { paused: true, items: [] },
+    { paused: true, items: [item] },
+    { paused: false, items: [{ ...item, state: "held" as const }] },
+  ])("keeps an idle inactive queue quiet and refreshes on activation: %j", async quiet => {
     vi.useFakeTimers();
-    const { ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [item] });
+    const { ops } = setup({ revision: 0, steeringTurnId: null, ...quiet });
     await queue!.refresh();
     queue!.setActive(false);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -160,8 +165,67 @@ describe("Core-owned prompt queue", () => {
     expect(ops.read).toHaveBeenCalledOnce();
     queue!.setActive(true); await queue!.refresh();
     expect(ops.read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(ops.read).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { state: "pending" as const, paused: false },
+    { state: "dispatching" as const, paused: true },
+    { state: "running" as const, paused: true },
+    { state: "applied" as const, paused: true },
+  ])("observes existing work in an inactive queue until it settles: %j", async ({ state, paused }) => {
+    vi.useFakeTimers();
+    const initial: PendingInputSnapshot = { revision: 1, paused, steeringTurnId: null,
+      items: [{ ...item, state, mode: state === "applied" ? "steer" : "queue",
+        turnId: state === "running" || state === "applied" ? "active-turn" : null }] };
+    const { ops, set } = setup(initial);
+    await queue!.refresh();
+    queue!.setActive(false); await queue!.refresh();
+    expect(ops.read).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(ops.read).toHaveBeenCalledTimes(3);
+    set({ ...initial, revision: 2, items: [] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ops.read).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(4);
+  });
+
+  it("observes a lost acknowledgement while inactive without resubmitting", async () => {
+    vi.useFakeTimers();
+    const empty = { revision: 0, paused: false, steeringTurnId: null, items: [] };
+    const { elements, ops, set, accepted } = setup(empty);
+    await queue!.refresh(); elements.goal.value = "Follow up";
+    vi.mocked(ops.enqueue).mockRejectedValueOnce(new Error("Connection lost"));
+    await queue!.enqueue();
+    queue!.setActive(false); await queue!.refresh();
+    expect(queue!.uncertain).toBe(true);
+    set({ ...empty, revision: 1, items: [{ ...item, inputId: "new-input", state: "held" }] });
+    const reads = vi.mocked(ops.read).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ops.read).toHaveBeenCalledTimes(reads + 1);
+    expect(queue!.uncertain).toBe(false);
+    expect(accepted).toHaveBeenCalledWith("Follow up", false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(reads + 1);
+    expect(ops.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("suspends an inactive live queue while hidden and resumes when visible", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const { ops } = setup({ revision: 1, paused: false, steeringTurnId: null, items: [item] });
+    await queue!.refresh();
+    queue!.setActive(false); await queue!.refresh();
+    hidden.mockReturnValue(true); document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(2);
+    hidden.mockReturnValue(false); document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus")); await queue!.refresh();
+    expect(ops.read).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ops.read).toHaveBeenCalledTimes(4);
   });
 
   it("backs off an empty queue and resumes promptly when the browser becomes visible", async () => {

@@ -139,7 +139,9 @@ class OperationalFallbackTests(unittest.TestCase):
         ) as unavailable:
             result = self.invoke(failure, history=foreign)
         self.assertEqual(result.invocation_state, "provider_failed")
-        unavailable.assert_called_once_with(self.home)
+        unavailable.assert_called_once()
+        self.assertEqual(unavailable.call_args.args, (self.home,))
+        self.assertEqual(unavailable.call_args.kwargs["stage"], "observation")
         self.assertEqual(len(self.active()), 1)
 
     def test_contract_owner_reports_once_after_normalization(self):
@@ -341,16 +343,62 @@ class OperationalFallbackTests(unittest.TestCase):
         report("provider_failed", "timeout")
         self.assertEqual(self.active()[0].revision, 2)
 
-    def test_combined_prior_capture_rejects_foreign_history_even_after_read_failure(self):
+    def test_prior_admission_failure_loses_no_report_and_preserves_failure_writer(self):
         from branespace.app.services.operational_failures.fallback import _capture_prior_in_history
-        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        self.model_report(published_history=True)("response_invalid")
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        with (
+            patch.object(type(self.provider), "phase_session", side_effect=RuntimeError("busy")),
+            patch.object(type(self.provider), "session", side_effect=AssertionError("extra admission")),
+        ):
+            self.assertEqual(_capture_prior_in_history(self.provider, history, "problem"), (history, None))
+        require_reporting_complete(self.home)
+        with patch.object(type(self.provider), "phase_session", side_effect=RuntimeError("busy")):
+            report = self.model_report(published_history=True)
+        report("succeeded")
+        self.assertEqual(self.active()[0].revision, 1)
+        require_reporting_complete(self.home)
+        report("provider_failed", "timeout")
+        self.assertEqual(self.active()[0].revision, 2)
+        require_reporting_complete(self.home)
+
+    def test_foreign_captured_destination_cannot_supply_recovery_or_write_authority(self):
+        from branespace.app.services.operational_failures.commands import record_observation
+        from branespace.app.services.operational_failures.fallback import _capture_prior_in_history
+        from branespace.kernel.domain.substrate.operational_failures import (
+            FailureEvidence,
+            FailureObservation,
+        )
 
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.require_current(session.admitted_history)
         foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-        with self.assertRaises(CoreStorageUnavailable):
-            _capture_prior_in_history(self.provider, foreign, None)
+        destination, prior = _capture_prior_in_history(self.provider, foreign, None)
+        self.assertEqual(destination, foreign)
+        self.assertIsNone(prior)
+        require_reporting_complete(self.home)
+        self.assertIsNone(record_observation(
+            self.home,
+            FailureObservation("foreign", PLUGIN, "model.infer", "scope", "timeout",
+                               (FailureEvidence("object", "invocation:foreign"),)),
+            storage_provider=self.provider, expected_history=destination,
+        ))
         self.assertEqual(self.active(), ())
+        with self.assertRaises(OperationalStatusUnavailable):
+            require_reporting_complete(self.home)
+
+    def test_missing_reporter_fences_only_an_actual_failed_result(self):
+        from branespace.app.services.operational_failures.fallback import capture_bound_invocation
+
+        prepared = SimpleNamespace(preparation=SimpleNamespace(app_home=self.home))
+        report = capture_bound_invocation(prepared)
+        report("succeeded")
+        require_reporting_complete(self.home)
+        report("outcome_unknown")
+        with self.assertRaises(OperationalStatusUnavailable):
+            require_reporting_complete(self.home)
 
     def test_late_typed_success_cannot_clear_a_newer_observation(self) -> None:
         self.model_report()("response_invalid")
@@ -553,7 +601,7 @@ class OperationalFallbackTests(unittest.TestCase):
         ) as mark:
             report = capture_bound_invocation(prepared)
             report("succeeded", None)
-        mark.assert_called_once_with(self.home)
+        mark.assert_not_called()
         self.assertEqual(self.active(), ())
 
     def test_reporting_failure_preserves_original_normalized_result(self) -> None:

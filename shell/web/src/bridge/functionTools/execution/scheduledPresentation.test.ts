@@ -131,6 +131,90 @@ test.each(["none", "pending", "outcome_unknown"] as const)("computer approval %s
   } finally { f.host.clear(); }
 });
 
+test("computer polling reuses only the turn locator and reads every approval with current custody", async () => {
+  const f = computerFixture("none");
+  try {
+    expect((await f.ops.getAgentSessionComputerOperationApproval!(f.request)).state).toBe("none");
+    f.claim();
+    expect((await f.ops.getAgentSessionComputerOperationApproval!(f.request)).state).toBe("pending");
+    expect(f.get.mock.calls.filter(([path]) => path.endsWith("/sequential-challenge"))).toHaveLength(1);
+    const reads = f.get.mock.calls.filter(([path]) => path.endsWith("/computer-operation-approval"));
+    expect(reads).toHaveLength(2);
+    expect(reads[1]![1]!.headers!["Branespace-Presenter-Session-Id"]).toBe(id(51));
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.post).not.toHaveBeenCalled();
+    f.host.clear();
+    await expect(f.ops.getAgentSessionComputerOperationApproval!(f.request)).rejects.toThrow();
+    expect(f.get).toHaveBeenCalledTimes(3);
+  } finally { f.host.clear(); }
+});
+
+test("an unavailable retained locator rechecks the turn before resolving terminal absence", async () => {
+  const f = computerFixture("pending");
+  try {
+    await f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    f.get.mockResolvedValueOnce({ schema_id: "agent.run.computer_operation_approval_query_result.v1",
+      schema_version: 1, state: "unavailable", approval_id: null, packet: null })
+      .mockResolvedValueOnce({ schema_id: "conversation.turn.sequential_challenge.v1",
+        schema_version: 1, state: "none", challenge_id: null });
+    expect(await f.ops.getAgentSessionComputerOperationApproval!(f.request)).toEqual({ state: "none", operation: null });
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.post).not.toHaveBeenCalled();
+    // Absence is never retained: a later read discovers the current turn again.
+    await f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    expect(f.get.mock.calls.filter(([path]) => path.endsWith("/sequential-challenge"))).toHaveLength(3);
+  } finally { f.host.clear(); }
+});
+
+test("challenge locators stay bounded and are isolated by exact session and turn", async () => {
+  const f = computerFixture("none");
+  const locations = () => f.get.mock.calls.filter(([path]) => path.endsWith("/sequential-challenge")).length;
+  try {
+    for (let index = 0; index < 65; index++)
+      await f.ops.getAgentSessionComputerOperationApproval!({ sessionId: SESSION_ID, turnId: id(100 + index) });
+    expect(locations()).toBe(65);
+    await f.ops.getAgentSessionComputerOperationApproval!({ sessionId: SESSION_ID, turnId: id(164) });
+    expect(locations()).toBe(65);
+    await f.ops.getAgentSessionComputerOperationApproval!({ sessionId: SESSION_ID, turnId: id(100) });
+    expect(locations()).toBe(66);
+    await f.ops.getAgentSessionComputerOperationApproval!({ sessionId: id(201), turnId: id(164) });
+    expect(locations()).toBe(67);
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("a changed challenge cannot recover or approve the preceding owner", async () => {
+  const f = computerFixture("pending");
+  try {
+    await f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    f.get.mockResolvedValueOnce({ schema_id: "agent.run.computer_operation_approval_query_result.v1",
+      schema_version: 1, state: "unavailable", approval_id: null, packet: null })
+      .mockResolvedValueOnce({ schema_id: "conversation.turn.sequential_challenge.v1",
+        schema_version: 1, state: "active", challenge_id: id(202) });
+    expect(await f.ops.getAgentSessionComputerOperationApproval!(f.request)).toEqual({ state: "unavailable", operation: null });
+    expect(f.get).toHaveBeenCalledTimes(4);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("host retirement during an approval read cannot repopulate locator or decision custody", async () => {
+  const f = computerFixture("pending");
+  try {
+    await f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    let finish!: (value: unknown) => void;
+    f.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    f.host.clear();
+    finish(f.query());
+    await expect(pending).rejects.toThrow("unavailable");
+    await expect(f.ops.getAgentSessionComputerOperationApproval!(f.request)).rejects.toThrow("unavailable");
+    expect(f.get).toHaveBeenCalledTimes(3);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
 test("an unavailable computer approval can recover exact scheduled custody without submission", async () => {
   const f = computerFixture("unavailable");
   try {

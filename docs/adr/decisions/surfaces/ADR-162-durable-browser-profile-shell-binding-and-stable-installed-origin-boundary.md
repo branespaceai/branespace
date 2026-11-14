@@ -6,6 +6,21 @@ Date: 2026-09-05
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175:
+preliminary presenter resolution, status, unchanged waits and host-only rechecks
+may retain only a successful active-binding observation for the exact binding,
+installation and origin, for at most two seconds from read start, on demand without
+a timer. Missing, inactive and failed observations deny and are never cached.
+Registration/revocation fences reuse and publication through commit settlement;
+older or overlapping reads cannot republish an old active answer. Cross-process
+revocation may therefore take up to two seconds to appear in these preliminary
+checks. Proof consumption, presenter/tool-operation session issuance, turn/input
+acceptance claims, effect-journal admission and delivery of a new approval review
+always observe current storage once in that operation, joining its existing writer
+where available. A prior snapshot is insufficient. No cached answer grants proof,
+session or effect authority. Existing local bearer-only content routes are unchanged;
+managed disclosure retains its independent fresh authorization.
+
 Amended by ADR-175 on 2026-10-05 for temporary native pre-Core setup authority, unavailable through ordinary open, pairing or renewal.
 Installation/origin and listeners may span both modes; setup authority retires before fresh normal authority. The v2 proof is unchanged, without an external binding registry or restored-history shortcut.
 Amended by ADR-175 on 2026-10-24: an already-authorized setup tab may explicitly renew through separate memory-only proof within the original four-hour native session. This is setup-only delegation; ordinary browser bindings, open and renewal still grant no setup authority.
@@ -237,7 +252,9 @@ durable revocation disables the coordinator fail closed until restart.
 
 Revocation cannot retroactively terminate requests admitted solely by the shared, non-identifying ADR-040 bearer.
 Immediate per-binding termination of ordinary bearer commands remains a later contract;
-binding-derived presenters and trust management fail immediately.
+binding-derived authority and trust management fail immediately. The 2026-11-12
+amendment permits only preliminary host-only observations to lag cross-process
+revocation by at most two seconds; local revocation fences reuse through settlement.
 
 ### Authority State Is Separate From Composition State
 

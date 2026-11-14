@@ -42,11 +42,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 
 from .challenge_initialization import (
-    _ACTIVATION_EVENT_TYPES,
     _capture_sequential_run_consumption_authority_snapshot,
+    _current_participant_facts,
     _participant_is_exactly_active,
     _SequentialConsumptionActivationExpectation,
     _SequentialConsumptionGrantExpectation,
@@ -267,13 +266,9 @@ def _memory_consumption_authority_is_current_in_current_transaction(
             return False
         expected_by_plugin.setdefault(activation.plugin_id, activation)
     lifecycle_store = storage.lifecycle
-    statuses = activation_statuses_from_events(
-        storage.events.list_events_by_type(
-            event_types=_ACTIVATION_EVENT_TYPES,
-        )
-    )
+    lifecycles, statuses = _current_participant_facts(lifecycle_store, tuple(expected_by_plugin))
     for plugin_id, activation in expected_by_plugin.items():
-        lifecycle = lifecycle_store.get(plugin_id)
+        lifecycle = lifecycles.get(plugin_id)
         status = statuses.get(plugin_id)
         if (
             lifecycle is None

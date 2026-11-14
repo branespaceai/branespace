@@ -775,6 +775,30 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
 
         return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
 
+    def test_initial_history_uses_owned_preparation_but_enrollment_invalidates_it(self):
+        from branespace.data_layer.oracle.database import connection as native
+
+        selected = self.selected()
+        owner = native.OracleConnectionOwner(self.runtime, expected_revision=selected.expected_revision)
+        self.addCleanup(owner.close)
+        provider = replace(selected, destination=self.runtime, expected_history=None, connection_owner=owner)
+        original, catalogs = native.rows, []
+        def observe(connection, statement, *args, **kwargs):
+            if "FROM all_tables" in statement:
+                catalogs.append(statement)
+            return original(connection, statement, *args, **kwargs)
+        with (patch.object(native, "rows", observe), patch.object(native, "_prepare_connection",
+                side_effect=AssertionError("Selected initial history used unowned preparation"))):
+            for _ in range(3):
+                with provider.session(readonly=True) as session:
+                    self.assertEqual(session.admitted_history.anchor_id, None)
+                self.assertIsNotNone(owner._prepared_tables)
+            self.assertEqual(len(catalogs), 1)
+        self.enroll()
+        with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
+            self.fail("Initial-history cache admitted newly enrolled storage")
+        self.assertIsNone(owner._prepared_tables)
+
     def test_owned_preparation_reuses_only_validated_tables_and_preserves_read_result(self):
         from dataclasses import replace
 

@@ -32,6 +32,39 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
 
+test.each(["queued", "running"] as const)("defers receipts for a %s turn until Run binding", async state => {
+  vi.useFakeTimers();
+  const { controls, operations } = fixture();
+  const preparing = { ...receiptTurn, state, revision: 2, jobId: null, runId: null,
+    agentRunInvocationId: null, terminalAt: null };
+  controls.reconcile(receiptSession([preparing]));
+  await vi.advanceTimersByTimeAsync(5_000);
+  controls.setActive(false);
+  controls.setActive(true);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(operations.getTurnReceipts).not.toHaveBeenCalled();
+  const { root, summary } = controls.activityFor(preparing)!;
+  expect(root.hidden).toBe(true);
+  expect(summary.hidden).toBe(true);
+  operations.getTurnReceipts.mockResolvedValue({ ...receiptPage, state: "running",
+    runClassification: "running", completedWithToolLimitations: false });
+  controls.reconcile(receiptSession([{ ...receiptTurn, state: "running" }]));
+  await settle();
+  expect(operations.getTurnReceipts).toHaveBeenCalledOnce();
+  expect(root.hidden).toBe(false);
+});
+
+test.each(["failed", "outcome_unknown", "cancellation_requested"] as const)(
+  "keeps receipt recovery for an unbound %s turn", async state => {
+    const { controls, operations } = fixture();
+    operations.getTurnReceipts.mockImplementation(({ signal }) => untilAborted(signal));
+    controls.reconcile(receiptSession([{ ...receiptTurn, state, jobId: null, runId: null,
+      agentRunInvocationId: null }]));
+    await settle();
+    expect(operations.getTurnReceipts).toHaveBeenCalledOnce();
+  },
+);
+
 test("a reloaded search-only turn shows its verified search instead of zero tools", async () => {
   const { controls, operations } = fixture();
   const turn = { ...receiptTurn, executionProfile: UNIFIED_FUNCTION_TOOLS };

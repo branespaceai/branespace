@@ -1,9 +1,10 @@
-"""Personal worker persistence, distinct from managed assigned-attempt custody."""
+"""Private conversation metadata and workers, distinct from managed attempt custody."""
 
 from dataclasses import dataclass
 from types import NotImplementedType
-from typing import Protocol
+from typing import Literal, Protocol
 
+from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
@@ -23,12 +24,164 @@ from branespace.kernel.domain.governance.identity import (
     PrincipalScope,
     ResourceOwnership,
 )
+from branespace.kernel.domain.model_context.budgets import ModelContextTarget
 from branespace.kernel.domain.substrate.branes import Brane, Relation
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+
+class ConversationMetadataStore(Protocol):
+    def read_first_submission_content(
+        self,
+        principal_scope: PrincipalScope,
+        *,
+        conversation_ids: tuple[str, ...],
+        max_bytes: int,
+    ) -> tuple[bytes | None, ...]:
+        """Exact first submitted bodies for up to 101 unique private conversations.
+
+        Call inside the admitted coherent read. Results retain input order and
+        bounded exact content custody. An absent, corrupt or oversized source
+        returns None for that item. This does not audit later turn execution.
+        """
+        ...
+
+    def read_context_operation_candidates(
+        self,
+        *,
+        conversation_id: str,
+        model_target: ModelContextTarget,
+        compaction_provider_id: str,
+        compaction_revision: str | None,
+        profile_revision: str,
+        before_sequence: int | None = None,
+        limit: int = 100,
+        prefer_summary_candidates: bool = False,
+    ) -> tuple[Event, ...]:
+        """Exact binding candidates, newest first, in the caller's coherent snapshot.
+
+        Typed coordinates filter before the 1..100 event page. A supplied positive
+        cursor excludes its sequence and newer facts. Source, actor and other
+        payload validity never suppress a matching candidate. The consumer must
+        prove canonical operation, generation and source custody before reuse.
+        The optional summary hint permits omitting operations with no potentially
+        reusable summary unit. It uses unit membership, including inherited
+        summaries, not a generation's new-summary count. Ambiguous/malformed
+        matching evidence remains a candidate. An adapter may return the original
+        superset. This is never reuse authority.
+        """
+        ...
+
+    def corpus_revision_watermarks(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        feedback_event_type: str,
+        projection_job_type: str,
+    ) -> tuple[int, int]:
+        """Coherent (overall, non-feedback) event watermarks for presentation invalidation.
+
+        Non-feedback includes the supplied event types and kernel runtime Job
+        creation/state facts for the supplied projection Job type. Feedback
+        contributes only to overall. Empty populations have watermark zero.
+        """
+        ...
+
+    def latest_metadata_events(self, conversation_id: str) -> tuple[Event, ...]: ...
+
+    def private_message_relation_ids(
+        self,
+        principal_scope: PrincipalScope,
+        *,
+        event_id: str,
+        relation_type: str,
+        limit: int,
+    ) -> tuple[str, ...]:
+        """Scope message-to-event candidates before LIMIT, ordered by creation and ID.
+
+        The caller must validate canonical relation and parent facts before disclosure.
+        """
+        ...
+
+    def update_session_metadata(
+        self,
+        *,
+        conversation_id: str,
+        expected_revision: int,
+        title_override: str | None,
+        archived: bool,
+        event_id: str,
+        event_sequence: int,
+        timestamp: str,
+    ) -> AgentSessionRecord: ...
+
+    def insert_session_metadata(
+        self,
+        *,
+        conversation_id: str,
+        source_event_id: str,
+        source_event_sequence: int,
+        timestamp: str,
+    ) -> AgentSessionRecord: ...
+
+    def get_session(self, conversation_id: str) -> AgentSessionRecord | None: ...
+
+    def list_sessions(
+        self, *, limit: int, include_archived: bool = False
+    ) -> tuple[AgentSessionRecord, ...]: ...
+
+    def get_private_session(
+        self, conversation_id: str, principal_scope: PrincipalScope
+    ) -> AgentSessionRecord | None: ...
+
+    def list_private_sessions(
+        self,
+        principal_scope: PrincipalScope,
+        *,
+        limit: int,
+        include_archived: bool = False,
+        order_by: Literal["updated_desc", "created_asc"] = "updated_desc",
+    ) -> tuple[AgentSessionRecord, ...]:
+        """Scope before LIMIT; exact IDs break timestamp ties in the selected direction."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class AgentWorkAvailability:
+    """One polling cycle's hints; never work selection, claims, or authority."""
+
+    pending_inputs: bool
+    queued_turns: bool
+    schedules: ScheduleWorkAvailability
+    change_clock: tuple[int, ...] | None = None
+    next_due_at: str | None = None
+    pending_revision: int | None = None
+    relevance_revision: tuple[int, ...] | None = None
+
+    def __post_init__(self):
+        if (type(self.pending_inputs) is not bool or type(self.queued_turns) is not bool
+                or type(self.schedules) is not ScheduleWorkAvailability
+                or (self.change_clock is not None and (type(self.change_clock) is not tuple
+                    or not self.change_clock or any(type(v) is not int or v < 0
+                                                   for v in self.change_clock)))):
+            raise CoreStorageUnavailable("Agent work availability is malformed.")
+        if self.next_due_at is not None:
+            from branespace.kernel.domain.agents.scheduling.contract import utc_time
+
+            utc_time(self.next_due_at)
+        if self.pending_revision is not None and (
+            type(self.pending_revision) is not int or self.pending_revision < 0
+        ):
+            raise CoreStorageUnavailable("Pending work revision is malformed.")
+        if self.relevance_revision is not None and (
+            type(self.relevance_revision) is not tuple or len(self.relevance_revision) != 3
+            or any(type(value) is not int or value < 0 for value in self.relevance_revision)
+        ):
+            raise CoreStorageUnavailable("Relevance work revision is malformed.")
+
 
 
 class PersonalTurnStore(Protocol):
@@ -47,6 +200,18 @@ class PersonalTurnStore(Protocol):
         allowed_profiles: tuple[str, ...],
         scope: TransactionScope | None = None,
     ) -> AgentSessionTurnRecord | None: ...
+
+    def get_many(
+        self, turn_ids: tuple[str, ...], *, conversation_id: str,
+        principal_scope: PrincipalScope, allowed_profiles: tuple[str, ...],
+        scope: TransactionScope | None = None,
+    ) -> tuple[AgentSessionTurnRecord | None, ...]:
+        """At most 101 exact turns under one fresh private-conversation proof.
+
+        Preserve input order, duplicates, missing rows and full canonical
+        validation. All native work belongs to the same snapshot or writer.
+        """
+        ...
 
     def require_personal_turn(
         self,

@@ -14,6 +14,7 @@ from branespace.data_layer.oracle.computer.records import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.oracle.database.event_queries import EXECUTION_LOOKUPS
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
@@ -393,10 +394,12 @@ class OracleComputerQuarantineReader:
         try:
             rows = native_rows(
                 self._connection,
-                "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at FROM events WHERE "
-                "event_type = :1 AND source = :2 AND (JSON_VALUE(payload_json, '$.job_id.stringOnly()' "
-                "RETURNING VARCHAR2(4000))) = :3 ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
-                (JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE, job_id),
+                "SELECT /*+ INDEX(events events_job_identity) */ "
+                "sequence, id, event_type, actor_id, source, payload_json, created_at FROM events WHERE "
+                "event_type = :kind AND source = :source AND (" + EXECUTION_LOOKUPS["job_id"]
+                + ") IN (:job_id, '?') AND (JSON_VALUE(payload_json, '$.job_id.stringOnly()' "
+                "RETURNING VARCHAR2(4000))) = :job_id ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
+                {"kind": JOB_CREATED_EVENT_TYPE, "source": RUNTIME_EVENT_SOURCE, "job_id": job_id},
             )
         except Error as exc:
             raise ComputerExecutionPersistenceError(

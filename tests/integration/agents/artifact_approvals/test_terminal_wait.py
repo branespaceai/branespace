@@ -39,6 +39,43 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
             presenter_session_id=self.session.presenter_session_id,
         )
 
+    def test_idle_poll_uses_preliminary_binding_but_new_file_review_reads_fresh(self):
+        original = self.registry.run_while_tool_operation_session_active
+        checks = []
+
+        def active(_registry, **values):
+            checks.append((values.get("preliminary", False), values.get("for_review", False)))
+            return original(**values)
+
+        with patch.object(type(self.registry), "run_while_tool_operation_session_active", active):
+            idle = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+            self.assertEqual(idle.state, "idle")
+            self.assertEqual(checks, [(True, False)])
+            review = fixture.ArtifactApprovalTests.prepare(self)
+            self.presenter._publish("pending", review.approval.payload["approval_id"], review)
+            checks.clear()
+            result = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+            self.assertIs(result.review, review)
+            self.assertEqual(checks, [(True, False), (False, True)])
+
+    def test_fresh_binding_denial_withholds_file_review_after_preliminary_success(self):
+        from branespace.app.services.governance.local_access.web_shell_presenter import (
+            WebShellPresenterUnavailableError,
+        )
+
+        review = fixture.ArtifactApprovalTests.prepare(self)
+        self.presenter._publish("pending", review.approval.payload["approval_id"], review)
+        original = self.registry.run_while_tool_operation_session_active
+
+        def denied_at_delivery(_registry, **values):
+            if values.get("for_review"):
+                raise WebShellPresenterUnavailableError("fixture_binding_revoked")
+            return original(**values)
+
+        with (patch.object(type(self.registry), "run_while_tool_operation_session_active", denied_at_delivery),
+              self.assertRaises(ComputerArtifactApprovalUnavailable)):
+            self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+
     def during_wait(self, close):
         admitted = Event()
         original = self.presenter._condition.wait

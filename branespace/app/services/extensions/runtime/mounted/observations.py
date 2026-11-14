@@ -198,7 +198,7 @@ class RuntimePublicationObservation:
     The host still checks every route and source identity on each use.
     """
 
-    def __init__(self, publications, cursors, changes):
+    def __init__(self, publications, cursors, changes, *, refresh_host_changes=None):
         from .mounted_currentness import _PublishedRuntimeParticipant
 
         if (
@@ -213,12 +213,24 @@ class RuntimePublicationObservation:
             raise ValueError("runtime_observation_unavailable")
         self._entries = tuple(zip(publications, cursors, changes, strict=True))
         self._thread, self._closed = get_ident(), False
+        self._refresh_host_changes = refresh_host_changes
         for _, before, observed in self._entries:
             _require_publication_changes(before, observed)
 
     def _require_open(self):
         if self._closed or self._thread != get_ident():
             raise ValueError("runtime_observation_unavailable")
+        if self._refresh_host_changes is not None:
+            changes = self._refresh_host_changes()
+            if changes is not None:
+                if type(changes) is not tuple or len(changes) != len(self._entries):
+                    raise ValueError("runtime_observation_unavailable")
+                entries = tuple((publication, before, observed)
+                                for (publication, before, _), observed
+                                in zip(self._entries, changes, strict=True))
+                for _, before, observed in entries:
+                    _require_publication_changes(before, observed)
+                self._entries = entries
 
     def require_current(self, publication, *, runtime_snapshot, home, plugin_source_roots):
         self._require_open()
@@ -252,6 +264,8 @@ class RuntimePublicationObservation:
         self._require_open()
         if type(publish) is not bool:
             raise ValueError("runtime_observation_unavailable")
+        if publish and self._refresh_host_changes is not None:
+            raise ValueError("host_preparation_cannot_publish_runtime_frontier")
         for publication, _, _ in self._entries:
             self.require_current(
                 publication,

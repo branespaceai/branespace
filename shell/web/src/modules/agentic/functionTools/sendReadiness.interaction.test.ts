@@ -12,6 +12,32 @@ import { SEQUENTIAL_PRESET_ID, runControlsFixture } from "../interactionFixtures
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("catalog expiry stays quiet without discovery on load or while idle", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"))
+      .mockResolvedValue(ACTIVE_GRANT_REVIEW);
+    const { host, operations } = await renderAgentic({ functionTools: tools,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await waitForToolPermissionRead(tools);
+    const details = host.querySelector<HTMLDetailsElement>(".agentic-run-details")!;
+    expect(details.hidden).toBe(true);
+    expect(host.textContent).not.toContain("Tool information has expired");
+    expect(queryButton(host, "Refresh tools")).toBeUndefined();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    const draft = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    draft.value = "Keep this unsent message.";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(details.hidden).toBe(true);
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(draft.value).toBe("Keep this unsent message.");
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
 
   test.each(["submit", "receipt"] as const)("known tool change from %s preserves the draft, opens exact tools edit and stops reconciliation polling", async phase => {
     const tools = functionToolOperations();
@@ -414,7 +440,7 @@ describe("Agentic workspace interaction boundary", () => {
 
   test("tool Profile Send preflight has a separate budget, preserves the goal and fences duplicate sends", async () => {
     const tools = functionToolOperations();
-    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
+    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"));
     const { host, operations } = await renderAgentic({ functionTools: tools });
     selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
     await waitForToolPermissionRead(tools);
@@ -435,6 +461,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(true);
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.advanceTimersByTimeAsync(0);
+    expect(host.querySelector<HTMLDetailsElement>(".agentic-run-details")!.hidden).toBe(true);
+    expect(host.textContent).toContain("Checking tools for");
     expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(50_000);
     expect(tools.submit).not.toHaveBeenCalled();
@@ -442,6 +470,7 @@ describe("Agentic workspace interaction boundary", () => {
     ready();
     await vi.advanceTimersByTimeAsync(0);
     expect(tools.submit).toHaveBeenCalledOnce();
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
     expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
       presetId: CONVERSATION_TOOL_PROFILE.presetId, presetRevision: CONVERSATION_TOOL_PROFILE.revision,
       computerAllowance: 16, delegationLifetimeSeconds: 1800, goalTextBlocks: ["Keep this message until accepted."],
@@ -482,7 +511,7 @@ describe("Agentic workspace interaction boundary", () => {
     if (failure === "permissions") tools.listFunctionToolProfiles.mockResolvedValue({ presets: [{ ...CONVERSATION_TOOL_PROFILE,
       functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })),
     }], limit: 50, returnedCount: 1, nextAfterPresetId: null });
-    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
+    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"));
     let invalidate!: (preferred?: string) => void;
     const { host, operations } = await renderAgentic({ functionTools: tools,
       subscribeCoreConfigurationInvalidation(listener) { invalidate = listener; return { dispose() {} }; },

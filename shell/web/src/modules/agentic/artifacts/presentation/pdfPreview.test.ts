@@ -94,6 +94,17 @@ describe("local PDF artifact preview", () => {
     );
     expect(cleanup).toHaveBeenCalledTimes(1);
 
+    const fitted = await preview.renderPage({ pageNumber: 1, canvas, maxCssWidth: 900 });
+    expect(fitted.cssWidth).toBeCloseTo(900);
+    expect(fitted.cssHeight).toBeGreaterThan(1_100);
+    expect(fitted.scale).toBeCloseTo(900 / 612);
+    const zoomed = await preview.renderPage({ pageNumber: 2, canvas, maxCssWidth: 900, scale: 4, devicePixelRatio: 2 });
+    expect(zoomed.cssWidth).toBe(2448);
+    expect(zoomed.scale).toBe(4);
+    expect(zoomed.pixelWidth * zoomed.pixelHeight).toBeLessThanOrEqual(8 * 1024 * 1024);
+    expect(Math.max(zoomed.pixelWidth, zoomed.pixelHeight)).toBeLessThanOrEqual(4096);
+    await expect(preview.renderPage({ pageNumber: 1, canvas, maxCssWidth: 900, scale: Infinity })).rejects.toThrow("scale");
+
     await preview.destroy();
     await preview.destroy();
     expect(destroy).toHaveBeenCalledTimes(1);
@@ -105,5 +116,29 @@ describe("local PDF artifact preview", () => {
       "outside the supported size bound",
     );
     expect(pdfJsMocks.getDocument).toHaveBeenCalledTimes(callsBefore);
+  });
+
+  test("only the latest queued resize or zoom starts rendering after cancellation", async () => {
+    let finish!: () => void;
+    const render = vi.fn(() => ({ promise: new Promise<void>(resolve => { finish = resolve; }), cancel: vi.fn(() => finish()) }));
+    pdfJsMocks.getDocument.mockReturnValue({
+      promise: Promise.resolve({ numPages: 1, getPage: async () => ({
+        getViewport: ({ scale }: { scale: number }) => ({ width: 612 * scale, height: 792 * scale }),
+        render, cleanup: vi.fn(),
+      }) }),
+      destroy: vi.fn(async () => undefined),
+    });
+    const preview = await openLocalPdfPreview(new Blob(["%PDF-1.7"]));
+    const options = { pageNumber: 1, canvas: document.createElement("canvas"), maxCssWidth: 900 };
+    const first = preview.renderPage(options).catch(error => error.name);
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+    const superseded = preview.renderPage({ ...options, scale: 2 }).catch(error => error.name);
+    const latest = preview.renderPage({ ...options, scale: 3 });
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
+    finish();
+    expect(await first).toBe("AbortError");
+    expect(await superseded).toBe("AbortError");
+    expect((await latest).scale).toBe(3);
+    await preview.destroy();
   });
 });

@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -10,9 +11,17 @@ from branespace.app.server.features.agents.agent_sessions.composition import App
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionError
+from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.kernel.domain.agents.inputs.tools import CapturedReadRequest, FunctionToolCommand
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionTurnSubmissionResponse,
+)
+from tests.integration.agents.function_tool_preparation.storage import (
+    fixture,
+    test_intake,
+    test_profile,
 )
 from tests.integration.agents.function_tool_preparation.submissions import test_submission as worker
 from tests.integration.agents.function_tool_preparation.submissions.test_web_controls import (
@@ -167,3 +176,116 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         self.assertEqual(
             f.f.f.sessions.get_session(session_id=f.f.f.session_id).summary.turn_count, 1
         )
+
+
+class QueuedAgentIntakeTests(fixture.ProfileFixture, unittest.TestCase):
+    engine = "sqlite"
+    setUp = test_profile.SQLiteProfileTests.setUp
+    reopen = test_profile.SQLiteProfileTests.reopen
+    authority = test_intake.IntakeContract.authority
+    command = test_intake.IntakeContract.command
+    arrange_intake = test_intake.IntakeContract.arrange_intake
+    web_roles = test_intake.IntakeContract.web_roles
+    submit_web = test_intake.IntakeContract.submit_web
+
+    def arrange(self):
+        self.arrange_intake()
+        roles, _ = self.web_roles()
+        # Full-schema queue admission; its hosted worker uses selected intake.
+        self.queue = PendingInputs(
+            self.home, execution=replace(self.sessions._execution, _legacy_allowed=True)
+        )
+        self.addCleanup(self.queue.close)
+        command = dict(
+            family="function_tools",
+            submission=dict(
+                preset_id=roles.profile.record.preset_id,
+                expected_revision=roles.profile.record.revision,
+                goal=[dict(type="text", text=t) for t in self.intake["text_blocks"]],
+                computer_allowance=1, delegation_lifetime_seconds=600,
+            ),
+            surface=dict(
+                authority_scope=roles._surface.authority_scope,
+                shell_origin=roles._surface.shell_origin,
+                presenter_session_id=roles._surface.presenter_session_id,
+            ),
+        )
+        item = self.queue.enqueue(
+            session_id=self.intake["session_id"], input_id=str(uuid4()),
+            mode="queue", command=command,
+        )
+        self.parent = self.queue.claim(item.session_id)
+        self.request = FunctionToolCommand.from_payload(command)
+        self.intake.update(
+            idempotency_key="pending-input-" + item.input_id,
+            _pending_input_request=self.request,
+        )
+        return roles
+
+    def test_acceptance_links_queue_without_separate_acknowledgement(self):
+        roles = self.arrange()
+        result, claimed = self.submit_web(roles)
+        self.assertEqual(claimed.state.value, "running")
+        with self.queue.transaction(readonly=True) as store:
+            linked = store.get(self.parent.input_id)
+        self.assertEqual((linked.state, linked.turn_id), ("running", result.turn.turn_id))
+        before = self.events()
+        with self.assertRaises(AgentSessionError):
+            self.submit_web(roles)
+        self.assertEqual(self.events(), before)
+        self.queue.recover()
+        with self.queue.transaction(readonly=True) as store:
+            self.assertEqual(store.get(self.parent.input_id), linked)
+        self.assertEqual(self.source.requests(), [])
+        self.assertFalse(self.source.computer_calls.exists())
+
+    def test_changed_intent_or_missing_claim_cannot_borrow_the_queue_key(self):
+        roles = self.arrange()
+        before = self.events()
+        for changed in (
+            replace(self.request, computer_allowance=2),
+            replace(self.request, delegation_lifetime_seconds=601),
+            replace(self.request, expected_revision="rev_" + uuid4().hex),
+            replace(self.request, text_blocks=("Different instructions.",)),
+            replace(self.request, read_requests=(CapturedReadRequest(
+                str(uuid4()), 1, (b'{"query":"changed"}',),
+            ),), read_requests_present=True),
+            replace(self.request, authority_scope="app_home:/another/home"),
+            None,
+        ):
+            with self.subTest(request=type(changed).__name__):
+                self.intake["_pending_input_request"] = changed
+                with self.assertRaises(AgentSessionError):
+                    self.submit_web(roles)
+                self.assertEqual(self.events(), before)
+        self.intake["_pending_input_request"] = self.request
+        self.queue.hold(self.parent, "fixture_refusal")
+        before = self.events()
+        with self.assertRaises(AgentSessionError):
+            self.submit_web(roles)
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.sessions.get_session(session_id=self.parent.session_id).turns, ())
+
+    def test_interrupted_queue_link_rolls_back_turn_and_receipt(self):
+        roles = self.arrange()
+        with self.queue.transaction() as store:
+            store_type = type(store)
+        advance, reached = store_type.advance, []
+
+        def interrupted(store, record, **changes):
+            result = advance(store, record, **changes)
+            if changes.get("state") == "running":
+                reached.append(result)
+                raise OSError("injected before queue commit")
+            return result
+
+        before = self.events()
+        with patch.object(store_type, "advance", interrupted), self.assertRaises(AgentSessionError):
+            self.submit_web(roles)
+        self.assertEqual(len(reached), 1)
+        self.assertEqual(self.events(), before)
+        with self.queue.transaction(readonly=True) as store:
+            self.assertEqual(store.get(self.parent.input_id), self.parent)
+        result, claimed = self.submit_web(roles)
+        self.assertFalse(result.duplicate)
+        self.assertEqual(result.turn.turn_id, claimed.turn_id)

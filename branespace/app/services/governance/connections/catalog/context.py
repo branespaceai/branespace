@@ -8,6 +8,9 @@ from threading import current_thread
 from branespace.app.services.governance.connections.catalog.credentials import (
     create_catalog_bearer_custody,
 )
+from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    report_catalog_review_failure,
+)
 from branespace.app.services.governance.secrets.mcp_bearer_response import (
     MCP_NORMALIZED_RESPONSE_LIMIT,
 )
@@ -85,7 +88,8 @@ class _CatalogContext:
                 raise RemoteCatalogContextUnavailable
             self._cutoff, self._acknowledged = cutoff, True
             return cutoff
-        except Exception:
+        except Exception as error:
+            report_catalog_review_failure(error, phase="dispatch")
             self._poisoned = True
             raise RemoteCatalogContextUnavailable from None
 
@@ -98,7 +102,8 @@ class _CatalogContext:
             if self._bearer is None:
                 self._bearer = create_catalog_bearer_custody(self)
             return self._bearer.release_static_bearer(requirement_name)
-        except Exception:
+        except Exception as error:
+            report_catalog_review_failure(error, phase="credential_release")
             return self._unavailable()
 
     def require_oauth_access_token(self):
@@ -107,7 +112,8 @@ class _CatalogContext:
             if self._bearer is None:
                 self._bearer = create_catalog_bearer_custody(self)
             return self._bearer.release_oauth_access_token()
-        except Exception:
+        except Exception as error:
+            report_catalog_review_failure(error, phase="credential_release")
             return self._unavailable()
 
     def admit_bearer_response(self, bounded_response_bytes):
@@ -117,7 +123,8 @@ class _CatalogContext:
                 raise RemoteCatalogContextUnavailable
             self._raw_admission = self._bearer.admit_raw(bounded_response_bytes)
             return self._raw_admission
-        except Exception:
+        except Exception as error:
+            report_catalog_review_failure(error, phase="response_admission")
             return self._unavailable()
 
     def _admit_normalized(self, payload):

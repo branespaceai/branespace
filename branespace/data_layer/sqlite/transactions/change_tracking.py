@@ -42,7 +42,14 @@ def _fixed_trigger_sources():
     matches = [m for m in load_migrations() if m.name == "storage_change_clock"]
     if len(matches) != 1:
         raise TransactionScopeError("Committed-change schema is unavailable.")
-    return frozenset(re.findall(r'CREATE TRIGGER "(sc_[a-z0-9_]+)"', matches[0].sql))
+    additions = [m for m in load_migrations() if m.name in {
+        "turn_work_heads", "worker_wake_heads", "context_summary_candidates",
+        "corpus_revision_heads", "agent_relation_targets", "event_correlations", "input_inventory_changes",
+    }]
+    if len(additions) != 7:
+        raise TransactionScopeError("Committed-change schema is unavailable.")
+    return frozenset(re.findall(r'CREATE TRIGGER "(sc_[a-z0-9_]+)"',
+                              matches[0].sql + "".join(m.sql for m in additions)))
 
 
 def authorized_trigger(source):

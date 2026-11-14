@@ -101,6 +101,7 @@ def read_bounded_conversation_history(
             )
         record_context_selection(
             context.session.events,
+            transaction_scope=context.scope,
             actor_id=actor_id,
             payload={
                 "turn_id": claimed.turn_id,

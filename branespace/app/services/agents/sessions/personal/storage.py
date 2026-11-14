@@ -163,6 +163,13 @@ class PersonalTurnAccess:
     def get(self, turn_id):
         return self._store.get(turn_id, **self._arguments)
 
+    def get_many(self, turn_ids, *, conversation_id):
+        return tuple(record for offset in range(0, len(turn_ids), 100)
+                     for record in self._store.get_many(
+                         turn_ids[offset:offset + 100], conversation_id=conversation_id,
+                         **self._arguments,
+                     ))
+
     def require(self, turn_id):
         return self._store.require_personal_turn(turn_id, **self._arguments)
 
@@ -215,7 +222,7 @@ class PersonalTurnSession:
 
 
 @contextmanager
-def personal_turn_session(execution, *, readonly=False, profiles=None):
+def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_locks=True, admitted_writer=True):
     from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
         require_personal_scope,
     )
@@ -223,19 +230,31 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
     committed = False
     try:
         with ExitStack() as stack:
+            # Keep bounded FIFO transport admission even for background polls.
+            # Only database writer exclusion may defer before the body: skipping
+            # the transport queue can starve pending work under sustained reads.
             admitted_read = readonly and execution.expected_history is not None
-            if admitted_read:
+            admitted_write = not readonly and admitted_writer and execution.expected_history is not None
+            if admitted_read or admitted_write:
                 owner = stack.enter_context(execution.provider.phase_session(
-                    readonly=True, expected_history=execution.expected_history
+                    readonly=readonly, expected_history=execution.expected_history,
+                    wait_for_locks=True,
                 ))
-                boundary = owner.admitted_read()
+                boundary = (owner.admitted_read() if readonly else
+                            owner.admitted_transaction(defer_unstarted=not wait_for_locks))
             else:
                 session = stack.enter_context(execution.provider.session(readonly=readonly))
-                boundary = session.read_snapshot() if readonly else session.transaction()
+                boundary = (
+                    session.read_snapshot() if readonly
+                    else session.transaction() if wait_for_locks
+                    else session.admission_transaction()
+                )
             with boundary as acquired:
                 if admitted_read:
                     session, _ = acquired
                     scope = None
+                elif admitted_write:
+                    session, scope, _ = acquired
                 else:
                     scope = acquired
                 principal_scope = require_personal_scope(session)
@@ -253,7 +272,7 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
                     session.brane_commands,
                 )
             committed = not readonly
-        if admitted_read:
+        if admitted_read or admitted_write:
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is not None and cleanup.confirmed is not True:
                 raise ConversationStorageError("Personal read cleanup is unconfirmed.")

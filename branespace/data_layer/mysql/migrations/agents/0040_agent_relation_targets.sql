@@ -1,0 +1,41 @@
+-- Canonical single-Move relation candidates, including orphan event facts.
+CREATE TABLE agent_relation_targets(target_id VARCHAR(36) COLLATE utf8mb4_0900_bin NOT NULL,event_sequence BIGINT NOT NULL,PRIMARY KEY(target_id,event_sequence),FOREIGN KEY(event_sequence) REFERENCES events(sequence))
+/
+INSERT INTO agent_relation_targets SELECT DISTINCT q.target_id,e.sequence FROM events e,JSON_TABLE(e.payload_json,'$.participants[*]' COLUMNS(target_id VARCHAR(512) PATH '$.target_id' NULL ON ERROR)) q
+WHERE e.event_type='kernel.relation.created' AND JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.relation_type')) COLLATE utf8mb4_0900_bin='core.move.attempted_model_inference' AND OCTET_LENGTH(q.target_id)<=36
+/
+INSERT IGNORE INTO agent_relation_targets SELECT '?',sequence FROM events WHERE event_type='kernel.relation.created' AND (LOCATE(CONCAT(CHAR(92),'u'),payload_json)>0 OR ((OCTET_LENGTH(payload_json)-OCTET_LENGTH(REPLACE(payload_json,'"relation_type"','')))/15)<>1 OR ((OCTET_LENGTH(payload_json)-OCTET_LENGTH(REPLACE(payload_json,'"participants"','')))/14)<>1 OR ((OCTET_LENGTH(payload_json)-OCTET_LENGTH(REPLACE(payload_json,'"target_id"','')))/11)<>COALESCE(JSON_LENGTH(JSON_EXTRACT(payload_json,'$.participants')),0))
+/
+CREATE TRIGGER agent_relation_target_insert AFTER INSERT ON events FOR EACH ROW BEGIN
+ IF NEW.event_type='kernel.relation.created' AND JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.relation_type')) COLLATE utf8mb4_0900_bin='core.move.attempted_model_inference' THEN
+  INSERT IGNORE INTO agent_relation_targets SELECT DISTINCT q.target_id,NEW.sequence FROM JSON_TABLE(NEW.payload_json,'$.participants[*]' COLUMNS(target_id VARCHAR(512) PATH '$.target_id' NULL ON ERROR)) q WHERE OCTET_LENGTH(q.target_id)<=36;
+ END IF;
+ IF NEW.event_type='kernel.relation.created' AND (LOCATE(CONCAT(CHAR(92),'u'),NEW.payload_json)>0 OR ((OCTET_LENGTH(NEW.payload_json)-OCTET_LENGTH(REPLACE(NEW.payload_json,'"relation_type"','')))/15)<>1 OR ((OCTET_LENGTH(NEW.payload_json)-OCTET_LENGTH(REPLACE(NEW.payload_json,'"participants"','')))/14)<>1 OR ((OCTET_LENGTH(NEW.payload_json)-OCTET_LENGTH(REPLACE(NEW.payload_json,'"target_id"','')))/11)<>COALESCE(JSON_LENGTH(JSON_EXTRACT(NEW.payload_json,'$.participants')),0)) THEN INSERT IGNORE INTO agent_relation_targets VALUES('?',NEW.sequence); END IF;
+END
+/
+CREATE TRIGGER mysql_changed_6ea9afed4320d746 BEFORE INSERT ON agent_relation_targets FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_bda67e2198bc74d3 BEFORE UPDATE ON agent_relation_targets FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_7c74ff4af06873fc BEFORE DELETE ON agent_relation_targets FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+
+-- Duplicate-preserving candidates for Job invocation uniqueness.
+CREATE TABLE agent_job_invocations(invocation_id VARCHAR(512) COLLATE utf8mb4_0900_bin NOT NULL,job_id VARCHAR(36) COLLATE utf8mb4_0900_bin NOT NULL,PRIMARY KEY(invocation_id,job_id),FOREIGN KEY(job_id) REFERENCES jobs(id))
+/
+CREATE INDEX agent_job_invocations_job ON agent_job_invocations(job_id)
+/
+INSERT INTO agent_job_invocations SELECT CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),payload_json)>0 OR LOCATE('"agent_run_invocation_id"',payload_json,LOCATE('"agent_run_invocation_id"',payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')) END,id FROM jobs WHERE CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),payload_json)>0 OR LOCATE('"agent_run_invocation_id"',payload_json,LOCATE('"agent_run_invocation_id"',payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.agent_run_invocation_id')) END IS NOT NULL
+/
+CREATE TRIGGER agent_job_invocation_insert AFTER INSERT ON jobs FOR EACH ROW BEGIN INSERT INTO agent_job_invocations SELECT CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),NEW.payload_json)>0 OR LOCATE('"agent_run_invocation_id"',NEW.payload_json,LOCATE('"agent_run_invocation_id"',NEW.payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) END,NEW.id WHERE CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),NEW.payload_json)>0 OR LOCATE('"agent_run_invocation_id"',NEW.payload_json,LOCATE('"agent_run_invocation_id"',NEW.payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) END IS NOT NULL; END
+/
+CREATE TRIGGER agent_job_invocation_update AFTER UPDATE ON jobs FOR EACH ROW BEGIN DELETE FROM agent_job_invocations WHERE job_id=OLD.id; INSERT INTO agent_job_invocations SELECT CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),NEW.payload_json)>0 OR LOCATE('"agent_run_invocation_id"',NEW.payload_json,LOCATE('"agent_run_invocation_id"',NEW.payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) END,NEW.id WHERE CASE WHEN LOCATE(CONCAT(CHAR(92),'u'),NEW.payload_json)>0 OR LOCATE('"agent_run_invocation_id"',NEW.payload_json,LOCATE('"agent_run_invocation_id"',NEW.payload_json)+1)>0 THEN '?' WHEN JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) COLLATE utf8mb4_0900_bin='STRING' AND OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')))<=512 THEN JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.agent_run_invocation_id')) END IS NOT NULL; END
+/
+CREATE TRIGGER agent_job_invocation_delete BEFORE DELETE ON jobs FOR EACH ROW BEGIN DELETE FROM agent_job_invocations WHERE job_id=OLD.id;  END
+/
+CREATE TRIGGER mysql_changed_3090c6cda59048c8 BEFORE INSERT ON agent_job_invocations FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_f884024115b353b4 BEFORE UPDATE ON agent_job_invocations FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_2ebbfc46b4a48115 BEFORE DELETE ON agent_job_invocations FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/

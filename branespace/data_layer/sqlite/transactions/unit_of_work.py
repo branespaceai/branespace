@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.transactions.write_queue import (
     _WriterAdmission,
     queued_writer,
 )
+from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
@@ -282,8 +283,11 @@ class SQLiteUnitOfWork:
             self._read_token = None
             self.observations.clear()
 
+    @publishes_storage_changes
     @contextmanager
-    def transaction(self) -> Iterator[TransactionScope]:
+    def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
+        if type(defer_unstarted) is not bool:
+            raise TransactionScopeError("Invalid SQLite writer admission option.")
         if self._retired:
             raise TransactionScopeError("The SQLite transaction owner is no longer active.")
         if self._uncertain:
@@ -293,7 +297,7 @@ class SQLiteUnitOfWork:
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
-        with self._writer_queue() as admission:
+        with self._writer_queue(defer_unstarted=defer_unstarted) as admission:
             try:
                 yield from self._transaction(admission)
             except BaseException as primary_error:
@@ -308,18 +312,19 @@ class SQLiteUnitOfWork:
                         )
                 raise
 
-    def _writer_queue(self):
+    def _writer_queue(self, *, defer_unstarted=False):
         if self._writer_settings is not None and self._writer_timeout is not None:
             if self._connection.discarded:
                 self._writer_timeout = None
-                return queued_writer(self._connection)
+                return queued_writer(self._connection, defer_unstarted=defer_unstarted)
             self._connection.require_runtime_profile()
             filename, timeout = self._writer_settings
             if self._writer_timeout != timeout:
                 raise TransactionScopeError("Writer timeout did not settle.")
             return _queued_fixed_writer(self._connection, filename=filename, timeout_ms=timeout,
-                                        set_timeout=self._set_writer_timeout)
-        return queued_writer(self._connection)
+                                        set_timeout=self._set_writer_timeout,
+                                        defer_unstarted=defer_unstarted)
+        return queued_writer(self._connection, defer_unstarted=defer_unstarted)
 
     def _transaction(self, admission: _WriterAdmission | None) -> Iterator[TransactionScope]:
         if admission is not None:

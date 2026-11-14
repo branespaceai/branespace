@@ -10,7 +10,11 @@ from branespace.app.services.extensions.runtime.loading.provider_registration_vi
 from branespace.app.services.extensions.runtime.loading.registration import (
     RuntimeRegistrationContext,
 )
-from branespace.app.services.models.context.measurement import ModelMeasurementSession
+from branespace.app.services.models.context.measurement import (
+    ModelFactDiscovery,
+    ModelMeasurementSession,
+)
+from branespace.app.services.models.context.preparation import NativeRequestBudget
 from branespace.app.services.models.context.provider import BoundCompactionProvider
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -34,6 +38,71 @@ def prepare(request, context):
 
 
 class ProviderPreparationTests(unittest.TestCase):
+    def test_fact_discovery_is_reused_but_every_new_payload_is_measured(self):
+        from branespace.kernel.domain.model_context.budgets import (
+            ContextBudgetPolicy,
+            resolve_context_budget,
+        )
+
+        calls, current, discovery = [], Mock(), ModelFactDiscovery()
+        facts = [ModelContextFacts("revision-one", context_window_tokens=1000)]
+
+        def native(request, context):
+            calls.append(request.payload)
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload, facts=facts[0],
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+
+        def build():
+            session, payload = self.measurement_session(native, current)
+            session._discovery = discovery
+            budget = NativeRequestBudget(session, payload)
+            policy = ContextBudgetPolicy("p", 1000, 100, 20, 70,
+                                        preparation_source_bytes=1048576, output_reserve_percent=50)
+            budget.configure(policy, resolve_context_budget(budget.target, budget.facts, policy))
+            return session, payload, budget
+
+        first, payload, budget = build()
+        budget.prepare(payload)
+        self.assertEqual(len(calls), 2)
+        second, payload, budget = build()
+        self.assertEqual(len(calls), 2, "Discovery must retain no discarded measurement call")
+        self.assertEqual(first.target, second.target)
+        budget.prepare(payload)
+        self.assertEqual(len(calls), 3)
+        budget.prepare(payload)
+        self.assertEqual(len(calls), 3, "Existing exact-plan reuse remains")
+        # The current build fails without retry; the next build can rediscover.
+        third, payload, budget = build()
+        facts[0] = ModelContextFacts("revision-two", context_window_tokens=900)
+        with self.assertRaises(ContextBudgetError):
+            budget.prepare(payload)
+        self.assertEqual(len(calls), 4)
+        _, payload, budget = build()
+        self.assertEqual(len(calls), 5)
+        budget.prepare(payload)
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(current.call_count, 6)
+
+    def test_fact_discovery_never_retains_an_allocation_without_provenance(self):
+        discovery, calls = ModelFactDiscovery(), []
+
+        def native(request, context):
+            calls.append(1)
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=ModelContextFacts("live", runtime_context_tokens=800,
+                                        requires_runtime_allocation=True),
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+
+        for _ in range(2):
+            session, payload = self.measurement_session(native)
+            session._discovery = discovery
+            session.discover_facts(payload)
+        self.assertEqual(len(calls), 2)
+
     def test_native_measurement_admits_disclosure_and_returns_only_inert_facts(self):
         for denied_initially, revoke_inside in ((True, False), (False, True), (False, False)):
             with self.subTest(denied_initially=denied_initially, revoke_inside=revoke_inside):
@@ -153,7 +222,37 @@ class ProviderPreparationTests(unittest.TestCase):
             prepared.require_core_request({"input": "changed"})
         self.assertNotIn("private input", repr(prepared))
 
-    def measurement_session(self, prepare_native, current=None):
+    def test_combined_dispatch_guard_rechecks_parent_once_per_boundary(self):
+        parent = Mock(return_value=None)
+        unrelated = Mock(return_value=None)
+
+        def combined():
+            if parent() is not None:
+                raise ContextBudgetError("model authority changed")
+
+        def native(request, context):
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=ModelContextFacts("f1", context_window_tokens=1000),
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+
+        session, payload = self.measurement_session(
+            native, require_dispatch_current=combined, dispatch_model_guard=parent,
+        )
+        prepared = session.prepare(payload)
+        session.require_dispatch(prepared, model_guard=parent)
+        session.require_dispatch(prepared, model_guard=parent)
+        self.assertEqual(parent.call_count, 2)
+        session.require_dispatch(prepared, model_guard=unrelated)
+        unrelated.assert_called_once_with()
+        self.assertEqual(parent.call_count, 3)
+        parent.return_value = "revoked"
+        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+            session.require_dispatch(prepared, model_guard=parent)
+        self.assertEqual(parent.call_count, 4)
+
+    def measurement_session(self, prepare_native, current=None, **options):
         registration = RuntimeRegistrationContext("ai.example.provider")
         registration.provide_capability(
             provider_id="ai.example.provider.infer",
@@ -197,6 +296,7 @@ class ProviderPreparationTests(unittest.TestCase):
             require_current=(lambda: None) if current is None else current,
             release_revision="release-a",
             vault=object(),
+            **options,
         )
         return session, payload
 

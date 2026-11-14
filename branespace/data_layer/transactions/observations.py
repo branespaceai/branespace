@@ -10,12 +10,14 @@ retaining records; their callers keep the original native mutation checkpoint.
 """
 
 import json
+from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, fields, is_dataclass
+from enum import Enum
 from hashlib import sha256
 from importlib import import_module
 from sys import getsizeof
-from threading import get_ident
+from threading import Lock, get_ident
 from types import FunctionType, MappingProxyType
 
 from branespace.kernel.domain.substrate.json_values import (
@@ -33,6 +35,81 @@ from branespace.kernel.ports.substrate.transactions import (
     CoreWriterReadObservation,
     TransactionScopeError,
 )
+
+
+def _content_key(value, remaining):
+    """Exact typed immutable bytes/values, never a row ID or freshness hint."""
+    remaining[0] -= 1
+    if remaining[0] < 0:
+        raise UnretainedObservation
+    kind = type(value)
+    if value is None or kind in (str, bytes, int, bool):
+        return kind, value
+    if kind is float:
+        return kind, value.hex()
+    if isinstance(value, Enum):
+        return kind, _content_key(value.value, remaining)
+    if kind in (tuple, list, FrozenJsonArray):
+        return kind, tuple(_content_key(item, remaining) for item in value)
+    if kind in (dict, MappingProxyType):
+        return kind, tuple((_content_key(key, remaining), _content_key(item, remaining))
+                           for key, item in value.items())
+    if is_dataclass(value) and not isinstance(value, type):
+        return kind, tuple((field.name, _content_key(getattr(value, field.name), remaining))
+                           for field in fields(value))
+    raise UnretainedObservation
+
+
+class ContentDecodeMemo:
+    """Bounded pure decode results over complete content; no current decisions.
+
+    Fresh storage acquisition and graph/authority validation remain outside.
+    Callers receive detached values, so mutating a returned DTO cannot poison
+    another read. Invalid/oversized content uses the ordinary decoder.
+    """
+
+    def __init__(self, *, maximum_entries=64, maximum_bytes=16 * 1024 * 1024):
+        self._lock, self._entries = Lock(), OrderedDict()
+        self._capacity, self._maximum, self._bytes = maximum_entries, maximum_bytes, 0
+
+    def read(self, content, decode):
+        try:
+            key = _content_key(content, [100_000])
+        except UnretainedObservation, RecursionError:
+            return decode()
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None:
+                self._entries.move_to_end(key)
+        if entry is not None:
+            # Published values are private and never mutated. Copy outside the
+            # shared lock; an eviction cannot change this retained reference.
+            return detached(entry[0])
+        try:
+            # Size is an admission cost, not a hit cost. An exact existing key
+            # has already passed this budget and is still counted in _bytes.
+            key_size = retained_size(key)
+            if key_size > self._maximum // 2:
+                return decode()
+        except UnretainedObservation, RecursionError:
+            return decode()
+        value = decode()
+        try:
+            private = detached(value)
+            size = key_size + retained_size(private)
+            if size > self._maximum:
+                return value
+        except UnretainedObservation, RecursionError:
+            return value
+        with self._lock:
+            previous = self._entries.pop(key, None)
+            self._bytes -= 0 if previous is None else previous[1]
+            self._entries[key] = private, size
+            self._bytes += size
+            while len(self._entries) > self._capacity or self._bytes > self._maximum:
+                _, (_, removed) = self._entries.popitem(last=False)
+                self._bytes -= removed
+        return value
 
 
 @contextmanager
@@ -251,11 +328,12 @@ def retained_currentness_acquisition(provider, *, history, dialect, reuse=None):
     The two fixed currentness readers supply pure retained-fact comparisons;
     generic callback and authority phases keep their ordinary boundaries.
     """
+    from branespace.data_layer.transactions.admission import read_history_pin
     from branespace.data_layer.transactions.fact_readers import (
         closed_read_phase,
         installed_fact_components,
     )
-    from branespace.data_layer.transactions.phase import DeferredStorageSession, read_history_pin
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
 
     history = read_history_pin(provider.expected_history, history)
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")

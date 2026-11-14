@@ -9,6 +9,7 @@ from branespace.data_layer.oracle.database.connection import (
     OracleDestination,
     open_connection,
 )
+from branespace.data_layer.oracle.database.event_queries import EXECUTION_LOOKUPS
 from branespace.data_layer.oracle.database.migrations import require_migration_history
 from branespace.data_layer.oracle.database.statements import (
     execute as native_execute,
@@ -22,7 +23,7 @@ from branespace.data_layer.oracle.database.statements import (
 from branespace.data_layer.oracle.database.statements import (
     rows as native_rows,
 )
-from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
+from branespace.data_layer.oracle.runtime.history import OracleHistoryReader, read_current_admission
 from branespace.data_layer.oracle.runtime.identity import inspect_core_identity
 from branespace.data_layer.oracle.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
@@ -84,6 +85,14 @@ class OracleNativeStatsRepository:
         owner = transactions if transactions is not None else OracleUnitOfWork(connection)
         with owner.coherent_read():
             owner.require_readable(connection)
+            if self._connection_owner is not None and self._revision is not None:
+                # The selected lease owns structural admission and maintenance
+                # exclusion. This snapshot still checks every current pin.
+                read_current_admission(
+                    connection, owner, expected_identity=self._identity,
+                    expected_revision=self._revision, expected_history=self._history,
+                )
+                return
             if self._revision is not None:
                 require_selected_revision(connection, self._revision, transactions=owner)
             else:
@@ -126,7 +135,9 @@ class OracleNativeStatsRepository:
             expected_history=self._history,
             cleanup_receipt=cleanup,
         ) as connection:
-            transactions = OracleUnitOfWork(connection)
+            from branespace.data_layer.transactions.connections import local_storage_changes
+
+            transactions = OracleUnitOfWork(connection, local_changes=local_storage_changes(self._identity))
             cleanup.transactions = transactions
             with transactions.transaction(defer_unstarted=True) as scope:
                 self._require_identity(connection, transactions=transactions, scope=scope)
@@ -138,6 +149,7 @@ class OracleNativeStatsRepository:
                 connection,
                 (
                     "SELECT * FROM events WHERE event_type=:kind AND source=:source AND "
+                    f"({EXECUTION_LOOKUPS["invocation_id"]}) IN (:locator,'?') AND "
                     "DBMS_LOB.COMPARE(JSON_VALUE(payload_json,'$.invocation_id.stringOnly()' "
                     "RETURNING CLOB),:identity)=0 ORDER BY sequence FETCH FIRST 1 ROW ONLY"
                 ),
@@ -145,6 +157,7 @@ class OracleNativeStatsRepository:
                     "kind": NATIVE_STATS_EVENT_TYPE,
                     "source": NATIVE_STATS_EVENT_SOURCE,
                     "identity": observation.invocation_id,
+                    "locator": observation.invocation_id,
                 },
                 clob_parameters=("identity",),
             )

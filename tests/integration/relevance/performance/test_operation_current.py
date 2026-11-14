@@ -101,6 +101,39 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
             actor_id="fixture",
         )
 
+    def test_fresh_grant_lookup_does_not_walk_other_grants(self):
+        from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
+        def measured():
+            with self.storage.provider.session(readonly=True) as session, session.read_snapshot():
+                steps = []
+                connection = native_sqlite_connection(session._connection)
+                connection.set_progress_handler(lambda: steps.append(1) or 0, 10)
+                try:
+                    record, revision = session.scoped_permissions.get_current_with_event_revision(
+                        **asdict(self.grant)
+                    )
+                finally:
+                    connection.set_progress_handler(None, 0)
+                self.assertEqual(record.to_grant(), self.grant)
+                self.assertGreater(revision, 0)
+                return 10 * len(steps)
+
+        before = measured()
+        with self.storage.provider.session() as session, session.transaction() as scope:
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events,
+                transactions=session.transactions,
+            )
+            for index in range(300):
+                payload = dict(self.payload, unrelated=index)
+                service.grant_in_current_transaction(
+                    **asdict(replace(self.grant,
+                                     authority_scope_digest=scoped_authority_scope_digest(payload))),
+                    authority_scope=payload, scope=scope, actor_id="fixture",
+                )
+        self.assertLessEqual(measured(), before * 1.10 + 100)
+
     def test_exact_bundle_parity_and_unchanged_read_requires_two_native_acquisitions(self):
         meter = SQLiteMeter()
         with (

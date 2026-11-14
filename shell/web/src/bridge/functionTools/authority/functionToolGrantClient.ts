@@ -1,11 +1,12 @@
 import {
   FunctionToolGrantMutationError,
+  FunctionToolCatalogReadinessError,
   FunctionToolProfileToolsChangedError,
   type FunctionToolGrantOperations,
   type FunctionToolGrantReview,
 } from "../../../contracts/functionTools/functionToolGrants";
 import { ApiClientError } from "../../transport/apiClient";
-import { isProfileToolsChangedHttp, PROFILE_TOOLS_CHANGED_HTTP } from "../profiles/functionToolProfileErrors";
+import { isProfileCatalogExpiredHttp, isProfileToolsChangedHttp, PROFILE_GRANT_REVIEW_HTTP, PROFILE_TOOLS_CHANGED_HTTP } from "../profiles/functionToolProfileErrors";
 import { createRememberedToolConsentOperations } from "./rememberedToolConsentClient";
 import { createFunctionToolCatalogReadiness } from "../profiles/functionToolCatalogReadiness";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
@@ -165,7 +166,7 @@ export function createFunctionToolGrantOperations(
               headers: requestHeaders,
               signal: request.signal,
               maxResponseBytes: MAX_RESPONSE_BYTES,
-              errorDetails: PROFILE_TOOLS_CHANGED_HTTP,
+              errorDetails: PROFILE_GRANT_REVIEW_HTTP,
             }));
             if (request.signal.aborted || pending.stale || result.presetId !== presetId ||
               result.presetRevision !== expected || result.computerAllowance !== allowance ||
@@ -174,6 +175,9 @@ export function createFunctionToolGrantOperations(
               currentPresenterId() !== result.presenterSessionId) invalid();
             return result;
           } catch (error) {
+            if (!request.signal.aborted && !pending.stale &&
+                currentPresenterId() === requestHeaders["Branespace-Presenter-Session-Id"] &&
+                isProfileCatalogExpiredHttp(error)) throw new FunctionToolCatalogReadinessError("expired");
             if (!request.signal.aborted && !pending.stale &&
                 currentPresenterId() === requestHeaders["Branespace-Presenter-Session-Id"] &&
                 isProfileToolsChangedHttp(error)) throw new FunctionToolProfileToolsChangedError();

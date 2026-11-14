@@ -205,11 +205,16 @@ export class ProfileSelectionController {
     elements.status.textContent = "Connecting";
     try {
       const listSequential = operations.listSequentialCompositionPresets;
+      const sequentialRequest = typeof listSequential === "function"
+        ? listSequential({ signal: request.signal })
+        : Promise.reject(new TypeError("Autonomous run profiles are unavailable."));
+      // Model-only presets provide companions for ordinary sequential profiles.
+      // A tool-only catalog has no consumer for their provider/model inspection.
+      const modelRequest = sequentialRequest.then(catalog => catalog.presets.length === 0
+        ? null : operations.listModelOnlyCompositionPresets({ signal: request.signal }));
       const [modelRead, sequentialRead, toolRead, routingRead] = await Promise.allSettled([
-        operations.listModelOnlyCompositionPresets({ signal: request.signal }),
-        typeof listSequential === "function"
-          ? listSequential({ signal: request.signal })
-          : Promise.reject(new TypeError("Autonomous run profiles are unavailable.")),
+        modelRequest,
+        sequentialRequest,
         operations.functionTools
           ? listConversationFunctionToolProfiles(operations.functionTools, request.signal)
           : Promise.resolve([] as readonly FunctionToolProfile[]),
@@ -225,7 +230,7 @@ export class ProfileSelectionController {
       const failures = [modelRead, sequentialRead, toolRead, routingRead].filter(read => read.status === "rejected");
       const defaultPresetId = sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
-        ...(catalog !== null && sequentialCatalog !== null
+        ...(sequentialCatalog?.presets.length === 0 ? [] : catalog !== null && sequentialCatalog !== null
           ? selectableSequentialProfiles(catalog, sequentialCatalog)
           : this.#profileChoices.filter(choice => choice.preset.family !== FUNCTION_TOOL_FAMILY)
             .map(choice => ({ ...choice, availability: "unavailable" as const,

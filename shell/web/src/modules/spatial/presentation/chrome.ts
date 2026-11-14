@@ -1,4 +1,4 @@
-import { createIconElement } from "@brane-uikit";
+import { createDialogController, createIconElement } from "@brane-uikit";
 import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
@@ -56,10 +56,14 @@ export class SpatialChrome {
   readonly readerSemanticFooter = element("div", "spatial-reader-semantic-footer");
   readonly readerSemanticCount = element("span", "spatial-reader-semantic-count");
   readonly readerSemanticFilter = element("div", "spatial-reader-semantic-filter");
-  readonly readerSemanticUnscored = element("span", "spatial-reader-semantic-unscored");
-  readonly readerSemanticMore = button("Show more related objects", "spatial-reader-semantic-more");
-  readonly readerSourceCoverage = element("span", "spatial-reader-semantic-unscored");
-  readonly readerSourceRefresh = button("Refresh related items", "spatial-control");
+  readonly readerSemanticUnscored = element("p", "spatial-reader-semantic-unscored");
+  readonly readerSemanticMore = button("", "br-icon-button spatial-reader-semantic-more");
+  readonly readerSourceCoverage = element("p", "spatial-reader-source-coverage");
+  readonly readerSourceRefresh = button("", "br-icon-button spatial-reader-source-refresh");
+  readonly readerSemanticDetails = button("", "spatial-reader-semantic-details");
+  readonly #readerCoverageLabel = element("span", "", "Incomplete");
+  readonly #readerCountDetails = element("p");
+  #readerDetailsDialog: ReturnType<typeof createDialogController> | undefined;
   readonly inspector = element("aside", "spatial-inspector");
   readonly readout = element("div", "spatial-readout");
   readonly #readoutNeedle = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -89,6 +93,7 @@ export class SpatialChrome {
     this.#localNotice = recoveryNotice ? undefined : new ConversationRecoveryNotice();
     this.status = recoveryNotice?.element ?? this.#localNotice!.element;
     this.readerSourceRefresh.addEventListener("click", () => retry("records"), { signal });
+    this.readerSemanticDetails.addEventListener("click", () => this.showReaderDetails(), { signal });
     this.alternativeSourceRefresh.addEventListener("click", () => retry("records"), { signal });
     this.readerToggle.addEventListener("click", () => {
       if (this.#disposed || this.#fullSpatial || !this.#hasPresentedSemanticParticles) return;
@@ -100,6 +105,7 @@ export class SpatialChrome {
 
   dispose(): void {
     this.#disposed = true;
+    this.#readerDetailsDialog?.dispose();
     this.alternative.remove();
     this.relatedReads?.dismiss();
     this.clearGenericFailures();
@@ -160,13 +166,29 @@ export class SpatialChrome {
     this.readerSemanticCount.setAttribute("role", "status");
     this.readerSemanticCount.setAttribute("aria-live", "polite");
     this.readerSemanticCount.setAttribute("aria-atomic", "true");
+    this.readerSemanticCount.tabIndex = -1;
     this.readerSemanticMore.setAttribute("aria-controls", this.readerSemanticLayer.id);
+    this.readerSemanticMore.append(createIconElement("chevron"));
+    this.readerSourceRefresh.append(createIconElement("reset"));
+    this.readerSourceRefresh.setAttribute("aria-label", "Refresh related items");
+    setUiTooltip(this.readerSourceRefresh, "Refresh related items");
+    for (const control of [this.readerSemanticMore, this.readerSourceRefresh, this.readerSemanticDetails]) {
+      control.dataset.variant = "quiet";
+      control.dataset.size = "small";
+    }
+    this.readerSemanticDetails.setAttribute("aria-label", "Related result details");
+    this.readerSemanticDetails.setAttribute("aria-haspopup", "dialog");
+    this.readerSemanticDetails.setAttribute("aria-expanded", "false");
+    this.readerSemanticDetails.setAttribute("aria-controls", `${this.readerSemanticLayer.id}-details`);
+    setUiTooltip(this.readerSemanticDetails, "Related result details");
+    this.#readerCoverageLabel.hidden = true;
+    this.readerSemanticDetails.append(createIconElement("info"), this.#readerCoverageLabel);
     this.readerSemanticUnscored.hidden = true;
     this.readerSourceCoverage.hidden = true;
     this.readerSourceRefresh.hidden = true;
     this.readerSemanticFilter.hidden = true;
     this.readerSemanticFooter.append(this.readerSemanticCount,
-      this.readerSemanticMore, this.readerSemanticUnscored, this.readerSourceCoverage, this.readerSourceRefresh);
+      this.readerSemanticDetails, this.readerSourceRefresh, this.readerSemanticMore);
     this.readerSemanticFooter.hidden = true;
     this.readerContextualLayer.setAttribute("aria-label", "Open related applications");
     this.readerContextualLayer.tabIndex = -1;
@@ -203,6 +225,39 @@ export class SpatialChrome {
     this.placeRelatedStatus();
   }
 
+  setReaderCount(label: string, detail: string): void {
+    if (this.readerSemanticCount.textContent !== label) this.readerSemanticCount.textContent = label;
+    if (this.readerSemanticCount.getAttribute("aria-label") !== detail)
+      this.readerSemanticCount.setAttribute("aria-label", detail);
+    if (this.#readerCountDetails.textContent !== detail) this.#readerCountDetails.textContent = detail;
+  }
+
+  /** Read-only details are mounted only when requested; opening never retries. */
+  private showReaderDetails(): void {
+    if (this.#disposed) return;
+    if (!this.#readerDetailsDialog) {
+      this.#readerDetailsDialog = createDialogController({
+        id: `${this.readerSemanticLayer.id}-details`, title: "Related results", size: "small",
+        closeLabel: "Close related result details",
+        onCloseAutoFocus: () => {
+          if (this.#disposed || this.#readerDetailsDialog?.open) return;
+          const target = this.readerSemanticDetails.closest("[hidden], [inert], [aria-hidden='true']")
+            ? this.#fullSpatial ? this.mode : this.readerToggle : this.readerSemanticDetails;
+          if (target.isConnected && !target.closest("[hidden], [inert], [aria-hidden='true']"))
+            target.focus({ preventScroll: true });
+        },
+      });
+      this.#readerDetailsDialog.body.classList.add("spatial-reader-result-details");
+      this.#readerDetailsDialog.body.append(this.#readerCountDetails, this.readerSemanticUnscored, this.readerSourceCoverage);
+      this.#readerDetailsDialog.events.addEventListener("close", () => {
+        this.readerSemanticDetails.setAttribute("aria-expanded", "false");
+      }, { signal: this.signal });
+      this.root.append(this.#readerDetailsDialog.host);
+    }
+    this.readerSemanticDetails.setAttribute("aria-expanded", "true");
+    this.#readerDetailsDialog.show();
+  }
+
   private get relatedReads() { return (this.recoveryNotice ?? this.#localNotice)?.relatedReads; }
 
   setModeLabel(label: string): void {
@@ -211,23 +266,12 @@ export class SpatialChrome {
   }
 
   placeRelatedStatus(): void {
-    const railOnly = !this.#fullSpatial && !!this.composer?.parentElement &&
-      (this.field.hidden || this.root.dataset.readerLayout === "ambient");
     if (this.#fullSpatial) {
       if (this.relatedStatusAnchor.parentElement !== this.root) this.root.append(this.relatedStatusAnchor);
     } else if (this.relatedStatusAnchor.previousElementSibling !== this.readerSemanticFilter) {
       this.readerSemanticFilter.after(this.relatedStatusAnchor);
     }
     this.relatedReads?.place(this.root.hidden ? undefined : this.relatedStatusAnchor);
-    // A collapsed rail cannot contain a readable pending-source disclosure.
-    const dockPending = railOnly && this.root.dataset.sourcePending === "true";
-    this.alternative.classList.toggle("spatial-alternative--docked", dockPending);
-    if (dockPending) {
-      const anchor = this.status.parentElement === this.composer!.parentElement ? this.status : this.composer!;
-      if (this.alternative.nextElementSibling !== anchor) anchor.before(this.alternative);
-    } else if (this.alternative.parentElement !== this.root) {
-      this.root.append(this.alternative);
-    }
   }
 
   updateStatus(
@@ -241,6 +285,7 @@ export class SpatialChrome {
   ): void {
     if (this.#disposed || this.signal.aborted) return;
     if (this.#conversationId !== conversationId || emptyConversation) {
+      this.#readerDetailsDialog?.close();
       this.relatedReads?.dismiss();
       this.clearGenericFailures();
     }
@@ -292,7 +337,13 @@ export class SpatialChrome {
       if (coverage.textContent !== pending) coverage.textContent = pending;
       coverage.hidden = pending === "";
     }
+    this.#readerCoverageLabel.hidden = pending === "";
+    const detailsLabel = pending ? "Related result details: results incomplete" : "Related result details";
+    this.readerSemanticDetails.setAttribute("aria-label", detailsLabel);
+    setUiTooltip(this.readerSemanticDetails, detailsLabel);
     for (const refresh of [this.readerSourceRefresh, this.alternativeSourceRefresh]) {
+      if (refresh === this.readerSourceRefresh && pending === "" && document.activeElement === refresh)
+        this.readerSemanticDetails.focus({ preventScroll: true });
       refresh.hidden = pending === "";
       refresh.disabled = !canRetry.records || projection.domainRecordFreshness === "refreshing";
     }
@@ -365,6 +416,7 @@ export class SpatialChrome {
   private updateReaderVisibility(): void {
     const expanded = this.#hasPresentedSemanticParticles && !this.#particlesCollapsed;
     const visible = this.#fullSpatial || expanded;
+    if (!expanded || this.#fullSpatial) this.#readerDetailsDialog?.close();
     if (!visible && this.field.contains(document.activeElement)) this.readerToggle.focus();
     this.root.hidden = false;
     this.root.dataset.readerReady = String(expanded);

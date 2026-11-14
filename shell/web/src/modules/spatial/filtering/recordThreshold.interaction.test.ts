@@ -56,7 +56,7 @@ test("record layout filters original cosine evidence rather than ordinal geometr
       { conversations: false, records: false }, "conversation");
     relayout();
     expect(cards.map(card => !card.hidden)).toEqual([false, true, true, true, true]);
-    expect(chrome.readerSemanticCount.textContent).toContain("4 matching related objects (5 loaded)");
+    expect(chrome.readerSemanticCount.getAttribute("aria-label")).toContain("4 matching related objects (5 loaded)");
     expect(chrome.readerSemanticUnscored.textContent).toContain("2 items; kept visible");
     const thumb = chrome.readerSemanticFilter.querySelector<HTMLElement>(".br-slider__thumb")!;
     thumb.focus();

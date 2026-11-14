@@ -123,6 +123,7 @@ def canonical_claims_are_current(
     response: RelevanceQueryResponse,
     storage_provider,
     expected_history=None,
+    source_storage=None,
 ) -> bool:
     def matches(owner):
         if is_message_source(source):
@@ -138,9 +139,12 @@ def canonical_claims_are_current(
 
     try:
         provider = require_relevance_storage_provider(storage_provider)
+        if source_storage is not None:
+            if source_storage.history != expected_history:
+                return False
+            return matches(source_storage)
         if (
-            not is_message_source(source)
-            and expected_history is not None
+            expected_history is not None
             and expected_history.history_id == expected_history.identity.history_id
         ):
             with relevance_source_read(

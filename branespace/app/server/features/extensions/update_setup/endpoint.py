@@ -49,7 +49,8 @@ class AppUpdateSetupEndpoint:
             require_surface=self._require_surface,
         )
 
-    def _require_surface(self, authority_scope, shell_origin, presenter_session_id, mutation=False):
+    def _require_surface(self, authority_scope, shell_origin, presenter_session_id,
+                         mutation=False, _storage_session=None):
         if authority_scope != f"app_home:{self._inspection.home}" or (
             shell_origin != self._origin
             if mutation
@@ -59,6 +60,8 @@ class AppUpdateSetupEndpoint:
         require_correlation_id(presenter_session_id)
         if (
             self._registry.resolve_active_successor(
+                preliminary=True,
+                storage_session=_storage_session,
                 presenter_session_id=presenter_session_id,
                 shell_origin=self._origin,
                 actor_id="local.node.operator",

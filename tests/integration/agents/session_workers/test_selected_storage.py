@@ -77,6 +77,9 @@ class PersonalWorkerContract:
     def prepare(self):
         # Native Core stores metadata; personal text remains in the local object home.
         ensure_home(self.home)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.provider = replace(self.provider, expected_history=history)
         engine_root = Path(
             os.environ.get("BRANESPACE_TEST_ENGINE_ROOT", plugins.EXTERNAL_PLUGIN_SOURCE_ROOT)
         )

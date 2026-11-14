@@ -176,7 +176,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 idempotency_key="stream-page-create",
             )
             turn_ids: list[str] = []
-            for index in range(2):
+            for index in range(3):
                 submitted = endpoint.submit_turn(
                     session_id=created.session.session_id,
                     preset_id=preset_id,
@@ -208,7 +208,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertTrue(first_page.has_more)
         self.assertEqual(
             [turn.turn_id for turn in projected.turns],
-            turn_ids,
+            [turn_ids[0], turn_ids[-1]],
         )
 
     def test_metadata_cancellation_and_lifecycle_stream_share_the_same_projection(self) -> None:
@@ -725,7 +725,10 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
         )
         self.initial = endpoint.get(session_id=self.session_id, limit=100, after_sequence=None)
         self.endpoint = SimpleNamespace(
-            get=Mock(return_value=self.initial), activity_snapshot=Mock(return_value=())
+            get=Mock(return_value=self.initial), activity_snapshot=Mock(return_value=()),
+            open_corpus_revision_wait=Mock(return_value=SimpleNamespace(
+                changed=Mock(return_value=True), close=Mock(),
+            )),
         )
 
     def stream(self, drain):
@@ -753,7 +756,7 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
                 return await asyncio.wait_for(request, timeout=0.5)
 
         with patch(
-            "branespace.surfaces.http.features.agents.agent_sessions.routes."
+            "branespace.surfaces.http.features.agents.agent_sessions.observation."
             "SESSION_STREAM_POLL_SECONDS",
             5.0,
         ):
@@ -845,7 +848,7 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
                 await stream.aclose()
 
         with patch(
-            "branespace.surfaces.http.features.agents.agent_sessions.routes."
+            "branespace.surfaces.http.features.agents.agent_sessions.observation."
             "SESSION_STREAM_PROJECTION_POLL_SECONDS",
             0.0,
         ):

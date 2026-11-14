@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 
-from .sources import conversation_units
+from .sources import conversation_units, history_texts
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -65,19 +65,21 @@ class ConversationTextLayout:
             unit.handle: (unit, group, issued)
             for unit, group, issued in zip(self.units, self.groups, self.issued, strict=True)
         }
-        blocks = []
         for unit in units:
             original = originals.get(unit.handle)
+            if original is not None and original[0] != unit:
+                raise ContextBudgetError("original context unit changed")
+        blocks = []
+        for unit, text in zip(units, history_texts(units), strict=True):
+            original = originals.get(unit.handle)
             if original is not None:
-                if original[0] != unit:
-                    raise ContextBudgetError("original context unit changed")
                 if hasattr(unit.text, "read"):
                     issued_ids = {id(block) for block in original[2]}
                     replaced = False
                     for block in original[1]:
                         if id(block) in issued_ids:
                             if not replaced:
-                                blocks.append({"type": "text", "text": unit.materialized_text})
+                                blocks.append({"type": "text", "text": text})
                                 replaced = True
                         else:
                             blocks.append(block)
@@ -90,7 +92,7 @@ class ConversationTextLayout:
                 blocks.append(
                     {
                         "type": "text",
-                        "text": f"[Branespace prior context: {unit.role}]\n{unit.materialized_text}",
+                        "text": f"[Branespace prior context: {unit.role}]\n{text}",
                     }
                 )
         return {**self.payload, "input": [*self.prefix, *blocks, *self.suffix]}

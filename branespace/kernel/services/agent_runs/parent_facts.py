@@ -43,6 +43,8 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.events import EventReadWindow
+from branespace.kernel.services.agent_runs.event_candidates import read_windows
 from branespace.kernel.services.agent_runs.fact_contracts import (
     AgentRunEventReader,
     _AgentRunFactReadUnavailable,
@@ -99,7 +101,7 @@ def _read_parent_facts(
         return None, (_exact_count_error("job row", 0),)
 
     try:
-        jobs = runtime.list_jobs()
+        jobs = _read_job_candidates(runtime, job)
     except Exception as exc:
         # This is a global uniqueness read. A malformed unrelated row cannot be
         # attributed to this operation, so fail as unavailable rather than corrupt.
@@ -190,11 +192,10 @@ def _read_parent_facts(
         errors.append("job, run, and move states do not form one accepted lifecycle state.")
 
     try:
-        runtime_events = events.list_events_by_type(event_types=_RUNTIME_EVENT_TYPES)
+        runtime_events = _read_runtime_candidates(events, job=job, run=run, move=move)
     except Exception as exc:
-        # SQLiteEventStore materializes every matching row globally. Even a
-        # validation exception may belong to another operation, so it cannot
-        # prove structural corruption of this parent.
+        # A candidate acquisition failure cannot prove structural corruption
+        # of this parent. Older readers may still acquire a global inventory.
         raise _AgentRunFactReadUnavailable from exc
     lifecycle_candidates = tuple(
         event
@@ -227,6 +228,53 @@ def _read_parent_facts(
         ),
         (),
     )
+
+
+def _read_job_candidates(runtime, job):
+    """Keep every same-invocation Job without materializing unrelated history."""
+    read = getattr(runtime, "read_jobs_for_agent_invocation", None)
+    try:
+        metadata = _parse_job_metadata_for_schema(job.payload)
+    except AgentRunContractValidationError, AgentRunMemoryAwareContractValidationError:
+        metadata = None
+    if (read is None or getattr(read, "__func__", None) is RuntimeStore.read_jobs_for_agent_invocation
+            or metadata is None or job.job_type != AGENT_RUN_JOB_TYPE):
+        return runtime.list_jobs()
+    found = []
+    identities = set()
+    while True:
+        page = read(job_type=AGENT_RUN_JOB_TYPE,
+                    invocation_id=metadata["agent_run_invocation_id"], limit=100,
+                    offset=len(found))
+        if page is NotImplemented:
+            return runtime.list_jobs()
+        if len(page) > 100 or any(candidate.id in identities for candidate in page):
+            raise _AgentRunFactReadUnavailable
+        found.extend(page)
+        identities.update(candidate.id for candidate in page)
+        if len(page) < 100:
+            return tuple(found)
+
+
+def _read_runtime_candidates(events, *, job, run, move):
+    """Read the complete union used by _runtime_event_touches in the same cut.
+
+    A contradictory event may name the right parent and the wrong child, or
+    vice versa. Separate overlapping windows retain both cases. Page each
+    window rather than limiting the history or hiding a later contradiction.
+    Older inspection readers keep their original complete inventory path.
+    """
+    read = getattr(events, "read_event_windows", None)
+    if read is None:
+        return events.list_events_by_type(event_types=_RUNTIME_EVENT_TYPES)
+    windows = (
+        EventReadWindow(_RUNTIME_EVENT_TYPES[:2], 256, job_id=job.id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, job_id=job.id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, run_id=run.id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, run_id=run.id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, move_id=move.id),
+    )
+    return read_windows(read, windows)
 
 
 def _parse_job_metadata_for_schema(payload: Mapping[str, Any]) -> Mapping[str, Any]:

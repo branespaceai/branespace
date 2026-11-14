@@ -170,6 +170,7 @@ class MountedRoutingHandoffContract:
 @unittest.skipUnless(ROUTER_AVAILABLE, "standalone routing plugin required")
 class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCase):
     setUp = runtime_native.SQLiteRuntimeStorageTests.setUp
+    reopen = runtime_native.SQLiteRuntimeStorageTests.reopen
 
     def test_unrelated_pending_commit_does_not_block_routing_context_snapshot(self):
         from branespace.app.services.agents.routing import storage as route_storage
@@ -212,21 +213,24 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
             storage_provider=self.provider,
         )
         binding.require_runtime_current(fixture.home, (fixture.root,))
-        # Bound this disposable transport's failed-read reproduction; changing
-        # the production connection timeout is not the remedy.
-        binding.publication._state.reader._connection.execute("PRAGMA busy_timeout = 100")
         pending, errors = Event(), []
 
         def writer():
+            from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
             try:
                 with self.provider.session() as session:
-                    session._connection.set_trace_callback(
+                    native = native_sqlite_connection(session._connection)
+                    native.set_trace_callback(
                         lambda sql: pending.set() if sql == "COMMIT" else None
                     )
-                    with session.transaction():
-                        session.events.append(
-                            event_type="test.unrelated", source="test", actor_id=None, payload={}
-                        )
+                    try:
+                        with session.transaction():
+                            session.events.append(
+                                event_type="test.unrelated", source="test", actor_id=None, payload={}
+                            )
+                    finally:
+                        native.set_trace_callback(None)
             except BaseException as error:
                 errors.append(error)
 
@@ -264,7 +268,14 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
                     self.assertFalse(thread.is_alive())
                 self.assertEqual(errors, [])
 
-        with patch.object(route_storage, "personal_turn_session", held_snapshot):
+        with (
+            patch.object(route_storage, "personal_turn_session", held_snapshot),
+            patch.object(
+                binding.publication._state.reader,
+                "read",
+                side_effect=AssertionError("Runtime currentness must join the held snapshot."),
+            ),
+        ):
             source, alias = routing_context(
                 home=fixture.home,
                 execution=service._execution,

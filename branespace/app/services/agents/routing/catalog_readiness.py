@@ -5,15 +5,20 @@ import time
 
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryBusy,
     RemoteCatalogDiscoveryConflict,
     RemoteCatalogObservationChanged,
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
+    _original_source_pipeline,
+    preparation_materializers_original,
     selected_binding_observations,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
+# A submitting owner waits briefly for existing custody, then reports it as
+# unsettled. The admitted operation retains its independent network deadline.
 _CATALOG_SETTLEMENT_WAIT_NS = 10_000_000_000
 
 
@@ -76,7 +81,35 @@ def _latest(catalog, source, connection, require_current):
         raise RoutingCatalogPreflightFailed("authorization_required")
 
 
-def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current):
+def _ready_in_stage(catalog, bindings, read_stage):
+    """Read-only readiness and cancellation share the routing owner's stage.
+
+    An unsettled or expired catalog takes the ordinary effect-owning path only
+    after this read closes. No earlier readiness or authority answer is kept.
+    """
+    if (read_stage is None or not _original_source_pipeline(catalog)
+            or not preparation_materializers_original()):
+        return False
+    with read_stage() as storage:
+        observations = selected_binding_observations(catalog, bindings, storage_session=storage)
+        if not _fresh(observations):
+            return False
+        sources = {(item.journal.record.payload["authority_scope"]["remote_source_id"],
+                    item.journal.record.payload["connection_id"]) for item in observations}
+        for source, connection in sources:
+            latest = storage.catalog_operations.latest_for_source(
+                source_id=source, connection_id=connection,
+            )
+            if latest is None or latest.state not in {"observed", "rejected"}:
+                return False
+            if latest.terminal_fact.get("diagnostic_code") == "credential_reflection_blocked":
+                raise RoutingCatalogPreflightFailed("authorization_required")
+    # The stage's native cleanup must finish before readiness escapes. This
+    # remains a hint; ordinary target acceptance owns its fresh writer checks.
+    return _fresh(observations)
+
+
+def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, read_stage=None):
     """Use existing local commands once per exact target, without renewing a Run.
 
     The caller checks its original deadline/presenter/cancellation before and
@@ -94,67 +127,100 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current):
             return
         if type(catalog) is not RemoteCatalogDiscovery:
             raise RoutingCatalogPreflightFailed("unavailable")
+        if (read_stage is not None and _original_source_pipeline(catalog)
+                and preparation_materializers_original()):
+            return _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage)
+        if _ready_in_stage(catalog, bindings, read_stage):
+            return
         require_current()
         groups = {}
         # Prove every saved selection before any discovery, including permanent
-        # later catalog mismatches. No fresh observation can replace the Profile.
+        # later catalog mismatches. Tools from one saved catalog share its read,
+        # while selected_binding_observations still validates every definition.
+        catalogs = {}
         for binding in bindings:
-            (observation,) = selected_binding_observations(catalog, (binding,))
+            value = binding.payload
+            key = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
+            catalogs.setdefault(key, []).append(binding)
+        for selected in catalogs.values():
+            (observation,) = selected_binding_observations(catalog, tuple(selected))
             value = observation.journal.record.payload
             key = (value["authority_scope"]["remote_source_id"], value["connection_id"])
-            groups.setdefault(key, []).append(binding)
+            groups.setdefault(key, []).extend(selected)
         for source, connection in groups:
             _latest(catalog, source, connection, require_current)
         for (source, connection), selected in groups.items():
-            require_current()
-            _latest(catalog, source, connection, require_current)
-            # A completed overlapping refresh may have renewed or changed the
-            # evidence. Re-read exact saved lineage after waiting, not before it.
-            observed = selected_binding_observations(catalog, tuple(selected))
-            if _fresh(observed):
-                continue
-            review = catalog._authority.inspect_saved(source_id=source, connection_id=connection)
-            if review.grant_status != "active" or review.grant_revision is None:
-                raise RoutingCatalogPreflightFailed("authorization_required")
-            # Recheck complete saved lineage and parent authority immediately
-            # before the existing command owns any OAuth/catalog effects.
-            selected_binding_observations(catalog, bindings)
-            for current_source, current_connection in groups:
-                _latest(catalog, current_source, current_connection, require_current)
-            require_current()
-            if _fresh(selected_binding_observations(catalog, tuple(selected))):
-                continue
-            key = (
-                "routing-catalog-"
-                + hashlib.sha256(canonical_json_bytes([attempt_id, source, connection])).hexdigest()
-            )
-            try:
-                result = catalog.discover_command(
-                    idempotency_key=key,
-                    authority_requirement_id=review.authority_requirement_id,
-                    source_id=source,
-                    connection_id=connection,
-                    expected_selection_revision=review.selection_revision,
-                    expected_grant_revision=review.grant_revision,
-                    command_origin="local.http",
+            cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
+            while True:
+                require_current()
+                _latest(catalog, source, connection, require_current)
+                # A completed overlapping refresh may have renewed or changed the
+                # evidence. Re-read exact saved lineage after waiting, not before it.
+                observed = selected_binding_observations(catalog, tuple(selected))
+                if _fresh(observed):
+                    break
+                review = catalog._authority.inspect_saved(source_id=source, connection_id=connection)
+                if review.grant_status != "active" or review.grant_revision is None:
+                    raise RoutingCatalogPreflightFailed("authorization_required")
+                # Recheck complete saved lineage and parent authority immediately
+                # before the existing command owns any OAuth/catalog effects.
+                selected_binding_observations(catalog, bindings)
+                for current_source, current_connection in groups:
+                    _latest(catalog, current_source, current_connection, require_current)
+                require_current()
+                if _fresh(selected_binding_observations(catalog, tuple(selected))):
+                    break
+                key = (
+                    "routing-catalog-"
+                    + hashlib.sha256(canonical_json_bytes([attempt_id, source, connection])).hexdigest()
                 )
-            except RemoteCatalogDiscoveryConflict:
-                # The command owner proves these exact conflicts precede catalog
-                # reservation. This path performs no fresh-review retry.
-                raise RoutingCatalogPreflightFailed("unavailable") from None
-            except Exception:
-                # A generic discovery error may follow an OAuth effect or lost
-                # acknowledgement. Never derive certainty from absent Turn state.
-                raise RoutingCatalogPreflightFailed("outcome_unknown") from None
-            # Preserve returned uncertainty before any post-refresh read/guard
-            # can itself fail, expire, or observe cancellation.
-            if result.dispatch_status == "unknown" or result.status not in ("observed", "rejected"):
-                raise RoutingCatalogPreflightFailed("outcome_unknown")
-            require_current()
-            selected_binding_observations(catalog, bindings)
-            after = selected_binding_observations(catalog, tuple(selected))
-            if result.status != "observed" or not _fresh(after):
-                raise RoutingCatalogPreflightFailed("unavailable")
+                try:
+                    result = catalog.discover_command(
+                        idempotency_key=key,
+                        authority_requirement_id=review.authority_requirement_id,
+                        source_id=source,
+                        connection_id=connection,
+                        expected_selection_revision=review.selection_revision,
+                        expected_grant_revision=review.grant_revision,
+                        command_origin="local.http",
+                    )
+                except RemoteCatalogDiscoveryBusy as busy:
+                    # This caller was refused before any effect. Wait for the exact
+                    # owner's exit, then re-read canonical outcome and saved lineage.
+                    # Exit alone proves neither success nor permission to repeat work.
+                    while True:
+                        require_current()
+                        remaining = cutoff - time.monotonic_ns()
+                        if remaining <= 0:
+                            raise RoutingCatalogPreflightFailed("outcome_unknown") from None
+                        if busy.wait_for_owner(min(0.25, remaining / 1_000_000_000)):
+                            break
+                    require_current()
+                    continue
+                except RemoteCatalogDiscoveryConflict:
+                    # The command owner proves these exact conflicts precede catalog
+                    # reservation. This path performs no fresh-review retry.
+                    raise RoutingCatalogPreflightFailed("unavailable") from None
+                except Exception:
+                    # A generic discovery error may follow an OAuth effect or lost
+                    # acknowledgement. Never derive certainty from absent Turn state.
+                    raise RoutingCatalogPreflightFailed("outcome_unknown") from None
+                # Preserve returned uncertainty before any post-refresh read/guard
+                # can itself fail, expire, or observe cancellation.
+                if result.dispatch_status == "unknown" or result.status not in ("observed", "rejected"):
+                    raise RoutingCatalogPreflightFailed("outcome_unknown")
+                require_current()
+                after = tuple(
+                    item
+                    for item in selected_binding_observations(catalog, bindings)
+                    if (
+                        item.journal.record.payload["authority_scope"]["remote_source_id"],
+                        item.journal.record.payload["connection_id"],
+                    ) == (source, connection)
+                )
+                if result.status != "observed" or not after or not _fresh(after):
+                    raise RoutingCatalogPreflightFailed("unavailable")
+                break
         for source, connection in groups:
             _latest(catalog, source, connection, require_current)
         if not _fresh(selected_binding_observations(catalog, bindings)):
@@ -167,3 +233,90 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current):
     except Exception:
         # Outside the command call, only local metadata preparation was in flight.
         raise RoutingCatalogPreflightFailed("unavailable") from None
+
+
+def _catalog_stage(catalog, bindings, read_stage):
+    """Acquire all saved lineage and routing authority in one owned snapshot."""
+    with read_stage() as storage:
+        observations = selected_binding_observations(catalog, bindings, storage_session=storage)
+        grouped = {}
+        for observation in observations:
+            payload = observation.journal.record.payload
+            key = (payload["authority_scope"]["remote_source_id"], payload["connection_id"])
+            grouped.setdefault(key, []).append(observation)
+        latest = {key: storage.catalog_operations.latest_for_source(
+            source_id=key[0], connection_id=key[1]) for key in grouped}
+    pending = []
+    for key, current in latest.items():
+        if current is None:
+            raise RoutingCatalogPreflightFailed("outcome_unknown")
+        result = catalog._inspect_current(current)
+        if result.status in ("reserved", "dispatch_started") and result.dispatch_status in ("not_started", "started"):
+            pending.append(key)
+        elif result.status not in ("observed", "rejected") or result.dispatch_status == "unknown":
+            raise RoutingCatalogPreflightFailed("outcome_unknown")
+        elif result.diagnostic_code == "credential_reflection_blocked":
+            raise RoutingCatalogPreflightFailed("authorization_required")
+    return grouped, pending
+
+
+def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage):
+    """One read per preparation boundary; the existing command owns every effect.
+
+    A wait or a command retires all observations. Neither its success nor an
+    earlier grant read can authorize the next command or target submission.
+    """
+    cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
+    refreshed = set()
+    while True:
+        grouped, pending = _catalog_stage(catalog, bindings, read_stage)
+        if pending:
+            for source, connection in pending:
+                _latest(catalog, source, connection, require_current)
+            if time.monotonic_ns() >= cutoff:
+                raise RoutingCatalogPreflightFailed("outcome_unknown")
+            continue
+        expired = [key for key, observations in grouped.items() if not _fresh(observations)]
+        if not expired:
+            return
+        source, connection = key = expired[0]
+        if key in refreshed:
+            raise RoutingCatalogPreflightFailed("unavailable")
+        review = catalog._authority.inspect_saved(source_id=source, connection_id=connection)
+        if review.grant_status != "active" or review.grant_revision is None:
+            raise RoutingCatalogPreflightFailed("authorization_required")
+        # Provider preparation above may run replaceable code. Reacquire all
+        # current facts after it, then hand directly to the existing fresh writer.
+        grouped, pending = _catalog_stage(catalog, bindings, read_stage)
+        if pending or _fresh(grouped[key]):
+            continue
+        command_key = "routing-catalog-" + hashlib.sha256(
+            canonical_json_bytes([attempt_id, source, connection])).hexdigest()
+        try:
+            result = catalog.discover_command(
+                idempotency_key=command_key,
+                authority_requirement_id=review.authority_requirement_id,
+                source_id=source, connection_id=connection,
+                expected_selection_revision=review.selection_revision,
+                expected_grant_revision=review.grant_revision,
+                command_origin="local.http",
+            )
+        except RemoteCatalogDiscoveryBusy as busy:
+            # Refused before effects: wait for that owner, then acquire anew.
+            while True:
+                require_current()
+                remaining = cutoff - time.monotonic_ns()
+                if remaining <= 0:
+                    raise RoutingCatalogPreflightFailed("outcome_unknown") from None
+                if busy.wait_for_owner(min(0.25, remaining / 1_000_000_000)):
+                    break
+            continue
+        except RemoteCatalogDiscoveryConflict:
+            raise RoutingCatalogPreflightFailed("unavailable") from None
+        except Exception:
+            raise RoutingCatalogPreflightFailed("outcome_unknown") from None
+        if result.dispatch_status == "unknown" or result.status not in ("observed", "rejected"):
+            raise RoutingCatalogPreflightFailed("outcome_unknown")
+        if result.status != "observed":
+            raise RoutingCatalogPreflightFailed("unavailable")
+        refreshed.add(key)

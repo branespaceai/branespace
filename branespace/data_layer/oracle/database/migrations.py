@@ -57,6 +57,21 @@ _SOURCES = (
     "relevance/0035_message_raster_facets",
     "relevance/0036_projection_no_entry",
     "relevance/0037_message_vector_view_readonly",
+    "relevance/0038_query_operation_lookup",
+    "agents/0039_turn_creation_lookup",
+    "agents/0040_run_event_lookup",
+    "agents/0041_turn_work_heads",
+    "agents/0042_worker_wake_heads",
+    "agents/0043_worker_wake_progress",
+    "agents/0044_catalog_operation_lookup",
+    "agents/0045_context_summary_lookup",
+    "substrate/0046_corpus_revision_heads",
+    "substrate/0047_event_correlations",
+    "agents/0048_agent_relation_targets",
+    "substrate/0049_queue_event_locators",
+    "agents/0050_input_inventory_changes",
+    "agents/0051_recovery_owner_lookup",
+    "context/0052_generation_evidence_lookup",
 )
 
 

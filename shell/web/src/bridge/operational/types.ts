@@ -26,11 +26,25 @@ export interface OperationalFailure {
 }
 
 export interface OperationalStatusSnapshot {
-  readonly mode: "normal" | "alternate";
+  readonly projection?: { readonly historyId: string; readonly revision: number };
+  readonly mode: "normal" | "alternate" | "incomplete";
   readonly unresolvedCount: number;
   readonly observedAt: string;
   readonly failures: readonly OperationalFailure[];
   readonly nextCursor: string | null;
+  readonly reportingCoverage?: ReportingCoverage;
+}
+
+export interface ReportingCoverage {
+  readonly gapId: string;
+  readonly historyDigest: string;
+  readonly acknowledged: boolean;
+  readonly acknowledgedAt: string | null;
+  readonly acknowledgementEventId: string | null;
+  readonly stage: "unknown" | "capture" | "observation" | "resolution";
+  readonly reportDigest: string | null;
+  readonly reportReference?: string | null;
+  readonly diagnostics: readonly string[];
 }
 
 export interface OperationalHistoryPage {
@@ -52,6 +66,7 @@ export interface OperationalActionResult {
 
 export interface OperationalFailureOperations {
   readOperationalStatus(after?: string, signal?: AbortSignal): Promise<OperationalStatusSnapshot>;
+  acknowledgeReportingGap(gapId: string, historyDigest: string): Promise<OperationalStatusSnapshot>;
   readOperationalFailureHistory(id: string, after?: string, signal?: AbortSignal): Promise<OperationalHistoryPage>;
   requestOperationalRecovery(command: {
     readonly failureId: string;

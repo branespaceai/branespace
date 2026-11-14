@@ -155,6 +155,30 @@ def register(registration):
 
 
 class BasicContextRuntimeTests(unittest.TestCase):
+    def test_model_and_context_boundaries_share_one_fresh_read_each(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        original, boundaries = composition.prepare_conversation_request, []
+
+        def compose(**values):
+            for name in ("read_model_context_current", "read_model_context_dispatch"):
+                callback = values[name]
+
+                def measured(request, callback=callback):
+                    counter = StorageVisitCounter()
+                    with counter.capture():
+                        result = callback(request)
+                    boundaries.append(counter.snapshot()["visits"])
+                    return result
+
+                values[name] = measured
+            return original(**values)
+
+        with patch.object(composition, "prepare_conversation_request", compose):
+            self.test_three_turns_reuse_compaction_through_registered_providers()
+        self.assertGreater(len(boundaries), 3)
+        self.assertEqual(set(boundaries), {1})
+
     def test_three_turns_reuse_compaction_through_registered_providers(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -514,6 +514,67 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
                     subject.capture_profile_metadata(*original)
                 self.assertEqual(str(caught.exception), "Profile metadata is unavailable.")
 
+    def test_direct_comparison_preserves_alias_expansion_and_resource_limits(self):
+        shared = {"unicode": ["é😀", False, 7]}
+        original = (shared, shared)
+        encoder = subject._Encoder()
+        tree = encoder.encode(original)
+        def equal_copy():
+            return {"unicode": ["é😀", False, 7]}
+
+        cycle = []
+        cycle.append(cycle)
+        candidates = (
+            original,
+            (equal_copy(), equal_copy()),
+            (shared, {"unicode": ["é😀", 0, 7]}),
+            (shared, {"unicode": ["é😀", False, 7.0]}),
+            (shared, MappingProxyType(equal_copy())),
+            (shared, {"unicode": cycle}),
+        )
+        for limits in (
+            (encoder.nodes, encoder.bytes, encoder.depth),
+            (1000, 1000, 64),
+            (encoder.nodes - 1, 1000, 64),
+            (1000, encoder.bytes - 1, 64),
+            (1000, 1000, encoder.depth - 1),
+        ):
+            for index, value in enumerate(candidates):
+                with self.subTest(limits=limits, candidate=index):
+                    reference = subject._Encoder((), limits=limits)
+                    try:
+                        actual = reference.encode(value)
+                        expected = subject._same_tree(tree, encoder.table, actual, reference.table)
+                    except subject._ProfileMetadataUnavailable:
+                        expected = False
+                    matcher = subject._Matcher((), encoder.table, limits=limits)
+                    try:
+                        matched = matcher.matches(tree, value)
+                    except subject._ProfileMetadataUnavailable:
+                        matched = False
+                    self.assertEqual(matched, expected)
+        distinct = subject._Encoder()
+        distinct_tree = distinct.encode((equal_copy(), equal_copy()))
+        self.assertTrue(subject._Matcher((), distinct.table, limits=(1000, 1000, 64)).matches(
+            distinct_tree, original,
+        ))
+
+    def test_direct_comparison_rejects_foreign_backing_without_callbacks(self):
+        class ForeignDict(dict):
+            def items(self):
+                raise AssertionError("foreign mapping executed")
+
+            def __len__(self):
+                raise AssertionError("foreign length executed")
+
+        original = _fixture()
+        snapshot = subject.capture_profile_metadata(*original)
+        for value in (ForeignDict(), MappingProxyType(ForeignDict())):
+            acquired = snapshot.materialize()
+            object.__setattr__(acquired[2], "payload", value)
+            with self.assertRaises(subject._ProfileMetadataUnavailable):
+                snapshot.require_matches(*acquired)
+
     def test_only_capture_ineligibility_is_eligible_for_cold_fallback(self):
         original = _fixture()
         with (

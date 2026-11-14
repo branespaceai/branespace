@@ -142,7 +142,9 @@ class FunctionToolInitialRunOwner:
     def __init__(self, *, guard, prepared):
         if guard is not _GUARD or type(prepared) is not PreparedFunctionToolInitialConsent:
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
-        prepared.require_current()
+        # Retain the handoff without opening a preliminary presenter read.
+        # _prepare validates that same binding in its fresh authority capture
+        # before any challenge write; consumption checks again.
         self._prepared = prepared
         self._thread, self._lock = current_thread(), RLock()
         self._state = "ready"
@@ -279,12 +281,14 @@ class FunctionToolInitialRunOwner:
         return self._start(self._consume_web_without_effect_delegation)
 
     def _consume_web_without_effect_delegation(self):
-        current = self._read_current()
-        if current != self._challenge or current.state is not _ChallengeState.PREPARED:
-            return _not_approved(current)
+        # This is only the original expected record. The approval writer below
+        # reads/ages the canonical challenge and compares it before its CAS.
+        # No read or approval answer is carried across that writer boundary.
+        current = self._challenge
+        self._token.validate_snapshot(current)
         expected_authority = self._prepared_authority
 
-        def revalidate(connection=None, *, storage=None):
+        def revalidate(connection=None, *, storage=None, scope=None):
             self._require_ready()
             # These are the original preparation's expected records, never a
             # cached current-authority answer. The writer slot rechecks every
@@ -301,12 +305,14 @@ class FunctionToolInitialRunOwner:
                 )
             ):
                 raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
-            self._prepared.require_current()
+            self._prepared.require_current(
+                _storage_session=storage, _transaction_scope=scope,
+            )
             require_unbound_function_tool_turn(connection, consent=self._prepared, storage=storage)
 
         def revalidate_storage(storage, scope):
             storage.require_participants(scope)
-            revalidate(storage=storage)
+            revalidate(storage=storage, scope=scope)
 
         try:
             receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
@@ -422,9 +428,16 @@ class FunctionToolInitialRunOwner:
             transition.release()
 
     def _consume(self, approved, *, expected_authority=None):
-        current = self._read_current()
-        if current != approved:
-            return _not_approved(current)
+        if expected_authority is None:
+            current = self._read_current()
+            if current != approved:
+                return _not_approved(current)
+        else:
+            # Implicit approval has just acknowledged this exact record. It is
+            # an expectation, not current authority: the Run writer freshly
+            # accesses it, applies expiry, and compares it before consumption.
+            current = approved
+            self._token.validate_snapshot(current)
         prepared = self._prepared
         if expected_authority is None:
             sealed = capture_function_tool_initial_authority(prepared)
@@ -453,13 +466,6 @@ class FunctionToolInitialRunOwner:
         if authority != prepared.authority:
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
         authority = prepared.authority
-        if prepared.memory_owner is not None:
-            prepared.memory_owner.claim_for_consumption(
-                challenge=current,
-                prepare_result=prepared.prepare_result,
-                binding=prepared.binding,
-                authority_scope=authority,
-            )
         seed = _delegation_scope_seed_for_consumed_challenge(
             challenge=current,
             binding=prepared.binding,

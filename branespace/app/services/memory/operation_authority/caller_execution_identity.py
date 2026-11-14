@@ -89,6 +89,7 @@ class _MemoryProfileCallerExecutionIdentity:
         authority_scope: AgentRunMemoryAwareAuthorityScope | SequentialAgentRunAuthorityScope,
         recall_plan: PreparedMemoryRecallPlan,
         observe_plan: PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> None:
         if (_guard is _LEGACY_MINT_GUARD and branch == "memory_aware") or (
             _guard is _SEQUENTIAL_MINT_GUARD and branch == "sequential"
@@ -117,7 +118,7 @@ class _MemoryProfileCallerExecutionIdentity:
         self.__retired_observe = False
         self.__state = "live"
         self.__lock = RLock()
-        self._revalidate_currentness()
+        self._revalidate_currentness(runtime_observation=runtime_observation)
         if branch == "sequential":
             witness = _validate_sequential_identity_structure(
                 outer_prebinding=outer_prebinding,
@@ -417,11 +418,12 @@ class _MemoryProfileCallerExecutionIdentity:
         *,
         outer_prebinding: object,
         profile: str,
+        runtime_observation=None,
     ) -> None:
         with self.__lock:
             if profile != self.__branch or outer_prebinding is not self.__outer_prebinding:
                 raise _unavailable()
-        self._revalidate_currentness()
+        self._revalidate_currentness(runtime_observation=runtime_observation)
 
     def _revalidate_caller_evidence_and_plan_structure(
         self,
@@ -668,6 +670,7 @@ def _mint_sequential_memory_profile_caller_execution_identity(
     authority_scope: SequentialAgentRunAuthorityScope,
     recall_plan: PreparedMemoryRecallPlan,
     observe_plan: PreparedMemoryObservePlan,
+    runtime_observation=None,
 ) -> _MemoryProfileCallerExecutionIdentity:
     try:
         return _MemoryProfileCallerExecutionIdentity(
@@ -678,6 +681,7 @@ def _mint_sequential_memory_profile_caller_execution_identity(
             authority_scope=authority_scope,
             recall_plan=recall_plan,
             observe_plan=observe_plan,
+            runtime_observation=runtime_observation,
         )
     except _MemoryProfileCallerExecutionIdentityUnavailable:
         raise

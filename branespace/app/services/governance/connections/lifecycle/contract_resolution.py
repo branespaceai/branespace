@@ -169,8 +169,20 @@ def resolve_activated_connection_type_in_session(
                 "activated connection type contracts are unavailable."
             )
         activation_candidates = _activation_candidates
+    # Only declarations of this exact type can affect its eligibility. Keep
+    # every declarer so the contract owner still rejects ambiguous ownership,
+    # without decoding unrelated plugins' activation histories on each check.
+    activation_candidates = tuple(
+        candidate for candidate in activation_candidates
+        if candidate.manifest is not None and any(
+            declaration.id == normalized_connection_type_id
+            for declaration in candidate.manifest.connection_types
+        )
+    )
     try:
-        facts = storage_session.lifecycle.current_activation_facts()
+        facts = storage_session.lifecycle.current_activation_facts(
+            plugin_ids=tuple(sorted({candidate.plugin_id for candidate in activation_candidates})),
+        )
         lifecycle_records = tuple(item.lifecycle for item in facts)
         activation_statuses = activation_statuses_from_events(
             item.activation_event for item in facts if item.activation_event is not None

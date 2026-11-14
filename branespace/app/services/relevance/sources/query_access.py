@@ -16,8 +16,10 @@ from branespace.kernel.domain.relevance.query_v1 import (
 from branespace.kernel.domain.substrate.feedback import CONTEXT_USEFULNESS
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
 from ..query.focus import read_completed_relevance_focus
+from ..query.response_validation import RelevanceQueryOperationAuthority
 from .storage import (
     relevance_source_read,
     require_relevance_storage_provider,
@@ -51,15 +53,16 @@ class RelevanceQuerySourceAccess:
         self._require_authority = require_authority
         self._target_authority_id = target_authority_id
         self._storage_provider = require_relevance_storage_provider(storage_provider)
-        with (
-            relevance_source_read(
-                provider=self._storage_provider,
-                expected_history=expected_history,
-            ) as owner,
-            owner.snapshot(),
-        ):
-            owner.require_owned_conversation(self._focus["conversation_brane_id"])
-            self._history = owner.history
+        if type(expected_history) is CoreHistoryAdmission:
+            # This inert handle grants no read authority. Actual page reads
+            # establish conversation ownership inside their selected snapshot.
+            self._history = expected_history
+        else:
+            with relevance_source_read(
+                provider=self._storage_provider, expected_history=expected_history,
+            ) as owner:
+                owner.require_owned_conversation(self._focus["conversation_brane_id"])
+                self._history = owner.history
 
     def _storage(self):
         return relevance_source_read(
@@ -67,14 +70,23 @@ class RelevanceQuerySourceAccess:
             expected_history=self._history,
         )
 
-    def _require_current(self) -> None:
-        if not self._require_authority():
+    def _require_current(self, owner=None) -> None:
+        if owner is None and type(self._require_authority) is RelevanceQueryOperationAuthority:
+            with self._storage() as selected:
+                self._require_current(selected)
+            if not self._require_authority.local():
+                raise ValueError("relevance source authority expired")
+            return
+        current_authority = (self._require_authority.in_snapshot(owner)
+                             if owner is not None and
+                             type(self._require_authority) is RelevanceQueryOperationAuthority
+                             else self._require_authority())
+        if not current_authority:
             raise ValueError("relevance source authority expired")
         current = read_completed_relevance_focus(
             focus_session_id=self._focus["conversation_brane_id"],
-            focus_turn_id=None,
-            storage_provider=self._storage_provider,
-            expected_history=self._history,
+            focus_turn_id=None, storage_provider=self._storage_provider,
+            expected_history=self._history, source_storage=owner,
         )
         if current.context_focus != self._focus or current.authority_query != self._query:
             raise ValueError("relevance focus changed")
@@ -84,8 +96,12 @@ class RelevanceQuerySourceAccess:
     ) -> dict[str, Any]:
         if type(after) is not str or len(after) > 128 or type(include_text) is not bool:
             raise ValueError("relevance focus cursor is invalid")
-        self._require_current()
+        grouped = type(self._require_authority) is RelevanceQueryOperationAuthority
+        if not grouped:
+            self._require_current()
         with self._storage() as owner, owner.snapshot():
+            if grouped:
+                self._require_current(owner)
             owner.require_owned_conversation(self._focus["conversation_brane_id"])
             page = owner.messages.focus_page(
                 self._focus["conversation_brane_id"], after=after, limit=limit
@@ -149,8 +165,12 @@ class RelevanceQuerySourceAccess:
         ))
 
     def read_feedback_page(self, *, after: str = "", limit: int = 256) -> dict[str, Any]:
-        self._require_current()
+        grouped = type(self._require_authority) is RelevanceQueryOperationAuthority
+        if not grouped:
+            self._require_current()
         with self._storage() as owner, owner.snapshot():
+            if grouped:
+                self._require_current(owner)
             owner.require_owned_conversation(self._focus["conversation_brane_id"])
             page = owner.feedback.context_page(
                 actor_id="local.node.operator",

@@ -45,13 +45,15 @@ def _parts(request, dialect, *, include_moves=True):
     result = []
     for kind, source, key, selector, value in selectors:
         name, parameter = "currentness_" + kind, "currentness_" + selector
+        parameters = {parameter: value}
         query = "SELECT * FROM " + table(source) + " WHERE " + key + "=" + bind(parameter)
         if kind == "move":
             query += " ORDER BY sequence"
             if dialect == "sqlserver":
                 query += f" OFFSET 0 ROWS FETCH NEXT {request.prefix_read_limit} ROWS ONLY"
             elif dialect == "oracle":
-                query += f" FETCH FIRST {request.prefix_read_limit} ROWS ONLY"
+                query += " FETCH FIRST :currentness_move_limit ROWS ONLY"
+                parameters["currentness_move_limit"] = request.prefix_read_limit
             else:
                 query += f" LIMIT {request.prefix_read_limit}"
         identity = "id" if kind in ("job", "run", "move") else key
@@ -62,7 +64,7 @@ def _parts(request, dialect, *, include_moves=True):
              f"{position} AS record_position FROM {name}"],
             [f"v.{field} AS {name}_{field}" for field in _FIELDS[kind]],
             [f"LEFT JOIN {name} v ON k.record_role='{name}' AND v.{identity}=k.record_key"],
-            {parameter: value},
+            parameters,
         ))
     # SQLite/PostgreSQL/MySQL compose owners in one SELECT and require distinct
     # aliases. Oracle/SQL Server keep independent owner branches for native LOBs.

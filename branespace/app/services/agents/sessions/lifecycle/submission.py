@@ -142,6 +142,7 @@ def submit_function_tool_web_turn(
     attachments=(),
     attachment_egress_confirmed=False,
     _routing_attempt_id=None,
+    _pending_input_request=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     """Accept and claim using the presenter's exact host-owned live preparation."""
     from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
@@ -167,6 +168,7 @@ def submit_function_tool_web_turn(
             attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
             _routing_attempt_id=_routing_attempt_id,
+            _pending_input_request=_pending_input_request,
         )
     except FunctionToolRunRolesUnavailable:
         raise AgentSessionConflict(
@@ -213,6 +215,7 @@ def _submit_function_tool_turn(
     attachments=(),
     attachment_egress_confirmed=False,
     _routing_attempt_id=None,
+    _pending_input_request=None,
 ):
     from branespace.app.services.agents.tools.preparation.profile import (
         FunctionToolProfileUnavailable,
@@ -237,7 +240,8 @@ def _submit_function_tool_turn(
                 profile.record.document.execution_profile in SELECTED_FUNCTION_TOOL_PROFILES
                 and isinstance(idempotency_key, str)
                 and (
-                    (_routing_attempt_id is not None and not service._execution._legacy_allowed)
+                    _pending_input_request is not None
+                    or (_routing_attempt_id is not None and not service._execution._legacy_allowed)
                     or (
                         _routing_attempt_id is None
                         and not idempotency_key.startswith(("pending-input-", "routed-turn-"))
@@ -262,8 +266,11 @@ def _submit_function_tool_turn(
                         attachments=attachments,
                         attachment_egress_confirmed=attachment_egress_confirmed,
                         routing_attempt_id=_routing_attempt_id,
+                        pending_input_request=_pending_input_request,
                     )
                 )
+            if _pending_input_request is not None:
+                raise AgentSessionConflict("Pending Agent profile is not supported by this owner.")
             return operation._run_while_active(
                 lambda: _submit_turn(
                     service,
@@ -783,6 +790,7 @@ def _submit_turn(
                     )
                 if function_tools:
                     record = claim_turn_in_current_transaction(
+                        transaction_scope=transaction_scope,
                         turns=turns,
                         events=events,
                         record=record,
@@ -814,8 +822,11 @@ def claim_turn_in_current_transaction(
     generation_id,
     timestamp,
     actor_id=AGENT_SESSION_ACTOR_ID,
+    transaction_scope=None,
 ):
-    event = events.append(
+    append = events.append if transaction_scope is None else events.append_in_current_transaction
+    event = append(
+        **({} if transaction_scope is None else {"scope": transaction_scope}),
         event_type=AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,

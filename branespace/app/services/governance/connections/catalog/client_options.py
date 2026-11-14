@@ -179,6 +179,7 @@ class RemoteToolClientOptionsCatalog:
         self._lock = threading.RLock()
         self._snapshots: dict[str, _RemoteClientSnapshot] = {}
         self._published_declarations = None
+        self._client_binding_metadata = (None, {})
         self._closed = False
 
     def issue(self, *, source_id: str, connection_id: str) -> RemoteToolClientOptionsResult:
@@ -204,6 +205,7 @@ class RemoteToolClientOptionsCatalog:
         connection_id: str,
         _runtime_observation=None,
         _storage_session=None,
+        _transaction_scope=None,
     ) -> RemoteToolClientSelection:
         with self._lock:
             self._expire()
@@ -228,6 +230,7 @@ class RemoteToolClientOptionsCatalog:
                     connection_id,
                     _runtime_observation=_runtime_observation,
                     _storage_session=_storage_session,
+                    _transaction_scope=_transaction_scope,
                 )
             except RemoteToolClientOptionsUnavailable:
                 self._snapshots.pop(remote_client_options_snapshot_id, None)
@@ -446,7 +449,7 @@ class RemoteToolClientOptionsCatalog:
                 "option_id",
             )
         }
-        selected = self.resolve(**query, _storage_session=storage)
+        selected = self.resolve(**query, _storage_session=storage, _transaction_scope=scope)
         replacement = SavedRemoteClientSelection(
             {
                 "schema_id": REMOTE_CLIENT_SELECTION_SCHEMA_ID,
@@ -466,7 +469,7 @@ class RemoteToolClientOptionsCatalog:
             }
         )
         store.compare_and_set(scope=scope, expected=current, replacement=replacement)
-        if self.resolve(**query, _storage_session=storage) is not selected:
+        if self.resolve(**query, _storage_session=storage, _transaction_scope=scope) is not selected:
             raise RemoteToolClientOptionsConflict("remote_client_options_stale")
         return replacement
 
@@ -498,7 +501,8 @@ class RemoteToolClientOptionsCatalog:
             raise RemoteToolClientSelectionRequired("remote_client_selection_required")
         return record
 
-    def _revalidate_selection(self, selection, generation):
+    def _revalidate_selection(self, selection, generation, *, _storage_session=None,
+                              _source_inputs=None, _transaction_scope=None):
         """Check sealed operation metadata without renewing its original selection token.
 
         The owning operation must separately retain its private identity and deadline.
@@ -512,6 +516,9 @@ class RemoteToolClientOptionsCatalog:
                 selection.remote_client_options_snapshot_id,
                 selection.source_binding.payload["source_id"],
                 selection.connection_id,
+                _storage_session=_storage_session,
+                _source_inputs=_source_inputs,
+                _transaction_scope=_transaction_scope,
             )
             if (
                 current_generation is not generation
@@ -537,6 +544,7 @@ class RemoteToolClientOptionsCatalog:
         _runtime_observation=None,
         _storage_session=None,
         _source_inputs=None,
+        _transaction_scope=None,
     ):
         try:
             validate_connection_id(connection_id)
@@ -546,7 +554,7 @@ class RemoteToolClientOptionsCatalog:
                 return scope._run_while_active(
                     lambda: self._capture_active(
                         identity, source_id, connection_id, _runtime_observation, _storage_session,
-                        _source_inputs,
+                        _source_inputs, _transaction_scope,
                     )
                 )
         except Exception:
@@ -554,8 +562,12 @@ class RemoteToolClientOptionsCatalog:
 
     def _capture_active(
         self, identity, source_id, connection_id, runtime_observation=None, storage_session=None,
-        source_inputs=None,
+        source_inputs=None, transaction_scope=None,
     ):
+        if storage_session is None:
+            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                return self._capture_active(identity, source_id, connection_id,
+                    runtime_observation, storage, source_inputs)
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -567,6 +579,8 @@ class RemoteToolClientOptionsCatalog:
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._mounted,
                 runtime=generation,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
             if runtime_observation is None
             else nullcontext(None)
@@ -689,10 +703,16 @@ class RemoteToolClientOptionsCatalog:
         if len(identifiers) > MAX_OPTIONS or len(set(identifiers)) != len(identifiers):
             raise ValueError
         selections, options = [], []
+        with self._lock:
+            if self._client_binding_metadata[0] is not observed:
+                self._client_binding_metadata = (observed, {})
+            binding_metadata = self._client_binding_metadata[1]
         for client_id in identifiers:
-            client = resolve_remote_tool_client(
-                observed, client_id=client_id, connection_type_id=connection.connection_type_id
-            )
+            with self._lock:
+                client = resolve_remote_tool_client(
+                    observed, client_id=client_id, connection_type_id=connection.connection_type_id,
+                    _binding_metadata=binding_metadata,
+                )
             if fresh is not None:
                 mounted_client = resolve_remote_tool_client(
                     generation,
@@ -752,7 +772,7 @@ class RemoteToolClientOptionsCatalog:
         digest = tool_value_digest("agent.tool.remote_client_options_snapshot.v1", observation)
         return result, tuple(selections), generation, digest
 
-    def _published_inputs(self, generation):
+    def _published_inputs(self, generation, *, storage_session=None, transaction_scope=None):
         """Existing catalog-authority join, with its own later namespace fence."""
         with self._lock:
             self._expire()
@@ -761,6 +781,8 @@ class RemoteToolClientOptionsCatalog:
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._mounted,
                 runtime=generation,
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
             ) as inputs:
                 return inputs
 
@@ -867,6 +889,7 @@ class RemoteToolClientOptionsCatalog:
             self._closed = True
             self._snapshots.clear()
             self._published_declarations = None
+            self._client_binding_metadata = (None, {})
 
 
 def _require_remote_catalog_packages(manifests):

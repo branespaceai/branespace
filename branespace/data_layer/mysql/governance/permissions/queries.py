@@ -1,7 +1,11 @@
 """Native exact CLOB key queries; bounded selection never truncates authority."""
 
 from branespace.data_layer.mysql.database.statements import row
-from branespace.data_layer.mysql.governance.permissions.projection import coordinate_key
+from branespace.data_layer.mysql.governance.permissions.projection import (
+    KEYS,
+    SCOPED_KEYS,
+    coordinate_key,
+)
 
 
 def _field(name, alias=""):
@@ -19,9 +23,24 @@ def _field(name, alias=""):
     )
 
 
+
+def _event_coordinate_match(fields, *, prefix=""):
+    """Candidate index only; callers retain every full typed key comparison."""
+    if set(fields) == set(SCOPED_KEYS):
+        names, column = SCOPED_KEYS, "scoped_permission_coordinate"
+    elif set(fields) == set(KEYS):
+        names, column = KEYS, "permission_coordinate"
+    else:
+        return "1=1"
+    values = ["%(" + prefix + name + ")s" for name in names]
+    framed = ",".join("OCTET_LENGTH(" + value + "),':'," + value for value in values)
+    return column + "=UNHEX(SHA2(CONCAT(" + framed + "),256))"
+
+
 def _latest_fact_statement(fields, types, before_sequence):
     binds = {f"type{i}": value for i, value in enumerate(types)}
     predicates = [f"event_type IN ({', '.join(f'%({name})s' for name in binds)})"]
+    predicates.append(_event_coordinate_match(fields))
     if before_sequence is not None:
         predicates.append("sequence < %(before_sequence)s")
         binds["before_sequence"] = before_sequence

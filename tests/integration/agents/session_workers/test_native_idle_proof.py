@@ -1,7 +1,9 @@
 """Settled no-work reuse on real selected native sessions, never cached authority."""
 
+import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +16,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns import composition a
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 from tests.integration.substrate.persistence import test_personal_turn_storage as native
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 
 
 class IdleProofContract:
@@ -249,6 +252,15 @@ class IdleProofContract:
     def test_plain_transaction_cannot_reuse_explicit_snapshot_proof(self):
         self.closed_turn()
         self.assertIsNone(self.idle())
+        if self.placeholder == "?":
+            # Ordinary leased SQLite handles now reject manual transaction
+            # control before it can impersonate an admitted snapshot.
+            with (self.assertRaises(native.ConversationStorageError),
+                  self.storage.session(readonly=True) as session):
+                session._connection.execute("BEGIN")
+            self.assertIsNone(self.slot().witness)
+            self.assertIsNone(self.slot().frontier)
+            return
         with self.storage.session(readonly=True) as session:
             session._connection.execute(
                 "BEGIN" if self.placeholder == "?" else "BEGIN ISOLATION LEVEL READ COMMITTED"
@@ -282,8 +294,8 @@ class IdleProofContract:
         original = getattr(composition, name)
 
         @contextmanager
-        def uncertain(connection):
-            with original(connection):
+        def uncertain(connection, **options):
+            with original(connection, **options):
                 yield
             raise TransactionRollbackOutcomeUnknownError("synthetic settlement uncertainty")
 
@@ -312,8 +324,9 @@ class IdleProofContract:
                 self.assertIsNone(older.personal_turns.next_queued(**self.args()))
             # New canonical work closes under another actual session; its
             # settled negative proof supersedes this older observation.
-            self.closed_turn()
-            self.assertIsNone(self.idle())
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(self.closed_turn).result()
+                self.assertIsNone(executor.submit(self.idle).result())
             latest = self.slot()
             raise RuntimeError("old failed")
         self.assertIs(self.slot(), latest)
@@ -323,18 +336,64 @@ class SQLiteIdleProofTests(IdleProofContract, unittest.TestCase):
     placeholder = "?"
     setUp = native.SQLitePersonalTurnTests.setUp
 
-    def test_connection_cleanup_failure_cannot_publish(self):
+    def test_warm_claim_work_does_not_grow_with_unrelated_closed_turns(self):
+        from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
+        def measured(expected):
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                steps, statements = [], []
+                connection = native_sqlite_connection(session._connection)
+                connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+                connection.set_trace_callback(statements.append)
+                try:
+                    self.assertEqual(session.personal_turns.next_queued(**self.args()), expected)
+                finally:
+                    connection.set_progress_handler(None, 0)
+                    connection.set_trace_callback(None)
+            self.assertTrue(any("turn_projection_changes" in sql for sql in statements))
+            self.assertFalse(any("SELECT candidate_turn_id AS turn_id FROM facts" in sql for sql in statements))
+            return 100 * len(steps)
+
         self.closed_turn()
-        original = sqlite_composition.SQLiteDatabaseSessionFactory.readonly
+        self.assertIsNone(self.idle())
+        self.assertIsNotNone(self.slot().frontier)
+        first = self.create()
+        before = measured(first)
+        self._cancel_for_history(first)
+        for _ in range(24):
+            self.closed_turn()
+        self.assertIsNone(self.idle())
+        second = self.create()
+        after = measured(second)
+        self.assertLessEqual(after, before * 1.10 + 1000)
+
+    def test_projection_change_locator_is_protected_and_rollback_sensitive(self):
+        self.closed_turn()
+        self.assertIsNone(self.idle())
+        before = self.slot().frontier
+        with self.storage.session() as session, session.transaction(), self.assertRaises(sqlite3.DatabaseError):
+            session._connection.execute("DELETE FROM turn_projection_changes")
+        with (self.assertRaisesRegex(RuntimeError, "rollback"),
+              self.storage.session() as session, session.transaction()):
+            session._connection.execute("UPDATE conversation_agent_turns SET state=state")
+            raise RuntimeError("rollback")
+        self.assertIsNone(self.idle())
+        self.assertEqual(self.slot().frontier, before)
+
+    def test_connection_cleanup_failure_cannot_publish(self):
+        from branespace.data_layer.sqlite.agents.conversation_turns import provider
+
+        self.closed_turn()
+        original = provider.ordinary_connection
 
         @contextmanager
-        def failed_close(factory, **options):
-            with original(factory, **options) as connection:
+        def failed_close(path, **options):
+            with original(path, **options) as connection:
                 yield connection
-            raise sqlite_composition.DatabaseSessionError("synthetic close failure")
+            raise provider.DatabaseSessionError("synthetic close failure")
 
         with (
-            patch.object(sqlite_composition.SQLiteDatabaseSessionFactory, "readonly", failed_close),
+            patch.object(provider, "ordinary_connection", failed_close),
             self.assertRaises(native.ConversationStorageError),
         ):
             self.idle()
@@ -382,3 +441,34 @@ class PostgreSQLIdleProofTests(IdleProofContract, restore_fixture.PostgreSQLRest
         ):
             self.assertIsNone(self.idle())
         self.assertIsNone(self.slot().witness)
+
+
+
+class OracleIncrementalWorkerTests(OracleRestoreFixture):
+    def delete_projection(self, turn):
+        from branespace.data_layer.oracle.database.statements import execute
+
+        with self.storage.session() as session, session.transaction():
+            execute(session._connection,
+                    "DELETE FROM conversation_agent_turns WHERE turn_id=:turn_id",
+                    {"turn_id": turn.turn_id})
+
+    placeholder = ":1"
+    initialize = native.PersonalTurnContract.initialize
+    args = native.PersonalTurnContract.args
+    create = native.PersonalTurnContract.create
+    _cancel_for_history = native.PersonalTurnContract._cancel_for_history
+    closed_turn = IdleProofContract.closed_turn
+    idle = IdleProofContract.idle
+    slot = IdleProofContract.slot
+    test_new_work = IdleProofContract.test_positive_selection_never_publishes_and_new_work_is_not_hidden
+    test_malformed_suffix = IdleProofContract.test_new_malformed_suffix_invalidates_settled_negative_proof
+    test_missing_projection = IdleProofContract.test_same_ledger_missing_projection_invalidates_candidate_signature
+
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "unselected-home"
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            initial = session.history.current()
+        self.storage = self.provider(initial)
+        self.initialize()

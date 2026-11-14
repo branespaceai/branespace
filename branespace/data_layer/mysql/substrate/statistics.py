@@ -139,6 +139,7 @@ class MySQLNativeStatsRepository:
                 connection,
                 (
                     "SELECT * FROM events WHERE event_type=%(kind)s AND source=%(source)s "
+                    "AND correlation_invocation_id=UNHEX(SHA2(%(identity)s,256)) "
                     "AND STRCMP((CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
                     "'$.invocation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
                     "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "

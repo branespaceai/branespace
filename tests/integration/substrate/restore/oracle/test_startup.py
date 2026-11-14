@@ -30,6 +30,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingQuotaExceededError,
 )
 from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
+from tests.integration.agents.pending_inputs.test_routing_queue import InputPrefixContract
 from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
     _registration,
 )
@@ -460,6 +461,133 @@ class OracleLocalAuthorityTests(OracleRestoreFixture):
         )
 
 
+class OracleAgentRunStatisticsTests(OracleRestoreFixture):
+    """Exact optional Run counts through the selected native repository."""
+
+    @staticmethod
+    def _scope():
+        from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
+
+        return AgentRunStatsScope(*(str(uuid4()) for _ in range(3)))
+
+    @staticmethod
+    def _event(session, kind, source, payload):
+        session.events.append(event_type=kind, source=source, actor_id="fixture", payload=payload)
+
+    def _intent(self, session, scope, child, *, summary=False, source=None):
+        self._event(session,
+            "kernel.context.summary.requested" if summary
+            else "kernel.agent.move.model_inference.intent_recorded",
+            source or ("kernel.context" if summary else "kernel.agent.runtime"),
+            {"invocation_id": scope.invocation_id, "job_id": scope.job_id,
+             "run_id": scope.run_id, "child_model_invocation_id": child,
+             "model_provider_id": "provider.model", "model_provider_plugin_id": "plugin.model"})
+
+    def _start(self, session, child, *, provider="provider.model"):
+        self._event(session, "kernel.model.invocation.started", "kernel.model.invocation",
+            {"invocation_id": child, "selected_provider_id": provider,
+             "selected_provider_plugin_id": "plugin.model"})
+
+    def test_run_counts_keep_full_identities_duplicates_and_missing_reports(self):
+        from branespace.kernel.domain.substrate.native_stats import (
+            AgentRunStatsScope,
+            NativeStatsAggregate,
+        )
+
+        selected, absent = self._scope(), self._scope()
+        long_scope = AgentRunStatsScope("root" * 200, "job" * 200, "run" * 200)
+        child, partial, missing = str(uuid4()), "é" * 128 + "partial", str(uuid4())
+        collision, wrong_source, wrong_provider = "é" * 128 + "other", str(uuid4()), str(uuid4())
+        oversized = "🙂" * 130 + "x" * 600
+        observation_prefix = "p" * 255
+        with self.provider().session() as session, session.transaction():
+            for _ in range(2):
+                self._intent(session, selected, child)
+                self._start(session, child)
+            self._intent(session, selected, partial)
+            self._start(session, partial)
+            self._intent(session, selected, missing, summary=True)
+            self._start(session, missing)
+            # Same 128-character prefix cannot substitute for the full child.
+            self._intent(session, selected, collision)
+            self._intent(session, selected, wrong_source, source="fixture.untrusted")
+            self._start(session, wrong_source)
+            self._intent(session, selected, wrong_provider)
+            self._start(session, wrong_provider, provider="other.provider")
+            self._intent(session, selected, 7)
+            self._start(session, 7)
+            self._intent(session, long_scope, oversized)
+            self._start(session, oversized)
+            self._intent(session, long_scope, observation_prefix + "other")
+            self._start(session, observation_prefix + "other")
+            # Exact root/job/run attribution still excludes nearby identities.
+            for scope in (replace(selected, invocation_id=selected.invocation_id + "x"),
+                          replace(selected, job_id=selected.job_id + "x"),
+                          replace(selected, run_id=selected.run_id + "x")):
+                self._intent(session, scope, child)
+        repository = self.statistics_repository()
+        for identity, metrics in ((child, {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}),
+                                  (partial, {INPUT_TOKENS: 0}),
+                                  (observation_prefix, {INPUT_TOKENS: 888}),
+                                  (wrong_source, {INPUT_TOKENS: 999})):
+            repository.record(NativeStatsObservation(identity, "plugin.agent", "model.infer",
+                "provider.model", "plugin.model", metrics))
+        self.assertEqual(repository.read_agent_runs((selected, long_scope, absent)), {
+            selected.invocation_id: NativeStatsAggregate(
+                {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25}, 3, 2, 2),
+            long_scope.invocation_id: NativeStatsAggregate({}, 2, 0, 2),
+            absent.invocation_id: NativeStatsAggregate({}, 0, 0, 0),
+        })
+
+    def test_run_batch_does_not_compare_every_intent_with_every_start(self):
+        from time import perf_counter
+
+        from branespace.data_layer.oracle.substrate import statistics
+
+        scopes = tuple(self._scope() for _ in range(20))
+        repository = self.statistics_repository()
+        # Real unrelated reports make the invocation join's access path visible.
+        for _ in range(32):
+            repository.record(NativeStatsObservation(str(uuid4()), "plugin.agent", "model.infer",
+                "provider.model", "plugin.model", {INPUT_TOKENS: 1}))
+        with self.provider().session() as session, session.transaction():
+            for _ in range(1000):
+                child = str(uuid4())
+                self._start(session, child)
+                self._intent(session, self._scope(), child)
+            for scope in scopes:
+                for summary in (False, True):
+                    child = str(uuid4())
+                    self._intent(session, scope, child, summary=summary)
+                    self._start(session, child)
+        with patch.object(statistics, "native_rows", wraps=statistics.native_rows) as read:
+            started = perf_counter()
+            result = self.statistics_repository().read_agent_runs(scopes)
+            elapsed = (perf_counter() - started) * 1000
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(len(result), 20)
+        self.assertTrue(all(row.attempted_calls == row.incomplete_calls == 2
+                            and row.reported_calls == 0 and not row.values for row in result.values()))
+        # The status route must seek each selected Job, not revisit the whole
+        # intent family. Inspect the plan actually used by this disposable schema.
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name,p.object_alias FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner "
+                "AND LTRIM(s.sql_text,CHR(10)||CHR(13)||' ') LIKE :prefix",
+                owner=self.operator.namespace, prefix="WITH requested AS (%",
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(any((operation, options, name) == ("INDEX", "RANGE SCAN", "EVENTS_JOB_IDENTITY")
+                            for operation, options, name, _ in plan), plan)
+        self.assertFalse(any("FULL" in (options or "")
+                             and (name in {"EVENTS", "NATIVE_STAT_OBSERVATIONS"}
+                                  or (alias or "").startswith('"O"@'))
+                             for operation, options, name, alias in plan), plan)
+        print(f"oracle_run_statistics_20_scopes_ms={elapsed:.3f}")
+
+
 @unittest.skipUnless(oracledb is not None, "requires the optional Oracle driver")
 class OracleSetupAdmissionTests(unittest.TestCase):
     def test_http_prepare_pins_oracle_fields_and_keeps_sqlite_default(self):
@@ -545,3 +673,87 @@ class OracleSetupAdmissionTests(unittest.TestCase):
             side_effect=lambda name: None if name == "oracledb" else original(name),
         ):
             self.assertFalse(any(p["engine"] == "oracle" for p in setup_catalog(home)))
+
+
+class OracleAuthorizationQueryPlanTests(unittest.TestCase):
+    def fixture(self, name):
+        from tests.integration.substrate.restore.oracle import test_authorization_contracts
+
+        fixture = getattr(test_authorization_contracts, name)()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        return fixture
+
+    def plan(self, fixture, fragment):
+        with fixture.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name,p.object_alias "
+                "FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner "
+                "AND DBMS_LOB.INSTR(s.sql_fulltext,:fragment)>0",
+                owner=fixture.operator.namespace, fragment=fragment,
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(plan)
+        return plan
+
+    def test_current_ceremony_uses_keyed_graph_reads(self):
+        fixture = self.fixture("OracleCeremonyStoreContractTests")
+        prepared = fixture.prepare()
+        with fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            current = fixture.store(session, historical=True).get_current(prepared.authorization_id)
+        fixture.assert_current_matches_history(fixture.read(), current)
+        plan = self.plan(fixture, "selected_keys")
+        self.assertFalse(any(operation == "TABLE ACCESS" and options == "FULL"
+                             and name in {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
+                             for operation, options, name, _ in plan), plan)
+
+    def test_source_slot_heads_do_not_scan_the_event_identity_index(self):
+        fixture = self.fixture("OracleDiscoveryWriterTests")
+        fixture.test_fixed_source_read_composes_ceremony_and_source_evidence()
+        plan = self.plan(fixture, "input_registration_head_keys")
+        self.assertTrue(any(operation == "INDEX" and "RANGE SCAN" in (options or "")
+                            and name == "OAUTH_SLOT_HEAD_IDX"
+                            for operation, options, name, _ in plan), plan)
+        self.assertFalse(any("FULL" in (options or "") and (
+                                 name in {"EVENTS", "BRANES", "RELATIONS", "RELATION_PARTICIPANTS"}
+                                 or any('"' + selected + '"@' in (alias or "")
+                                        for selected in ("INPUT_HIT", "INPUT_EVENT", "EVENTS",
+                                                         "RELATIONS", "RELATION_PARTICIPANTS")))
+                             for operation, options, name, alias in plan), plan)
+
+
+class OracleInputPrefixTests(InputPrefixContract, unittest.TestCase):
+    def fixture(self):
+        from tests.integration.substrate.restore.oracle.test_application_contracts import (
+            OraclePendingInputContractTests,
+        )
+
+        fixture = OraclePendingInputContractTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        return fixture
+
+    def test_warm_input_inventory_uses_suffix_and_state_indexes(self):
+        fixture = self.fixture()
+        self.closed_input(fixture)
+        self.assertEqual(self.inventory(fixture), ())
+        self.assertEqual(self.inventory(fixture), ())
+        with fixture.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner "
+                "AND DBMS_LOB.INSTR(s.sql_fulltext,:fragment)>0",
+                owner=fixture.operator.namespace, fragment="input_projection_change_revision",
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(plan)
+        for index in ("EVENTS_EVENT_TYPE_IDX", "INPUT_PROJECTION_CHANGE_REVISION", "INPUT_WORKER_STATE_LOOKUP"):
+            self.assertTrue(any(operation == "INDEX" and "RANGE SCAN" in (options or "") and name == index
+                                for operation, options, name in plan), plan)
+        self.assertFalse(any("FULL" in (options or "") and name in {
+            "EVENTS", "INPUT_PROJECTION_CHANGES", "CONVERSATION_PENDING_INPUTS",
+            "EVENTS_EVENT_TYPE_IDX", "INPUT_PROJECTION_CHANGE_REVISION", "INPUT_WORKER_STATE_LOOKUP",
+        } for _, options, name in plan), plan)

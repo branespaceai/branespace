@@ -383,9 +383,12 @@ class PostgreSQLConnectionOwner:
         self._revision, self._history = expected_revision, expected_history
         selection = (expected_revision, expected_history)
         self._resources = ConnectionOwner(
-            binding=lambda: _runtime_binding(destination, selection), opener=self._open
+            binding=lambda: _runtime_binding(destination, selection), opener=self._open,
+            storage_identity=(getattr(expected_revision, "identity", None)
+                              or getattr(expected_history, "identity", None)),
         )
         self.fact_retention = self._resources.fact_retention
+        self.changes = self._resources.changes
 
     @contextmanager
     def _open(self, profile, binding):

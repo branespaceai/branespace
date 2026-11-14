@@ -446,6 +446,8 @@ export interface AgentSessionAcquiredArtifact extends ImportedLocalArtifact {
 
 export interface AgentSessionCatalog {
   readonly sessions: readonly AgentSessionSummary[];
+  /** Invalidation watermark observed in the same Core read as these summaries. */
+  readonly corpusRevision?: number;
 }
 
 /**

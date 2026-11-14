@@ -2,12 +2,12 @@ import sqlite3
 import tempfile
 import unittest
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -15,6 +15,9 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
+)
+from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
+    SQLitePersonalPendingInputStore,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -30,6 +33,39 @@ class Surface:
 
 
 class HttpQueueTests(unittest.TestCase):
+    def test_enqueue_and_duplicate_return_the_acknowledged_writer_snapshot(self):
+        responses = []
+        for _ in range(2):
+            with patch.object(self.endpoint.service, "content_transaction",
+                              wraps=self.endpoint.service.content_transaction) as visits:
+                response = self.client.post(self.path, json=self.command, headers=self.headers)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(visits.call_count, 1)
+            self.assertFalse(visits.call_args.kwargs.get("readonly", False))
+            responses.append(response.json())
+        self.assertEqual(responses[0], responses[1])
+        self.assertEqual(len(responses[0]["items"]), 1)
+        self.assertEqual(responses[0]["items"][0]["state"], "pending")
+
+    def test_inventory_and_first_claim_share_one_acknowledged_writer(self):
+        self.assertEqual(
+            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
+        )
+        self.endpoint._work_poll = Mock()
+        self.endpoint._work_poll.read.return_value.pending_inputs = True
+        with (
+            patch.object(self.endpoint.service, "content_transaction",
+                         wraps=self.endpoint.service.content_transaction) as visits,
+            patch.object(self.endpoint._executor, "submit", return_value=Future()) as dispatch,
+        ):
+            self.endpoint._poll_once()
+        self.assertEqual([call.kwargs for call in visits.call_args_list],
+                         [{"readonly": True}, {"wait_for_locks": False}])
+        dispatch.assert_called_once()
+        self.assertEqual(
+            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "dispatching"
+        )
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -109,10 +145,10 @@ class HttpQueueTests(unittest.TestCase):
         inserted = []
 
         @contextmanager
-        def intervene(*, readonly=False):
-            with transaction(readonly=readonly) as value:
+        def intervene(*, readonly=False, wait_for_locks=True):
+            with transaction(readonly=readonly, wait_for_locks=wait_for_locks) as value:
                 yield value
-            if readonly and not inserted:
+            if not inserted:
                 inserted.append(True)
                 queues.enqueue(
                     session_id=self.session_id,
@@ -233,6 +269,23 @@ class HttpQueueTests(unittest.TestCase):
         self.endpoint._poll_once()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
+    def test_claim_carries_command_without_a_second_content_visit(self):
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        original, reads = self.endpoint.service.command, []
+
+        def read(record, *, store=None, content=None):
+            self.assertIsNotNone(store)
+            self.assertIsNotNone(content)
+            reads.append(record.input_id)
+            return original(record, store=store, content=content)
+
+        with patch.object(self.endpoint.service, "command", read):
+            self.endpoint._poll_once()
+            self.endpoint._futures[self.session_id].result(timeout=5)
+        self.assertEqual(reads, [self.command["input_id"]])
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
+
     def test_pause_during_claim_keeps_owned_handoff_and_stops_next_conversation(self):
         self.assertEqual(
             self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
@@ -253,15 +306,16 @@ class HttpQueueTests(unittest.TestCase):
         entered, release = Event(), Event()
         claim = self.endpoint.service.claim
 
-        def blocked_claim(session_id):
+        def blocked_claim(session_id, **options):
             entered.set()
             self.assertTrue(release.wait(5))
-            return claim(session_id)
+            return claim(session_id, **options)
 
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
             patch.object(self.endpoint.service, "claim", side_effect=blocked_claim),
-            patch.object(self.endpoint.service, "sessions", return_value=(self.session_id, other)),
+            patch.object(SQLitePersonalPendingInputStore, "sessions",
+                         return_value=(self.session_id, other)),
         ):
             polling = pool.submit(self.endpoint._poll_once)
             try:
@@ -312,13 +366,14 @@ class HttpQueueTests(unittest.TestCase):
         self.assertEqual(
             self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
         )
-        claim = self.endpoint.service.claim
+        claim_inventory = self.endpoint._claim_inventory
 
-        def lose_acknowledgement(session_id):
-            claim(session_id)
+        def lose_acknowledgement():
+            claim_inventory()
+            # Lose the result after the owning writer has committed.
             raise OSError("private fixture detail")
 
-        with patch.object(self.endpoint.service, "claim", side_effect=lose_acknowledgement):
+        with patch.object(self.endpoint, "_claim_inventory", side_effect=lose_acknowledgement):
             self.endpoint._poll_once()
         hold = self.endpoint.pause_for_update()
         for _ in range(2):
@@ -421,7 +476,7 @@ class HttpQueueTests(unittest.TestCase):
         self.endpoint._poll_once()
         self.endpoint._futures[self.session_id].result(timeout=5)
         hold = self.endpoint.pause_for_update()
-        with patch.object(self.endpoint.service, "transaction", side_effect=OSError("unavailable")):
+        with patch.object(self.endpoint.service, "content_transaction", side_effect=OSError("unavailable")):
             self.endpoint._poll_once()
             self.assertFalse(self.endpoint.update_pause_settled(hold))
         self.endpoint._poll_once()

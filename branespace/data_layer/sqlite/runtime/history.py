@@ -460,12 +460,13 @@ def _admission_rows_query():
             SELECT id FROM events WHERE event_type='{CORE_HISTORY_TRANSITION_EVENT}'
             ORDER BY sequence DESC LIMIT 2
         ), provider AS (
-            SELECT id FROM events INDEXED BY core_current_admission_idx
+            SELECT id FROM events WHERE sequence=(
+            SELECT MAX(sequence) FROM events INDEXED BY core_current_admission_idx
             WHERE event_type='kernel.storage.provider_admitted.v1'
                OR (event_type='kernel.storage.history_transitioned.v1'
                    AND json_type(payload_json, '$.recovery') IS NOT NULL)
-            ORDER BY sequence DESC LIMIT 1
-        ), event_head AS (SELECT id FROM events ORDER BY sequence DESC LIMIT 1),
+            )
+        ), event_head AS (SELECT id FROM events WHERE sequence=(SELECT MAX(sequence) FROM events)),
         roots(role, id) AS (
             SELECT 'header', NULL UNION ALL
             SELECT 'initialization', id FROM initialization UNION ALL

@@ -40,6 +40,20 @@
   margin: 12px 0 0;
 }
 
+.ui-approval { padding: .65rem .75rem; }
+.ui-approval__header { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.ui-approval__header > :first-child { flex: 1 1 14rem; margin: 0; font-size: .8rem; }
+.ui-approval__actions { flex: 0 1 auto; }
+.ui-approval__description { margin-block: .35rem .5rem; color: var(--br-text-muted); font-size: .74rem; line-height: 1.4; }
+.ui-approval__description p { margin: 0; }
+.ui-approval__body { display: grid; gap: .35rem; min-width: 0; }
+.ui-approval__body > p:empty { display: none; }
+.ui-approval__details { margin: 0; }
+.ui-approval__details .br-collapsible__trigger { min-height: 28px; padding-block: .2rem; padding-inline-start: 0; }
+.ui-approval__details .br-collapsible__content { font-size: .7rem; overflow-wrap: anywhere; }
+.ui-approval__body > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-approval [hidden] { display: none; }
+
 .ui-alert__icon {
   display: grid;
   flex: 0 0 auto;

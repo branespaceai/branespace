@@ -54,11 +54,19 @@ from branespace.kernel.ports.substrate.events import (
 )
 from branespace.kernel.services.extensions.plugins.activation_current import ACTIVATION_EVENT_TYPES
 
+from .queries import _events_by_type_from_connection
+
 
 class SQLiteEventStore(ObservedEventCommands):
     def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
         self._transactions = transactions
+
+    def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
+        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+
+        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
+                                  before_sequence=before_sequence, dialect="sqlite", decode=_decode_event_row)
 
     def head_sequence(self) -> int:
         row = self._connection.execute(
@@ -181,7 +189,7 @@ class SQLiteEventStore(ObservedEventCommands):
             ORDER BY sequence
             """
         ).fetchall()
-        return tuple(event_from_row(row) for row in rows)
+        return tuple(_decode_event_row(row) for row in rows)
 
     def list_events_by_type(
         self,
@@ -227,7 +235,7 @@ class SQLiteEventStore(ObservedEventCommands):
             """,
             (job_id, run_id),
         ).fetchall()
-        return tuple(event_from_row(row) for row in rows)
+        return tuple(_decode_event_row(row) for row in rows)
 
     def list_events_for_run_by_type(
         self, *, run_id: str, event_type: str, limit: int, operation_id: str | None = None
@@ -252,13 +260,18 @@ class SQLiteEventStore(ObservedEventCommands):
             """,
             (event_type, run_id, operation_id, operation_id, limit),
         ).fetchall()
-        return tuple(event_from_row(row) for row in rows)
+        return tuple(_decode_event_row(row) for row in rows)
+
+    def read_agent_relation_events(self, targets):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+
+        return read_agent_relation_events(self._connection, targets, dialect="sqlite", decode=_decode_event_row)
 
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
         return read_event_windows(
-            self._connection, windows, dialect='sqlite', decode=event_from_row
+            self._connection, windows, dialect='sqlite', decode=_decode_event_row
         )
 
     @retain_event_read
@@ -266,7 +279,7 @@ class SQLiteEventStore(ObservedEventCommands):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
 
         return read_exact_events(
-            self._connection, event_ids, dialect='sqlite', decode=event_from_row
+            self._connection, event_ids, dialect='sqlite', decode=_decode_event_row
         )
 
     @retain_event_read
@@ -426,7 +439,7 @@ def read_events_after(
             connection.close()
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
-    return tuple(event_from_row(row) for row in rows)
+    return tuple(_decode_event_row(row) for row in rows)
 
 
 def read_event_results_after(
@@ -587,7 +600,7 @@ def read_events_by_type_after(
             connection.close()
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
-    return tuple(event_from_row(row) for row in rows)
+    return tuple(_decode_event_row(row) for row in rows)
 
 
 def read_events_by_type(
@@ -882,68 +895,16 @@ def read_distinct_plugin_runtime_fallback_events(
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     if any(row["is_malformed_witness"] != 0 for row in rows):
         raise EventReadError(EVENT_READ_FAILED_REASON)
-    return tuple(event_from_row(row) for row in rows)
+    return tuple(_decode_event_row(row) for row in rows)
 
-
-def _events_by_type_from_connection(
-    connection: sqlite3.Connection,
-    *,
-    event_types: tuple[str, ...],
-    limit: int | None = None,
-    move_id: str | None = None,
-    invocation_id: str | None = None,
-    job_id: str | None = None,
-    run_id: str | None = None,
-    operation_id: str | None = None,
-    parent_operation_id: str | None = None,
-    capability_name: str | None = None,
-    after_sequence: int | None = None,
-) -> tuple[Event, ...]:
-    if limit is not None and (type(limit) is not int or not 1 <= limit <= 10001):
-        raise ValueError("event inventory limit is invalid.")
-    predicates, arguments = [], list(event_types)
-    for field, value in (
-        ("move_id", move_id),
-        ("invocation_id", invocation_id),
-        ("job_id", job_id),
-        ("run_id", run_id),
-        ("operation_id", operation_id),
-        ("parent_operation_id", parent_operation_id),
-        ("capability_name", capability_name),
-    ):
-        if value is not None:
-            require_non_empty(field, value)
-            predicates.append(
-                f" AND json_type(payload_json, '$.{field}') = 'text'"
-                f" AND json_extract(payload_json, '$.{field}') = ?"
-            )
-            arguments.append(value)
-    if after_sequence is not None:
-        if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
-            raise ValueError("event sequence boundary is invalid.")
-        predicates.append(" AND sequence > ?")
-        arguments.append(after_sequence)
-    if not event_types:
-        return ()
-    for event_type in event_types:
-        require_non_empty("event_type", event_type)
-
-    placeholders = ", ".join("?" for _ in event_types)
-    rows = connection.execute(
-        f"""
-        SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
-        FROM events
-        WHERE event_type IN ({placeholders})
-        """
-        + "".join(predicates)
-        + " ORDER BY sequence"
-        + (" LIMIT ?" if limit is not None else ""),
-        arguments if limit is None else (*arguments, limit),
-    ).fetchall()
-    return tuple(event_from_row(row) for row in rows)
 
 
 def event_from_row(row: sqlite3.Row) -> Event:
+    # Generic event payloads can contain prompt text; retain them only inside
+    # the caller-owned phase, never in a process-wide decoder memo.
+    return _decode_event_row(row)
+
+def _decode_event_row(row) -> Event:
     try:
         payload = validate_decoded_payload(decode_json(row["payload_json"]))
     except JsonCodecError as exc:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -41,6 +42,12 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
 
 __all__: tuple[str, ...] = ()
 
+if TYPE_CHECKING:
+    from .coordination import (
+        _PreparedMemoryObserveProfileCoordination,
+        _PreparedMemoryRecallProfileCoordination,
+    )
+
 
 def _prepare_profile_coordination_route(
     *,
@@ -58,6 +65,7 @@ def _prepare_profile_coordination_route(
     observe_coordination_factory: type,
     binding: AgentRunMemoryAwareBinding | None = None,
     authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
+    storage_session=None,
 ) -> tuple[object, object]:
     """Join one closed identity through its exact legacy or sequential route."""
 
@@ -150,6 +158,7 @@ def _prepare_profile_coordination_route(
             participant_seals=recall_participant_seals,
             plan=recall_plan,
             legacy_backed=legacy_backed,
+            storage_session=storage_session,
         )
         _join_finalized_caller_route(
             capsule=observe_capsule,
@@ -158,6 +167,7 @@ def _prepare_profile_coordination_route(
             participant_seals=observe_participant_seals,
             plan=observe_plan,
             legacy_backed=legacy_backed,
+            storage_session=storage_session,
         )
         recall_coordination = recall_coordination_factory(
             _guard=prepared_guard,
@@ -172,6 +182,7 @@ def _prepare_profile_coordination_route(
             binding=binding,
             authority_scope=authority_scope,
             plan=recall_plan,
+            storage_session=storage_session,
         )
         observe_coordination = observe_coordination_factory(
             _guard=prepared_guard,
@@ -186,9 +197,10 @@ def _prepare_profile_coordination_route(
             binding=binding,
             authority_scope=authority_scope,
             plan=observe_plan,
+            storage_session=storage_session,
         )
-        recall_coordination._revalidate_ready()
-        observe_coordination._revalidate_ready()
+        recall_coordination._revalidate_ready(storage_session=storage_session)
+        observe_coordination._revalidate_ready(storage_session=storage_session)
         return recall_coordination, observe_coordination
     except BaseException as error:
         _revoke_failed_profile_coordination_no_raise(
@@ -219,6 +231,7 @@ def _bind_prepared_coordination_route(
     | tuple[_MemoryObserveParticipantCallerSeal, ...],
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     legacy_backed: bool,
+    storage_session=None,
 ) -> None:
     if legacy_backed:
         binding, authority_scope = _legacy_pair(execution_identity, plan)
@@ -237,6 +250,7 @@ def _bind_prepared_coordination_route(
         execution_identity=execution_identity,
         caller_seal=caller_seal,
         participant_seals=participant_seals,
+        storage_session=storage_session,
     )
 
 
@@ -249,6 +263,7 @@ def _join_finalized_caller_route(
     | tuple[_MemoryObserveParticipantCallerSeal, ...],
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     legacy_backed: bool,
+    storage_session=None,
 ) -> None:
     if legacy_backed:
         binding, authority_scope = _legacy_pair(execution_identity, plan)
@@ -263,6 +278,7 @@ def _join_finalized_caller_route(
         execution_identity=execution_identity,
         caller_seal=caller_seal,
         participant_seals=participant_seals,
+        storage_session=storage_session,
     )
 
 
@@ -299,6 +315,7 @@ def _revalidate_prepared_coordination_route(
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     legacy_backed: bool,
     runtime_observation=None,
+    storage_session=None,
 ) -> None:
     if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
         raise _unavailable()
@@ -334,6 +351,7 @@ def _revalidate_prepared_coordination_route(
         participant_seals=participant_seals,
         final_plan=plan,
         runtime_observation=runtime_observation,
+        storage_session=storage_session,
     )
 
 
@@ -403,3 +421,55 @@ def _legacy_pair(
     if plan is not recall_plan and plan is not observe_plan:
         raise ValueError("Memory coordination plan is outside the legacy execution identity.")
     return binding, authority_scope
+
+
+def _prepare_memory_profile_plan_coordinations_for_execution_identity(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
+    recall_admitted: _AdmittedMemoryRecallProfilePlan,
+    observe_admitted: _AdmittedMemoryObserveProfilePlan,
+    recall_caller_seal: _FinalizedMemoryRecallCallerSeal,
+    observe_caller_seal: _FinalizedMemoryObserveCallerSeal,
+    binding: AgentRunMemoryAwareBinding | None = None,
+    authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
+    storage_session=None,
+) -> tuple[
+    _PreparedMemoryRecallProfileCoordination,
+    _PreparedMemoryObserveProfileCoordination,
+]:
+    """Join one exact closed execution identity to both admitted Memory lanes."""
+    from .coordination import (
+        _PAIR_IDENTITY_GUARD,
+        _PREPARED_COORDINATION_GUARD,
+        _MemoryProfileCoordinationPairIdentity,
+        _PreparedMemoryObserveProfileCoordination,
+        _PreparedMemoryRecallProfileCoordination,
+    )
+
+    recall, observe = _prepare_profile_coordination_route(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        execution_identity=execution_identity,
+        recall_admitted=recall_admitted,
+        observe_admitted=observe_admitted,
+        recall_caller_seal=recall_caller_seal,
+        observe_caller_seal=observe_caller_seal,
+        pair_identity=_MemoryProfileCoordinationPairIdentity(_guard=_PAIR_IDENTITY_GUARD),
+        prepared_guard=_PREPARED_COORDINATION_GUARD,
+        recall_coordination_factory=_PreparedMemoryRecallProfileCoordination,
+        observe_coordination_factory=_PreparedMemoryObserveProfileCoordination,
+        binding=binding,
+        authority_scope=authority_scope,
+        storage_session=storage_session,
+    )
+    if (
+        type(recall) is not _PreparedMemoryRecallProfileCoordination
+        or type(observe) is not _PreparedMemoryObserveProfileCoordination
+    ):
+        _revoke_failed_profile_coordination_no_raise(recall, observe)
+        raise _unavailable()
+    return recall, observe

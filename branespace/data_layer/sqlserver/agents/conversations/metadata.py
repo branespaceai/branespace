@@ -16,7 +16,6 @@ from branespace.data_layer.sqlserver.agents.conversations.queries import (
     SELECT_SESSION,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
-from branespace.data_layer.sqlserver.extensions.runtime import _type_key
 from branespace.data_layer.sqlserver.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryReader
 from branespace.data_layer.sqlserver.substrate.events import _event
@@ -51,6 +50,7 @@ class SQLServerConversationMetadataStore:
 
     def read_context_operation_candidates(self, **values):
         parameters = context_operation_parameters(**values)
+        summaries = parameters.pop("context_summaries")
         fields = (
             ("conversation_id", "context_conversation"),
             ("model_target.provider_id", "context_provider"),
@@ -80,10 +80,18 @@ class SQLServerConversationMetadataStore:
                 )
         if parameters["context_before"] is not None:
             predicates.append("sequence < %(context_before)s")
+        if summaries:
+            from branespace.data_layer.agent_custody.inputs.context_operations import (
+                summary_candidate_predicate,
+            )
+
+            predicates.append(summary_candidate_predicate("sqlserver"))
         records = rows(
             self._connection,
             "SELECT TOP (%(context_limit)s) sequence,id,event_type,actor_id,source,payload_json,created_at "
-            "FROM events WHERE " + " AND ".join(predicates) + " ORDER BY sequence DESC",
+            "FROM events context_operation WHERE "
+            + " AND ".join(predicates)
+            + " ORDER BY sequence DESC",
             parameters,
         )
         return tuple(_event(record) for record in records)
@@ -91,45 +99,15 @@ class SQLServerConversationMetadataStore:
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
     ) -> tuple[int, int]:
-        values = {
-            f"kind_{index}": require_non_empty("event_type", value)
-            for index, value in enumerate(event_types)
-        }
-        predicate = (
-            "event_type IN (" + ",".join(f"%({name})s" for name in values) + ")"
-            if values
-            else "1=0"
-        )
-        values |= {
-            "feedback": require_non_empty("feedback_event_type", feedback_event_type),
-            "job_type": require_non_empty("projection_job_type", projection_job_type),
-        }
-        values["job_type_key"] = _type_key(values["job_type"])
-        result = row(
+        from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
+
+        return read_watermarks(
             self._connection,
-            (
-                f"SELECT (SELECT COALESCE(MAX(sequence),0) FROM events WHERE "
-                f"{predicate}"
-                f") AS corpus_revision, (SELECT COALESCE(MAX(sequence),0) FROM events WHERE "
-                f"event_type=%(feedback)s) AS feedback_revision, (SELECT "
-                f"COALESCE(MAX(e.sequence),0) FROM events e JOIN jobs j ON j.id=CASE WHEN "
-                f"(LEN((([__core__].core_json_scalar(e.payload_json,N'$',N'job_id',N'1,2,3') "
-                f"COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=36 THEN "
-                f"([__core__].core_json_scalar(e.payload_json,N'$',N'job_id',N'1,2,3') COLLATE "
-                f"Latin1_General_100_BIN2_UTF8) END WHERE e.source='kernel.runtime' AND ((CASE "
-                f"[__core__].core_json_type(e.payload_json,N'$',N'job_id') WHEN 0 THEN 'null' "
-                f"WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' WHEN 4 THEN "
-                f"'array' WHEN 5 THEN 'object' END)='string') AND e.event_type IN "
-                f"('kernel.job.created','kernel.job.state_changed') AND "
-                f"j.job_type_key=%(job_type_key)s AND (CASE WHEN "
-                f"CONVERT(varbinary(max),j.job_type)=CONVERT(varbinary(max),%(job_type)s) THEN "
-                f"0 WHEN j.job_type IS NULL OR %(job_type)s IS NULL THEN NULL ELSE 1 END)=0) AS "
-                f"projection_revision "
-            ),
-            values,
+            dialect="sqlserver",
+            event_types=event_types,
+            feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type,
         )
-        non_feedback = max(result["corpus_revision"], result["projection_revision"])
-        return max(non_feedback, result["feedback_revision"]), non_feedback
 
     def latest_metadata_events(self, conversation_id: str):
         return tuple(

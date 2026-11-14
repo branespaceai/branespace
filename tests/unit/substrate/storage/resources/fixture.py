@@ -21,7 +21,7 @@ class NativeHandle:
 
 
 class Transports:
-    def __init__(self, *, wait_timeout=2.0):
+    def __init__(self, *, wait_timeout=2.0, root_capacity=2):
         self.lock = Lock()
         self.binding = ("selected-store", "credential-generation-1")
         self.handles = []
@@ -29,7 +29,8 @@ class Transports:
         self.fail_open = False
         self.on_open = None
         self.owner = ConnectionOwner(
-            binding=lambda: self.binding, opener=self.open, wait_timeout=wait_timeout
+            binding=lambda: self.binding, opener=self.open, wait_timeout=wait_timeout,
+            root_capacity=root_capacity,
         )
 
     @contextmanager

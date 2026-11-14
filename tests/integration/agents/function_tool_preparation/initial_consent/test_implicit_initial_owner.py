@@ -116,6 +116,8 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
         with (
             patch(initial_fixture._PRESENTER) as terminal,
             patch.object(owner_module, "_apply_verified_web_initial_challenge_decision") as signed,
+            patch.object(fixture.owner, "_read_current",
+                         side_effect=AssertionError("challenge access must join its writer")),
         ):
             result = fixture.owner.consume_web_without_effect_delegation()
             terminal.assert_not_called()
@@ -147,6 +149,39 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
             fixture.owner.consume_web_without_effect_delegation()
         self.assertEqual(fixture.h.events.list_events(), before)
         self.assert_no_effects(fixture)
+
+    def test_owner_construction_defers_binding_read_to_authority_capture(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        constructor = owner_module.FunctionToolInitialRunOwner.__init__
+        visits = []
+
+        def construct(owner, **kwargs):
+            counter = StorageVisitCounter()
+            with counter.capture():
+                constructor(owner, **kwargs)
+            visits.append(counter.snapshot()["visits"])
+
+        with patch.object(owner_module.FunctionToolInitialRunOwner, "__init__", construct):
+            fixture = self.fixture()
+        self.assertEqual(visits, [0])
+        self.assert_no_effects(fixture)
+
+    def test_presenter_revoked_after_construction_refuses_challenge_write(self):
+        prepare = owner_module.FunctionToolInitialRunOwner._prepare
+
+        def revoke_then_prepare(owner):
+            context = owner._prepared.computer._web_presenter_context_for_operation_approval()
+            context.registry.close()
+            return prepare(owner)
+
+        with (
+            patch.object(owner_module.FunctionToolInitialRunOwner, "_prepare", revoke_then_prepare),
+            patch.object(owner_module, "prepare_durable_sequential_run_challenge") as write,
+            self.assertRaises(FunctionToolInitialOwnerUnavailable),
+        ):
+            self.fixture()
+        write.assert_not_called()
 
     def test_every_exact_grant_is_rechecked_after_eligibility_without_promotion(self):
         for role in ("agent_use", "leaf_effect", "model_tools", "conversation_context"):

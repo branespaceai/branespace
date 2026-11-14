@@ -151,7 +151,10 @@ class SQLServerPersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
         with (
+            fence_local_storage_mutation(before.identity),
             open_connection(self._operator, maintenance=True) as connection,
             _initialization_lock(connection, self._operator.namespace) as lease,
         ):
@@ -217,31 +220,34 @@ class SQLServerPersonalCoreBackup:
         self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryStore
-        from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        if (
-            type(enrollment) is not CoreAnchorEnrollment
-            or enrollment.identity != self._revision.identity
-        ):
-            raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
-        with (
-            open_connection(self._operator, maintenance=True) as connection,
-            _initialization_lock(connection, self._operator.namespace),
-        ):
-            _require_personal_namespace(connection)
-            transactions = SQLServerUnitOfWork(connection)
-            with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(
-                    connection,
-                    self._revision,
-                    transactions=transactions,
-                    migrations=self._migrations,
-                )
-                require_maintenance_privileges(connection, self._runtime)
-                return SQLServerHistoryStore(connection, transactions).enroll_anchor(
-                    enrollment, scope=scope
-                )
+        with fence_local_storage_mutation(self._revision.identity):
+            from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryStore
+            from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+
+            if (
+                type(enrollment) is not CoreAnchorEnrollment
+                or enrollment.identity != self._revision.identity
+            ):
+                raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
+            with (
+                open_connection(self._operator, maintenance=True) as connection,
+                _initialization_lock(connection, self._operator.namespace),
+            ):
+                _require_personal_namespace(connection)
+                transactions = SQLServerUnitOfWork(connection)
+                with transactions.transaction(defer_unstarted=True) as scope:
+                    require_selected_revision(
+                        connection,
+                        self._revision,
+                        transactions=transactions,
+                        migrations=self._migrations,
+                    )
+                    require_maintenance_privileges(connection, self._runtime)
+                    return SQLServerHistoryStore(connection, transactions).enroll_anchor(
+                        enrollment, scope=scope
+                    )
 
     def capture(self, *, expected_history, native_tool_directory, archive_path, boundary=None):
         return self._capture(expected_history, native_tool_directory, archive_path, boundary)

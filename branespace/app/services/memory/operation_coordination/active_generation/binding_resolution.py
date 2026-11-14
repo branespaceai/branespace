@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from contextlib import suppress
+from dataclasses import dataclass
 from inspect import getattr_static
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ from branespace.app.services.extensions.runtime import (
     MemoryActiveGenerationPinResolverReference,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
+)
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
 )
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
@@ -121,14 +125,37 @@ def _current_memory_profile_runtime_evidence(
     provider_currentness: _MemoryProviderRuntimeCurrentness,
     *,
     _source_discovery: SourcePluginDiscovery | None = None,
+    runtime_observation=None,
+    host_observations=None,
 ) -> _MemoryRuntimeEvidence:
-    fence.revalidate()
+    if runtime_observation is None:
+        published = provider_currentness._published
+        publications = (*fence.admission_lease._runtime_publications(),
+                        None if published is None else published[0])
+        boundary = (observe_runtime_publications(publications) if host_observations is None
+                    else host_observations.host_runtime(publications))
+        with boundary as observation:
+            return _validated_memory_profile_runtime_evidence(
+                fence, provider_currentness, _source_discovery=_source_discovery,
+                runtime_observation=observation,
+            )
+    return _validated_memory_profile_runtime_evidence(
+        fence, provider_currentness, _source_discovery=_source_discovery,
+        runtime_observation=runtime_observation,
+    )
+
+
+def _validated_memory_profile_runtime_evidence(
+    fence, provider_currentness, *, _source_discovery, runtime_observation,
+) -> _MemoryRuntimeEvidence:
+    fence.revalidate(runtime_observation=runtime_observation)
     provider_evidence = _memory_provider_runtime_evidence_from_currentness(
         runtime_snapshot=fence.runtime,
         currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        runtime_observation=runtime_observation,
     )
-    fence.revalidate()
+    fence.revalidate(runtime_observation=runtime_observation)
     return _compose_memory_runtime_evidence(
         caller_activation=fence.caller_activation,
         provider_evidence=provider_evidence,
@@ -173,6 +200,35 @@ def _require_memory_profile_selected_resolver_current(
         raise _pin_unavailable()
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryProfileCallbackCurrentness:
+    """Closed Memory host validation that joins an embedding metadata read."""
+
+    fence: _MemoryProfileAdmissionFence
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection
+    provider_currentness: _MemoryProviderRuntimeCurrentness
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None
+    evidence: _MemoryRuntimeEvidence
+    selected_resolver: MemoryActiveGenerationPinResolverReference
+    selected_resolver_callable: Callable[[Any, Any], Any]
+
+    @property
+    def runtime(self):
+        return self.fence.runtime
+
+    def require_in_session(self, session):
+        _revalidate_memory_profile_callback_host(
+            fence=self.fence, selection=self.selection,
+            provider_currentness=self.provider_currentness,
+            retention_currentness=self.retention_currentness, evidence=self.evidence,
+            selected_resolver=self.selected_resolver,
+            selected_resolver_callable=self.selected_resolver_callable, storage_session=session,
+        )
+
+    def __call__(self):
+        self.require_in_session(None)
+
+
 def _revalidate_memory_profile_callback_host(
     *,
     fence: _MemoryProfileAdmissionFence,
@@ -182,13 +238,41 @@ def _revalidate_memory_profile_callback_host(
     evidence: _MemoryRuntimeEvidence,
     selected_resolver: MemoryActiveGenerationPinResolverReference,
     selected_resolver_callable: Callable[[Any, Any], Any],
+    storage_session=None,
+    host_observations=None,
 ) -> None:
     """Revalidate the complete callback-free host route at a plugin boundary."""
 
-    fence.revalidate()
-    discovery = discover_source_plugins(fence.plugin_source_roots)
+    published = provider_currentness._published
+    publications = (*fence.admission_lease._runtime_publications(),
+                    None if published is None else published[0])
+    if host_observations is not None and storage_session is not None:
+        raise _pin_unavailable()
+    boundary = (observe_runtime_publications(publications, storage_session=storage_session)
+                if host_observations is None else host_observations.host_runtime(publications))
+    with boundary as observation:
+        _validate_memory_profile_callback_host(
+            fence=fence, selection=selection, provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness, evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+            runtime_observation=observation,
+        )
+
+
+def _validate_memory_profile_callback_host(
+    *, fence, selection, provider_currentness, retention_currentness, evidence,
+    selected_resolver, selected_resolver_callable, runtime_observation,
+) -> None:
+    """Pure host validation; the observation cannot escape this boundary."""
+
+    fence.revalidate(runtime_observation=runtime_observation)
+    publication = fence.runtime._publication_metadata
+    discovery = (discover_source_plugins(fence.plugin_source_roots) if publication is None
+                 else publication.host_source_inputs()[0])
     current = _current_memory_profile_runtime_evidence(
-        fence, provider_currentness, _source_discovery=discovery
+        fence, provider_currentness, _source_discovery=discovery,
+        runtime_observation=runtime_observation,
     )
     if current != evidence:
         raise _pin_unavailable()
@@ -214,10 +298,11 @@ def _revalidate_memory_profile_callback_host(
                 dependency=dependency,
                 currentness=retention_currentness,
                 _source_discovery=discovery,
+                runtime_observation=runtime_observation,
             )
     else:
         raise _pin_unavailable()
-    fence.revalidate()
+    fence.revalidate(runtime_observation=runtime_observation)
 
 
 def _resolve_prebinding_runtime_evidence(
@@ -724,6 +809,19 @@ def _resolve_desired_embedding_selection(
     evidence: _MemoryRuntimeEvidence,
 ) -> tuple[str, str, str]:
     publication = runtime_snapshot._publication_metadata
+    if publication is not None:
+        from branespace.app.services.memory.operation_coordination.plans.retention_dependencies import (
+            _memory_model_selection_in_storage,
+        )
+
+        with (publication.storage_provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+              owner.admitted_read() as (session, _)):
+            selector, revision = _memory_model_selection_in_storage(
+                home=home, source_roots=plugin_source_roots,
+                memory_activation=evidence.provider_activation, capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                runtime_snapshot=runtime_snapshot, session=session,
+            )
+        return selector.provider_id, selector.model_id, revision
     provider = None if publication is None else publication.storage_provider
     artifact = resolve_activated_plugin_settings_schema(
         home=home,

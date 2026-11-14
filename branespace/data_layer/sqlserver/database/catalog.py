@@ -129,6 +129,7 @@ def read_catalog(connection, *, record_tables=(), tables=None, functions=None):
     if any(
         c["data_type"]
         not in {
+            "varchar",
             "nvarchar",
             "nchar",
             "bigint",
@@ -151,7 +152,7 @@ def read_catalog(connection, *, record_tables=(), tables=None, functions=None):
             )
         )
         or (
-            c["data_type"] in {"nvarchar", "nchar"}
+            c["data_type"] in {"varchar", "nvarchar", "nchar"}
             and c["collation_name"] != "Latin1_General_100_BIN2_UTF8"
         )
         for c in columns

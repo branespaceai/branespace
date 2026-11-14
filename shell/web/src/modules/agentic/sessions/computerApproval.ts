@@ -9,7 +9,7 @@ const COMPUTER_OPERATION_POLL_MS = 500;
 const COMPUTER_OPERATION_FAILURE_POLL_MAX_MS = 5_000;
 const COMPUTER_OPERATION_APPROVAL_TITLE = "Allow this computer operation?";
 const COMPUTER_OPERATION_APPROVAL_COPY =
-  "The agent is paused. This command can change files, install software, use network devices, or cause a physical-world effect. Review it carefully; approval applies once to this operation only.";
+  "Can change files and access networks or devices; approval applies once to this exact command.";
 
 
 type ComputerOperationApprovalIssue =
@@ -32,6 +32,7 @@ export class ComputerApprovalController {
   #computerOperationPollDelay = COMPUTER_OPERATION_POLL_MS;
   #checkApproval: HTMLButtonElement | undefined;
   #approvalTurnId: string | null = null;
+  #discoveryStarted = false;
   #computerOperationRequest: BoundedRequest | undefined;
   #pendingComputerOperation: AgentSessionComputerOperationApproval | undefined;
   #computerOperationApprovalIssue: ComputerOperationApprovalIssue | undefined;
@@ -54,12 +55,20 @@ export class ComputerApprovalController {
     if (activeTurnId !== this.#approvalTurnId) {
       this.clearComputerOperationApproval();
       this.#approvalTurnId = activeTurnId;
+      this.#discoveryStarted = false;
     }
     // Function-tool Runs retain independently approved native computer operations.
     if (activeTurnId === null) {
       this.clearComputerOperationApproval();
       return;
     }
+    // Acceptance and context preparation cannot produce a computer operation.
+    // The existing session stream/poll starts discovery when its Run is bound.
+    // Once started, retain independent pending/unknown reviews even if a later
+    // snapshot is incomplete. Missing turn rows keep the conservative path.
+    const turn = view.turns.find(item => item.turnId === activeTurnId);
+    if (!this.#discoveryStarted && turn?.runId === null) return;
+    this.#discoveryStarted = true;
     // A session snapshot is not proof that approval-read availability changed.
     // Keep the existing request or delay instead of amplifying stream updates.
     if (this.#computerOperationPollTimer === undefined && this.#computerOperationRequest === undefined) {
@@ -365,7 +374,7 @@ export function renderComputerOperationApproval(
       : expiry.toLocaleString();
     elements.operationApproval.dataset.approvalId = operation.approvalId;
   }
-  setComputerOperationApprovalStatus(elements, "Waiting for your decision.");
+  setComputerOperationApprovalStatus(elements, "");
   if (elements.approveOperation.disabled) elements.approveOperation.disabled = false;
   if (elements.denyOperation.disabled) elements.denyOperation.disabled = false;
   if (elements.operationApproval.hidden) elements.operationApproval.hidden = false;

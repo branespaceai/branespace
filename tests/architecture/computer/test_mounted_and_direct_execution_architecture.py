@@ -91,6 +91,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-159/160: command-local MCP catalog and authorization observations.
             Path("app/services/governance/connections/catalog/authority.py"),
             Path("app/services/governance/connections/catalog/client_options.py"),
+            # Catalog refresh selects the current published comparison path.
+            Path("app/services/governance/connections/catalog/discovery.py"),
             Path("app/services/governance/connections/catalog/runtime_observation.py"),
             Path("app/services/governance/connections/catalog/sources.py"),
             # ADR-016/118, amended by ADR-159: exact mounted generation invalidation.
@@ -130,6 +132,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     False,
                 ),
                 ("app/services/relevance/query/invocations.py", "_matches_host_identity", False),
+                (
+                    "app/services/governance/connections/catalog/discovery.py",
+                    "loading_result_for_host",
+                    True,
+                ),
+                (
+                    "app/services/governance/connections/catalog/discovery.py",
+                    "_MountedPluginRuntimeHostIdentity",
+                    False,
+                ),
+                (
+                    "app/services/governance/connections/catalog/discovery.py",
+                    "_matches_host_identity",
+                    False,
+                ),
                 ("app/services/unadmitted.py", "loading_result_for_host", False),
             ):
                 path = root / relative_path

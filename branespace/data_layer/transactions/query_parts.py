@@ -6,6 +6,7 @@ canonical rows. Oracle and SQL Server retain separate owner join plans.
 
 import re
 from collections.abc import Mapping
+from functools import lru_cache
 
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 
@@ -49,15 +50,20 @@ def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
         return sql + (f" FETCH FIRST {limit} ROWS ONLY" if dialect == "oracle" else f" LIMIT {limit}")
 
     join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+    candidate_hint = ("/*+ LEADING(p r) USE_NL(r) INDEX(p relation_participants_target_idx) INDEX(r) */ "
+                      if dialect == "oracle" else "")
+    graph_hint = ("/*+ LEADING(o n c r e p) USE_NL(n c r e p) "
+                  "INDEX(o) INDEX(n) INDEX(c) INDEX(r) INDEX(e) INDEX(p) */ "
+                  if dialect == "oracle" else "")
     candidates = bounded(
-        f"SELECT r.id FROM {table('relation_participants')} p {join} {table('relations')} r "
+        f"SELECT {candidate_hint}r.id FROM {table('relation_participants')} p {join} {table('relations')} r "
         "ON r.id=p.relation_id WHERE p.target_type='brane' AND p.role='resource' "
         f"AND p.target_id={bind('resource_id')} AND r.relation_type={bind('kind')}", 2,
     )
     fields = [f"o.{name} AS owned_{name}" for name in ownership_fields]
     fields += [f"{alias}.{name} AS {alias}_{name}" for alias, names in fact_columns.items() for name in names]
     query = bounded(
-        "SELECT " + ",".join(fields) + ","
+        "SELECT " + graph_hint + ",".join(fields) + ","
         "(SELECT COUNT(*) FROM ownership_candidates) AS candidate_count,"
         "(SELECT MIN(id) FROM ownership_candidates) AS candidate_id "
         f"FROM {table('resource_ownerships')} o "
@@ -70,6 +76,22 @@ def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
         f"AND o.private_space_id={bind('private_space_id')} ORDER BY p.position", 4,
     )
     return "WITH ownership_candidates AS (" + candidates + ") " + query
+
+
+def oracle_keyed_hint(expressions):
+    """Keep exact payload joins driven by the owner's finite scalar key set.
+
+    Only simple qualified columns identify payload aliases. Other expressions
+    and subqueries keep their own plans; all fragments come from closed adapters.
+    """
+    aliases = dict.fromkeys(
+        match[1] for expression in expressions
+        if (match := re.fullmatch(r"([A-Za-z][A-Za-z0-9_]*)\.[A-Za-z][A-Za-z0-9_]*", expression))
+        and match[1] != "k"
+    )
+    return "/*+ LEADING(k) " + " ".join(
+        f"USE_NL({alias}) INDEX({alias})" for alias in aliases
+    ) + " */ "
 
 
 def _owner_statement(ctes, owners, *, dialect, maximum_rows):
@@ -108,7 +130,9 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
     for name, selection, joins in selections:
         fields = (selection.get(column, "NULL") + " AS " + column for column in columns)
         branches.append(
-            "SELECT k.record_role,k.record_key,k.record_position,"
+            "SELECT "
+            + (oracle_keyed_hint(selection.values()) if dialect == "oracle" else "")
+            + "k.record_role,k.record_key,k.record_position,"
             + ",".join(fields)
             + " FROM "
             + name
@@ -125,50 +149,59 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
         + " UNION ALL ".join(branches)
         + (
             ") AS phase_owners" if dialect == "sqlserver" else
-            f") FETCH FIRST {maximum_rows + 1} ROWS ONLY"
+            ") FETCH FIRST :closed_maximum_rows ROWS ONLY"
         )
     )
 
 
 def statement(parts, *, dialect, maximum_rows):
+    """Bind fresh values to a bounded memo of trusted SQL shapes only.
+
+    Parameters never enter the memo, including scalar IDs and JSON selectors.
+    Every execution still reads the caller's current native snapshot. Reusing
+    this compiler output changes neither row bounds nor duplicate evidence.
+    """
+    parameters, shape = {}, []
+    for part in parts:
+        if type(part) not in (tuple, list) or len(part) != 5:
+            raise ValueError
+        *fragments, values = part
+        if set(parameters).intersection(values):
+            raise ValueError
+        parameters.update(values)
+        shape.append(tuple(tuple(fragment) for fragment in fragments))
+    if dialect == "oracle":
+        if "closed_maximum_rows" in parameters:
+            raise ValueError("Closed acquisition bound collides with an owner.")
+        parameters["closed_maximum_rows"] = maximum_rows + 1
+    return _compiled_statement(tuple(shape), dialect, maximum_rows), parameters
+
+
+@lru_cache(maxsize=128)
+def _compiled_statement(parts, dialect, maximum_rows):
     if type(maximum_rows) is not int or maximum_rows < 1:
         raise ValueError("Closed acquisition bound is invalid.")
     if dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
         raise ValueError
-    ctes, keys, columns, joins, parameters, owners = [], [], [], [], {}, []
-    for part in parts:
-        if type(part) not in (tuple, list) or len(part) != 5:
-            raise ValueError
-        part_ctes, part_keys, part_columns, part_joins, part_parameters = part
-        if set(parameters).intersection(part_parameters):
-            raise ValueError
+    ctes, keys, columns, joins, owners = [], [], [], [], []
+    for part_ctes, part_keys, part_columns, part_joins in parts:
         ctes.extend(part_ctes)
         keys.extend(part_keys)
         selected = tuple(
-            column
-            for column in part_columns
+            column for column in part_columns
             if column not in ("k.record_role", "k.record_key", "k.record_position")
         )
         columns.extend(selected)
         joins.extend(part_joins)
-        parameters.update(part_parameters)
         owners.append((part_keys, selected, part_joins))
     if not ctes or not keys or not columns:
         raise ValueError
     if dialect in ("oracle", "sqlserver"):
-        return _owner_statement(ctes, owners, dialect=dialect, maximum_rows=maximum_rows), parameters
+        return _owner_statement(ctes, owners, dialect=dialect, maximum_rows=maximum_rows)
     ctes.append("closed_keys AS (" + " UNION ".join(keys) + ")")
-    sql = (
-        "WITH "
-        + ", ".join(ctes)
-        + " SELECT "
-        + "k.record_role,k.record_key,k.record_position,"
-        + ",".join(columns)
-        + " FROM closed_keys k "
-        + " ".join(joins)
-    )
-    sql += f" LIMIT {maximum_rows + 1}"
-    return sql, parameters
+    return ("WITH " + ", ".join(ctes) + " SELECT "
+            "k.record_role,k.record_key,k.record_position," + ",".join(columns)
+            + " FROM closed_keys k " + " ".join(joins) + f" LIMIT {maximum_rows + 1}")
 
 
 

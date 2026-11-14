@@ -125,7 +125,10 @@ class SQLiteResourceOwnershipStore:
             )
 
     def restored_exclusions(self):
-        return excluded_conversation_ids(self._connection, self._transactions)
+        return read_observed_record(
+            self, participant="ownership", key=("restored_exclusions",),
+            read=lambda: excluded_conversation_ids(self._connection, self._transactions),
+        )
 
     def get_owned_many(self, resource_ids, principal_scope):
         from branespace.data_layer.transactions.fact_readers import read_owned_records

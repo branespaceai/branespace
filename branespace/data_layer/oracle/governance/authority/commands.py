@@ -11,6 +11,7 @@ from oracledb import Connection
 
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -47,6 +48,10 @@ class OracleCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: OracleUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
+
+    def _write(self, statement, parameters):
+        with repository_write(self, self._transactions._scope):
+            return execute(self._connection, statement, parameters)
 
     def get(
         self, *, scope: CommandIdempotencyScope, idempotency_key: str
@@ -106,8 +111,7 @@ class OracleCommandIdempotencyRegistry:
             updated_at=normalized_now,
             expires_at=normalized_expires,
         )
-        execute(
-            self._connection,
+        self._write(
             "DELETE FROM command_idempotency WHERE expires_at <= :now",
             {"now": normalized_now},
         )
@@ -124,8 +128,7 @@ class OracleCommandIdempotencyRegistry:
                 else "idempotency key already has matching request.",
             )
         parameters = _parameters(record)
-        execute(
-            self._connection,
+        self._write(
             """
             INSERT INTO command_idempotency (
                 storage_key, command_name, command_origin, authority_scope,
@@ -257,8 +260,7 @@ class OracleCommandIdempotencyRegistry:
             raise CommandIdempotencyValidationError(
                 "command idempotency reservation is no longer current."
             )
-        count = execute(
-            self._connection,
+        count = self._write(
             """
             UPDATE command_idempotency SET state=:state,
                 selected_provider_id=:selected_provider_id, invocation_id=:invocation_id,

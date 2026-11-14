@@ -67,8 +67,11 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
     from branespace.data_layer.transactions.query_parts import statement
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
-    if (type(grants) is not tuple or any(type(grant) is not ScopedPermissionGrant for grant in grants)
-            or len(set(grants)) != len(grants)):
+    if (
+        type(grants) is not tuple
+        or any(type(grant) is not ScopedPermissionGrant for grant in grants)
+        or len(set(grants)) != len(grants)
+    ):
         raise ValueError("Scoped grant selectors are invalid.")
     for grant in grants:
         grant.__post_init__()
@@ -87,19 +90,34 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
         raise ValueError("Scoped grant acquisition changed its native owner.")
     result = []
     for offset in range(0, len(grants), 8):
-        selectors = grants[offset:offset + 8]
+        selectors = grants[offset : offset + 8]
         known = tuple(None if scope is None else scope.known(grant) for grant in selectors)
         parts = []
         for index, (grant, retained) in enumerate(zip(selectors, known, strict=True)):
             prefix = f"authority_grant_{index}_"
             raw = [] if scope is None else [components.head_parts(grant=grant)]
-            raw.append(components.grants.current_grant_query_parts(
-                grant, known_head=None if scope is None else (-1, -1) if retained is None else retained.head,
-            ))
+            raw.append(
+                components.grants.current_grant_query_parts(
+                    grant,
+                    known_head=None
+                    if scope is None
+                    else (-1, -1)
+                    if retained is None
+                    else retained.head,
+                )
+            )
             for part in raw:
-                part = (part[0], [key.replace("SELECT 'operation_grant','1',NULL",
-                    "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position")
-                    for key in part[1]], *part[2:])
+                part = (
+                    part[0],
+                    [
+                        key.replace(
+                            "SELECT 'operation_grant','1',NULL",
+                            "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
+                        )
+                        for key in part[1]
+                    ],
+                    *part[2:],
+                )
                 part = _authority_rename(part, "retention_", prefix + "retention_")
                 parts.append(_authority_rename(part, "operation_", prefix))
         sql, values = statement(parts, dialect=dialect, maximum_rows=24)
@@ -113,32 +131,111 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
             for ordinal, row in enumerate(rows):
                 if row["record_role"].startswith(prefix):
                     remaining.remove(ordinal)
-                    value = {key.removeprefix(prefix): item for key, item in row.items()
-                             if key.startswith(prefix)}
+                    value = {
+                        key.removeprefix(prefix): item
+                        for key, item in row.items()
+                        if key.startswith(prefix)
+                    }
                     value.update((key, row[key]) for key in ("record_key", "record_position"))
                     role = row["record_role"].removeprefix(prefix)
-                    value["record_role"] = role if role.startswith("retention_") else "operation_" + role
+                    value["record_role"] = (
+                        role if role.startswith("retention_") else "operation_" + role
+                    )
                     # Original grant payload columns use operation_grant_*.
-                    value = {(key if key.startswith("retention_") or key.startswith("record_")
-                              else "operation_" + key): item for key, item in value.items()}
+                    value = {
+                        (
+                            key
+                            if key.startswith("retention_") or key.startswith("record_")
+                            else "operation_" + key
+                        ): item
+                        for key, item in value.items()
+                    }
                     selected.append(value)
             heads = tuple(row for row in selected if row["record_role"].startswith("retention_"))
-            payload = tuple(row for row in selected if not row["record_role"].startswith("retention_"))
+            payload = tuple(
+                row for row in selected if not row["record_role"].startswith("retention_")
+            )
             if scope is None:
                 result.append(components.grants.decode_current_grant_records(payload, grant))
             else:
                 _, head = decode_heads(heads, grant=grant)
-                result.append(grant_value(
-                    scope, grant, head, retained, payload, components.grants.decode_current_grant_records,
-                ))
+                result.append(
+                    grant_value(
+                        scope,
+                        grant,
+                        head,
+                        retained,
+                        payload,
+                        components.grants.decode_current_grant_records,
+                    )
+                )
         if remaining:
             raise ValueError("Scoped grant acquisition returned unrequested evidence.")
     return tuple(result)
 
 
 def read_current_preparation_frontier(
-    connection, *, dialect, cursor, runtime_only, expected_store_id=None,
-    expected_identity=None, expected_revision=None, expected_history=None, observation=None, reader=None,
+    connection,
+    *,
+    dialect,
+    cursor,
+    runtime_only,
+    expected_store_id=None,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    observation=None,
+    reader=None,
+):
+    """Share one acquisition inside the exact stage; callbacks retire it."""
+    from branespace.data_layer.transactions.phase import read_observed_record
+
+    options = dict(
+        dialect=dialect,
+        cursor=cursor,
+        runtime_only=runtime_only,
+        expected_store_id=expected_store_id,
+        expected_identity=expected_identity,
+        expected_revision=expected_revision,
+        expected_history=expected_history,
+        observation=observation,
+        reader=reader,
+    )
+
+    def acquire():
+        return _acquire_current_preparation_frontier(connection, **options)
+
+    if reader is None:
+        return acquire()
+    return read_observed_record(
+        reader,
+        participant="preparation_changes",
+        key=(
+            "frontier",
+            cursor,
+            runtime_only,
+            expected_store_id,
+            expected_identity,
+            expected_revision,
+            expected_history,
+            observation,
+        ),
+        read=acquire,
+    )
+
+
+def _acquire_current_preparation_frontier(
+    connection,
+    *,
+    dialect,
+    cursor,
+    runtime_only,
+    expected_store_id=None,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    observation=None,
+    reader=None,
 ):
     """Prove an empty relevant suffix within the caller's native observation.
 
@@ -163,15 +260,27 @@ def read_current_preparation_frontier(
         ProfilePreparationChanges,
     )
 
-    if (type(cursor) is not ProfilePreparationChangeCursor or type(runtime_only) is not bool
-            or type(cursor.sequence) is not int or not 0 <= cursor.sequence < 2**63):
+    if (
+        type(cursor) is not ProfilePreparationChangeCursor
+        or type(runtime_only) is not bool
+        or type(cursor.sequence) is not int
+        or not 0 <= cursor.sequence < 2**63
+    ):
         raise ValueError("Preparation frontier selectors are invalid.")
     components = installed_fact_components(dialect)
     frontier = preparation_frontier_part(
-        cursor, 0, runtime_only=runtime_only, dialect=dialect, namespace="confirmed_preparation",
+        cursor,
+        0,
+        runtime_only=runtime_only,
+        dialect=dialect,
+        namespace="confirmed_preparation",
     )
-    decode = dict(expected_identity=expected_identity, expected_revision=expected_revision,
-                  expected_history=expected_history, cursor=None)
+    decode = dict(
+        expected_identity=expected_identity,
+        expected_revision=expected_revision,
+        expected_history=expected_history,
+        cursor=None,
+    )
     if dialect != "sqlite":
         decode["expected_store_id"] = expected_store_id
     from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import frontier_inputs
@@ -189,26 +298,37 @@ def read_current_preparation_frontier(
         # Equal complete heads need no further suffix query on that engine.
         rows = components.storage_acquire(
             read=lambda sql, values: components.read(connection, sql, values),
-            expected_history=expected_history, cursor=None,
+            expected_history=expected_history,
+            cursor=None,
         )
         observation = components.storage_decode(rows, **decode)
         if observation.cursor == cursor:
-            return observation, ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+            return observation, ProfilePreparationChanges(
+                observation.cursor, frozenset(), False, None
+            )
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)
     else:
         sql, values = statement(
             (components.storage_parts(expected_history=expected_history, cursor=None), frontier),
-            dialect=dialect, maximum_rows=MAX_FACT_ROWS,
+            dialect=dialect,
+            maximum_rows=MAX_FACT_ROWS,
         )
         rows = components.read(connection, sql, values)
         observation = components.storage_decode(rows, **decode)
-        evidence = tuple(row for row in rows if row["record_role"].startswith("confirmed_preparation_"))
+        evidence = tuple(
+            row for row in rows if row["record_role"].startswith("confirmed_preparation_")
+        )
     unchanged = unchanged_preparation_frontiers(
-        ((cursor, runtime_only),), evidence, observation, namespace="confirmed_preparation",
+        ((cursor, runtime_only),),
+        evidence,
+        observation,
+        namespace="confirmed_preparation",
     )
     return observation, (
-        ProfilePreparationChanges(observation.cursor, frozenset(), False, None) if unchanged else None
+        ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+        if unchanged
+        else None
     )
 
 

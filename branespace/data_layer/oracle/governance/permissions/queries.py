@@ -1,7 +1,11 @@
 """Native exact CLOB key queries; bounded selection never truncates authority."""
 
 from branespace.data_layer.oracle.database.statements import row
-from branespace.data_layer.oracle.governance.permissions.projection import coordinate_key
+from branespace.data_layer.oracle.governance.permissions.projection import (
+    KEYS,
+    SCOPED_KEYS,
+    coordinate_key,
+)
 
 
 def _field(name, alias=""):
@@ -9,9 +13,30 @@ def _field(name, alias=""):
     return f"JSON_VALUE({alias}payload_json, '$.{name}.stringOnly()' RETURNING CLOB)"
 
 
+
+def _event_coordinate_match(fields, *, prefix=""):
+    """Candidate index only; callers retain every full typed key comparison."""
+    if set(fields) == set(SCOPED_KEYS):
+        names = SCOPED_KEYS
+    elif set(fields) == set(KEYS):
+        names = KEYS
+    else:
+        return "1=1"
+    values = [":" + prefix + name for name in names]
+    values += ["TO_CLOB('permission-key-v1')"] * (5 - len(values))
+    fields = [_field(name) for name in names]
+    kinds = ("scoped_granted", "scoped_revoked") if names == SCOPED_KEYS else ("granted", "revoked")
+    guard = "event_type IN (" + ",".join("'kernel.permission." + kind + "'" for kind in kinds)
+    guard += ") AND " + " AND ".join(field + " IS NOT NULL" for field in fields)
+    fields += ["TO_CLOB('permission-key-v1')"] * (5 - len(fields))
+    coordinate = "CASE WHEN " + guard + " THEN scoped_fact_coordinate(" + ",".join(fields) + ") END"
+    return "(" + coordinate + ")=scoped_fact_coordinate(" + ",".join(values) + ")"
+
+
 def _latest_fact_statement(fields, types, before_sequence):
     binds = {f"type{i}": value for i, value in enumerate(types)}
     predicates = [f"event_type IN ({', '.join(':' + name for name in binds)})"]
+    predicates.append(_event_coordinate_match(fields))
     if before_sequence is not None:
         predicates.append("sequence < :before_sequence")
         binds["before_sequence"] = before_sequence

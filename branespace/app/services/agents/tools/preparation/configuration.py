@@ -89,7 +89,8 @@ class _PreparedFunctionToolConfiguration(NamedTuple):
             session.require_coherent_read()
         else:
             session.require_participant_lifetime(scope)
-        observation = self.capture_profile_observation(profile)
+        self._require_profile_matches(profile)
+        observation = self.lease.capture_storage_observation(self)
         try:
             changes = session.preparation_changes.read(cursor=observation.cursor, scope=scope)
         except BaseException:
@@ -127,11 +128,11 @@ class _UncachedProfileMetadata(NamedTuple):
         if type(self.mounted) is not MountedPluginRuntime:
             raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
 
-    def materialize(self):
+    def materialize(self, *, read_cancellation=None):
         from .profile import _configuration_values
 
         values, _ = _configuration_values(
-            self.home, self.roots, self.mounted, self.preset_id, self.revision
+            self.home, self.roots, self.mounted, self.preset_id, self.revision, read_cancellation
         )
         return values
 
@@ -149,13 +150,18 @@ _INITIAL_REMOTE_METHODS = (*_remote_methods, *tuple(
 ))
 
 
-def _initial_profile_sources(profile, provider, *, consumer_local=False):
+def _initial_profile_sources(profile, provider, *, consumer_local=False, native_metadata=False):
     from branespace.app.services.agents.tools.authority.binding_observation import (
         _original_dispatch,
         _plain_fields,
         original_profile_configuration,
     )
+    from branespace.app.services.agents.tools.preparation.services import original_profile_services
     from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+    from branespace.app.services.agents.tools.preparation.tools import (
+        _PROJECTION_DISPATCH,
+        ResolvedTypedToolProjection,
+    )
     from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
         _mounted_publication_state,
     )
@@ -168,20 +174,29 @@ def _initial_profile_sources(profile, provider, *, consumer_local=False):
             or type(profile).__getattribute__ is not object.__getattribute__
             or getattr(type(profile), "__getattr__", None) is not None
             or not original_profile_configuration(profile, consumer_local=consumer_local)
-            or profile.projections
-            or profile.image_generation is not None or profile.web_search is not None
-            or profile._host_tool_services or not profile.remote_tools):
+            or not native_metadata and (
+                profile.projections or profile._host_tool_services or not profile.remote_tools
+                or profile.image_generation is not None or profile.web_search is not None)
+            or not original_profile_services(profile, provider)
+            or any(not _original_dispatch(item, ResolvedTypedToolProjection, _PROJECTION_DISPATCH)
+                   for item in profile.projections)):
         return False
     if (type(profile._configuration).__getattribute__ is not tuple.__getattribute__
             or getattr(type(profile._configuration), "__getattr__", None) is not None):
         return False
     bindings = profile.record.document.function_tool_bindings.bindings
-    if len(bindings) != len(profile.remote_tools) or any(
-        binding.payload["schema_version"] != 1
-        or binding.payload["source_class"] != "remote_mcp"
-        or binding.payload["authentication_class"] not in ("none", "static_bearer")
-        for binding in bindings
-    ):
+    remote_bindings = tuple(binding for binding in bindings
+                            if binding.payload["source_class"] == "remote_mcp")
+    typed = tuple(binding for binding in bindings
+                  if binding.payload["source_class"] == "typed_capability")
+    if (len(remote_bindings) != len(profile.remote_tools)
+            or len(remote_bindings) + len(typed) != len(bindings)
+            or typed and not native_metadata
+            or any(binding.payload["authentication_class"] != "none" for binding in typed)
+            or any(binding.payload["schema_version"] != 1
+                   or binding.payload["authentication_class"] not in
+                   (("none", "static_bearer", "oauth_bearer") if native_metadata
+                    else ("none", "static_bearer")) for binding in remote_bindings)):
         return False
     generation = profile.agent.generation
     if (provider is not runtime_storage_provider(profile.home, generation)
@@ -189,7 +204,8 @@ def _initial_profile_sources(profile, provider, *, consumer_local=False):
         return False
     for tool in profile.remote_tools:
         if (not _original_dispatch(tool, PreparedRemoteFunctionTool, _INITIAL_REMOTE_METHODS)
-                or not _plain_fields(tool, ("binding", "_catalog", "_route", "_cutoff_ns", "_expires_at_epoch_ms"))):
+                or not _plain_fields(tool, ("binding", "_catalog", "_route", "_cutoff_ns",
+                                           "_expires_at_epoch_ms", "_review_destination"))):
             return False
         catalog = tool._catalog
         if (not _plain_fields(catalog, ("_authority", "_mounted", "_provider", "_closed"))
@@ -215,3 +231,105 @@ def _initial_profile_sources(profile, provider, *, consumer_local=False):
     with state.lock:
         state._require_namespace_inputs()
         return state.namespace_ready
+
+
+def _configuration_dependencies(
+    home, roots, generation, record, model, image, web, projections, dependencies, discovery, session
+):
+    from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
+        _require_source_activation,
+        _source_evidence,
+    )
+    from branespace.app.services.agents.tools.preparation.selection import (
+        saved_tool_connection_ids,
+    )
+    from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+    from branespace.app.services.agents.tools.preparation.tools import _current_contributions
+    from branespace.kernel.services.extensions.plugins.activated_contracts import (
+        ActivatedPluginManifest,
+    )
+
+    document = record.document
+    plugin_ids = {
+        document.agent_provider_plugin_id,
+        document.model_provider_plugin_id,
+        "ai.branespace.core.agent_runtime",
+        "ai.branespace.core.models",
+    }
+    if document.memory_plugin_id is not None:
+        plugin_ids.add(document.memory_plugin_id)
+    if document.compaction_provider_plugin_id is not None:
+        plugin_ids.update(
+            (document.compaction_provider_plugin_id, "ai.branespace.core.context_assembly")
+        )
+    plugin_ids.update(item.provider_plugin_id for item in model.binding_context.bindings)
+    connection_types = set()
+    model_type = model.authority_scope.payload["connection"]["connection_type_id"]
+    if model_type is not None:
+        connection_types.add(model_type)
+    for native in (image, web):
+        if native is not None:
+            plugin_ids.update(
+                (
+                    native.resolved.provider.provider_plugin_id,
+                    native.resolved.contract.steward_plugin_id,
+                )
+            )
+            if native.resolved.authority.connection_type_id is not None:
+                connection_types.add(native.resolved.authority.connection_type_id)
+    for binding in document.function_tool_bindings.bindings:
+        value = binding.payload
+        plugin_ids.update((value["provider_plugin_id"], value["contract_steward_plugin_id"]))
+    remote_sources = {
+        item.payload["source_id"]
+        for item in document.function_tool_bindings.bindings
+        if item.payload["source_class"] == "remote_mcp"
+    }
+    for contribution in _current_contributions(generation):
+        for source in contribution.remote_sources:
+            if source.payload["source_id"] in remote_sources:
+                plugin_ids.add(contribution.plugin_id)
+    connection_ids = set(
+        saved_tool_connection_ids(
+            home=home,
+            bindings=tuple(item.payload for item in document.function_tool_bindings.bindings),
+            storage_provider=runtime_storage_provider(home, generation),
+            storage_session=session,
+        ).values()
+    )
+    store = session.connections
+    for connection_type in connection_types:
+        default = store.get_global_default(connection_type)
+        if default is not None:
+            connection_ids.add(default.connection_id)
+    for connection_id in connection_ids:
+        connection = store.get(connection_id)
+        if connection is None:
+            raise ValueError
+        plugin_ids.add(connection.declaring_plugin_id)
+    dependencies.update(("connection", item) for item in connection_ids)
+    dependencies.update(("connection_type", item) for item in connection_types)
+    dependencies.update(("plugin", item) for item in plugin_ids)
+    source = _source_evidence(
+        app_home=home,
+        source_roots=roots,
+        selected_plugin_ids=tuple(sorted(plugin_ids)),
+        _source_discovery=discovery,
+    )
+    manifests = []
+    for activation in generation.activated_manifest_digests:
+        if activation.plugin_id not in plugin_ids:
+            continue
+        item = _require_source_activation(source=source, activation=activation)
+        manifests.append(
+            ActivatedPluginManifest(
+                plugin_id=item.manifest.id,
+                manifest=item.manifest,
+                name=item.manifest.name,
+                version=item.manifest.version,
+                manifest_path=item.manifest_path,
+                manifest_digest=activation.manifest_digest,
+                runtime_artifact_revision=activation.runtime_artifact_revision,
+            )
+        )
+    return dependencies, tuple(manifests)

@@ -7,7 +7,9 @@ import json
 import shutil
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Event
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
@@ -56,6 +58,239 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
 
     def arguments(self, harness):
         return fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
+
+    def test_real_writer_fences_preparation_before_commit_and_until_settlement(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        before_commit, commit_allowed, after_commit, settle_allowed = (Event() for _ in range(4))
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        with PreparationObservations.for_profile(profile) as owner:
+            # Independent selection of this same store must fence the original
+            # reader before COMMIT and until cleanup/notification settlement.
+            writer_selection = self.enterContext(select_core_storage(harness.home))
+            writer_provider = writer_selection.conversation_storage()
+            changes, reads = owner.provider.local_changes, []
+            self.assertIs(writer_provider.local_changes, changes)
+            def read(session):
+                reads.append(True)
+                return session.events.head_sequence()
+            def stage():
+                with owner.stage() as current:
+                    return current.answer("fixture_head", dependencies=(), read=read, require_local=lambda _: None)
+            original_settle = changes.settle
+            def settle(*args, **kwargs):
+                after_commit.set()
+                if not settle_allowed.wait(5):
+                    raise AssertionError("Writer settlement was not released")
+                return original_settle(*args, **kwargs)
+            def write():
+                with writer_provider.session() as session, session.transaction():
+                    session.events.append(event_type="fixture.concurrent", source="fixture", actor_id=None, payload={})
+                    before_commit.set()
+                    if not commit_allowed.wait(5):
+                        raise AssertionError("Writer commit was not released")
+            first = stage()
+            self.assertEqual(stage(), first)
+            self.assertEqual(len(reads), 1)
+            with ThreadPoolExecutor(max_workers=1) as executor, patch.object(changes, "settle", settle):
+                pending = executor.submit(write)
+                try:
+                    self.assertTrue(before_commit.wait(5))
+                    self.assertEqual(stage(), first)
+                    self.assertEqual(len(reads), 2)
+                    self.assertEqual(owner._answers, {})
+                    commit_allowed.set()
+                    self.assertTrue(after_commit.wait(5))
+                    self.assertGreater(stage(), first)
+                    self.assertEqual(len(reads), 3)
+                    self.assertEqual(owner._answers, {})
+                finally:
+                    commit_allowed.set()
+                    settle_allowed.set()
+                pending.result(timeout=5)
+            self.assertGreater(stage(), first)
+            self.assertEqual(len(reads), 4)
+            stage()
+            self.assertEqual(len(reads), 4)
+
+    def test_cached_profile_and_host_runtime_still_read_stored_cancellation(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+
+        harness = self.harness()
+        arguments = self.arguments(harness)
+        prepared = prepare_function_tool_profile(**arguments)
+        checked = []
+        def cancelled(session):
+            session.require_coherent_read()
+            checked.append(True)
+            if session.events.list_events_by_type(event_types=("fixture.cancelled",), limit=1):
+                raise RuntimeError("fixture cancelled")
+        warm = prepare_function_tool_profile(**arguments, _read_cancellation=cancelled)
+        self.assertIs(warm._configuration, prepared._configuration)
+        runtime = warm.agent.generation
+        participant = _retain_published_runtime_participant(
+            home=warm.home, plugin_source_roots=warm.source_roots, runtime_snapshot=runtime,
+            mounted_runtime=harness.mounted, selected_plugin_ids=(warm.record.document.agent_provider_plugin_id,),
+        )
+        with PreparationObservations.for_profile(warm, read_cancellation=cancelled) as owner:
+            with owner.host_runtime((participant,)):
+                pass
+            before = len(checked)
+            with owner.host_runtime((participant,)):
+                pass
+            self.assertGreater(len(checked), before)
+            with owner.provider.session() as session, session.transaction():
+                session.events.append(event_type="fixture.cancelled", actor_id=None, source="fixture", payload={})
+            with self.assertRaisesRegex(RuntimeError, "fixture cancelled"), owner.host_runtime((participant,)):
+                self.fail("Cancelled preparation reached its provider callback")
+
+    def test_preparation_shares_namespace_across_participants_until_write_or_expiry(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        runtime = profile.agent.generation
+        inputs = dict(home=profile.home, plugin_source_roots=profile.source_roots,
+                      runtime_snapshot=runtime)
+        first = _retain_published_runtime_participant(**inputs, mounted_runtime=harness.mounted,
+            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,))
+        second = _retain_published_runtime_participant(**inputs, mounted_runtime=harness.mounted,
+            selected_plugin_ids=(profile.record.document.model_provider_plugin_id, "ai.fixture.native"))
+        counter = StorageVisitCounter()
+        with (PreparationObservations.for_profile(profile) as owner, counter.capture(),
+              patch("branespace.app.services.agents.tools.preparation.observations.monotonic",
+                    return_value=10.0) as clock):
+            with owner.stage() as stage:
+                stage.runtime_namespace(runtime._publication_metadata)
+                self.assertEqual(stage.session.agent_profile_presets.get(profile.record.preset_id),
+                                 profile.record)
+            for participants in ((first,), (second,), (first, second)):
+                with owner.host_runtime(participants) as observed:
+                    for participant in participants:
+                        participant._require_current(**inputs, runtime_observation=observed)
+            self.assertEqual(counter.snapshot()["visits"], 1)
+            changes = owner.provider.local_changes
+            # Even a precise, unrelated write cannot extend this whole-namespace answer.
+            changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "other"),))
+            with owner.host_runtime((second,)) as observed:
+                second._require_current(**inputs, runtime_observation=observed)
+            self.assertEqual(counter.snapshot()["visits"], 2)
+            clock.return_value = 20.0
+            with owner.host_runtime((first, second)) as observed:
+                first._require_current(**inputs, runtime_observation=observed)
+            self.assertEqual(counter.snapshot()["visits"], 3)
+            with self.assertRaises(ValueError):
+                first._require_current(**inputs, runtime_observation=observed)
+        with self.assertRaises(ValueError), owner.host_runtime((first,)):
+            pass
+
+    def test_invalidation_during_host_scope_refreshes_without_restarting_preparation(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        inputs = dict(home=profile.home, plugin_source_roots=profile.source_roots,
+                      runtime_snapshot=profile.agent.generation)
+        participant = _retain_published_runtime_participant(
+            **inputs, mounted_runtime=harness.mounted,
+            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,))
+        counter = StorageVisitCounter()
+        with (PreparationObservations.for_profile(profile) as owner, counter.capture(),
+              patch("branespace.app.services.agents.tools.preparation.observations.monotonic",
+                    return_value=10.0) as clock):
+            with owner.host_runtime((participant,)) as observed:
+                participant._require_current(**inputs, runtime_observation=observed)
+                self.assertEqual(counter.snapshot()["visits"], 1)
+                changes = owner.provider.local_changes
+                changes.settle(changes.begin(), outcome="committed", dependencies=None)
+                participant._require_current(**inputs, runtime_observation=observed)
+                self.assertEqual(counter.snapshot()["visits"], 2)
+                participant._require_current(**inputs, runtime_observation=observed)
+                self.assertEqual(counter.snapshot()["visits"], 2)
+                clock.return_value = 20.0
+                participant._require_current(**inputs, runtime_observation=observed)
+                self.assertEqual(counter.snapshot()["visits"], 3)
+            self.assertEqual(counter.snapshot()["visits"], 3)
+            with owner.host_runtime((participant,)) as observed:
+                pending = changes.begin()
+                try:
+                    for count in (4, 5):
+                        participant._require_current(**inputs, runtime_observation=observed)
+                        self.assertEqual(counter.snapshot()["visits"], count)
+                finally:
+                    changes.settle(pending, outcome="rolled_back")
+                participant._require_current(**inputs, runtime_observation=observed)
+                self.assertEqual(counter.snapshot()["visits"], 6)
+            self.assertEqual(counter.snapshot()["visits"], 6)
+
+    def test_host_scope_refresh_still_rejects_revoked_participant(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        inputs = dict(home=profile.home, plugin_source_roots=profile.source_roots,
+                      runtime_snapshot=profile.agent.generation)
+        participant = _retain_published_runtime_participant(
+            **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=("ai.fixture.native",))
+        with (PreparationObservations.for_profile(profile) as owner, self.assertRaises(ValueError),
+              owner.host_runtime((participant,)) as observed):
+            participant._require_current(**inputs, runtime_observation=observed)
+            disable_plugin(home=harness.home, plugin_id="ai.fixture.native",
+                plugin_source_roots=(harness.root,), command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=owner.provider)
+            participant._require_current(**inputs, runtime_observation=observed)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_host_scope_refresh_failure_closes_preparation(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        inputs = dict(home=profile.home, plugin_source_roots=profile.source_roots,
+                      runtime_snapshot=profile.agent.generation)
+        participant = _retain_published_runtime_participant(
+            **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=("ai.fixture.native",))
+        with PreparationObservations.for_profile(profile) as owner:
+            with self.assertRaisesRegex(ValueError, "read refused"), owner.host_runtime((participant,)) as observed:
+                changes = owner.provider.local_changes
+                changes.settle(changes.begin(), outcome="committed", dependencies=None)
+                with patch.object(type(owner.provider), "phase_session", side_effect=ValueError("read refused")):
+                    participant._require_current(**inputs, runtime_observation=observed)
+            with self.assertRaises(ValueError):
+                owner.require_open()
 
     @contextmanager
     def without_runtime_registration(self):
@@ -376,7 +611,13 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
                     path.chmod(mode)
         with self.without_runtime_registration():
             prepared.require_current()
-        self.assertEqual(harness.events.list_events(), before)
+        after = harness.events.list_events()
+        self.assertEqual(after[:len(before)], before)
+        failures = after[len(before):]
+        self.assertTrue(failures)
+        self.assertTrue(all(event.event_type == "core.operational_failure.observed" for event in failures))
+        self.assertTrue(all(event.payload["observation"]["diagnostic_code"] == "plugin_unavailable"
+                            for event in failures))
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 

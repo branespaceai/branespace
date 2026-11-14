@@ -3,7 +3,9 @@
 import json
 import sqlite3
 import unittest
+from collections import Counter
 from contextlib import closing
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
@@ -15,6 +17,29 @@ from tests.unit.substrate.storage.authorization import test_fold as fold_fixture
 class CurrentQueryPlanningTests(unittest.TestCase):
     def parts(self, dialect, **selectors):
         return current_query_parts(**selectors, bind=lambda name: ":" + name, dialect=dialect)
+
+    def test_statement_templates_reuse_sql_without_retaining_bound_values(self):
+        from branespace.data_layer.transactions.query_parts import _compiled_statement, statement
+
+        for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
+            _compiled_statement.cache_clear()
+            bind = ":value" if dialect in {"sqlite", "oracle"} else "%(value)s"
+            def parts(value, bind=bind):
+                return ((["selected AS (SELECT " + bind + " AS value)"],
+                         ["SELECT 'selected' AS record_role,'1' AS record_key,0 AS record_position FROM selected"],
+                         ["s.value AS selected_value"],
+                         ["LEFT JOIN selected s ON k.record_role='selected'"], {"value": value}),)
+            first, first_values = statement(parts("first private value"), dialect=dialect, maximum_rows=2)
+            second, second_values = statement(parts("another private value"), dialect=dialect, maximum_rows=2)
+            self.assertIs(first, second)
+            self.assertEqual(_compiled_statement.cache_info().hits, 1)
+            self.assertEqual(first_values["value"], "first private value")
+            self.assertEqual(second_values["value"], "another private value")
+            self.assertNotIn("private value", first)
+            changed, _ = statement(parts("value"), dialect=dialect, maximum_rows=3)
+            if dialect != "oracle":
+                self.assertNotEqual(first, changed)
+        _compiled_statement.cache_clear()
 
     def test_direct_identity_has_no_empty_event_root_but_keeps_canonical_tail(self):
         # MySQL opens trigger-bearing tables while preparing CTE references,
@@ -51,6 +76,39 @@ class CurrentQueryPlanningTests(unittest.TestCase):
                     self.assertIn("'root_target' AS record_role", sql)
                     self.assertIn("canonical_tail AS", sql)
 
+    def test_oracle_tail_probe_uses_one_bounded_ordered_apply_for_every_selector(self):
+        # The former correlated IN/FETCH query held an Oracle renewal writer
+        # long enough to exhaust both root leases during concurrent prompts.
+        # This is a native plan-shape guard; live read-only parity covers the
+        # same canonical rows, including the independent latest-event witness.
+        selectors = (
+            {"authorization_id": str(uuid4())},
+            {"operation_id": str(uuid4())},
+            {"connection_id": "conn_" + uuid4().hex, "profile_id": "fixture"},
+        )
+        for selected in selectors:
+            with self.subTest(selector=tuple(selected)):
+                ctes, _, _, _, _ = self.parts("oracle", **selected)
+                tail = next(value for value in ctes if value.startswith("canonical_tail AS"))
+                self.assertIn("FROM target t CROSS APPLY (SELECT id FROM events WHERE ", tail)
+                self.assertIn("oauth_ceremony_authorization_id=t.authorization_id", tail)
+                self.assertIn("ORDER BY sequence DESC FETCH FIRST 1 ROWS ONLY", tail)
+                self.assertNotIn("JOIN events e ON e.id IN", tail)
+
+    def test_oracle_graph_probes_keep_ordered_overflow_witnesses_without_correlated_in(self):
+        ctes, _, _, _, _ = self.parts("oracle", authorization_id=str(uuid4()))
+        expected = {
+            "graph_connection_keys": ("ORDER BY sequence", 2),
+            "graph_relation_keys": ("ORDER BY id", 3),
+            "graph_participant_keys": ("ORDER BY position", 3),
+        }
+        for name, (ordering, count) in expected.items():
+            with self.subTest(probe=name):
+                statement = next(value for value in ctes if value.startswith(name + " AS"))
+                self.assertIn("CROSS APPLY (SELECT ", statement)
+                self.assertIn(f"{ordering} FETCH FIRST {count} ROWS ONLY", statement)
+                self.assertNotIn(" IN (", statement)
+
     def test_redundant_root_target_record_is_not_hidden_by_set_deduplication(self):
         from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
             decode_current_records,
@@ -79,6 +137,18 @@ class CurrentQueryPlanningTests(unittest.TestCase):
                 authorization_id=auth,
                 parameters={"authorization_id": auth},
             )
+
+    def test_oracle_seed_keeps_missing_and_duplicate_publication_witnesses(self):
+        from branespace.data_layer.authorization_journal.phase import seed
+
+        # The IN/FETCH shape crashes Oracle when approvals are finite bound
+        # locators. OUTER APPLY retains absence and the second ambiguity row.
+        ctes, _, _, _, _ = seed.query_parts(dialect="oracle")
+        hits = next(value for value in ctes if value.startswith("seed_selection_hits AS"))
+        self.assertIn("OUTER APPLY (SELECT id FROM events WHERE ", hits)
+        self.assertIn("oauth_selection_id=seed_root.selection_id", hits)
+        self.assertIn("ORDER BY sequence FETCH FIRST 2 ROWS ONLY", hits)
+        self.assertNotIn("seed_event.id IN", hits)
 
     def test_unselected_tail_custody_requires_exact_authorization_and_event_type(self):
         from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
@@ -182,6 +252,126 @@ class SelectorRootParityTests(
     _refresh_ready = fold_fixture.CeremonyCurrentAcquisitionTests._refresh_ready
     _database = fold_fixture.CeremonyCurrentAcquisitionTests._database
     _load = fold_fixture.CeremonyCurrentAcquisitionTests._load
+
+    def test_separate_actor_witnesses_match_complete_history_and_fail_closed(self):
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.actor_witnesses import (
+            acquire_actor_witnesses,
+        )
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.current import (
+            decode_current_records,
+        )
+        from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+            OPERATION_RESERVED_EVENT,
+        )
+
+        previous, vault = self.initial()
+        for _ in range(3):
+            with self.network((dict(access_token="actor.witness.fixture", token_type="Bearer", expires_in=3600),)):
+                previous = self.refresh(previous, vault)
+        state, _ = self._state()
+        db = self._database()
+        db.execute("BEGIN")
+        before = db.total_changes
+
+        def separate(selected, fault=None):
+            calls = []
+
+            def read(sql, parameters, maximum):
+                rows = tuple(dict(row) for row in db.execute(sql, parameters).fetchmany(maximum))
+                calls.append(rows)
+                if fault == "missing actor witness":
+                    rows = tuple(r for r in rows if r.get("event_event_type") != OPERATION_RESERVED_EVENT)
+                if len(calls) > 1:
+                    if fault == "failed read":
+                        raise RuntimeError("fixture acquisition failed")
+                    if fault == "changed witness":
+                        rows = tuple(dict(r, event_source="fixture.forged") for r in rows)
+                return rows
+
+            part = current_query_parts(**selected, bind=lambda name: ":" + name)
+            records = acquire_actor_witnesses(
+                part, read=read, event=event_from_row, bind=lambda name: ":" + name, dialect="sqlite",
+            )
+            self.assertEqual(len(calls), 2)
+            return decode_current_records(records, event=event_from_row,
+                authorization_id=selected.get("authorization_id"), parameters=part[4])
+
+        selectors = (
+            {"authorization_id": previous.authorization_id},
+            {"binding_digest": previous.pointer["binding_digest"]},
+            {"operation_id": state.latest_operation_id},
+        )
+        for selected in selectors:
+            with self.subTest(selector=tuple(selected)):
+                actual, expected = separate(selected), self._load(db, **selected)
+                self.assertEqual(actual[:2], expected[:2])
+                for role in actual[2]:
+                    self.assertCountEqual(actual[2][role], expected[2][role])
+        for fault in ("missing actor witness", "changed witness", "failed read"):
+            with self.subTest(fault=fault), self.assertRaises(
+                RuntimeError if fault == "failed read" else AuthorizationCeremonyUnavailable
+            ):
+                separate(selectors[0], fault)
+        self.assertEqual(db.total_changes, before)
+
+    def test_actor_acquisition_decodes_each_exact_event_once_per_read(self):
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import (
+            actor_witnesses,
+            current,
+        )
+        from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        previous, _ = self.initial()
+        db = self._database()
+        db.execute("BEGIN")
+        selected = {"authorization_id": previous.authorization_id}
+        part = current_query_parts(**selected, bind=lambda name: ":" + name)
+        acquire = actor_witnesses.acquire_actor_witnesses
+        decoded = Counter()
+
+        def event(row):
+            decoded[tuple(row[name] for name in current._EVENT_COLUMNS)] += 1
+            return event_from_row(row)
+
+        def read(sql, parameters, maximum):
+            return tuple(dict(row) for row in db.execute(sql, parameters).fetchmany(maximum))
+
+        # Exercise the Oracle two-stage acquisition using the equivalent SQLite
+        # SQL spelling; all rows and the final canonical validation are real.
+        with (
+            patch.object(current, "current_query_parts", return_value=part),
+            patch.object(actor_witnesses, "acquire_actor_witnesses",
+                         side_effect=lambda part, **options: acquire(
+                             part, **(options | {"dialect": "sqlite"}))),
+        ):
+            first = current.load(**selected, read=read, event=event,
+                                 bind=lambda name: ":" + name, dialect="oracle")
+            self.assertTrue(decoded)
+            self.assertEqual(set(decoded.values()), {1})
+            decoded.clear()
+            second = current.load(**selected, read=read, event=event,
+                                  bind=lambda name: ":" + name, dialect="oracle")
+            self.assertEqual(second, first)
+            self.assertTrue(decoded)  # A later acquisition validates its own facts.
+            self.assertEqual(set(decoded.values()), {1})
+
+            def contradictory_read(sql, parameters, maximum):
+                return tuple(
+                    dict(row, event_source="fixture.contradiction")
+                    if row["record_role"] == "tail" else row
+                    for row in read(sql, parameters, maximum)
+                )
+
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                current.load(**selected, read=contradictory_read, event=event,
+                             bind=lambda name: ":" + name, dialect="oracle")
 
     def _legacy_load(self, db, **selectors):
         """Execute the former target-union plan independently on the same facts."""

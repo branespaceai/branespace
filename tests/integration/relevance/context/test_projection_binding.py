@@ -133,6 +133,38 @@ class ProjectionEmbeddingBindingTests(unittest.TestCase):
             resolve_projection_embedding_binding(**self.options, _mounted_runtime=self.mounted)
         self.assertEqual(self.fixture.provider_call_count, 0)
 
+    def test_planner_targets_use_the_loaded_provider_publication(self):
+        from branespace.app.services.relevance.runtime.production import (
+            _ProductionRelevanceResolver,
+        )
+        from branespace.kernel.domain.extensions.plugin_settings import (
+            PluginSettingsModelSelector,
+            ValidatedPluginSettingsDocument,
+        )
+
+        resolver = _ProductionRelevanceResolver(
+            app_home=self.fixture.app_home, plugin_source_roots=(self.fixture.plugin_source_root,),
+            mounted_runtime=self.mounted, vault=None,
+        )
+        document = ValidatedPluginSettingsDocument({}, (
+            PluginSettingsModelSelector(("embedding",), "model.embed", FIXTURE_PROVIDER_ID, FIXTURE_MODEL_ID),
+        ))
+        original = resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime)
+        self.assertEqual(len(original), 1)
+        # Editable source may advertise a future release. It cannot change the
+        # provider identity already published by this exact mounted runtime.
+        self.fixture.provider_manifest_path.write_text("invalid future source")
+        self.assertEqual(
+            resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime), original
+        )
+        with (
+            patch.object(type(self.runtime), "_publication_metadata",
+                         new_callable=PropertyMock, return_value=None),
+            self.assertRaises(ValueError),
+        ):
+            resolver._eligible_embedding_targets(document, runtime_snapshot=self.runtime)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
 
 class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
     def setUp(self):
@@ -269,6 +301,54 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.resolve()
         self.resolve()
         self.assertEqual(self.metadata.call_count, 4, "outside attempts metadata stays fresh")
+
+    def _source_selection(self, source, purpose="query"):
+        self.metadata.return_value.binding.digest = "binding"
+        with self.plans.source_scope(source, purpose):
+            selected = self.plans.resolve_selection(
+                resolver=self.resolver, facts=self.facts, request=source,
+                configuration=self.configuration,
+            )
+            if selected is None:
+                selected = SimpleNamespace(
+                    target=self.target, binding=self.resolve().binding, authority_scope=object(),
+                )
+                self.plans.retain_selection(source, selected)
+            return selected
+
+    def test_source_scopes_reuse_only_exact_inputs_and_fresh_grants(self):
+        prefix = "branespace.app.services.relevance.runtime.embedding_plans."
+        with patch(prefix + "require_configuration_embedding_grant") as grant:
+            first = self._source_selection("source-a")
+            self._source_selection("source-b")
+            self._source_selection("source-a", "inspection")
+            self.assertIs(self._source_selection("source-a"), first)
+            self.assertEqual(self.metadata.call_count, 3)
+            grant.assert_called_once()
+            grant.side_effect = RuntimeError("revoked")
+            with self.assertRaisesRegex(RuntimeError, "revoked"):
+                self._source_selection("source-a")
+            grant.side_effect = None
+            self.dependencies.return_value = ("changed provider",)
+            self.assertIsNot(self._source_selection("source-a"), first)
+            self.assertEqual(self.metadata.call_count, 4)
+
+    def test_source_inputs_are_bounded_and_older_or_failed_reads_cannot_publish(self):
+        prefix = "branespace.app.services.relevance.runtime.embedding_plans."
+        with patch(prefix + "MAX_ACTIVATED_RELEVANCE_SOURCES", 1):
+            for source in ("a", "b", "c"):
+                self._source_selection(source)
+        self.assertEqual(set(self.plans._source_inputs), {("b", "query"), ("c", "query")})
+        with self.plans.scope(reuse_prepared=True, source_key=("a", "query")):
+            self._source_selection("a")
+            with self.plans.scope(reuse_prepared=True, source_key=("a", "query")):
+                self._source_selection("a")
+            newer = self.plans._source_inputs[("a", "query")]
+        self.assertIs(self.plans._source_inputs[("a", "query")], newer)
+        with self.assertRaisesRegex(RuntimeError, "failed"), self.plans.source_scope("d", "query"):
+            self._source_selection("d")
+            raise RuntimeError("failed")
+        self.assertNotIn(("d", "query"), self.plans._source_inputs)
 
     def test_selection_cannot_escape_attempt_or_move_to_another_thread(self):
         self.metadata.return_value.binding.digest = "binding"

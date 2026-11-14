@@ -59,7 +59,7 @@ export class PromptQueueController {
     this.panel.hidden = true;
     const returned = () => {
       clearTimeout(this.#timer);
-      if (this.#active && !document.hidden) void this.refresh();
+      void this.refresh();
     };
     document.addEventListener("visibilitychange", returned, { signal: this.#abort.signal });
     window.addEventListener("focus", returned, { signal: this.#abort.signal });
@@ -69,22 +69,34 @@ export class PromptQueueController {
   get busy(): boolean { return this.#busy; }
   get hasWork(): boolean { return !!this.#snapshot?.items.length || this.#snapshot?.paused === true; }
   get uncertain(): boolean { return this.#pending !== undefined; }
+  private get hasLiveWork(): boolean {
+    return this.uncertain || !!this.#snapshot?.items.some(item =>
+      item.state !== "held" && (item.state !== "pending" || !this.#snapshot?.paused));
+  }
+  private get observing(): boolean {
+    // Queued work can acquire a turn (and an approval) after this tab loses focus.
+    // Idle, held and paused pending queues need no background observations.
+    return !document.hidden && (this.#active || this.hasLiveWork);
+  }
 
   setActive(active: boolean): void {
     if (this.#active === active || this.#disposed) return;
     this.#active = active;
     clearTimeout(this.#timer);
-    if (active) void this.refresh();
+    void this.refresh();
   }
   refresh(): Promise<void> {
     clearTimeout(this.#timer);
-    if (this.#disposed || this.#busy || !this.#active || document.hidden) return Promise.resolve();
+    if (this.#disposed || this.#busy || !this.observing) return Promise.resolve();
     if (this.#reading) return this.#reading;
     const sequence = ++this.#readSequence;
     const controller = new AbortController();
     this.#readAbort = controller;
     const pending = this.read(sequence, controller).finally(() => {
-      if (this.#reading === pending) { this.#reading = undefined; this.#readAbort = undefined; }
+      if (this.#reading !== pending) return;
+      this.#reading = undefined; this.#readAbort = undefined;
+      if (!this.#disposed && this.observing && sequence === this.#readSequence)
+        this.#timer = setTimeout(() => void this.refresh(), this.hasLiveWork ? 2_000 : 15_000);
     });
     this.#reading = pending;
     return pending;
@@ -98,9 +110,6 @@ export class PromptQueueController {
     } catch {
       if (!this.#disposed && sequence === this.#readSequence && this.hasWork)
         this.status.textContent = "Reconnecting to the queue…";
-    } finally {
-      if (!this.#disposed && this.#active && !document.hidden && sequence === this.#readSequence)
-        this.#timer = setTimeout(() => void this.refresh(), this.hasWork || this.uncertain ? 2_000 : 15_000);
     }
   }
   updateControls(disabled: boolean, unsentFiles = false): void {

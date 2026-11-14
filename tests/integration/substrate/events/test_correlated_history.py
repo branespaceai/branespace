@@ -52,7 +52,7 @@ class CorrelatedEventHistoryTests(unittest.TestCase):
                     or event.payload.get("run_id") == "selected-run"
                 )
                 with patch.object(
-                    event_store, "event_from_row", wraps=event_store.event_from_row
+                    event_store, "_decode_event_row", wraps=event_store._decode_event_row
                 ) as decode:
                     selected = store.list_events_for_job_or_run(
                         job_id="selected-job", run_id="selected-run"

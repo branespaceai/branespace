@@ -8,6 +8,7 @@ import stat
 from contextlib import ExitStack
 from dataclasses import replace
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
@@ -44,7 +45,10 @@ from branespace.app.services.agents.sessions.projections.queries import _read_te
 from branespace.app.services.agents.tools.authority.execution_facts import (
     function_tool_context_scope,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.agents.tools.preparation.storage import (
+    require_profile_readiness_after_read,
+    runtime_storage_provider,
+)
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
@@ -166,7 +170,16 @@ def _prepare_function_tool_turn(
 ):
     try:
         if web_roles is not None:
-            web_roles.require_current()
+            observations = web_roles._observations
+            if observations is None:
+                web_roles.require_current()
+            else:
+                def require_cancellation(session):
+                    rows = session.function_tool_turns.by_id(claimed.turn_id)
+                    if rows is None or require_function_tool_turn(rows) != claimed:
+                        raise ValueError("function_tool_turn_changed")
+                with observations.stage(read_cancellation=require_cancellation) as stage:
+                    stage.roles(web_roles)
         with profile.mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
                 lambda: _prepare(
@@ -228,10 +241,6 @@ def _prepare(
         prepare_function_tool_remote_initial_consent,
         prepare_function_tool_web_initial_consent,
     )
-    from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
-        require_unbound_function_tool_turn,
-    )
-
     selection_owner = prepare_context_selection_owner(
         profile=profile, computer=computer, memory=memory, web_roles=web_roles,
     )
@@ -312,18 +321,8 @@ def _prepare(
         artifact_inputs=artifact_inputs,
         function_tool_delegations=materialize_function_tool_read_requests(profile, read_requests),
         response_construction=response_construction,
+        _expected_unbound_turn=claimed,
     )
-    try:
-        with provider.session() as storage, storage.transaction() as scope:
-            storage.require_participants(scope)
-            storage.history.require_current(computer._storage_history, scope=scope)
-            turn = require_unbound_function_tool_turn(storage=storage, consent=prepared)
-            if turn != claimed:
-                raise ValueError
-    except BaseException:
-        if prepared.memory_owner is not None:
-            prepared.memory_owner.revoke()
-        raise
     return replace(prepared, conversation_source=source)
 
 
@@ -346,8 +345,12 @@ def _select_personal_context(
         _require_submitted_input,
     )
 
+    readiness = []
     with ExitStack() as resources:
         if selection_owner is None:
+            # Waiting for a callback must not occupy the storage roots needed
+            # by the callback's own admission and cleanup.
+            resources.enter_context(plugin_runtime_callback_gate())
             storage = resources.enter_context(provider.session())
             scope = resources.enter_context(runtime_currentness_transaction(storage))
         else:
@@ -391,14 +394,19 @@ def _select_personal_context(
         )
         record_context_selection(
             storage.events,
+            transaction_scope=scope,
             actor_id=actor,
             payload=_selection_payload(claimed, source, pairs),
         )
         if web_roles is not None:
-            web_roles.require_current()
+            web_roles.require_current(
+                _storage_session=storage, _transaction_scope=scope, _readiness=readiness,
+            )
         elif selection_owner is None:
             profile.require_current()
         storage.require_participants(scope)
+    if web_roles is not None:
+        require_profile_readiness_after_read(profile, readiness)
     return blocks, artifact_inputs, source
 
 

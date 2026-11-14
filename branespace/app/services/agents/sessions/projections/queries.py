@@ -7,6 +7,7 @@ from pathlib import Path
 
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.sessions.contracts.dtos import (
+    AgentSessionCatalog,
     AgentSessionSummary,
     AgentSessionTurnSelectionView,
     AgentSessionTurnView,
@@ -82,17 +83,20 @@ def _selection_view(value: AgentSessionTurnSelection) -> AgentSessionTurnSelecti
     )
 
 
-def list_sessions(
+def read_session_catalog(
     *,
     app_home: Path,
     include_archived: bool,
     normalized_limit: int,
     storage_provider: ConversationStorageProvider | None = None,
-) -> tuple[AgentSessionSummary, ...]:
+) -> AgentSessionCatalog:
     from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
         require_personal_scope,
     )
     from branespace.app.services.agents.sessions.lifecycle.storage import local_conversation_storage
+    from branespace.app.services.agents.sessions.projections.corpus_revision import (
+        agent_session_corpus_revision_details,
+    )
 
     try:
         with (
@@ -116,10 +120,13 @@ def list_sessions(
                 max_bytes=SESSION_CONTENT_MAX_BYTES,
             )
             content = dict(zip(requested, bodies, strict=True))
-            return tuple(
+            summaries = tuple(
                 _summary(session, record, first_content=content.get(record.conversation_id))
                 for record in records
             )
+            revision, _ = agent_session_corpus_revision_details(session.conversations)
+            result = AgentSessionCatalog(summaries, revision)
+        return result
     except (
         ConversationStorageError,
         ResourceAuthorityError,

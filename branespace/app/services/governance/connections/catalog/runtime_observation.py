@@ -35,7 +35,10 @@ from branespace.kernel.services.extensions.plugins.activation import (
 def report_catalog_review_failure(error, *, phase):
     """Observe a failed local review without disclosing payloads or granting retries."""
     with suppress(Exception):
-        if phase not in {"before_credentials", "after_credentials"}:
+        if phase not in {
+            "before_credentials", "after_credentials", "catalog_result",
+            "dispatch", "credential_release", "response_admission",
+        }:
             return
         families, sites, database_errors = failure_evidence(error)
         logging.getLogger(__name__).warning(

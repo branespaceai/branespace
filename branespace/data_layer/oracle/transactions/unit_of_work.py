@@ -10,6 +10,7 @@ from oracledb import Connection, DatabaseError
 
 from branespace.data_layer.oracle.database.locks import admit_core_write, session_lock
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.data_layer.transactions.phase import require_read_observation
@@ -31,15 +32,18 @@ class _OracleScope(TransactionScope):
         self.outcome = "active"
         self.native_transaction_id = None
         self.native_transaction_replaced = False
+        self._storage_changed = None
 
 
 class OracleUnitOfWork:
     def __init__(
-        self, connection: Connection, *, readonly: bool = False, wait_for_locks: bool = True
+        self, connection: Connection, *, readonly: bool = False, wait_for_locks: bool = True,
+        local_changes=None,
     ) -> None:
         if type(readonly) is not bool or type(wait_for_locks) is not bool:
             raise ValueError("Oracle transaction policy is invalid.")
         self._connection = connection
+        self._local_changes = local_changes
         self._storage_phase = None
         self._read_token = None
         self.observations = TransactionObservations(self._observation_witness)
@@ -208,6 +212,7 @@ class OracleUnitOfWork:
             self._retire_observation()
             raise
 
+    @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._readonly:
@@ -409,11 +414,14 @@ class OracleUnitOfWork:
             self._require_read_snapshot(allow_observed=True)
 
     def _require_read_snapshot(self, *, allow_observed=False):
+        # A rejected foreign-thread caller has no custody of this observation.
+        # Refuse it before native access without retiring its legitimate owner.
+        if self._read_thread != get_ident():
+            raise TransactionScopeError("An owned Oracle snapshot is required.")
         if (
             self._uncertain
             or self._observation_retired
             or not self._reading
-            or self._read_thread != get_ident()
             or self._connection.autocommit
             or not self._connection.transaction_in_progress
         ):
@@ -445,6 +453,8 @@ class OracleUnitOfWork:
             scope.native_transaction_replaced = True
             self._retire_observation()
             raise TransactionScopeError("The Oracle writer transaction was replaced.")
+        if self._admission_step is not None:
+            scope._storage_changed = bool(scope._storage_changed) or value[1] != self._admission_step
         return value
 
     def phase_checkpoint(self, scope):

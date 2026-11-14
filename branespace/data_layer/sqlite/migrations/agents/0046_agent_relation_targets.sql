@@ -1,0 +1,23 @@
+-- Canonical single-Move relation candidates, including orphan event facts.
+CREATE TABLE agent_relation_targets(target_id TEXT COLLATE BINARY NOT NULL,event_sequence INTEGER NOT NULL REFERENCES events(sequence),PRIMARY KEY(target_id,event_sequence)) WITHOUT ROWID;
+INSERT INTO agent_relation_targets SELECT DISTINCT target_id,event_sequence FROM (SELECT i.value target_id,e.sequence event_sequence FROM events e,json_each(e.payload_json) root,json_each(CASE WHEN root.type='array' THEN root.value ELSE '[]' END) p,json_each(CASE WHEN p.type='object' THEN p.value ELSE '{}' END) i WHERE e.event_type='kernel.relation.created' AND EXISTS (SELECT 1 FROM json_each(e.payload_json) k WHERE k.key='relation_type' AND k.value='core.move.attempted_model_inference') AND root.key='participants' AND i.key='target_id' AND i.type='text');
+CREATE TRIGGER agent_relation_target_insert AFTER INSERT ON events WHEN NEW.event_type='kernel.relation.created'
+AND EXISTS (SELECT 1 FROM json_each(NEW.payload_json) k WHERE k.key='relation_type' AND k.value='core.move.attempted_model_inference')
+BEGIN INSERT OR IGNORE INTO agent_relation_targets SELECT DISTINCT i.value,NEW.sequence FROM json_each(NEW.payload_json) root,
+json_each(CASE WHEN root.type='array' THEN root.value ELSE '[]' END) p,
+json_each(CASE WHEN p.type='object' THEN p.value ELSE '{}' END) i
+WHERE root.key='participants' AND i.key='target_id' AND i.type='text'; END;
+CREATE TRIGGER "sc_agent_relation_targets_i" BEFORE INSERT ON "agent_relation_targets" BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;
+CREATE TRIGGER "sc_agent_relation_targets_u" BEFORE UPDATE ON "agent_relation_targets" BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;
+CREATE TRIGGER "sc_agent_relation_targets_d" BEFORE DELETE ON "agent_relation_targets" BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;
+
+-- Duplicate-preserving candidates for Job invocation uniqueness.
+CREATE TABLE agent_job_invocations(invocation_id TEXT COLLATE BINARY NOT NULL,job_id TEXT NOT NULL REFERENCES jobs(id),PRIMARY KEY(invocation_id,job_id)) WITHOUT ROWID;
+CREATE INDEX agent_job_invocations_job ON agent_job_invocations(job_id);
+INSERT INTO agent_job_invocations SELECT DISTINCT k.value,j.id FROM jobs j,json_each(j.payload_json) k WHERE k.key='agent_run_invocation_id' AND k.type='text' AND length(CAST(k.value AS BLOB))<=512;
+CREATE TRIGGER agent_job_invocation_insert AFTER INSERT ON jobs BEGIN INSERT INTO agent_job_invocations SELECT DISTINCT value,NEW.id FROM json_each(NEW.payload_json) WHERE key='agent_run_invocation_id' AND type='text' AND length(CAST(value AS BLOB))<=512; END;
+CREATE TRIGGER agent_job_invocation_update AFTER UPDATE OF payload_json ON jobs BEGIN DELETE FROM agent_job_invocations WHERE job_id=OLD.id; INSERT INTO agent_job_invocations SELECT DISTINCT value,NEW.id FROM json_each(NEW.payload_json) WHERE key='agent_run_invocation_id' AND type='text' AND length(CAST(value AS BLOB))<=512; END;
+CREATE TRIGGER agent_job_invocation_delete BEFORE DELETE ON jobs BEGIN DELETE FROM agent_job_invocations WHERE job_id=OLD.id; END;
+CREATE TRIGGER "sc_agent_job_invocations_i" BEFORE INSERT ON agent_job_invocations BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;
+CREATE TRIGGER "sc_agent_job_invocations_u" BEFORE UPDATE ON agent_job_invocations BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;
+CREATE TRIGGER "sc_agent_job_invocations_d" BEFORE DELETE ON agent_job_invocations BEGIN UPDATE core_storage_changes SET revision=revision+1 WHERE singleton=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9223372036854775806; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Core committed clock is unavailable') END; END;

@@ -99,12 +99,13 @@ class _PublishedRuntimeParticipant:
 
     def _require_current(
         self, *, runtime_snapshot, home, plugin_source_roots, storage_session=None,
-        runtime_observation=None,
+        runtime_observation=None, transaction_scope=None,
     ):
         if runtime_observation is not None:
             from .observations import RuntimePublicationObservation
 
-            if storage_session is not None or type(runtime_observation) is not RuntimePublicationObservation:
+            if (storage_session is not None or transaction_scope is not None
+                    or type(runtime_observation) is not RuntimePublicationObservation):
                 raise ValueError("mounted_runtime_currentness_unavailable")
             return runtime_observation.require_current(
                 self, runtime_snapshot=runtime_snapshot, home=home,
@@ -122,23 +123,25 @@ class _PublishedRuntimeParticipant:
                 home=home,
                 plugin_source_roots=plugin_source_roots,
                 storage_session=storage_session,
+                transaction_scope=transaction_scope,
             )
         if type(self._mounted) is not MountedPluginRuntime:
             raise ValueError("mounted_runtime_currentness_unavailable")
         with self._mounted.open_operation_scope() as scope:
             scope._run_while_active(
                 lambda: self._require_borrowed_current(
-                    runtime_snapshot, home, plugin_source_roots, storage_session
+                    runtime_snapshot, home, plugin_source_roots, storage_session, transaction_scope
                 )
             )
 
-    def _require_borrowed_current(self, runtime, home, roots, storage_session):
+    def _require_borrowed_current(self, runtime, home, roots, storage_session, transaction_scope=None):
         self._require_reader_owner()
         self._require_runtime_current(
             runtime_snapshot=runtime,
             home=home,
             plugin_source_roots=roots,
             storage_session=storage_session,
+            transaction_scope=transaction_scope,
         )
         self._require_reader_owner()
 
@@ -166,12 +169,14 @@ class _PublishedRuntimeParticipant:
             raise ValueError("mounted_runtime_currentness_unavailable")
 
     def _require_runtime_current(
-        self, *, runtime_snapshot, home, plugin_source_roots, storage_session=None
+        self, *, runtime_snapshot, home, plugin_source_roots, storage_session=None,
+        transaction_scope=None,
     ):
         self._require_runtime_identity(
             runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots
         )
-        self._state.require_current(self._selected, strict=False, storage_session=storage_session)
+        self._state.require_current(self._selected, strict=False, storage_session=storage_session,
+                                    transaction_scope=transaction_scope)
 
     def _require_local_identity(self, *, runtime_snapshot, home, plugin_source_roots):
         """Check host lifetime only; the caller still owes a fresh canonical read.
@@ -221,17 +226,19 @@ class _PublishedRuntimeParticipant:
         ):
             raise ValueError("mounted_runtime_currentness_unavailable")
 
-    def _source_discovery(self):
+    def _source_discovery(self, *, plugin_ids=None):
         # Cold preparation receives a detached graph. Never expose a retained
         # caller-mutable graph as the shared generation's canonical evidence.
-        return self._state.publication.source_discovery()
+        return self._state.publication.source_discovery(plugin_ids=plugin_ids)
 
-    def _source_inputs(self):
-        """Materialize matching inert source and activation inputs for one checked join."""
-        return (
-            self._state.publication.source_discovery(),
-            self._state.publication.materialize_activation_candidates(),
+    def _connection_inputs(self, connection_type_id):
+        """Copy every declarer of the bound type, including ambiguous ownership."""
+        candidates = self._state.publication.materialize_activation_candidates(
+            connection_type_id=connection_type_id,
+            plugin_ids=() if connection_type_id is None else None,
         )
+        discovery = self._source_discovery(plugin_ids=tuple(item.plugin_id for item in candidates))
+        return discovery, candidates
 
     def _read_runtime_history(self, **selectors):
         """Borrow the exact mount's transport, never a historical result."""
@@ -262,7 +269,7 @@ class _PublishedRuntimeParticipant:
 
 def _capture_published_runtime_participant(
     *, home, plugin_source_roots, runtime_snapshot, selected_plugin_ids, mounted_runtime=None,
-    storage_session=None,
+    storage_session=None, transaction_scope=None,
 ):
     proof = _retain_published_runtime_participant(
         home=home, plugin_source_roots=plugin_source_roots, runtime_snapshot=runtime_snapshot,
@@ -271,7 +278,7 @@ def _capture_published_runtime_participant(
     if proof is not None:
         proof._require_current(
             runtime_snapshot=runtime_snapshot, home=home, plugin_source_roots=plugin_source_roots,
-            storage_session=storage_session,
+            storage_session=storage_session, transaction_scope=transaction_scope,
         )
     return proof
 
@@ -579,38 +586,51 @@ class _PublishedCurrentness:
                 self.reader.close()
 
     def require_current(self, selected, *, strict, storage_session=None, transaction_scope=None):
+        from .observations import _require_publication_changes, require_observed_namespace_changes
+
         with self.lock:
             self._require_namespace_inputs()
-            try:
-                if storage_session is not None:
-                    storage_session.require_observed_history(self.publication.history)
-                    changes = storage_session.preparation_changes.read(
-                        cursor=self.cursor, runtime_only=True, scope=transaction_scope,
-                    )
-                else:
-                    changes = (
-                        read_profile_preparation_changes(
-                            self.publication.storage_provider, cursor=self.cursor, runtime_only=True
-                        )
-                        if self.reader is None
-                        else self.reader.read(cursor=self.cursor, runtime_only=True)
-                    )
-            except ProfilePreparationChangesUnavailable:
-                # Do not erase the prior frontier or turn an unavailable read
-                # into a cached positive decision.
-                raise ValueError("mounted_runtime_currentness_unavailable") from None
+            # A supplied snapshot may predate another reader's shared frontier.
+            # Start from the immutable publication it was admitted to inspect;
+            # this borrowed observation must neither rewind nor publish state.
+            before = self.publication.cursor if storage_session is not None else self.cursor
+        # A caller can already own storage. Do not hold the shared frontier
+        # lock while an independent read waits for that caller's pool capacity.
+        try:
             if storage_session is not None:
-                from .observations import require_observed_namespace_changes
-
+                storage_session.require_observed_history(self.publication.history)
+                changes = storage_session.preparation_changes.read(
+                    cursor=before, runtime_only=True, scope=transaction_scope,
+                )
+            else:
+                changes = (
+                    read_profile_preparation_changes(
+                        self.publication.storage_provider, cursor=before, runtime_only=True
+                    )
+                    if self.reader is None
+                    else self.reader.read(cursor=before, runtime_only=True)
+                )
+        except ProfilePreparationChangesUnavailable:
+            raise ValueError("mounted_runtime_currentness_unavailable") from None
+        with self.lock:
+            self._require_namespace_inputs()
+            if storage_session is not None:
                 require_observed_namespace_changes(self, selected, strict=strict,
-                                                   before=self.cursor, changes=changes)
+                                                   before=before, changes=changes)
                 return
+            # A broken/departed canonical prefix is itself sticky invalidation;
+            # its cursor need not extend the last successfully observed prefix.
+            if not changes.invalidate_all:
+                _require_publication_changes(before, changes)
             self._apply_changes(changes)
             self._require_participant_state(selected, strict=strict)
 
     def _apply_changes(self, changes):
         """Consume a raw observation while the caller holds this state's lock."""
-        self.cursor = changes.cursor
+        # Overlapping fresh reads may complete in reverse order. Invalidation
+        # remains sticky, and an older complete observation cannot rewind us.
+        if changes.cursor.sequence >= self.cursor.sequence:
+            self.cursor = changes.cursor
         self.invalidate_all |= changes.invalidate_all
         changed = {value for kind, value in changes.changed_keys if kind == "plugin_runtime"}
         self.invalidated.update(changed)
@@ -620,8 +640,7 @@ class _PublishedCurrentness:
         if self.closed:
             raise ValueError("mounted_runtime_currentness_unavailable")
         if self._namespace_pending:
-            inputs = (self.publication.source_discovery(),
-                      self.publication.materialize_activation_candidates())
+            inputs = self.publication.host_source_inputs()
             dependencies, ready = _published_participants(self.runtime, inputs)
             if self.publication is not self.runtime._publication_metadata:
                 raise ValueError("mounted_runtime_currentness_unavailable")
@@ -862,7 +881,7 @@ def _borrow_observed_runtime_sources(
     with mounted_runtime.open_operation_scope() as scope:
         scope._run_while_active(current)
         borrowed = _ObservedRuntimeSources(
-            (publication.source_discovery(), publication.materialize_activation_candidates())
+            publication.host_source_inputs()
             if include_source_inputs else None,
             plugin_ids,
             publication.cursor,

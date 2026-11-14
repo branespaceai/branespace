@@ -21,6 +21,298 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         fixture.create_profile()
         return fixture
 
+    def deferred_history(self, fixture):
+        from dataclasses import replace
+        from hashlib import sha256
+
+        from branespace.app.services.models.context.sources import conversation_units
+
+        source = fixture.context_source(("First private message", "Second private message"))
+        messages = tuple(replace(
+            message, text_blocks=(),
+            text_metadata=(len(message.text_blocks[0]), len(message.text_blocks[0].encode()),
+                           sha256(message.text_blocks[0].encode()).hexdigest()),
+        ) for message in source.messages)
+        return source.context_owner, conversation_units(messages, owner=source.context_owner)
+
+    def closed_context(self, fixture):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+
+        owner = fixture.context_source(()).context_owner
+        binding = owner.binding
+        compactor = BoundCompactionProvider(
+            home=fixture.home, roots=(fixture.root,), runtime=binding.runtime,
+            storage_provider=fixture.storage_provider, caller_plugin_id=binding.plugin_id,
+            command_origin="local.http", read_model_current=lambda request: None,
+            context_owner=owner,
+        )
+        publication, request = compactor._context_request(owner)
+        return owner, compactor, publication, request
+
+    def test_routing_context_reads_once_per_boundary_and_observes_revocation(self):
+        from branespace.app.services.agents.routing.context import read_routing_context_current
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        fixture = self.fixture()
+        owner, compactor, publication, request = self.closed_context(fixture)
+        provider_type = type(fixture.storage_provider)
+        original, calls = provider_type.context_currentness_facts, []
+
+        def read(provider, selected):
+            calls.append(selected.acquisition_id)
+            return original(provider, selected)
+
+        with (patch.object(provider_type, "context_currentness_facts", read),
+              patch.object(invocation, "runtime_authority_snapshot", side_effect=AssertionError("duplicate read"))):
+            for _ in range(2):
+                facts = read_routing_context_current(owner=owner, binding=owner.binding, request=request)
+                self.assertTrue(compactor.require_facts(facts, request=request, publication=publication))
+            self.assertEqual(len(calls), 2)
+            fixture.revoke("classifier_model")
+            with self.assertRaises(ContextBudgetError):
+                read_routing_context_current(owner=owner, binding=owner.binding, request=request)
+            self.assertEqual(len(calls), 3)
+
+    def test_routing_context_rejects_foreign_selectors_and_cancelled_attempt(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.routing.context import read_routing_context_current
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.compaction import CompactionCancelled
+
+        fixture = self.fixture()
+        owner, _, _, request = self.closed_context(fixture)
+        for changed in (
+            replace(request, owner=replace(request.owner, generation_id="foreign-process")),
+            replace(request, authority=replace(request.authority, scoped_grants=())),
+        ):
+            with self.subTest(request=changed), self.assertRaises(ContextBudgetError):
+                read_routing_context_current(owner=owner, binding=owner.binding, request=changed)
+        with fixture.storage_provider.session() as session, session.transaction() as scope:
+            attempt = session.routing_attempts.get(owner.attempt_id)
+            session.routing_attempts.advance(attempt, scope=scope, cancellation_requested=True)
+        with self.assertRaises(CompactionCancelled):
+            read_routing_context_current(owner=owner, binding=owner.binding, request=request)
+
+    def test_routing_context_keeps_custom_binding_checks_and_runs_in_real_invocation(self):
+        from branespace.app.services.agents.routing import context
+        from branespace.app.services.agents.routing.inspection import RouterBinding
+
+        fixture = self.fixture()
+        owner, _, _, request = self.closed_context(fixture)
+        with patch.object(RouterBinding, "require_session_current", side_effect=ValueError("custom guard")):
+            self.assertIs(context.read_routing_context_current(
+                owner=owner, binding=owner.binding, request=request,
+            ), NotImplemented)
+        original, results = context.read_routing_context_current, []
+
+        def read(**values):
+            result = original(**values)
+            results.append(result)
+            return result
+
+        with patch.object(context, "read_routing_context_current", read):
+            result = fixture.invoke()
+        self.assertEqual(result.state, "selected")
+        self.assertTrue(results)
+        self.assertTrue(all(value is not NotImplemented for value in results))
+
+    def test_deferred_history_uses_one_fresh_read_per_render(self):
+        import json
+
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+        from branespace.app.services.models.context.agent_layout import history_text
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        provider_type = type(owner.storage_provider)
+        original = provider_type.phase_session
+        phases = []
+        with owner.storage_provider.session(readonly=True) as session:
+            attempt_type = type(session.routing_attempts)
+        original_get, attempt_reads = attempt_type.get, []
+
+        def read_attempt(store, attempt_id):
+            attempt_reads.append(attempt_id)
+            return original_get(store, attempt_id)
+
+        def opened(provider, **kwargs):
+            phase = original(provider, **kwargs)
+            phases.append(phase)
+            return phase
+
+        with (patch.object(provider_type, "phase_session", opened),
+              patch.object(attempt_type, "get", read_attempt)):
+            first = history_text(units)
+            self.assertEqual(len(phases), 1)
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(len(phases), 2)
+            self.assertIsNot(phases[0], phases[1])
+        self.assertEqual(attempt_reads, [owner.attempt_id, owner.attempt_id])
+        self.assertEqual(json.loads(first)["conversation_history"], [
+            {"role": "user", "text": "First private message"},
+            {"role": "user", "text": "Second private message"},
+        ])
+        fixture.revoke("classifier_model")
+        with self.assertRaises(RoutingProfileUnavailable):
+            history_text(units)
+
+    def test_routing_source_publication_batches_owner_and_preserves_revocation(self):
+        from branespace.app.services.agents.routing.inspection import RouterBinding
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+        from branespace.app.services.models.context.journal import ContextJournal
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        journal = ContextJournal(storage_provider=owner.storage_provider, principal=owner.principal,
+            conversation_id=owner.conversation_id, operation_id="publication-fixture", actor_id=None)
+        sources = tuple(source for unit in units for source in unit.sources)
+        with owner.storage_provider.session() as session, session.transaction() as scope:
+            with patch.object(session.routing_attempts, "get", wraps=session.routing_attempts.get) as attempts:
+                self.assertTrue(try_validate_message_sources(
+                    journal, session, scope, sources, owner.validate_source))
+                self.assertEqual(attempts.call_count, 1)
+            with patch.object(RouterBinding, "require_session_current", side_effect=AssertionError("custom")):
+                self.assertFalse(try_validate_message_sources(
+                    journal, session, scope, sources, owner.validate_source))
+        fixture.revoke("classifier_model")
+        with (owner.storage_provider.session() as session, session.transaction() as scope,
+              self.assertRaises(RoutingProfileUnavailable)):
+            try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+
+    def test_conversation_layout_batches_history_and_denies_later_revocation(self):
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+        from branespace.app.services.models.context.layout import ConversationTextLayout
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        originals = tuple(({"type": "text", "text": "issued placeholder"},) for _ in units)
+        prefix = ({"type": "text", "text": "protected instruction"},)
+        suffix = ({"type": "text", "text": "current request"},)
+        layout = ConversationTextLayout(owner, units, {"model": MODEL_ID}, originals,
+                                        prefix, suffix, originals)
+        provider_type = type(owner.storage_provider)
+        original, reads = provider_type.phase_session, []
+
+        def opened(provider, **values):
+            reads.append(True)
+            return original(provider, **values)
+
+        with patch.object(provider_type, "phase_session", opened):
+            first = layout.render(units)
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(layout.render(units), first)
+            self.assertEqual(len(reads), 2)
+        self.assertEqual([block["text"] for block in first["input"]], [
+            "protected instruction", "First private message", "Second private message", "current request",
+        ])
+        fixture.revoke("classifier_model")
+        with self.assertRaises(RoutingProfileUnavailable):
+            layout.render(units)
+
+    def test_conversation_layout_rejects_changed_original_before_reading_it(self):
+        from dataclasses import replace
+
+        from branespace.app.services.models.context.layout import ConversationTextLayout
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        originals = tuple(({"type": "text", "text": "placeholder"},) for _ in units)
+        layout = ConversationTextLayout(owner, units, {}, originals, (), (), originals)
+        calls = []
+        changed = replace(units[0], text=replace(units[0].text, reader=lambda: calls.append(True)))
+        with self.assertRaisesRegex(ContextBudgetError, "original context unit changed"):
+            layout.render((changed, units[1]))
+        self.assertEqual(calls, [])
+
+    def test_custom_history_reader_keeps_independent_authority_boundaries(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.routing.context import RoutingContextOwner
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+        from branespace.app.services.models.context.agent_layout import history_text
+
+        fixture = self.fixture()
+        _, units = self.deferred_history(fixture)
+        original, calls = RoutingContextOwner.read_source, []
+
+        def custom(owner, session, source, **kwargs):
+            calls.append(session)
+            return original(owner, session, source, **kwargs)
+
+        with patch.object(RoutingContextOwner, "read_source", custom):
+            history_text(units)
+        self.assertEqual(len(calls), 2)
+        self.assertIsNot(calls[0], calls[1])
+
+        def supplied():
+            result = units[0].text.read()
+            fixture.revoke("classifier_model")
+            return result
+
+        reference = replace(units[0].text, reader=supplied)
+        with self.assertRaises(RoutingProfileUnavailable):
+            history_text((replace(units[0], text=reference), units[1]))
+
+    def test_deferred_history_denies_changed_digest_and_foreign_source(self):
+        from dataclasses import replace
+
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        fixture = self.fixture()
+        _, units = self.deferred_history(fixture)
+        _, foreign = self.deferred_history(fixture)
+        for reference in (
+            replace(units[0].text, digest="0" * 64),
+            replace(units[0].text, reader=replace(
+                units[0].text.reader, source=foreign[0].sources[0],
+            )),
+        ):
+            with self.subTest(reference=reference), self.assertRaises((ContextBudgetError, ResourceAuthorityError)):
+                history_text((replace(units[0], text=reference), units[1]))
+
+    def test_deferred_history_observes_cancellation_before_next_render(self):
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.kernel.domain.model_context.compaction import CompactionCancelled
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        history_text(units)
+        with fixture.storage_provider.session() as session, session.transaction() as scope:
+            attempt = session.routing_attempts.get(owner.attempt_id)
+            session.routing_attempts.advance(attempt, scope=scope, cancellation_requested=True)
+        with self.assertRaises(CompactionCancelled):
+            history_text(units)
+
+    def test_deferred_history_withholds_result_after_owner_substitution(self):
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        fixture = self.fixture()
+        owner, units = self.deferred_history(fixture)
+        with fixture.storage_provider.session(readonly=True) as session:
+            content_type = type(session.structured_content)
+        original, generation = content_type.read, owner.generation_id
+        calls = []
+
+        def substitute(reader, **kwargs):
+            result = original(reader, **kwargs)
+            calls.append(True)
+            object.__setattr__(owner, "generation_id", "substituted-generation")
+            return result
+
+        try:
+            with (patch.object(content_type, "read", substitute),
+                  self.assertRaisesRegex(ContextBudgetError, "owner changed")):
+                history_text(units)
+        finally:
+            object.__setattr__(owner, "generation_id", generation)
+        self.assertTrue(calls)
+
     def test_numerical_policy_changes_keep_consent_but_invalidate_preparation(self):
         from branespace.app.services.agents.routing_profiles.authority import compaction_record
         from branespace.app.services.extensions.management.settings.commands import (
@@ -50,6 +342,8 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             read_model_current=lambda request: (source.context_owner.require_current(), None)[1],
             context_owner=source.context_owner,
         )
+        # Construction is inert; the first admitted check selects configuration.
+        compactor.require_current()
         replace_plugin_settings(
             home=fixture.home,
             plugin_source_roots=(fixture.root,),
@@ -321,6 +615,25 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         self.assertEqual(result.state, "failed", result)
         self.assertIsNone(result.target_alias)
         self.assertEqual(len(fixture.model_calls()), 1)
+
+    def test_combined_dispatch_checks_fresh_revocation_before_provider_entry(self):
+        from branespace.app.services.models.context.preparation import PreparedContextRequest
+
+        fixture = self.fixture()
+        original, checks = PreparedContextRequest.require_dispatch, []
+
+        def revoked(request, **options):
+            checks.append(True)
+            if len(checks) == 1:
+                fixture.revoke("classifier_model")
+            return original(request, **options)
+
+        with patch.object(PreparedContextRequest, "require_dispatch", revoked):
+            result = fixture.invoke()
+        self.assertTrue(checks)
+        self.assertNotEqual(result.state, "selected")
+        self.assertIsNone(result.target_alias)
+        self.assertEqual(fixture.model_calls(), [])
 
     def test_caught_second_callback_poison_preserves_single_model_attempt(self):
         fixture = self.fixture(router_behavior="double")

@@ -423,6 +423,7 @@ class _MemoryOperationAppMediationArchitectureCases:
             "vault",
             "revalidate_outer_flow",
             "proven_intent",
+            "revalidate_outer_in_session",
         )
         self.assertEqual(profile_entrypoint.args.posonlyargs, [])
         self.assertEqual(profile_entrypoint.args.args, [])
@@ -433,13 +434,13 @@ class _MemoryOperationAppMediationArchitectureCases:
             expected_profile_parameters,
         )
         self.assertEqual(
-            profile_entrypoint.args.kw_defaults[:-1],
-            [None] * (len(expected_profile_parameters) - 1),
+            profile_entrypoint.args.kw_defaults[:-2],
+            [None] * (len(expected_profile_parameters) - 2),
         )
-        proven_intent_default = profile_entrypoint.args.kw_defaults[-1]
-        self.assertIsInstance(proven_intent_default, ast.Constant)
-        assert isinstance(proven_intent_default, ast.Constant)
-        self.assertIsNone(proven_intent_default.value)
+        for optional_default in profile_entrypoint.args.kw_defaults[-2:]:
+            self.assertIsInstance(optional_default, ast.Constant)
+            assert isinstance(optional_default, ast.Constant)
+            self.assertIsNone(optional_default.value)
         self.assertIsNotNone(profile_entrypoint.returns)
         assert profile_entrypoint.returns is not None
         self.assertEqual(

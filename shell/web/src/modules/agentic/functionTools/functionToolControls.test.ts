@@ -10,6 +10,7 @@ import {
 } from "../../../../test-support/functionToolConversation";
 import { FunctionToolRunControls } from "./functionToolControls";
 import { buildWorkspace } from "../workspace/view";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 
 const mounted: FunctionToolRunControls[] = [];
@@ -67,6 +68,126 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function boundRunView() {
+  return sessionWithTurn(emptySession(), {
+    ...completedSessionTurn([], completedSubmission()), turnId: "turn", state: "running",
+    jobId: "job", runId: "run",
+  });
+}
+
+test.each(["before", "after"])("Run binding %s an interrupted setup read recovers through fresh observation", async (order) => {
+  const { operations, controls, button } = render();
+  const read = deferred<FunctionToolInitialObservation>();
+  operations.observeInitial.mockReturnValueOnce(read.promise).mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("exact-tool") });
+  controls.start("turn");
+  if (order === "before") controls.reconcile(boundRunView());
+  expect(operations.observeInitial).toHaveBeenCalledTimes(1);
+  expect(operations.observeOperation).not.toHaveBeenCalled();
+  read.reject(new Error("setup read timed out"));
+  if (order === "after") {
+    await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+    controls.reconcile(boundRunView());
+  }
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
+  expect(operations.observeOperation).toHaveBeenCalledTimes(2);
+  expect(operations.observeOperation).toHaveBeenLastCalledWith(expect.objectContaining({ afterRevision: 1 }));
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
+test("an unsuccessful setup recovery stops after one read despite repeated Run projections", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockRejectedValue(new Error("setup unavailable"));
+  controls.start("turn");
+  controls.reconcile(boundRunView());
+  await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+  controls.reconcile(boundRunView()); controls.reconcile(boundRunView());
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
+  expect(operations.observeOperation).not.toHaveBeenCalled();
+  expect(button("Refresh status").hidden).toBe(false);
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+});
+
+test("Run binding cannot replay an uncertain initial decision or replace its outcome warning", async () => {
+  const { operations, controls, button } = render();
+  const read = deferred<FunctionToolInitialObservation>(), decision = deferred<FunctionToolDecisionState>();
+  operations.observeInitial.mockResolvedValueOnce(prepared()).mockReturnValueOnce(read.promise);
+  operations.decideInitial.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
+  button("Approve").click();
+  read.reject(new Error("setup unavailable"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("setup check interrupted"));
+  controls.reconcile(boundRunView());
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
+  decision.resolve("outcome_unknown");
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("will not be sent again"));
+  controls.reconcile(boundRunView());
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
+  expect(operations.decideInitial).toHaveBeenCalledTimes(1);
+});
+
+test("Run setup observation ends after verified handoff to tool approval", async () => {
+  const { operations, controls, button } = render();
+  const nextTool = deferred<Awaited<ReturnType<typeof operations.observeOperation>>>();
+  operations.observeInitial.mockResolvedValueOnce(running())
+    .mockRejectedValueOnce(new Error("The obsolete setup observer failed."));
+  operations.observeOperation.mockReturnValueOnce(nextTool.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(operations.observeOperation).toHaveBeenCalledTimes(1));
+  expect(operations.observeInitial).toHaveBeenCalledTimes(1);
+  expect(controls.root.hidden).toBe(true);
+  nextTool.resolve({ revision: 1, state: "pending", review: toolReview("next-tool") });
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(controls.root.textContent).not.toContain("status unavailable");
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
+test("Run setup keeps observing until the exact tool presenter is ready", async () => {
+  const { operations, controls } = render();
+  operations.observeInitial.mockResolvedValueOnce({ ...running(), toolPresenterReady: false })
+    .mockResolvedValueOnce({ ...running(), revision: 3 });
+  controls.start("turn");
+  await vi.waitFor(() => expect(operations.observeOperation).toHaveBeenCalledTimes(1));
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
+  expect(controls.root.hidden).toBe(true);
+});
+
+test("a new turn does not inherit the previous Run's completed setup phase", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  controls.start("previous-turn");
+  await vi.waitFor(() => expect(operations.observeOperation).toHaveBeenCalledTimes(1));
+  operations.observeInitial.mockResolvedValueOnce(prepared());
+  operations.decideInitial.mockResolvedValueOnce("outcome_unknown");
+  controls.start("new-turn");
+  await vi.waitFor(() => expect(!controls.root.hidden && !button("Approve").disabled).toBe(true));
+  button("Approve").click();
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("The decision could not be confirmed"));
+  expect(operations.decideInitial).toHaveBeenCalledTimes(1);
+});
+
+test("a genuine tool read failure identifies recovery without exposing raw error text", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockRejectedValueOnce(new ApiClientError("private request contents", "http", 503));
+  controls.start("turn");
+  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Tool approval check interrupted"));
+  expect(controls.root.textContent).toContain("Branespace is unavailable or restarting");
+  expect(controls.root.textContent).not.toContain("private request contents");
+  expect(button("Refresh status").hidden).toBe(false);
+  expect(button("Approve").hidden).toBe(true);
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("recovered") });
+  button("Refresh status").click();
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(operations.observeInitial).toHaveBeenCalledTimes(1);
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
 test("a failed approval observation offers recovery without claiming a pending decision", async () => {
   const { operations, controls, attention, button } = render();
   operations.observeInitial.mockResolvedValueOnce(running());
@@ -91,6 +212,7 @@ test.each([
   controls.start("turn");
   await vi.waitFor(() => expect(button(label).hidden).toBe(false));
   expect(operations.decideOperation).not.toHaveBeenCalled();
+  if (scope) button("Approval details").click();
   button(label).click(); button(label).click();
   expect(operations.decideOperation).toHaveBeenCalledTimes(1);
   const request = operations.decideOperation.mock.calls[0][0];
@@ -164,7 +286,51 @@ test("the next exact tool review survives a late reply to the previous decision"
   expect(operations.decideOperation).toHaveBeenLastCalledWith(expect.objectContaining({ reviewId: "second" }));
 });
 
-test("an acknowledged tool decision preserves recovery when its observer stopped", async () => {
+test.each(["approved", "denied"] as const)("an acknowledged %s decision resumes its stopped reader without replay", async (outcome) => {
+  const { operations, controls, button } = render();
+  const read = deferred<never>(), decision = deferred<FunctionToolDecisionState>();
+  const recovered = deferred<Awaited<ReturnType<typeof operations.observeOperation>>>();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("first") })
+    .mockReturnValueOnce(read.promise).mockReturnValueOnce(recovered.promise);
+  operations.decideOperation.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  button(outcome === "approved" ? "Allow once" : "Deny").click();
+  read.reject(new Error("status read lost"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
+  decision.resolve(outcome);
+  await vi.waitFor(() => expect(operations.observeOperation).toHaveBeenCalledTimes(3));
+  expect(operations.observeOperation).toHaveBeenLastCalledWith(expect.objectContaining({ afterRevision: 1, turnId: "turn" }));
+  expect(controls.root.hidden).toBe(true);
+  recovered.resolve({ revision: 3, state: "pending", review: { ...toolReview("next"), rendering: "Next exact request" } });
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("Next exact request"));
+  expect(button("Allow once").disabled).toBe(false);
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
+});
+
+test("a failed read after acknowledged approval stops with manual recovery", async () => {
+  const { operations, controls, button } = render();
+  const read = deferred<never>(), decision = deferred<FunctionToolDecisionState>();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("first") })
+    .mockReturnValueOnce(read.promise).mockRejectedValueOnce(new Error("recovery read lost"));
+  operations.decideOperation.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  button("Allow once").click();
+  read.reject(new Error("status read lost"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
+  decision.resolve("approved");
+  await vi.waitFor(() => expect(operations.observeOperation).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
+  expect(controls.root.hidden).toBe(false);
+  expect(button("Refresh status").hidden).toBe(false);
+  expect(button("Allow once").hidden).toBe(true);
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
+});
+
+test("an uncertain decision never restarts the stopped reader or resends consent", async () => {
   const { operations, controls, button } = render();
   const read = deferred<never>(), decision = deferred<FunctionToolDecisionState>();
   operations.observeInitial.mockResolvedValueOnce(running());
@@ -176,11 +342,9 @@ test("an acknowledged tool decision preserves recovery when its observer stopped
   button("Allow once").click();
   read.reject(new Error("status read lost"));
   await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
-  decision.resolve("approved");
-  await vi.waitFor(() => expect(controls.root.textContent).toContain("Your decision was received"));
-  expect(controls.root.hidden).toBe(false);
-  expect(button("Refresh status").hidden).toBe(false);
-  expect(button("Allow once").hidden).toBe(true);
+  decision.resolve("outcome_unknown");
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("will not be sent again"));
+  expect(operations.observeOperation).toHaveBeenCalledTimes(2);
   expect(operations.decideOperation).toHaveBeenCalledTimes(1);
 });
 
@@ -192,7 +356,7 @@ test("a request without remembered scopes remains one-time only", async () => {
   await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
   expect(button("Always allow for this conversation").hidden).toBe(true);
   expect(button("Remember for this Profile").hidden).toBe(true);
-  expect(controls.root.textContent).toContain("Approval applies once to these exact arguments");
+  expect(controls.root.textContent).toContain("Allow once applies only to these exact arguments");
   button("Always allow for this conversation").click();
   expect(operations.decideOperation).not.toHaveBeenCalled();
 });
@@ -226,7 +390,11 @@ test("renders each complete Core request as text and sends exactly one explicit 
   expect(controls.root.querySelector("pre")?.textContent).toBe(
     review.rendering,
   );
-  expect(controls.root.textContent).toContain(review.fingerprint);
+  expect(button("Allow once").dataset.variant).toBe("primary");
+  expect(button("Approval details").getAttribute("aria-expanded")).toBe("false");
+  expect(controls.root.querySelector<HTMLElement>(".br-collapsible__content")?.hidden).toBe(true);
+  button("Approval details").click();
+  await vi.waitFor(() => expect(controls.root.textContent).toContain(review.fingerprint));
   button("Deny").click();
   button("Deny").click();
   expect(operations.decideOperation).toHaveBeenCalledTimes(1);
@@ -555,28 +723,26 @@ test("three background Runs release holding reads and pace current approval snap
       controls.start("turn");
     }
     await flush();
-    const held = views.flatMap(({ operations }) => [
-      operations.observeInitial.mock.calls.at(-1)![0].signal!, operations.observeOperation.mock.calls.at(-1)![0].signal!,
-    ]);
-    expect(held).toHaveLength(6);
+    const held = views.map(({ operations }) => operations.observeOperation.mock.calls.at(-1)![0].signal!);
+    expect(held).toHaveLength(3);
     expect(held.every(signal => !signal.aborted)).toBe(true);
     views.forEach(({ controls }) => controls.setActive(false));
     expect(held.every(signal => signal.aborted)).toBe(true);
     await flush();
     for (const { operations, controls } of views) {
-      expect(operations.observeInitial).toHaveBeenCalledTimes(3);
+      expect(operations.observeInitial).toHaveBeenCalledTimes(1);
       expect(operations.observeOperation).toHaveBeenCalledTimes(2);
-      expect(operations.observeInitial.mock.calls.at(-1)![0].waitMilliseconds).toBe(0);
       expect(operations.observeOperation.mock.calls.at(-1)![0].waitMilliseconds).toBe(0);
       expect(controls.root.textContent).not.toContain("status could not be confirmed");
     }
     await vi.advanceTimersByTimeAsync(4_999);
-    views.forEach(({ operations }) => expect(operations.observeInitial).toHaveBeenCalledTimes(3));
+    views.forEach(({ operations }) => expect(operations.observeOperation).toHaveBeenCalledTimes(2));
     await vi.advanceTimersByTimeAsync(1);
-    views.forEach(({ operations }) => expect(operations.observeInitial).toHaveBeenCalledTimes(4));
+    views.forEach(({ operations }) => expect(operations.observeOperation).toHaveBeenCalledTimes(3));
     views[0]!.controls.setActive(true);
     await flush();
-    expect(views[0]!.operations.observeInitial.mock.calls.at(-1)![0].waitMilliseconds).toBe(20_000);
+    expect(views[0]!.operations.observeOperation.mock.calls.at(-1)![0].waitMilliseconds).toBe(20_000);
+    views.forEach(({ operations }) => expect(operations.observeInitial).toHaveBeenCalledTimes(1));
     views.forEach(({ operations }) => expect(operations.decideOperation).not.toHaveBeenCalled());
   } finally { vi.useRealTimers(); }
 });

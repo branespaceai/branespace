@@ -450,6 +450,8 @@ class SelectedShellWorkflow:
             selector = dict(job_id=job_id, presenter_session_id=child.presenter_session_id)
             binding = owner.registry.resolve_tool_operation_session(**selector)
             self.assertIsNotNone(binding)
+            self.assertEqual(owner.registry.resolve_tool_operation_session(
+                **selector, preliminary=True), binding)
             operations = []
             with patch.object(
                 owner.gate._store, "is_active", side_effect=RuntimeError("read unavailable")
@@ -457,7 +459,8 @@ class SelectedShellWorkflow:
                 self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector))
                 self.assertIsNone(owner.registry.describe_tool_operation_session(**selector))
                 with self.assertRaises(WebShellPresenterVerificationUnavailableError):
-                    owner.registry.resolve_tool_operation_session(**selector, for_review=True)
+                    owner.registry.resolve_tool_operation_session(
+                        **selector, for_review=True, preliminary=True)
                 with self.assertRaises(WebShellPresenterUnavailableError):
                     owner.registry.run_while_tool_operation_session_active(
                         job_id=job_id,
@@ -473,6 +476,7 @@ class SelectedShellWorkflow:
             revoked = self.revoke(owner)
             self.assertEqual(revoked.status_code, 201, revoked.text)
             self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector))
+            self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector, preliminary=True))
             with patch.object(owner.gate._store, "is_active", return_value=True):
                 self.assertIsNone(owner.registry.resolve_tool_operation_session(**selector))
 

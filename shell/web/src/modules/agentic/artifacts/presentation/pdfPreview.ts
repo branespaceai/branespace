@@ -21,6 +21,8 @@ export interface LocalPdfPreviewRenderOptions {
   readonly canvas: HTMLCanvasElement;
   readonly maxCssWidth: number;
   readonly maxCssHeight?: number;
+  /** Explicit page scale; omitted means fit the available width/height. */
+  readonly scale?: number;
   readonly devicePixelRatio?: number;
   readonly signal?: AbortSignal;
 }
@@ -31,6 +33,8 @@ export interface LocalPdfPreviewRenderResult {
   readonly cssHeight: number;
   readonly pixelWidth: number;
   readonly pixelHeight: number;
+  readonly scale: number;
+  readonly maxScale: number;
 }
 
 export interface LocalPdfPreviewDocument {
@@ -126,6 +130,7 @@ class PdfPreviewDocument implements LocalPdfPreviewDocument {
   readonly #loadingTask: PDFDocumentLoadingTask;
   readonly #document: PDFDocumentProxy;
   #activeRender: ActiveRender | undefined;
+  #renderSequence = 0;
   #destroyed = false;
   #destroyPromise: Promise<void> | undefined;
 
@@ -146,7 +151,9 @@ class PdfPreviewDocument implements LocalPdfPreviewDocument {
     this.requireOpen();
     throwIfAborted(options.signal);
     validateRenderOptions(options, this.pageCount);
+    const sequence = ++this.#renderSequence;
     await this.cancelActiveRender();
+    if (sequence !== this.#renderSequence) throw abortError();
     this.requireOpen();
     throwIfAborted(options.signal);
 
@@ -173,6 +180,7 @@ class PdfPreviewDocument implements LocalPdfPreviewDocument {
   destroy(): Promise<void> {
     if (this.#destroyPromise !== undefined) return this.#destroyPromise;
     this.#destroyed = true;
+    this.#renderSequence += 1;
     this.#destroyPromise = (async () => {
       await this.cancelActiveRender();
       await this.#loadingTask.destroy();
@@ -220,6 +228,8 @@ class PdfPreviewDocument implements LocalPdfPreviewDocument {
         cssHeight: geometry.cssHeight,
         pixelWidth: geometry.pixelWidth,
         pixelHeight: geometry.pixelHeight,
+        scale: geometry.cssScale,
+        maxScale: geometry.maxScale,
       };
     } catch (error) {
       if (signal.aborted) throw abortReason(signal);
@@ -251,6 +261,8 @@ interface RenderGeometry {
   readonly pixelWidth: number;
   readonly pixelHeight: number;
   readonly renderScale: number;
+  readonly cssScale: number;
+  readonly maxScale: number;
 }
 
 function boundedRenderGeometry(
@@ -271,10 +283,10 @@ function boundedRenderGeometry(
     options.maxCssHeight ?? MAX_CSS_EDGE_PIXELS,
     MAX_CSS_EDGE_PIXELS,
   );
-  const cssScale = Math.min(
-    maxCssWidth / pageWidth,
-    maxCssHeight / pageHeight,
-  );
+  const maxScale = Math.min(4, MAX_CSS_EDGE_PIXELS / pageWidth, MAX_CSS_EDGE_PIXELS / pageHeight);
+  const cssScale = Math.min(maxScale, options.scale ?? Math.min(
+    maxCssWidth / pageWidth, maxCssHeight / pageHeight,
+  ));
   const cssWidth = Math.max(1, pageWidth * cssScale);
   const cssHeight = Math.max(1, pageHeight * cssScale);
   const requestedPixelRatio = Math.min(
@@ -304,6 +316,8 @@ function boundedRenderGeometry(
     pixelWidth,
     pixelHeight,
     renderScale: cssScale * fittedPixelRatio,
+    cssScale,
+    maxScale,
   };
 }
 
@@ -320,6 +334,9 @@ function validateRenderOptions(
   }
   if (!Number.isFinite(options.maxCssWidth) || options.maxCssWidth <= 0) {
     throw new TypeError("PDF preview width must be a positive finite number.");
+  }
+  if (options.scale !== undefined && (!Number.isFinite(options.scale) || options.scale <= 0 || options.scale > 4)) {
+    throw new TypeError("PDF preview scale must be positive and at most four.");
   }
   if (
     options.maxCssHeight !== undefined &&

@@ -498,95 +498,101 @@ class PostgreSQLNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _custody(self, request, *, building_index=False):
-        if type(request) is not NativeVectorLayoutRequest:
-            raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
-        with open_connection(self._runtime) as runtime, postgresql_read_snapshot(runtime):
-            require_runtime_privileges(runtime, self._runtime)
-            extension_profile(runtime)
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, self._operator.namespace, shared=True),
-        ):
-            extension = extension_profile(connection)
-            if not connection.execute(
-                "SELECT nspowner=current_user::regrole::oid AS owned FROM pg_namespace WHERE nspname=%s",
-                (self._operator.namespace,),
-            ).fetchone()["owned"]:
-                raise NativeVectorLayoutUnavailable(
-                    "Native operator does not own the selected schema."
-                )
-            transactions = PostgreSQLUnitOfWork(connection)
-            coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
-                connection, transactions=transactions
-            )
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-            def require_current():
-                _require_personal_namespace(connection)
-                history = require_session_admission(
-                    connection,
-                    expected_store_id=self._revision.identity.store_id,
-                    expected_revision=self._revision,
-                    expected_history=self._history,
-                )
-                parent = coordination.get(request.job_id)
-                require_job(request, parent, allow_finalize=building_index)
-                job = connection.execute(
-                    "SELECT state FROM jobs WHERE id=%s", (request.job_id,)
-                ).fetchone()
-                if job is None or job["state"] not in ("queued", "running"):
-                    raise NativeVectorLayoutUnavailable("Native preparation Job has ended.")
-                return parent, history
-
-            with transactions.transaction():
-                parent, _ = require_current()
-                scope = PostgreSQLVectorArtifacts(connection).coordinates(parent)[0]
-            with _custody_lock(
-                connection, object_lock_key(self._operator.namespace, scope + ":allocation")
+        with fence_local_storage_mutation(self._revision.identity):
+            if type(request) is not NativeVectorLayoutRequest:
+                raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
+            with open_connection(self._runtime) as runtime, postgresql_read_snapshot(runtime):
+                require_runtime_privileges(runtime, self._runtime)
+                extension_profile(runtime)
+            with (
+                open_connection(self._operator) as connection,
+                _initialization_lock(connection, self._operator.namespace, shared=True),
             ):
+                extension = extension_profile(connection)
+                if not connection.execute(
+                    "SELECT nspowner=current_user::regrole::oid AS owned FROM pg_namespace WHERE nspname=%s",
+                    (self._operator.namespace,),
+                ).fetchone()["owned"]:
+                    raise NativeVectorLayoutUnavailable(
+                        "Native operator does not own the selected schema."
+                    )
+                transactions = PostgreSQLUnitOfWork(connection)
+                coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
+                    connection, transactions=transactions
+                )
+
+                def require_current():
+                    _require_personal_namespace(connection)
+                    history = require_session_admission(
+                        connection,
+                        expected_store_id=self._revision.identity.store_id,
+                        expected_revision=self._revision,
+                        expected_history=self._history,
+                    )
+                    parent = coordination.get(request.job_id)
+                    require_job(request, parent, allow_finalize=building_index)
+                    job = connection.execute(
+                        "SELECT state FROM jobs WHERE id=%s", (request.job_id,)
+                    ).fetchone()
+                    if job is None or job["state"] not in ("queued", "running"):
+                        raise NativeVectorLayoutUnavailable("Native preparation Job has ended.")
+                    return parent, history
+
                 with transactions.transaction():
                     parent, _ = require_current()
-                    slot = self._choose(connection, parent)
+                    scope = PostgreSQLVectorArtifacts(connection).coordinates(parent)[0]
                 with _custody_lock(
-                    connection, object_lock_key(self._operator.namespace, scope + ":" + str(slot))
+                    connection, object_lock_key(self._operator.namespace, scope + ":allocation")
                 ):
                     with transactions.transaction():
-                        parent, history = require_current()
-                        if building_index and binding(connection, request.job_id) is None:
-                            raise NativeVectorLayoutUnavailable(
-                                "Native vector layout is not prepared."
+                        parent, _ = require_current()
+                        slot = self._choose(connection, parent)
+                    with _custody_lock(
+                        connection, object_lock_key(self._operator.namespace, scope + ":" + str(slot))
+                    ):
+                        with transactions.transaction():
+                            parent, history = require_current()
+                            if building_index and binding(connection, request.job_id) is None:
+                                raise NativeVectorLayoutUnavailable(
+                                    "Native vector layout is not prepared."
+                                )
+                            selected, journal, new_table = self._assign(
+                                connection, transactions, request, parent, history, extension, slot
                             )
-                        selected, journal, new_table = self._assign(
-                            connection, transactions, request, parent, history, extension, slot
+                        yield SimpleNamespace(
+                            connection=connection,
+                            transactions=transactions,
+                            journal=journal,
+                            selected=selected,
+                            new_table=new_table,
+                            target=request,
+                            require_current=require_current,
                         )
-                    yield SimpleNamespace(
-                        connection=connection,
-                        transactions=transactions,
-                        journal=journal,
-                        selected=selected,
-                        new_table=new_table,
-                        target=request,
-                        require_current=require_current,
-                    )
 
     @contextmanager
     def _retirement_custody(self, request):
-        if type(request) is not ProjectionRetirementRecord:
-            raise NativeVectorLayoutUnavailable("Native binding retirement request is invalid.")
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, self._operator.namespace, shared=True),
-        ):
-            transactions = PostgreSQLUnitOfWork(connection)
-            with transactions.transaction():
-                selected = binding(connection, request.job_id)
-            if selected is None:
-                yield None
-                return
-            key = object_lock_key(
-                self._operator.namespace, selected["scope_digest"] + ":" + str(selected["slot"])
-            )
-            with _custody_lock(connection, key):
-                yield connection, transactions, selected
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
+        with fence_local_storage_mutation(self._revision.identity):
+            if type(request) is not ProjectionRetirementRecord:
+                raise NativeVectorLayoutUnavailable("Native binding retirement request is invalid.")
+            with (
+                open_connection(self._operator) as connection,
+                _initialization_lock(connection, self._operator.namespace, shared=True),
+            ):
+                transactions = PostgreSQLUnitOfWork(connection)
+                with transactions.transaction():
+                    selected = binding(connection, request.job_id)
+                if selected is None:
+                    yield None
+                    return
+                key = object_lock_key(
+                    self._operator.namespace, selected["scope_digest"] + ":" + str(selected["slot"])
+                )
+                with _custody_lock(connection, key):
+                    yield connection, transactions, selected
 
     def _retirement_facts(self, connection, transactions, request, selected):
         history = require_session_admission(

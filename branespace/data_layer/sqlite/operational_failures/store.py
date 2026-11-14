@@ -136,6 +136,9 @@ class SQLiteOperationalFailureStore:
     def active_count(self) -> int:
         return self._read_ready_projection()["active_count"]
 
+    def projection_revision(self) -> int:
+        return self._read_ready_projection()["event_sequence"]
+
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         self.require_ready()
         if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:

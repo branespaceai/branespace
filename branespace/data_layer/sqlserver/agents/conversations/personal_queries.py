@@ -49,6 +49,7 @@ def active_candidates(connection, *, conversation_id=None):
         return iter_rows(
             connection,
             conversation_candidate_query(
+                dialect="sqlserver",
                 turn_key=_TURN_KEY,
                 conversation_key=(
                     "[__core__].core_json_scalar(payload_json,N'$',N'conversation_id',N'1') "

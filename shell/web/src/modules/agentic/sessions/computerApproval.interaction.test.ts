@@ -34,8 +34,8 @@ describe("Agentic workspace interaction boundary", () => {
         .replace("@layer br.layout {", "").replace(/}\s*$/, "")
     ).join("\n");
     host.append(style);
-    const body = panel.querySelector<HTMLElement>(".ui-alert__message")!;
-    const actions = panel.querySelector<HTMLElement>(".ui-alert__actions")!;
+    const body = panel.querySelector<HTMLElement>(".ui-approval__body")!;
+    const actions = panel.querySelector<HTMLElement>(".ui-approval__actions")!;
     expect(getComputedStyle(panel.parentElement!).display).toBe("flex");
     expect(getComputedStyle(panel.parentElement!).flexShrink).toBe("0");
     expect(getComputedStyle(host.querySelector(".agentic-layout")!).overflowY).toBe("auto");
@@ -154,6 +154,12 @@ describe("Agentic workspace interaction boundary", () => {
     expect(facts?.getAttribute("aria-label")).toBe(
       "Exact computer operation details",
     );
+    const details = queryButton(panel, "Approval details");
+    expect(details?.getAttribute("aria-expanded")).toBe("false");
+    details?.click();
+    await waitFor(() => details?.getAttribute("aria-expanded") === "true");
+    expect(panel.textContent).toContain("Approval fingerprint");
+    expect(decide).not.toHaveBeenCalled();
 
     const approve = queryButton(panel, "Approve once");
     expect(approve).not.toBe(document.activeElement);

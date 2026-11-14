@@ -33,8 +33,8 @@ from branespace.app.services.extensions.runtime import (
     runtime_admission_unavailable_reason,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+    _retain_published_runtime_participant,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
@@ -96,6 +96,7 @@ def _prepared_outer_source(
     prepared: _PreparedMemoryOuterSource | None,
     mounted_runtime: MountedPluginRuntime | None = None,
     runtime_observation=None,
+    host_observations=None,
 ) -> tuple[_AgentRunMemoryAwareSourceEvidence, _PreparedMemoryOuterSource | None]:
     """Retain only one outer owner's loaded declarations, never its authority."""
     if prepared is not None:
@@ -119,7 +120,7 @@ def _prepared_outer_source(
                 home=app_home, plugin_source_roots=source_roots,
             )
         return prepared.source, prepared
-    publication = _capture_published_runtime_participant(
+    publication = _retain_published_runtime_participant(
         mounted_runtime=mounted_runtime,
         home=app_home,
         plugin_source_roots=source_roots,
@@ -130,12 +131,19 @@ def _prepared_outer_source(
         app_home=app_home,
         source_roots=source_roots,
         selected_plugin_ids=source_plugin_ids,
-        _source_discovery=None if publication is None else publication._source_discovery(),
+        _source_discovery=(
+            None if publication is None else publication._source_discovery(plugin_ids=source_plugin_ids)
+        ),
     )
     if publication is not None:
-        publication._require_current(
-            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
-        )
+        selectors = dict(runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots)
+        if runtime_observation is not None:
+            runtime_observation.require_current(publication, **selectors)
+        elif host_observations is not None:
+            with host_observations.host_runtime((publication,)) as observed:
+                observed.require_current(publication, **selectors)
+        else:
+            publication._require_current(**selectors)
         prepared = _PreparedMemoryOuterSource(
             publication, source, selected_runtime_plugin_ids, source_plugin_ids
         )
@@ -272,6 +280,7 @@ def _resolve_model_role(
     model_id: str,
     model_contract_id: str = MODEL_INFER_CONTRACT_ID,
     model_contract_digest: str = MODEL_INFER_CONTRACT_DIGEST,
+    _source_preparation: _PreparedMemoryOuterSource | None = None,
 ) -> _AgentRunMemoryAwareModelRoleEvidence:
     provider = _exact_provider(
         runtime=runtime,
@@ -283,7 +292,7 @@ def _resolve_model_role(
         raise _unavailable()
     handler = _exact_handler(runtime=runtime, provider=provider)
     activation = _exact_activation(runtime, plugin_id=plugin_id, require_artifact=True)
-    _require_source_activation(source=source, activation=activation)
+    _require_source_activation(source=source, activation=activation, prepared=_source_preparation)
     sidecar = _exact_model_contract_sidecar(
         runtime=runtime,
         provider=provider,
@@ -680,6 +689,7 @@ def _require_source_activation(
     *,
     source: _AgentRunMemoryAwareSourceEvidence,
     activation: ActivatedPluginManifestDigest,
+    prepared: _PreparedMemoryOuterSource | None = None,
 ) -> SourcePluginRecord:
     matches = tuple(
         record for record in source.records if record.manifest.id == activation.plugin_id
@@ -692,6 +702,24 @@ def _require_source_activation(
     artifact_revision = activation.runtime_artifact_revision
     if artifact_revision is None or not record.manifest.runtime_artifacts:
         raise _unavailable()
+    if prepared is not None:
+        # _prepared_outer_source already observed this exact publication afresh.
+        # ADR-016/159 makes its loaded release authoritative for preparation;
+        # executable loading and worker launch still verify staged bytes.
+        if (
+            type(prepared) is not _PreparedMemoryOuterSource
+            or prepared.source is not source
+            or type(prepared.publication) is not _PublishedRuntimeParticipant
+            or activation.plugin_id not in prepared.selected_runtime_plugin_ids
+        ):
+            raise _unavailable()
+        runtime = prepared.publication._state.runtime
+        if not any(item is activation for item in runtime.activated_manifest_digests):
+            raise _unavailable()
+        prepared.publication._require_local_identity(
+            runtime_snapshot=runtime, home=source.app_home, plugin_source_roots=source.source_roots,
+        )
+        return record
     stage = verify_plugin_runtime_artifact_stage(
         app_home=source.app_home,
         plugin_id=activation.plugin_id,

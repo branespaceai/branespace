@@ -154,7 +154,7 @@ class ConsentContract(fixture.ProfileFixture):
                 "goal": [{"type": "text", "text": block} for block in blocks],
                 "metadata": {
                     "branespace.conversation_turn.v1": turn_binding(self.turn),
-                    "branespace.conversation_context.v1": conversation_context(source),
+                    "branespace.conversation_context.v2": conversation_context(source),
                     "branespace.operation_workspace.v1": operation_workspace(workspace),
                 },
             },
@@ -218,8 +218,9 @@ class ConsentContract(fixture.ProfileFixture):
     def test_real_preparation_and_capture_consume_once_without_worker_dispatch(self):
         self.arrange_consent()
         before = self.events()
-        with patch.object(
-            initialization, "select_core_storage", side_effect=AssertionError("reselected")
+        with patch(
+            "branespace.app.runtime.storage.selection.select_core_storage",
+            side_effect=AssertionError("reselected"),
         ):
             captured = capture_function_tool_initial_authority(self.consent)
         self.assertEqual(self.events(), before)

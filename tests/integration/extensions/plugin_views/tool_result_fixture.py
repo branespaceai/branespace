@@ -22,6 +22,7 @@ from tests.integration.agents.function_tools.profiles import test_tool_options a
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.extensions.runtime_core import test_function_tool_contributions as contracts
+from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 PRESENTATION = {"rows": [{"value": 7}]}
@@ -136,7 +137,9 @@ class ToolResultFixture(SelectedWorkerFixture):
             patch.object(options, "declaration", declaration),
             patch.object(options, "_install", install),
         ):
-            self.setup_worker(setup)
+            # A real conversation Turn uses its history handle and registered
+            # Context provider, unlike isolated model-callback fixtures.
+            setup_context_worker(self, setup, expand_tool_result=False)
 
     def run_result(self):
         custody = self.consume()

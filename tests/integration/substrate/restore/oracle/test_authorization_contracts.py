@@ -57,6 +57,7 @@ class OracleCeremonyStoreContractTests(CeremonyStoreContract, _OracleAuthorizati
         native_fixture_execute(session, "DELETE FROM relations WHERE id = ?", (relation_id,))
 
 
+
 # Run the same mounted consent, callback, publication and ambiguous-outcome
 # scenarios as SQLite/PostgreSQL against each explicitly provisioned fixture.
 class OracleDiscoveryWriterTests(DiscoveryWriterContract, _OracleAuthorizationFixture):

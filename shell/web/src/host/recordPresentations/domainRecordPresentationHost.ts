@@ -12,7 +12,7 @@ import type {
   DomainRecordTypeCatalog,
   DomainRecordTypeReference,
 } from "../../contracts/records/domainRecords";
-import { setUiTooltip } from "../ui/tooltipOverlay";
+import { createDomainRecordMenu } from "./createDomainRecordMenu";
 import {
   documentFromForm,
   type DomainRecordReferenceOption,
@@ -33,6 +33,7 @@ interface DomainRecordPresentationHostOptions {
   readonly toolbar: HTMLElement;
   readonly overlayOwner: HTMLElement;
   readonly operations: () => DomainRecordOperations | undefined;
+  readonly pluginName?: (pluginId: string) => string | undefined;
   readonly onRecordsChanged: () => void;
 }
 
@@ -64,9 +65,10 @@ const MAX_REFERENCE_OPTIONS = 200;
  * plugin executable, transport, credential, or raw capability enters here.
  */
 export class DomainRecordPresentationHost implements Disposable {
-  readonly #menu = document.createElement("details");
-  readonly #menuSummary = document.createElement("summary");
-  readonly #menuPanel = document.createElement("div");
+  readonly #menu = createDomainRecordMenu((id, trigger) => {
+    const recordType = this.recordType(id);
+    if (recordType && presentation(recordType, "create")) this.openCreate(recordType, trigger);
+  }, id => this.options.pluginName?.(id));
   readonly #dialog = createDialogController({
     id: `domain-record-dialog-${createUniqueId()}`, class: "domain-record-dialog",
     title: "Record", closeLabel: "Close record dialog", size: "large", restoreFocus: false,
@@ -84,18 +86,9 @@ export class DomainRecordPresentationHost implements Disposable {
   #contentDisposers: Array<() => void> = [];
 
   constructor(readonly options: DomainRecordPresentationHostOptions) {
-    this.#menu.className = "domain-record-create-menu";
-    this.#menu.hidden = true;
-    this.#menuSummary.className = "domain-record-create-menu__summary";
-    this.#menuSummary.textContent = "New record";
-    setUiTooltip(this.#menuSummary, "Create a record from an installed module");
-    this.#menuPanel.className = "domain-record-create-menu__panel";
-    this.#menuPanel.setAttribute("role", "menu");
-    this.#menu.append(this.#menuSummary, this.#menuPanel);
-
     this.#surface.className = "domain-record-dialog__surface";
     this.#dialog.body.append(this.#surface);
-    options.toolbar.append(this.#menu);
+    options.toolbar.append(this.#menu.element);
     options.overlayOwner.append(this.#dialog.host);
 
     this.#dialog.events.addEventListener("close", () => {
@@ -250,9 +243,7 @@ export class DomainRecordPresentationHost implements Disposable {
     this.#request?.abort();
     this.#request = undefined;
     this.#catalog = undefined;
-    this.#menu.hidden = true;
-    this.#menu.open = false;
-    this.#menuPanel.replaceChildren();
+    this.#menu.update([]);
     this.settlePending("unavailable");
     this.close(false);
   }
@@ -262,32 +253,20 @@ export class DomainRecordPresentationHost implements Disposable {
     this.#disposed = true;
     this.releaseCatalog();
     this.#abort.abort();
-    this.#menu.remove();
+    this.#menu.dispose();
     this.#dialog.dispose();
   }
 
   private renderCreateMenu(): void {
-    this.#menuPanel.replaceChildren();
     const createTypes = (this.#catalog?.recordTypes ?? []).flatMap((recordType) => {
       const descriptor = presentation(recordType, "create");
-      return descriptor === undefined ? [] : [{ recordType, descriptor }];
+      return descriptor === undefined ? [] : [{
+        pluginId: recordType.declaringPluginId,
+        id: recordType.recordTypeId,
+        title: descriptor.title,
+      }];
     });
-    this.#menu.hidden = createTypes.length === 0;
-    this.#menuSummary.textContent = createTypes.length === 1
-      ? createTypes[0]?.descriptor.title ?? "New record"
-      : "New record";
-    for (const { recordType, descriptor } of createTypes) {
-      const control = document.createElement("button");
-      control.type = "button";
-      control.className = "br-button domain-record-create-menu__item";
-      control.setAttribute("role", "menuitem");
-      control.textContent = descriptor.title;
-      control.addEventListener("click", () => {
-        this.#menu.open = false;
-        this.openCreate(recordType, control);
-      }, { signal: this.#abort.signal });
-      this.#menuPanel.append(control);
-    }
+    this.#menu.update(createTypes);
   }
 
   private openCreate(recordType: DomainRecordType, trigger: HTMLElement): void {

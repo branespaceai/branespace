@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import uuid
-from collections.abc import AsyncIterator
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -12,13 +9,12 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
-from branespace.surfaces.http.application.services import HttpRequestDrainSignal, HttpServices
+from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.application.update_admission import (
     update_continuation,
     update_observation,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
-    AgentSessionActivityProjection,
     AgentSessionAttachmentSelection,
     AgentSessionEndpoint,
     AgentSessionEndpointBusy,
@@ -26,10 +22,8 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointOutcomeUnknown,
     AgentSessionEndpointRejected,
     AgentSessionEndpointUnavailable,
-    AgentSessionProjection,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
-    AgentSessionActivityResponse,
     AgentSessionCorpusRevisionResponse,
     AgentSessionCreateRequest,
     AgentSessionCreateResponse,
@@ -55,14 +49,13 @@ from branespace.surfaces.http.transport.trusted_shell_headers import (
     require_shell_origin,
 )
 
+from .observation import _projection_with_latest_turn, _session_stream
+
 router = APIRouter(prefix="/api/v1/agent-sessions", tags=["agent-sessions"])
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_SESSION_COMMAND_BYTES = 65_536
 DEFAULT_SESSION_LIMIT = 50
 DEFAULT_TURN_LIMIT = 100
-SESSION_STREAM_POLL_SECONDS = 0.1
-SESSION_STREAM_PROJECTION_POLL_SECONDS = 0.5
-SESSION_STREAM_KEEPALIVE_SECONDS = 15.0
 CORPUS_REVISION_POLL_SECONDS = 0.75
 DEFAULT_CORPUS_REVISION_WAIT_MILLISECONDS = 15_000
 MAX_CORPUS_REVISION_WAIT_MILLISECONDS = 20_000
@@ -80,7 +73,7 @@ async def list_agent_sessions(
     include_archived = require_query_boolean(request, "include_archived", default=False)
     endpoint = require_endpoint(services)
     try:
-        sessions = await run_in_threadpool(
+        catalog = await run_in_threadpool(
             endpoint.list,
             limit=limit,
             include_archived=include_archived,
@@ -90,7 +83,8 @@ async def list_agent_sessions(
     except AgentSessionEndpointUnavailable as exc:
         raise_error(503, str(exc))
     response = AgentSessionListResponse(
-        sessions=[AgentSessionSummaryResponse.from_projection(value) for value in sessions]
+        sessions=[AgentSessionSummaryResponse.from_projection(value) for value in catalog.sessions],
+        corpus_revision=catalog.corpus_revision,
     )
     return json_response(response)
 
@@ -130,7 +124,7 @@ async def wait_for_agent_session_corpus_revision(
     assert after_revision is not None
     assert wait_milliseconds is not None
     endpoint = require_endpoint(services)
-    from .corpus_revision import wait_for_corpus_revision
+    from .observation import wait_for_corpus_revision
 
     try:
         projection = await wait_for_corpus_revision(
@@ -149,27 +143,6 @@ async def wait_for_agent_session_corpus_revision(
             after_revision=after_revision,
         )
     )
-
-
-async def _wait_for_request_drain(
-    *,
-    request_drain_signal: HttpRequestDrainSignal | None,
-    delay_seconds: float,
-) -> bool:
-    if request_drain_signal is None:
-        await asyncio.sleep(delay_seconds)
-        return False
-    if request_drain_signal.is_set():
-        return True
-    try:
-        await asyncio.wait_for(request_drain_signal.wait(), timeout=delay_seconds)
-    except TimeoutError:
-        return request_drain_signal.is_set()
-    return True
-
-
-def _request_drain_started(signal: HttpRequestDrainSignal | None) -> bool:
-    return signal is not None and signal.is_set()
 
 
 @router.post("", response_model=AgentSessionCreateResponse)
@@ -659,173 +632,6 @@ async def mutate_archive_state(
     except AgentSessionEndpointUnavailable as exc:
         raise_error(503, str(exc))
     return json_response(AgentSessionMutationResponse.from_projection(projection))
-
-
-async def _session_stream(
-    *,
-    request: Request,
-    endpoint: AgentSessionEndpoint,
-    session_id: str,
-    limit: int,
-    initial: AgentSessionProjection,
-    initial_activity_cursor: dict[str, int] | None = None,
-    output_text_snapshot: bool = False,
-    request_drain_signal: HttpRequestDrainSignal | None = None,
-) -> AsyncIterator[bytes]:
-    projection = initial
-    fingerprint: tuple[object, ...] | None = None
-    activity_cursor = dict(initial_activity_cursor or {})
-    elapsed_since_keepalive = 0.0
-    elapsed_since_projection = 0.0
-    while not await request.is_disconnected():
-        if _request_drain_started(request_drain_signal):
-            return
-        next_fingerprint = _session_projection_fingerprint(projection)
-        if next_fingerprint != fingerprint:
-            response = AgentSessionResponse.from_projection(projection)
-            yield _encode_session_snapshot(response)
-            fingerprint = next_fingerprint
-            elapsed_since_keepalive = 0.0
-        if _request_drain_started(request_drain_signal):
-            return
-        try:
-            activity = await run_in_threadpool(
-                endpoint.activity_snapshot,
-                session_id=session_id,
-                after_by_turn=activity_cursor,
-            )
-        except AgentSessionEndpointRejected, AgentSessionEndpointUnavailable:
-            if not _request_drain_started(request_drain_signal):
-                yield b"event: unavailable\ndata: {}\n\n"
-            return
-        if _request_drain_started(request_drain_signal):
-            return
-        for item in activity:
-            if _request_drain_started(request_drain_signal):
-                return
-            previous_sequence = activity_cursor.setdefault(item.turn_id, 0)
-            activity_cursor[item.turn_id] = max(
-                previous_sequence,
-                item.sequence,
-            )
-            if item.kind == "output_text_snapshot" and not output_text_snapshot:
-                continue
-            yield _encode_agent_activity(item)
-            elapsed_since_keepalive = 0.0
-        if (
-            next_fingerprint == fingerprint
-            and not activity
-            and elapsed_since_keepalive >= SESSION_STREAM_KEEPALIVE_SECONDS
-        ):
-            yield b": keepalive\n\n"
-            elapsed_since_keepalive = 0.0
-
-        # A terminal durable snapshot is the authoritative completion fact.
-        # Flush any activity retained for that snapshot, then close the
-        # operation-scoped transport instead of leaving an idle browser (or a
-        # development proxy after reload/HMR) polling Core indefinitely.
-        if projection.summary.active_turn_state is None:
-            return
-
-        if await _wait_for_request_drain(
-            request_drain_signal=request_drain_signal,
-            delay_seconds=SESSION_STREAM_POLL_SECONDS,
-        ):
-            return
-        elapsed_since_keepalive += SESSION_STREAM_POLL_SECONDS
-        elapsed_since_projection += SESSION_STREAM_POLL_SECONDS
-        if await request.is_disconnected() or _request_drain_started(request_drain_signal):
-            return
-        if elapsed_since_projection < SESSION_STREAM_PROJECTION_POLL_SECONDS:
-            continue
-        elapsed_since_projection = 0.0
-        try:
-            projection = await run_in_threadpool(
-                endpoint.get,
-                session_id=session_id,
-                limit=limit,
-                after_sequence=None,
-            )
-            if _request_drain_started(request_drain_signal):
-                return
-            projection = await _projection_with_latest_turn(
-                endpoint=endpoint,
-                projection=projection,
-            )
-        except AgentSessionEndpointRejected, AgentSessionEndpointUnavailable:
-            if not _request_drain_started(request_drain_signal):
-                yield b"event: unavailable\ndata: {}\n\n"
-            return
-
-
-async def _projection_with_latest_turn(
-    *,
-    endpoint: AgentSessionEndpoint,
-    projection: AgentSessionProjection,
-) -> AgentSessionProjection:
-    """Keep lifecycle streams current even when the first bounded page is full."""
-    latest_turn_id = projection.summary.latest_turn_id
-    if latest_turn_id is None or any(turn.turn_id == latest_turn_id for turn in projection.turns):
-        return projection
-    latest_turn = await run_in_threadpool(
-        endpoint.get_turn,
-        session_id=projection.summary.session_id,
-        turn_id=latest_turn_id,
-    )
-    turns = tuple(
-        sorted(
-            (*projection.turns, latest_turn),
-            key=lambda turn: (turn.accepted_event_sequence, turn.turn_id),
-        )
-    )
-    return AgentSessionProjection(
-        summary=projection.summary,
-        turns=turns,
-        has_more=projection.has_more,
-        next_cursor=projection.next_cursor,
-    )
-
-
-def _session_projection_fingerprint(
-    projection: AgentSessionProjection,
-) -> tuple[object, ...]:
-    return (
-        projection.summary.revision,
-        projection.summary.archived,
-        projection.summary.updated_at,
-        # Optional usage can advance between lifecycle events during a Run.
-        tuple(
-            (turn.turn_id, turn.revision, turn.state, turn.token_usage, turn.context_compaction)
-            for turn in projection.turns
-        ),
-        projection.has_more,
-        projection.next_cursor,
-    )
-
-
-def _encode_session_snapshot(response: AgentSessionResponse) -> bytes:
-    payload = json.dumps(
-        response.model_dump(mode="json"),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    latest_sequence = max(
-        (turn.latest_event_sequence for turn in response.turns),
-        default=0,
-    )
-    event_id = f"{response.session.revision}.{latest_sequence}"
-    return f"id: {event_id}\nevent: session\ndata: {payload}\n\n".encode()
-
-
-def _encode_agent_activity(activity: AgentSessionActivityProjection) -> bytes:
-    response = AgentSessionActivityResponse.from_projection(activity)
-    payload = json.dumps(
-        response.model_dump(mode="json"),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    event_id = f"activity.{activity.turn_id}.{activity.sequence}"
-    return f"id: {event_id}\nevent: activity\ndata: {payload}\n\n".encode()
 
 
 def require_endpoint(services: HttpServices) -> AgentSessionEndpoint:

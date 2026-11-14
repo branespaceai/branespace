@@ -39,27 +39,36 @@ def _binding(connection, generation):
     return row(
         connection,
         "SELECT b.scope_digest,b.slot,b.serving_revision,s.current_job_id,s.ready,"
-        "s.serving_revision AS current_revision,c.maintenance_route_digest,"
-        "c.projection_space_digest,o.origin_job_id "
+        "s.serving_revision AS current_revision,c.maintenance_route_digest AS lineage_route_digest,"
+        "c.projection_space_digest,o.origin_job_id,g.scope_digest AS generation_scope_digest,"
+        "g.published_epoch,g.retired,h.maintenance_route_digest,h.target_generation_digest "
         "FROM relevance_native_vector_bindings b "
         "JOIN relevance_native_vector_slot_state s ON s.scope_digest=b.scope_digest AND s.slot=b.slot "
         "JOIN relevance_native_vector_slots o ON o.scope_digest=b.scope_digest AND o.slot=b.slot "
-        "JOIN relevance_artifact_scopes c ON c.scope_digest=b.scope_digest WHERE b.job_id=:job",
+        "JOIN relevance_artifact_scopes c ON c.scope_digest=b.scope_digest "
+        "JOIN relevance_artifact_generations g ON g.job_id=b.job_id "
+        "JOIN relevance_host_projection_coordination h ON h.job_id=b.job_id WHERE b.job_id=:job",
         {"job": generation.job_id},
     )
 
 
 def _require_binding(binding, generation):
+    # Compatible route handoffs preserve the original immutable artifact scope.
+    # The current Job, not that lineage's original route, proves query identity.
     scope = digest(
         [
             "projection.artifact.scope.v1",
-            generation.maintenance_route_digest,
+            binding["lineage_route_digest"],
             generation.projection_space_digest,
         ]
     )
     if (
         binding["scope_digest"] != scope
+        or binding["generation_scope_digest"] != scope
+        or binding["published_epoch"] != generation.generation
+        or binding["retired"] != 0
         or binding["maintenance_route_digest"] != generation.maintenance_route_digest
+        or binding["target_generation_digest"] != generation.target_generation_digest
         or binding["projection_space_digest"] != generation.projection_space_digest
         or binding["slot"] not in (0, 1)
         or binding["serving_revision"] < 1

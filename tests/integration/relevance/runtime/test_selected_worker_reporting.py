@@ -665,31 +665,21 @@ class SelectedWorkerReportingContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.relevance_projections.get(record.job_id), record)
 
-    def test_promoted_job_publishes_once_and_rejects_foreign_history(self):
+    def test_promoted_job_stays_quiet_and_preserves_its_owner_evidence(self):
         service, authorization = self.start()
-        with patch.object(completions, "publish_core_notification"):
+        with patch.object(
+            completions, "notification_storage",
+            side_effect=AssertionError("routine indexing must not open the inbox"),
+        ) as inbox:
             self.finish(service, authorization)
+        inbox.assert_not_called()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             record = session.relevance_projections.get_promoted_for_route(
                 authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
             )
-        completions.publish_index_completion(
-            record.job_id,
-            storage_provider=self.storage,
-            expected_history=self.foreign_history(),
-        )
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNotNone(record.promotion.promoted_at)
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.COMPLETED)
             self.assertEqual(session.notifications.list_page().items, ())
-        for _ in range(2):
-            completions.publish_index_completion(
-                record.job_id,
-                storage_provider=self.storage,
-                expected_history=self.history,
-            )
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            notices = session.notifications.list_page().items
-        matched = [notice for notice in notices if notice.source_id == "relevance.host_local.index"]
-        self.assertEqual(len(matched), 1)
 
     def test_startup_resolves_missed_promotion_report_without_dispatch(self):
         service, authorization = self.start()

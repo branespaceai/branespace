@@ -130,6 +130,8 @@ class SQLServerNativeStatsRepository:
                 connection,
                 (
                     "SELECT * FROM events WHERE event_type=%(kind)s AND source=%(source)s "
+                    "AND correlation_invocation_id=CONVERT(binary(32),HASHBYTES('SHA2_256',"
+                    "CONVERT(varbinary(max),%(identity)s))) "
                     "AND (CASE WHEN CONVERT(varbinary(max),([__core__].core_json_scalar(pay"
                     "load_json,N'$',N'invocation_id',N'1') COLLATE "
                     "Latin1_General_100_BIN2_UTF8))=CONVERT(varbinary(max),%(identity)s) "

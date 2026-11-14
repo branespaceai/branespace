@@ -12,6 +12,7 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -32,6 +33,8 @@ from branespace.app.server.features.agents.agent_sessions.pending_inputs import 
 from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
 from branespace.app.services.agents.runs.core import revoke_agent_run_model_authority
 from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.sessions.personal.storage import PersonalExecutionStorage
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
@@ -40,7 +43,16 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterBootstrap,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    INPUT_EVENT,
+    INPUT_SOURCE,
+    PendingInputConflict,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.session_workers import test_selected_storage as worker_fixture
 from tests.integration.agents.sessions import http_session_fixtures as http
@@ -56,6 +68,9 @@ class SelectedQueueContract:
 
     @contextmanager
     def client(self, provider):
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        provider = replace(provider, expected_history=history)
         authority = f"app_home:{self.home.resolve()}"
         generation = new_worker_generation_id()
         registry = InMemoryWebShellPresenterRegistry(
@@ -608,9 +623,10 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
             reads.clear()
             result = inputs.snapshot(turn.conversation_id)
             self.assertTrue(result["control"]["paused"])
-            # Reconciliation needs fresh facts in its new writer and after
-            # changing the control. Records cannot cross those boundaries.
-            self.assertEqual(reads, [terminal, terminal, terminal])
+            # Reconciliation observes the turn again in its fresh writer. The
+            # fixed control writer changes no turn facts; its response uses the
+            # confirmed control and turn set from that same transaction.
+            self.assertEqual(reads, [terminal, terminal])
             reads.clear()
             self.assertEqual(inputs.snapshot(turn.conversation_id)["items"], [])
             self.assertEqual(reads, [terminal])
@@ -699,3 +715,123 @@ class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
 class PostgreSQLSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
     setUp = worker_fixture.native.PostgreSQLConversationStorageTests.setUp
     reopen = worker_fixture.native.PostgreSQLConversationStorageTests.reopen
+
+
+def assert_idle_pending_work_observation(case):
+    inputs = PendingInputs(
+        case.home, execution=PersonalExecutionStorage(case.storage, _legacy_allowed=True)
+    )
+    case.addCleanup(inputs.close)
+    acquisitions = []
+    original = inputs.transaction
+
+    @contextmanager
+    def observed_transaction(**kwargs):
+        acquisitions.append(kwargs.get("readonly", False))
+        with original(**kwargs) as store:
+            yield store
+
+    with patch.object(inputs, "transaction", observed_transaction):
+        case.assertEqual(inputs.poll_sessions(), ())
+        case.assertEqual(acquisitions, [])
+        record = case.record()
+        with case.transaction() as (_, writer, __):
+            writer.put(record, content=case.input_content)
+        acquisitions.clear()
+        case.assertEqual(inputs.poll_sessions(), (record.session_id,))
+        case.assertEqual(acquisitions, [False])
+        with case.transaction() as (_, writer, __):
+            held = writer.advance(record, state="held", reason="handoff_interrupted")
+        with inputs.transaction(readonly=True) as reader:
+            case.assertFalse(reader.has_work_candidates())
+            case.assertEqual(reader.list(record.session_id), (held,))
+        with case.assertRaises(TransactionScopeError):
+            reader.has_work_candidates()
+        acquisitions.clear()
+        finished, results, errors = Event(), [], []
+
+        def read():
+            try:
+                results.append(inputs.poll_sessions())
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                finished.set()
+
+        thread = Thread(target=read)
+        try:
+            with case.storage.session() as session, session.transaction():
+                thread.start()
+                read_during_writer = finished.wait(2)
+        finally:
+            thread.join(10)
+        case.assertFalse(thread.is_alive())
+        case.assertTrue(read_during_writer, "Idle input inventory waited for write admission.")
+        case.assertEqual(errors, [])
+        case.assertEqual(results, [()])
+        case.assertEqual(acquisitions, [])
+        with case.transaction() as (_, writer, __):
+            writer.advance(held, state="removed")
+        acquisitions.clear()
+        case.assertEqual(inputs.poll_sessions(), ())
+        case.assertEqual(acquisitions, [])
+        new = case.record(record.session_id)
+        with case.transaction() as (_, writer, __):
+            writer.put(new, content=case.input_content)
+        acquisitions.clear()
+        case.assertEqual(inputs.poll_sessions(), (record.session_id,))
+        case.assertEqual(acquisitions, [False])
+
+
+def assert_pending_work_observation_rejects_corruption(case):
+    inputs = PendingInputs(
+        case.home, execution=PersonalExecutionStorage(case.storage, _legacy_allowed=True)
+    )
+    case.addCleanup(inputs.close)
+    record = case.record()
+    with case.transaction() as (session, writer, _):
+        writer.put(record, content=case.input_content)
+        case.fixture_execute(
+            session,
+            "UPDATE conversation_pending_inputs SET state = 'removed' WHERE input_id = "
+            + case.placeholder,
+            (record.input_id,),
+        )
+    with case.assertRaises(PendingInputConflict):
+        inputs.poll_sessions()
+    with case.transaction() as (session, _, __):
+        case.fixture_execute(
+            session,
+            "UPDATE conversation_pending_inputs SET state = 'pending' WHERE input_id = "
+            + case.placeholder,
+            (record.input_id,),
+        )
+        session.events.append(
+            event_type=INPUT_EVENT,
+            source=INPUT_SOURCE,
+            actor_id="local.node.operator",
+            payload=dict(record.advance(state="removed").payload(), input_id=None),
+        )
+    # A malformed NULL identity is still a candidate, never the empty sentinel.
+    with inputs.transaction(readonly=True) as reader:
+        case.assertTrue(reader.has_work_candidates())
+    with case.assertRaises(ValueError):
+        inputs.poll_sessions()
+
+
+def assert_pending_reader_requires_snapshot(case):
+    with (
+        case.assertRaises((TransactionScopeError, TransactionOutcomeUnknownError)) as failure,
+        case.storage.session() as session,
+        session.personal_inputs.reader(case.principal),
+    ):
+        case.fail("A reader without a caller snapshot was admitted.")
+    # A refused native read can also retire the outer lease. It must retain
+    # the scope refusal, not turn an arbitrary failure into a passing assertion.
+    error, seen = failure.exception, set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, TransactionScopeError):
+            return
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    case.fail("Missing snapshot did not produce a scope refusal.")

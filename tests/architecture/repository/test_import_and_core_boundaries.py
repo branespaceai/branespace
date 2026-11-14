@@ -577,7 +577,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         from branespace.app.services.governance.notifications.completions import (
             publish_agent_turn_completion,
-            publish_index_completion,
         )
         from branespace.app.services.governance.notifications.publication import (
             create_lifecycle_notification_publisher,
@@ -586,7 +585,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for consumer in (
             publish_agent_turn_completion,
-            publish_index_completion,
             publish_core_notification,
             create_lifecycle_notification_publisher,
         ):

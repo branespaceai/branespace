@@ -44,6 +44,31 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     new=lambda: _NOW_UNIX_MS / 1000,
 )
 class RelevanceQueryInvocationTests(SelectedInvocationFixture):
+    def test_grouped_authority_failure_cannot_be_retried_or_released(self):
+        from branespace.app.services.relevance.query.response_validation import (
+            RelevanceQueryOperationAuthority,
+        )
+
+        for failure in (False, RuntimeError("observation failed")):
+            with self.subTest(failure=type(failure).__name__):
+                current = Mock(side_effect=[failure, True])
+                guard = RelevanceQueryOperationAuthority(current, lambda: True)
+                if isinstance(failure, Exception):
+                    with self.assertRaises(RuntimeError):
+                        guard()
+                else:
+                    self.assertFalse(guard())
+                self.assertFalse(guard.in_snapshot(object()))
+                self.assertFalse(guard.local())
+                self.assertEqual(current.call_count, 1)
+        guard = RelevanceQueryOperationAuthority(lambda *args: True, lambda: True)
+        results = []
+        worker = threading.Thread(target=lambda: results.append(guard.in_snapshot(object())))
+        worker.start()
+        worker.join()
+        self.assertEqual(results, [False])
+        self.assertFalse(guard.local())
+
     def test_runtime_without_selected_storage_cannot_dispatch_or_consume_nonce(self):
         from tests.unit.app.services.relevance.invocation_fixtures import _sealed_route
 

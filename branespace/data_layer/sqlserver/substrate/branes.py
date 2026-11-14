@@ -51,6 +51,14 @@ class SQLServerBraneStore:
             raise BraneValidationError("brane was not persisted.")
         return Brane(**parameters, created_at=returned["created_at"])
 
+    def get_branes(self, brane_ids):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_branes
+
+        if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
+            return tuple(self.get_brane(identity) for identity in brane_ids)
+        return read_exact_branes(self._connection, brane_ids, dialect="sqlserver",
+                                decode=lambda row: Brane(**row))
+
     def get_brane(self, brane_id: str) -> Brane | None:
         record = row(
             self._connection,
@@ -58,3 +66,6 @@ class SQLServerBraneStore:
             {"id": require_non_empty("brane_id", brane_id)},
         )
         return None if record is None else Brane(**record)
+
+
+_SCALAR_BRANE_READ = SQLServerBraneStore.get_brane

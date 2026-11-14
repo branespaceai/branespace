@@ -82,7 +82,8 @@ class QueryCommandComponents:
             identity = "payload_json::jsonb->>'operation_id' COLLATE \"C\"=" + bind("query_operation")
         else:
             native = import_module(f"branespace.data_layer.{self.dialect}.database.event_queries")
-            identity = native.identity_match("operation_id", "query_operation")
+            identity = (native.query_operation_match("query_operation") if self.dialect == "oracle"
+                        else native.identity_match("operation_id", "query_operation"))
         owner_query = ("SELECT * FROM resource_ownerships WHERE resource_id=" + bind("query_focus")
             + " AND principal_id=" + bind("query_principal")
             + " AND private_space_id=" + bind("query_space"))

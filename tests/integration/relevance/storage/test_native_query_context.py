@@ -21,6 +21,90 @@ from tests.integration.relevance.storage.native_oracle_fixture import NativeOrac
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
+class SQLiteLexicalQueryContextTests(unittest.TestCase):
+    def bind(self):
+        from tests.integration.relevance.runtime.test_selected_retrieval import (
+            SQLiteSelectedRetrievalTests,
+        )
+
+        case = SQLiteSelectedRetrievalTests()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.prepare_index()
+        parent = case.composition.maintenance_runtime.service.read_recovery_record(
+            case.inspect_index(case.client)["job_id"]
+        )
+        with case.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+            self.message_store_type = type(session.relevance_messages)
+
+        @contextmanager
+        def open_snapshot():
+            with case.storage.session(readonly=True) as session, session.read_snapshot():
+                yield SimpleNamespace(source=SimpleNamespace(session=session))
+
+        controller = SelectedProjectionQueryController(
+            operation=SimpleNamespace(
+                deadline_unix_ms=int(time.time() * 1000) + 60_000,
+                authority_id=parent.authorization.payload["source_authority_id"],
+                authority_binding_digest="sha256:" + "a" * 64,
+            ),
+            record=parent,
+            vector_space=case.maintenance_authorization.embedding_preplan.document_embedding_child.binding.vector_space,
+            history=history, open_snapshot=open_snapshot,
+            require_authority=lambda: None, require_selected_authority=lambda storage: None,
+        )
+        self.addCleanup(controller.revoke)
+        return controller, case
+
+    def test_append_only_growth_keeps_published_lexical_membership_current(self):
+        controller, case = self.bind()
+
+        def read(view):
+            return view.lexical_revision(), view.lexical_documents()
+
+        before = controller.with_snapshot(read)
+        case.message(case.target_conversation, text="A concurrent new message outside this index.")
+        after = controller.with_snapshot(read)
+        self.assertEqual(after[1], before[1])
+        self.assertEqual(after[0], before[0])
+
+    def test_archive_restore_and_missing_growth_proof_change_the_lexical_revision(self):
+        controller, case = self.bind()
+        original = controller.with_snapshot(lambda view: view.lexical_revision())
+        case.message(case.target_conversation, text="A concurrent new message.")
+        with patch.object(self.message_store_type, "growth_preserves_messages", return_value=False):
+            unproven = controller.with_snapshot(lambda view: view.lexical_revision())
+        self.assertNotEqual(unproven, original)
+        with (
+            patch.object(self.message_store_type, "growth_preserves_messages", side_effect=OSError),
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            controller.with_snapshot(lambda view: view.lexical_revision())
+        for malformed in (None, 1, "true"):
+            with (
+                self.subTest(proof=malformed),
+                patch.object(self.message_store_type, "growth_preserves_messages", return_value=malformed),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                controller.with_snapshot(lambda view: view.lexical_revision())
+        observed = [original]
+        for action in ("archived", "restored"):
+            with case.storage.session() as session, session.transaction():
+                session.events.append(
+                    event_type="kernel.conversation.session." + action,
+                    source="kernel.conversation.runtime", actor_id=None,
+                    payload={"session_id": case.target_conversation},
+                )
+            revision, items = controller.with_snapshot(
+                lambda view: (view.lexical_revision(), view.lexical_documents())
+            )
+            self.assertNotIn(revision, observed)
+            observed.append(revision)
+            self.assertEqual(len(items), 1 if action == "archived" else 2)
+            self.assertEqual(case.target in {item.message_id for item in items}, action == "restored")
+
+
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase):
     ready = native_queries.OracleNativeVectorQueryTests.ready
@@ -44,7 +128,14 @@ class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase
 
         @contextmanager
         def open_snapshot():
-            with self.provider.session(readonly=True) as session, session.read_snapshot():
+            # Production retains native serving custody for the entire callback.
+            # A plain read snapshot cannot authorize HNSW nomination.
+            with self.provider.projection_query_session(
+                generation=query.generation,
+                authorization_digest=query.authorization_digest,
+                vector_space=query.vector_space,
+                expected_history=history,
+            ) as session:
                 yield SimpleNamespace(source=SimpleNamespace(session=session))
 
         controller = SelectedProjectionQueryController(
@@ -133,7 +224,8 @@ class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase
         with patch.object(self.store_type, "read_page", side_effect=AssertionError("full scan")):
             found = controller.with_snapshot(read)
         self.assertEqual(len(found), 40)
-        self.assertGreaterEqual(self.checks.count("selected"), 2)
+        self.assertEqual(self.checks.count("selected"), 1)
+        self.assertEqual(self.checks[-1], "authority")
         for method in (
             lambda: retained[0].native_candidates(query_f32le=query.query_f32le),
             lambda: retained[0].candidate_vectors(found[:1]),

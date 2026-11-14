@@ -18,6 +18,7 @@ from branespace.app.services.agents.sessions import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
+from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.app.services.artifacts import import_artifact
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -61,6 +62,31 @@ from tests.support.agents.runs.session_service import (
 
 
 class DurableAgentSessionWorkerTests(unittest.TestCase):
+    def test_history_window_reuse_rejects_changed_participant_without_competing_row(self):
+        from branespace.app.services.agents.conversations.contracts.identities import (
+            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            completed, claimed, generation_id = _completed_turn_and_claimed_successor(
+                service, preset_id=preset_id, preset_revision=preset_revision,
+                suffix="changed-participant",
+            )
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                connection.execute(
+                    "UPDATE relation_participants SET role='unrelated' WHERE target_type='object' "
+                    "AND relation_id IN (SELECT r.id FROM relations r JOIN relation_participants p "
+                    "ON p.relation_id=r.id WHERE r.relation_type=? AND p.target_id=?)",
+                    (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE, completed.submitted_message_id),
+                )
+                connection.commit()
+            with self.assertRaisesRegex(AgentSessionUnavailable, "history graph is incomplete"):
+                service.read_bounded_conversation_history(
+                    claimed=claimed, generation_id=generation_id,
+                    authority_revalidator=lambda _connection, _scope: None,
+                )
+
     def test_worker_selects_prior_completed_pairs_and_records_exact_input_lineage(
         self,
     ) -> None:
@@ -160,6 +186,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 context_events = SQLiteEventStore(connection).list_events_by_type(
                     event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,)
                 )
+                context_payloads = tuple(read_context_selection(SQLiteEventStore(connection), event)
+                                         for event in context_events)
                 provenance_relation_count = connection.execute(
                     "SELECT COUNT(*) AS count FROM relations WHERE relation_type = ?",
                     (CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
@@ -187,9 +215,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             ),
         )
         self.assertEqual(len(context_events), 2)
-        self.assertEqual(context_events[0].payload["selected_turns"], [])
+        self.assertEqual(context_payloads[0]["selected_turns"], [])
         self.assertEqual(
-            context_events[1].payload["selected_turns"][0]["turn_id"],
+            context_payloads[1]["selected_turns"][0]["turn_id"],
             first.turn.turn_id,
         )
         self.assertEqual(context_events[1].payload["turn_id"], second_turn_id)
@@ -342,7 +370,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 selections = SQLiteEventStore(connection).list_events_by_type(
                     event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,),
                 )
-                last = selections[-1].payload["selected_turns"]
+                last = read_context_selection(SQLiteEventStore(connection), selections[-1])["selected_turns"]
                 self.assertEqual(
                     [turn["state"] for turn in last], ["completed", "failed", "cancelled"]
                 )
@@ -380,7 +408,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             ),
         )
 
-    def test_oversized_newest_history_pair_fails_before_selection_or_model_custody(
+    def test_full_newest_history_pair_reaches_context_preparation_without_legacy_text_cutoff(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -471,10 +499,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             session_id=current.turn.session_id,
                             turn_id=current.turn.turn_id,
                         )
-                        if reopened.state == AgentSessionTurnState.OUTCOME_UNKNOWN.value:
+                        if reopened.state == AgentSessionTurnState.COMPLETED.value:
                             return
                         await asyncio.sleep(0.01)
-                    self.fail("oversized history turn did not fail closed")
+                    self.fail("complete history did not reach context preparation")
                 finally:
                     await worker.stop()
 
@@ -498,16 +526,17 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     limit=2,
                 )
 
-        self.assertEqual(reopened.state, AgentSessionTurnState.OUTCOME_UNKNOWN.value)
+        self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
         self.assertEqual(command.invocation_count, 1)
-        self.assertEqual(command.history_sources, [])
-        self.assertEqual(command.run_results, [])
+        self.assertEqual(len(command.run_results), 1)
+        self.assertEqual(tuple(message.text_blocks for message in command.history_sources[0].messages),
+                         (("u" * 6_000,), ("a" * 6_001,)))
         self.assertEqual(
             tuple(event.payload["turn_id"] for event in context_events),
-            (first.turn.turn_id,),
+            (first.turn.turn_id, current.turn.turn_id),
         )
-        self.assertEqual(len(model_intents), 1)
-        self.assertEqual(lineage, ())
+        self.assertEqual(len(model_intents), 2)
+        self.assertEqual(len(lineage), 1)
 
     def test_worker_records_exact_lineage_when_finalization_is_outcome_unknown(
         self,

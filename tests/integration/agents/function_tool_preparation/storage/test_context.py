@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
@@ -85,14 +86,17 @@ class ContextContract(fixture.ProfileFixture):
         self.arrange_input(prior_blocks=earlier)
         self.consent = self.prepare_context()
         metadata = self.consent.prepare_result.plan.payload["request"]["metadata"]
-        self.assertEqual(
-            metadata["branespace.conversation_context.v1"],
-            {
-                "schema_version": 1,
-                "truncated": False,
-                "messages": [{"role": "user", "content": [{"type": "text", "text": earlier[0]}]}],
-            },
+        from hashlib import sha256
+
+        from branespace.app.services.agents.sessions.context.turn_context import (
+            conversation_context,
         )
+
+        source = self.consent.conversation_source
+        self.assertEqual(metadata["branespace.conversation_context.v2"], conversation_context(source))
+        self.assertEqual([message.role for message in source.messages], ["user"])
+        self.assertEqual(source.messages[0].text_metadata,
+                         (len(earlier[0]), len(earlier[0].encode()), sha256(earlier[0].encode()).hexdigest()))
         captured = capture_function_tool_initial_authority(self.consent)
         self.approve()
         self.assertEqual(self.consume(captured).state, "initialized")
@@ -144,7 +148,7 @@ class ContextContract(fixture.ProfileFixture):
         self.arrange_input()
         before = self.events()
         with (
-            patch.object(LocalObjectStore, "get_bounded", return_value=None),
+            patch.object(MessageContentReader, "get_bounded", return_value=None),
             self.assertRaises(context.FunctionToolTurnContextUnavailable),
         ):
             self.prepare_context()

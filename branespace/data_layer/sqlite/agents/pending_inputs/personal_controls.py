@@ -1,6 +1,7 @@
 """Current personal queue controls projected from verified canonical history."""
 
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CONTROL_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_SOURCE,
@@ -87,17 +88,18 @@ def write_control(store, session_id, *, expected_revision, paused, reviewed_turn
         reviewed_turn_id=reviewed_turn_id,
     )
     with store._atomic():
-        event = store._events.append(
-            event_type=CONTROL_EVENT,
-            source=INPUT_SOURCE,
-            actor_id="local.node.operator",
-            payload={**value, "history_id": store._require().history_id},
-        )
-        store._connection.execute(
-            "INSERT INTO conversation_input_controls (session_id,revision,paused,reviewed_turn_id,latest_event_id) "
-            "VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision, "
-            "paused=excluded.paused, reviewed_turn_id=excluded.reviewed_turn_id, "
-            "latest_event_id=excluded.latest_event_id",
-            (session_id, value["revision"], int(paused), reviewed_turn_id, event.id),
-        )
+        with repository_write(store, store._scope):
+            event = store._events.append(
+                event_type=CONTROL_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload={**value, "history_id": store._require().history_id},
+            )
+            store._connection.execute(
+                "INSERT INTO conversation_input_controls (session_id,revision,paused,reviewed_turn_id,latest_event_id) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision, "
+                "paused=excluded.paused, reviewed_turn_id=excluded.reviewed_turn_id, "
+                "latest_event_id=excluded.latest_event_id",
+                (session_id, value["revision"], int(paused), reviewed_turn_id, event.id),
+            )
         return store.control(session_id)

@@ -7,6 +7,7 @@ import json
 import oracledb
 
 from branespace.data_layer.oracle.database.event_queries import (
+    execution_identity_match,
     identity_match,
 )
 from branespace.data_layer.oracle.database.records import insert, project
@@ -35,6 +36,18 @@ from branespace.kernel.domain.substrate.operational_failures import (
     identity,
 )
 from branespace.kernel.services.status.operational import failure_from_event, project_failure_links
+
+
+def _scope_match(field, parameter):
+    # This candidate expression matches the derived scope index. Ambiguous or
+    # oversized JSON stays in the fallback bucket for the original predicate.
+    candidate = (
+        "CASE WHEN payload_json IS JSON WITH UNIQUE KEYS THEN "
+        f"CASE WHEN JSON_EXISTS(payload_json, '$?(@.{field}.type() == \"string\")') THEN "
+        f"COALESCE(JSON_VALUE(payload_json, '$.{field}.stringOnly()' "
+        "RETURNING VARCHAR2(512) NULL ON ERROR), '?') END ELSE '?' END"
+    )
+    return f"({candidate}) IN (:{parameter}, '?') AND " + identity_match(field, parameter)
 
 
 class OracleOperationalFailureStore:
@@ -156,6 +169,10 @@ class OracleOperationalFailureStore:
         with authority_snapshot(self._connection, self._transactions):
             return self._read_ready_projection()["active_count"]
 
+    def projection_revision(self) -> int:
+        with authority_snapshot(self._connection, self._transactions):
+            return self._read_ready_projection()["event_sequence"]
+
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:
             raise ValueError("operational failure page is invalid")
@@ -179,7 +196,7 @@ class OracleOperationalFailureStore:
             records = native_rows(
                 self._connection,
                 "SELECT * FROM events WHERE source='kernel.operational_failures' AND "
-                + identity_match("failure_id")
+                + execution_identity_match("failure_id", "failure_id")
                 + " AND sequence>:after_sequence ORDER BY sequence FETCH FIRST :limit ROWS ONLY",
                 {"failure_id": failure_id, "after_sequence": after, "limit": limit},
             )
@@ -197,11 +214,11 @@ class OracleOperationalFailureStore:
             records = native_rows(
                 self._connection,
                 "SELECT payload_json FROM operational_failures WHERE active=1 AND "
-                + identity_match("observation.operation", "operation")
+                + _scope_match("observation.operation", "operation")
                 + " AND "
-                + identity_match("observation.scope_id", "scope_id")
+                + _scope_match("observation.scope_id", "scope_id")
                 + " AND "
-                + identity_match("observation.plugin_id", "plugin_id")
+                + _scope_match("observation.plugin_id", "plugin_id")
                 + " ORDER BY failure_id FETCH FIRST :limit ROWS ONLY",
                 {
                     "operation": operation,

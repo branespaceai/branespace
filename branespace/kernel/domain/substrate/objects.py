@@ -162,6 +162,17 @@ class StructuredContentReadResult:
         return self.content
 
 
+MAX_CONTENT_SET_ITEMS = 512
+
+
+def require_content_set(requests, max_bytes):
+    """One finite acquisition, at most 512 selectors and 64 KiB per item."""
+    if type(requests) is not tuple or len(requests) > MAX_CONTENT_SET_ITEMS:
+        raise ObjectValidationError("Structured content set exceeds its selector bound.")
+    for offset in range(0, max(1, len(requests)), MAX_CONTENT_BATCH_ITEMS):
+        require_content_batch(requests[offset:offset + MAX_CONTENT_BATCH_ITEMS], max_bytes)
+
+
 def require_content_batch(requests, max_bytes):
     """The SQL/locator character bound is at most 16 times 64 KiB per read."""
     if type(requests) is not tuple or len(requests) > MAX_CONTENT_BATCH_ITEMS:

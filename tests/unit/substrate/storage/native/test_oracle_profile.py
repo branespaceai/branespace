@@ -1,6 +1,7 @@
 """Oracle connection cleanup, bounded diagnostics and exact installed mutation guards."""
 
 import importlib.util
+import re
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -50,12 +51,13 @@ class OracleMutationProfileTests(unittest.TestCase):
         self.guards = []
         for migration in migrations.load_migrations():
             source = migration.source
-            if source.startswith("CREATE TRIGGER ORACLE_CHANGED_"):
-                declaration, body = source.split(" BEGIN", 1)
+            if re.match(r"CREATE TRIGGER \S+ BEFORE INSERT OR UPDATE OR DELETE ON \S+\s+BEGIN\b",
+                        source, re.IGNORECASE):
+                declaration, body = re.split(r"\s+(?=BEGIN\b)", source, maxsplit=1)
                 self.guards.append({
-                    "trigger_name": declaration.split()[2],
+                    "trigger_name": declaration.split()[2].upper(),
                     "table_name": declaration.rsplit(" ON ", 1)[1].upper(),
-                    "trigger_body": "BEGIN" + body,
+                    "trigger_body": body,
                 })
         self.enterContext(patch.object(
             self.module, "row", return_value={"principal": "RUNTIME", "namespace": "OWNER"}
@@ -93,9 +95,29 @@ class OracleMutationProfileTests(unittest.TestCase):
         self.guards.remove(guard)
         self.assertFalse(self.module.change_tracking_eligible(self.connection))
 
+    def test_corpus_head_guards_keep_exact_installed_names_and_targets(self):
+        for table in ("EVENT_TYPE_HEADS", "JOB_EVENT_HEADS", "TURN_PROJECTION_CHANGES"):
+            guard = next(value for value in self.guards if value["table_name"] == table)
+            self.assertEqual(guard["trigger_name"], self.module._trigger(table))
+            with self.subTest(table=table), patch.dict(guard, table_name="OTHER_TABLE"):
+                self.assertFalse(self.module.change_tracking_eligible(self.connection))
+
     def test_excess_clock_authority_refuses_eligibility(self):
         self.grants = ({"privilege": "SELECT"}, {"privilege": "UPDATE"})
         self.assertFalse(self.module.change_tracking_eligible(self.connection))
+
+    def test_multiline_upgrade_guard_still_requires_the_complete_program(self):
+        guard = next(value for value in self.guards if value["table_name"] == "WORKER_WAKE_STATE")
+        original = guard["trigger_body"]
+        self.assertIn("\n", original)
+        for body in (
+            original.replace("revision=revision+1", "revision=revision"),
+            original.replace("SQL%ROWCOUNT<>1", "SQL%ROWCOUNT<0"),
+            original + " NULL;",
+        ):
+            with self.subTest(body_changed=True):
+                guard["trigger_body"] = body
+                self.assertFalse(self.module.change_tracking_eligible(self.connection))
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")

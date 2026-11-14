@@ -122,14 +122,31 @@ def capture_bound_invocation(
             resolvable_diagnostics=resolvable_diagnostics,
             storage_session=storage_session,
         )
-    except Exception:
-        if home is not None:
-            _unavailable(home)
-        return _ignore_invocation
+    except Exception as error:
+        return _missing_reporter(home, error)
 
 
 def _ignore_invocation(state: str, code: str | None = None) -> None:
     pass
+
+
+def _missing_reporter(home, error):
+    """A failed constructor is not a lost failure observation.
+
+    Defer the negative reporting fence until the execution owner supplies an
+    actual failure. A successful invocation needs no new failure observation;
+    missing optional recovery proof simply leaves any older episode unresolved.
+    """
+    def report(state: str, code: str | None = None) -> None:
+        if home is not None and state in {
+            "provider_failed", "response_invalid", "outcome_unknown",
+            "provider_outcome_unknown", "handler_missing",
+        }:
+            with suppress(Exception):
+                from .commands import report_publication_failure
+
+                report_publication_failure(home, error, stage="capture")
+    return report
 
 
 def _capture_invocation(
@@ -220,9 +237,8 @@ def _capture_invocation(
                 if operation_scope_digest is not None
                 else None
             )
-    except Exception:
-        _unavailable(home)
-        return _ignore_invocation
+    except Exception as error:
+        return _missing_reporter(home, error)
 
     def report(state: str, code: str | None = None) -> None:
         try:
@@ -306,12 +322,11 @@ def _capture_prior_in_history(provider, expected_history, problem_key):
                     pass
         return history, prior
     except Exception:
-        # Discard any unconfirmed prior revision. Reacquire only the mandatory
-        # history proof, as the original separate lookup did when optional
-        # status reading/cleanup failed; no effect or failure fact is retried.
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.require_current(expected_history)
-        return history, None
+        # This captured destination grants no write or effect authority. A
+        # missing optional prior read cannot lose a report that does not yet
+        # exist. Any ensuing observation independently admits this history in
+        # its writer, including rejecting a foreign/stale destination.
+        return expected_history, None
 
 
 def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any]:
@@ -347,9 +362,8 @@ def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any
                         "provider_exception_is_outcome_unknown", False
                     ),
                 )
-            except Exception:
-                _unavailable(kwargs["preparation"].app_home)
-                report = _ignore_invocation
+            except Exception as error:
+                report = _missing_reporter(kwargs["preparation"].app_home, error)
         result = invoke(*args, **kwargs)
         try:
             report(result.invocation_state, result.provider_error_reason)

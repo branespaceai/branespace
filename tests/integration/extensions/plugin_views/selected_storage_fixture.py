@@ -6,11 +6,19 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.server.features.governance.capabilities import composition as capabilities
+from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+    prepare_record_schema_under_maintenance,
+)
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.services.extensions.plugins.activation import (
+    ACTIVATION_RECORD_SCHEMA_REQUIRED,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.agents.function_tool_preparation.storage.fixture import drop_native_namespace
@@ -28,7 +36,20 @@ class SelectedViewFixture:
 
     def sqlite_setup(self):
         runtime_storage.SQLiteRuntimeStorageTests.setUp(self)
+        self.provider = runtime_storage.SQLiteRuntimeStorageTests.reopen(self)
+        self.activate = self.activate_sqlite
         self.arrange()
+
+    def activate_sqlite(self, plugin_id, roots):
+        result = runtime_storage.RuntimeStorageContract.activate(self, plugin_id, roots)
+        if result.failure_code != ACTIVATION_RECORD_SCHEMA_REQUIRED:
+            return result
+        with personal_storage_maintenance(self.home.resolve()) as custody:
+            prepare_record_schema_under_maintenance(
+                home=self.home, plugin_id=plugin_id, plugin_source_roots=roots, custody=custody,
+            )
+        return activate_plugin(home=self.home, plugin_id=plugin_id, plugin_source_roots=roots,
+            command_origin="local.cli", storage_provider=self.provider)
 
     def postgres_setup(self):
         persistence.PostgreSQLConversationStorageTests.setUp(self)

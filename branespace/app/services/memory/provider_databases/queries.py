@@ -384,6 +384,7 @@ def _prepare_memory_profile_active_generation_pin_database(
     policy_digest: str,
     limits_digest: str,
     operation_nonce: str,
+    runtime_observation=None,
 ) -> _PreparedMemoryProfileActiveGenerationPinDatabase:
     try:
         app_home = resolve_home(home)
@@ -393,6 +394,7 @@ def _prepare_memory_profile_active_generation_pin_database(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             provider_currentness=provider_currentness,
+            runtime_observation=runtime_observation,
         )
         binding = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
             evidence=evidence,
@@ -423,6 +425,7 @@ def _prepare_memory_profile_active_generation_pin_database(
 
 def _revalidate_prepared_memory_profile_active_generation_pin_database(
     prepared: _PreparedMemoryProfileActiveGenerationPinDatabase,
+    *, storage_session=None,
 ) -> None:
     try:
         if type(prepared) is not _PreparedMemoryProfileActiveGenerationPinDatabase:
@@ -436,6 +439,7 @@ def _revalidate_prepared_memory_profile_active_generation_pin_database(
             mounted_runtime=prepared._mounted_runtime,
             provider_currentness=prepared._provider_currentness,
             _release_evidence=prepared._release_evidence,
+            storage_session=storage_session,
         )
         current = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
             evidence=evidence,

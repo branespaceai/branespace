@@ -41,9 +41,15 @@ export class SpatialCandidateGeneration {
   readonly #listeners = new Set<(available: boolean, background?: boolean) => void>();
   #available = true;
 
+  constructor(private readonly options: { readonly corpusMonitored?: boolean } = {}) {}
+
   observe(summary: AgentSessionSummary): void {
     const previous = this.#summaries.get(summary.sessionId);
     this.#summaries.set(summary.sessionId, summary);
+    // Opening an existing session is a first observation for this Shell, not
+    // evidence that Core's corpus changed. The canonical monitor owns that
+    // invalidation; known session transitions still invalidate immediately.
+    if (previous === undefined && this.options.corpusMonitored) return;
     if (!spatialCandidateSetChanged(previous, summary)) return;
     if (this.#available) this.#notify(true);
   }

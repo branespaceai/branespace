@@ -904,6 +904,23 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
         self.storage = select_core_storage(self.home).conversation_storage()
         self.initialize()
 
+    def test_availability_uses_open_canonical_heads_and_cannot_hide_active_work(self):
+        self.assertFalse(self.storage.queued_turn_work_available())
+        before = self.storage.local_changes.sequence
+        turn = self.create()
+        self.assertGreater(self.storage.local_changes.sequence, before)
+        self.assertTrue(self.storage.queued_turn_work_available())
+        closed = self._cancel_for_history(turn)
+        self.assertFalse(self.storage.queued_turn_work_available())
+        with self.storage.session() as session, session.transaction():
+            session.events.append(
+                event_type="kernel.conversation.turn.cancelled", source="invalid.source",
+                actor_id="local.node.operator", payload=turn_event_payload({
+                    "turn_id": closed.turn_id, "conversation_id": closed.conversation_id,
+                    "previous_revision": 2, "reason_code": "operator_cancelled"}))
+        self.assertTrue(self.storage.queued_turn_work_available())
+
+
 
 class PostgreSQLPersonalTurnTests(PersonalTurnContract, restore_fixture.PostgreSQLRestoreFixture):
     placeholder = "%s"

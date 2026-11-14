@@ -245,9 +245,12 @@ def revalidate_retained_provider_plan(
 def read_planner_configuration(resolver, sealed_route, runtime_snapshot, *, configuration=None):
     # Source edits advertise a future release, not a change to the exact
     # executable/schema publication already mounted in this Core process.
-    candidates = runtime_snapshot._published_activation_candidates
-    if candidates is None:
+    publication = runtime_snapshot._publication_metadata
+    if publication is None:
         raise ValueError("relevance planner publication unavailable")
+    candidates = publication.materialize_activation_candidates(
+        plugin_ids=(sealed_route.provider.provider_plugin_id,),
+    )
     with (
         planner_configuration(resolver) if configuration is None else nullcontext(configuration)
     ) as configuration:

@@ -148,6 +148,8 @@ class InputRecordDecoder:
 
 def load_current_inputs(roots, *, read, event, bind, dialect="sqlite"):
     """Standalone form of the exact fragments used by a larger phase acquisition."""
+    from branespace.data_layer.transactions.query_parts import oracle_keyed_hint
+
     from .input_query import current_input_query_parts
 
     ctes, keys, columns, joins, parameters = current_input_query_parts(
@@ -158,7 +160,10 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite"):
     statement = (
         "WITH "
         + ",".join((*ctes, "input_records AS (" + " UNION ALL ".join(keys) + ")"))
-        + " SELECT k.record_role,k.record_key,k.record_position,"
+        + " SELECT "
+        + (oracle_keyed_hint(column.rpartition(" AS ")[0] for column in columns)
+           if dialect == "oracle" else "")
+        + "k.record_role,k.record_key,k.record_position,"
         + ",".join(columns)
         + " FROM input_records k "
         + " ".join(joins)

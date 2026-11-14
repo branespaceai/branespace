@@ -13,27 +13,15 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_GENERATION_USED,
 )
-from tests.integration.agents.function_tool_preparation.profiles import test_preparation
-from tests.integration.agents.function_tools.profiles import test_tool_options as options
 from tests.integration.governance.channels import test_run_start
-
-from .agent_fixture import with_context_install, with_context_profile
 
 
 class RemoteContextRuntimeTests(unittest.TestCase):
     def arrange(self):
         fixture = test_run_start.RemoteRunStartTests()
         self.addCleanup(fixture.doCleanups)
-        case = test_preparation.FunctionToolProfilePreparationTests
-        worker = test_run_start.worker_fixture.WORKER_SOURCE.replace(
-            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
-        )
-        with (
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(case, "harness", with_context_profile(case.harness)),
-            patch.object(test_run_start.worker_fixture, "WORKER_SOURCE", worker),
-        ):
-            f, remote, _, owner = fixture.fixture()
+        # The shared fixture already installs Context and its history-aware worker.
+        f, remote, _, owner = fixture.fixture()
         result = owner.consume_remote_without_effect_delegation()
         self.assertEqual(result.state.value, "initialized")
         self.addCleanup(result.custody.close)

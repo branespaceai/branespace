@@ -206,9 +206,19 @@ class AcquisitionState:
 def read_state(session, record: PluginRegistrySourceRecord):
     validate_plugin_registry_source_id(record.source_id)
     state = AcquisitionState(record.source_id, record.document.identity_digest)
-    events = session.events.list_events_by_type(
-        event_types=(EVENT_TYPE, PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE)
-    )
+    from branespace.kernel.ports.substrate.events import EventReadWindow
+
+    events, cursor = [], 0
+    while True:
+        window = EventReadWindow((EVENT_TYPE, PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE),
+                                 256, source_id=record.source_id, after_sequence=cursor)
+        (page,) = session.events.read_event_windows((window,))
+        events.extend(page)
+        if len(page) < window.limit:
+            break
+        if page[-1].sequence <= cursor:
+            raise AcquisitionAuthorityError("Acquisition fact cursor did not advance.")
+        cursor = page[-1].sequence
     revisions = {
         event.payload["revision"]: event.payload
         for event in events

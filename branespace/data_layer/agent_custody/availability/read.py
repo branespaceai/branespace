@@ -58,10 +58,22 @@ class AvailabilityNative:
         return records
 
 
-def _acquire(provider, *, dialect, expressions, parameters):
+def _acquire(provider, *, dialect, expressions, parameters, include_clock=False):
     """Private SQL composition; not a provider port or application callback."""
     native = AvailabilityNative(dialect)
     names = tuple(expression.rpartition(" AS ")[2] for expression in expressions)
+    if include_clock:
+        wake_expressions, wake_parameters = _wake_parts(native)
+        parameters = dict(parameters, **wake_parameters)
+        table = native.table("core_storage_changes" if dialect == "sqlite"
+                             else dialect + "_storage_changes")
+        expressions = (*expressions,
+            f"(SELECT revision FROM {table} WHERE singleton=1) AS change_revision",
+            ("(SELECT ORA_ROWSCN FROM oracle_storage_changes WHERE singleton=1)"
+             if dialect == "oracle" else "0") + " AS change_commit",
+            f"(SELECT MIN(next_at) FROM {native.table('scheduled_tasks')} "
+            "WHERE state='active') AS next_due_at", *wake_expressions)
+    selected_names = tuple(expression.rpartition(" AS ")[2] for expression in expressions)
     if not names or any(re.fullmatch(r"[a-z][a-z0-9_]*", name) is None for name in names):
         raise ValueError("Invalid worker availability expression.")
     if provider.expected_history is None:
@@ -104,7 +116,7 @@ def _acquire(provider, *, dialect, expressions, parameters):
             extra = (
                 ["worker_availability AS (SELECT " + ",".join(expressions) + ")"],
                 ["SELECT 'worker_availability','1',0 FROM worker_availability"],
-                ["w." + name + " AS " + name for name in names],
+                ["w." + name + " AS " + name for name in selected_names],
                 ["LEFT JOIN worker_availability w ON k.record_role='worker_availability'"],
                 parameters,
             )
@@ -120,7 +132,40 @@ def _acquire(provider, *, dialect, expressions, parameters):
                 or values[0][name] not in (0, 1) for name in names):
             raise CoreStorageUnavailable("Worker availability evidence is malformed.")
         result = tuple(bool(values[0][name]) for name in names)
+        if include_clock:
+            clock = values[0]["change_revision"], values[0]["change_commit"]
+            if any(type(value) is not int or not 0 <= value < 2**63 for value in clock):
+                raise CoreStorageUnavailable("Worker change clock is unavailable.")
+            due = values[0]["next_due_at"]
+            if due is not None:
+                from branespace.kernel.domain.agents.scheduling.contract import utc_time
+
+                utc_time(due)
+            revisions = tuple(values[0][key] for key in (
+                "pending_revision", "configuration_revision", "message_revision", "record_revision"
+            ))
+            if any(type(value) is not int or not 0 <= value < 2**63 for value in revisions):
+                raise CoreStorageUnavailable("Worker wake revisions are unavailable.")
+            result = (*result, clock, due, revisions[0], revisions[1:])
     return result
+
+
+def _wake_parts(native):
+    """Keyed durable wake hints, never authority or mutation invalidation.
+
+    Unknown/projection-only changes still reconcile through the global clock.
+    The event trigger advances these monotonic markers only for work a consumer
+    can act on; intermediate routing progress is owned by the running router.
+    """
+    table = native.table("worker_wake_state")
+    return (
+        f"(SELECT pending_revision FROM {table} WHERE singleton=1) AS pending_revision",
+        f"(SELECT configuration_revision FROM {table} WHERE singleton=1) AS configuration_revision",
+        (f"(SELECT COALESCE(MAX(corpus_revision),0) FROM {native.table('conversation_relevance_changes')}) "
+         "AS message_revision"),
+        (f"(SELECT revision FROM {native.table('plugin_domain_record_corpus_revision')} "
+         "WHERE singleton=1) AS record_revision"),
+    ), {}
 
 
 def pending_input_work_available(provider, *, dialect):
@@ -129,15 +174,15 @@ def pending_input_work_available(provider, *, dialect):
 
 
 def _pending_parts(native):
-    from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_EVENT
-
     expression = (
-        f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('events')} "
-        f"WHERE event_type={native.bind('input_event')}) OR EXISTS "
-        f"(SELECT 1 FROM {native.table('conversation_pending_inputs')}) "
+        f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('conversation_intake_heads')} "
+        "WHERE kind='pending' AND candidate=1 "
+        "AND (invalid=1 OR state IS NULL OR state<>'held')) OR EXISTS "
+        f"(SELECT 1 FROM {native.table('conversation_pending_inputs')} "
+        "WHERE state IN ('pending','dispatching','running','applied')) "
         "THEN 1 ELSE 0 END AS pending_input_work_available"
     )
-    return expression, dict(input_event=INPUT_EVENT)
+    return expression, {}
 
 
 def queued_turn_work_available(provider, *, dialect):
@@ -146,19 +191,11 @@ def queued_turn_work_available(provider, *, dialect):
 
 
 def _turn_parts(native):
-    from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
-
-    parameters = {f"turn_event_{i}": value for i, value in enumerate(TURN_EVENT_TYPES)}
-    kinds = ",".join(native.bind(name) for name in parameters)
-    # A terminal-looking projection is not a valid canonical closure. Any
-    # lifecycle evidence takes the unchanged complete inventory/authority path.
-    expression = (
-        f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('events')} "
-        f"WHERE event_type IN ({kinds})) OR EXISTS "
-        f"(SELECT 1 FROM {native.table('conversation_agent_turns')}) "
-        "THEN 1 ELSE 0 END AS queued_turn_work_available"
-    )
-    return expression, parameters
+    return (f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('conversation_turn_heads')} "
+            "WHERE candidate=1 AND (invalid=1 OR state='accepted')) OR EXISTS "
+            f"(SELECT 1 FROM {native.table('conversation_agent_turns')} "
+            "WHERE state='queued') "
+            "THEN 1 ELSE 0 END AS queued_turn_work_available", {})
 
 
 def agent_work_availability(provider, *, dialect, due_at):
@@ -173,5 +210,7 @@ def agent_work_availability(provider, *, dialect, due_at):
     turns, turn_parameters = _turn_parts(native)
     values = _acquire(provider, dialect=dialect,
         expressions=(pending, turns, *availability_expressions(native)),
-        parameters=dict(**pending_parameters, **turn_parameters, due_at=due_at))
-    return AgentWorkAvailability(values[0], values[1], ScheduleWorkAvailability(*values[2:]))
+        parameters=dict(**pending_parameters, **turn_parameters, due_at=due_at),
+        include_clock=True)
+    return AgentWorkAvailability(values[0], values[1], ScheduleWorkAvailability(*values[2:4]),
+                                 *(values[4:] if len(values) > 4 else (None, None)))

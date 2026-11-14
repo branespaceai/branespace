@@ -15,6 +15,8 @@ class OracleConversationFixtureProvider:
             OracleConversationMetadataStore,
         )
         from branespace.data_layer.oracle.extensions.runtime import OracleRuntimeStore
+        from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
+        from branespace.data_layer.transactions.canonical_commands import ObservedBraneCommands
 
         with self.fixture.session() as session:
             connection, transactions = session.connection, session.transactions
@@ -22,6 +24,14 @@ class OracleConversationFixtureProvider:
             session.managed_identities = session.memberships
             session.local_identity = session.identities
             session.runtime = OracleRuntimeStore(connection, transactions)
+            session.brane_commands = ObservedBraneCommands(
+                branes=session.branes, relations=session.relations, events=session.events,
+                transactions=transactions, dialect="oracle",
+            )
+            session.structured_content = OracleStructuredContentStore(
+                connection, transactions,
+                require_readable=lambda: transactions.require_readable(connection),
+            )
             session.conversations = OracleConversationMetadataStore(
                 connection, transactions, session.ownership
             )
@@ -33,6 +43,7 @@ class OracleConversationFixtureProvider:
                     "relations",
                     "idempotency",
                     "conversations",
+                    "structured_content",
                     "ownership",
                     "managed_identities",
                     "local_identity",

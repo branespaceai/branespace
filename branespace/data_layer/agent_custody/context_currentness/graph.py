@@ -64,9 +64,11 @@ class ContextGraphAdapter:
     The enclosing read or writer owns the native entry and exit checkpoints.
     """
 
-    def __init__(self, dialect, *classes):
+    def __init__(self, dialect, *classes, relation_class=None):
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
+        self.source_readers = () if relation_class is None else graph_reader_implementations(
+            classes[5], classes[6], relation_class)
         # Native composition already loaded these classes; inspection loads no code.
         self.ownership = loaded_modules[classes[4].__module__]
         modules = {loaded_modules[cls.__module__] for cls in classes}

@@ -241,11 +241,11 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 wraps=self.owner.catalog._saved_binding_observation_at,
             ) as observations,
         ):
-            for count in (4, 8):
+            for count in (2, 4):
                 result = capture_function_tool_initial_authority(self.prepared)
                 self.assertEqual(result.binding_digest, self.prepared.binding.digest)
-                # Entry, leaf requirements, shared participant source, and exit
-                # remain independent observations at their existing boundaries.
+                # Each capture renews the leaf requirements and participant
+                # source; prepared binding checks use their joined current read.
                 self.assertEqual(observations.call_count, count)
         self.assertEqual(self.owner.harness.events.list_events(), before)
         self.assertEqual(self.owner.harness.requests(), [])

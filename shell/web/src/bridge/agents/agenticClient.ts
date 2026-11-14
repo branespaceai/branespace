@@ -203,6 +203,9 @@ export function createAgenticHostOperations(
     string,
     RetainedComputerOperationApproval
   >();
+  // Locators are inert. Approval state and presenter authority are always read
+  // afresh; a missing/retired owner forces canonical turn discovery again.
+  const computerChallenges = { locations: new Map<string, string>(), closed: false };
   const sessionWorkspace = Object.freeze({
     waitForAgentSessionCorpusRevision(options) {
       return waitForAgentSessionCorpusRevision(client, options);
@@ -350,6 +353,7 @@ export function createAgenticHostOperations(
             client,
             presenterAuthority,
             retainedComputerApprovals,
+            computerChallenges,
             options,
           );
         },
@@ -400,6 +404,8 @@ export function createAgenticHostOperations(
       sequentialCatalog.clear();
       attempts.clear();
       retainedComputerApprovals.clear();
+      computerChallenges.closed = true;
+      computerChallenges.locations.clear();
       functionTools?.clear();
     },
   };
@@ -447,15 +453,19 @@ async function getAgentSessionComputerOperationApproval(
   client: TrustedRouteClient,
   presenterAuthority: AgenticPresenterAuthority | undefined,
   retained: Map<string, RetainedComputerOperationApproval>,
+  challenges: { locations: Map<string, string>; closed: boolean },
   options: { sessionId: string; turnId: string; signal?: AbortSignal },
 ): Promise<AgentSessionComputerOperationApprovalQuery> {
-  if (presenterAuthority === undefined) {
+  if (presenterAuthority === undefined || challenges.closed) {
     throw new TypeError("Computer-operation approval presentation is unavailable.");
   }
   const sessionId = requireIdentity(options.sessionId, "Agent session identity");
   const turnId = requireIdentity(options.turnId, "Agent session turn identity");
-  const challengeId = await readSessionChallenge(client, sessionId, turnId, options.signal);
+  const locatorKey = `${sessionId}/${turnId}`;
+  const challengeId = challenges.locations.get(locatorKey) ??
+    await readSessionChallenge(client, sessionId, turnId, options.signal);
   options.signal?.throwIfAborted();
+  if (challenges.closed) throw new TypeError("Computer-operation approval presentation is unavailable.");
   if (challengeId === null) {
     clearRetainedComputerApprovals(retained, sessionId, turnId);
     return { state: "none", operation: null };
@@ -476,15 +486,22 @@ async function getAgentSessionComputerOperationApproval(
   const owner = { sessionId, turnId, challengeId };
   let projection = parseComputerOperationApprovalQuery(await readApproval(metadata), owner);
   options.signal?.throwIfAborted();
+  if (challenges.closed) throw new TypeError("Computer-operation approval presentation is unavailable.");
   // Run custody can close between the session lookup and the approval lookup.
   // Only a fresh, authoritative absence resolves that read race. An uncertain
   // operation outcome remains uncertain, even if the Run subsequently ends.
   if (projection.state === "unavailable") {
+    challenges.locations.delete(locatorKey);
     const currentChallenge = await readSessionChallenge(client, sessionId, turnId, options.signal);
     options.signal?.throwIfAborted();
+    if (challenges.closed) throw new TypeError("Computer-operation approval presentation is unavailable.");
     if (currentChallenge === null) {
       clearRetainedComputerApprovals(retained, sessionId, turnId);
       return { state: "none", operation: null };
+    }
+    if (currentChallenge !== challengeId) {
+      clearRetainedComputerApprovals(retained, sessionId, turnId);
+      return { state: "unavailable", operation: null };
     }
     // Ordinary turns already have browser custody. Only an unavailable live
     // owner may need scheduled custody; absence and uncertainty never do.
@@ -497,6 +514,13 @@ async function getAgentSessionComputerOperationApproval(
     }
   }
   options.signal?.throwIfAborted();
+  if (challenges.closed) throw new TypeError("Computer-operation approval presentation is unavailable.");
+  if (projection.state !== "unavailable") {
+    if (!challenges.locations.has(locatorKey) && challenges.locations.size >= 64) {
+      challenges.locations.delete(challenges.locations.keys().next().value!);
+    }
+    challenges.locations.set(locatorKey, challengeId);
+  }
   clearRetainedComputerApprovals(retained, sessionId, turnId);
   if (projection.state !== "pending") {
     return { state: projection.state, operation: null };

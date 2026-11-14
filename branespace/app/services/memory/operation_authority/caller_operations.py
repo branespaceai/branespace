@@ -156,8 +156,11 @@ def _finalize_sequential_memory_profile_scoped_callers(
     recall_plan: PreparedMemoryRecallPlan,
     observe_plan: PreparedMemoryObservePlan,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
+    runtime_observation=None,
 ) -> tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]:
     """Finalize both Memory lanes for one exact sequential execution identity."""
+    recall_seal: _FinalizedMemoryRecallCallerSeal | None = None
+    observe_seal: _FinalizedMemoryObserveCallerSeal | None = None
     try:
         from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
@@ -165,8 +168,10 @@ def _finalize_sequential_memory_profile_scoped_callers(
 
         if type(execution_identity) is not _MemoryProfileCallerExecutionIdentity:
             raise _unavailable()
+        # This is a local identity join. The single finalization below checks
+        # both claims and current execution authority before creating seals.
         _, _, identity_recall_plan, identity_observe_plan = (
-            execution_identity._sequential_evidence()
+            execution_identity._sequential_evidence_structure()
         )
         if identity_recall_plan is not recall_plan or identity_observe_plan is not observe_plan:
             raise _unavailable()
@@ -175,82 +180,26 @@ def _finalize_sequential_memory_profile_scoped_callers(
             observe_claim=observe_claim,
             recall_plan=recall_plan,
             observe_plan=observe_plan,
+            runtime_observation=runtime_observation,
         )
         if type(outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding:
             raise _unavailable()
-        return _finalize_profile_scoped_callers(
-            recall_claim=recall_claim,
-            observe_claim=observe_claim,
-            recall_plan=recall_plan,
-            observe_plan=observe_plan,
-            execution_identity=execution_identity,
-        )
-    except BaseException as error:
-        if type(recall_claim) is _MemoryRecallProfileCallerConstructionClaim:
-            recall_claim._revoke()
-        if type(observe_claim) is _MemoryObserveProfileCallerConstructionClaim:
-            observe_claim._revoke()
-        if isinstance(error, Exception):
-            raise _unavailable() from None
-        raise
-
-
-def _joint_outer_prebinding(
-    *,
-    recall_claim: _MemoryRecallProfileCallerConstructionClaim,
-    observe_claim: _MemoryObserveProfileCallerConstructionClaim,
-    recall_plan: PreparedMemoryRecallPlan,
-    observe_plan: PreparedMemoryObservePlan,
-) -> object:
-    if (
-        type(recall_claim) is not _MemoryRecallProfileCallerConstructionClaim
-        or type(observe_claim) is not _MemoryObserveProfileCallerConstructionClaim
-    ):
-        raise _unavailable()
-    outer_prebinding = recall_claim._outer_prebinding_for_joint_finalization(plan=recall_plan)
-    if outer_prebinding is not observe_claim._outer_prebinding_for_joint_finalization(
-        plan=observe_plan
-    ):
-        raise _unavailable()
-    return outer_prebinding
-
-
-def _finalize_profile_scoped_callers(
-    *,
-    recall_claim: _MemoryRecallProfileCallerConstructionClaim,
-    observe_claim: _MemoryObserveProfileCallerConstructionClaim,
-    recall_plan: PreparedMemoryRecallPlan,
-    observe_plan: PreparedMemoryObservePlan,
-    execution_identity: _MemoryProfileCallerExecutionIdentity,
-) -> tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]:
-    recall_seal: _FinalizedMemoryRecallCallerSeal | None = None
-    observe_seal: _FinalizedMemoryObserveCallerSeal | None = None
-    try:
-        if (
-            type(recall_claim) is not _MemoryRecallProfileCallerConstructionClaim
-            or type(observe_claim) is not _MemoryObserveProfileCallerConstructionClaim
-            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
-        ):
-            raise _unavailable()
-        _joint_outer_prebinding(
-            recall_claim=recall_claim,
-            observe_claim=observe_claim,
-            recall_plan=recall_plan,
-            observe_plan=observe_plan,
-        )
         execution_identity._revalidate_pair(
             recall_plan=recall_plan,
             observe_plan=observe_plan,
+            runtime_observation=runtime_observation,
         )
         recall_seal = _finalize_memory_recall_profile_caller_for_execution_identity(
             claim=recall_claim,
             plan=recall_plan,
             execution_identity=execution_identity,
+            runtime_observation=runtime_observation,
         )
         observe_seal = _finalize_memory_observe_profile_caller_for_execution_identity(
             claim=observe_claim,
             plan=observe_plan,
             execution_identity=execution_identity,
+            runtime_observation=runtime_observation,
         )
         recall_seal._revalidate_execution_identity_and_seal_structure(
             execution_identity=execution_identity,
@@ -272,9 +221,10 @@ def _finalize_profile_scoped_callers(
             recall_evidence=recall_evidence,
             observe_evidence=observe_evidence,
             execution_identity=execution_identity,
+            runtime_observation=runtime_observation,
         )
         return recall_seal, observe_seal
-    except BaseException:
+    except BaseException as error:
         if type(recall_seal) is _FinalizedMemoryRecallCallerSeal:
             recall_seal._revoke()
         if type(observe_seal) is _FinalizedMemoryObserveCallerSeal:
@@ -283,7 +233,31 @@ def _finalize_profile_scoped_callers(
             recall_claim._revoke()
         if type(observe_claim) is _MemoryObserveProfileCallerConstructionClaim:
             observe_claim._revoke()
+        if isinstance(error, Exception):
+            raise _unavailable() from None
         raise
+
+
+def _joint_outer_prebinding(
+    *,
+    recall_claim: _MemoryRecallProfileCallerConstructionClaim,
+    observe_claim: _MemoryObserveProfileCallerConstructionClaim,
+    recall_plan: PreparedMemoryRecallPlan,
+    observe_plan: PreparedMemoryObservePlan,
+    runtime_observation=None,
+) -> object:
+    if (
+        type(recall_claim) is not _MemoryRecallProfileCallerConstructionClaim
+        or type(observe_claim) is not _MemoryObserveProfileCallerConstructionClaim
+    ):
+        raise _unavailable()
+    outer_prebinding = recall_claim._outer_prebinding_for_joint_finalization(
+        plan=recall_plan, runtime_observation=runtime_observation)
+    if outer_prebinding is not observe_claim._outer_prebinding_for_joint_finalization(
+        plan=observe_plan, runtime_observation=runtime_observation,
+    ):
+        raise _unavailable()
+    return outer_prebinding
 
 
 def _finalize_memory_recall_profile_caller(
@@ -359,10 +333,11 @@ def _finalize_memory_recall_profile_caller_for_execution_identity(
     claim: _MemoryRecallProfileCallerConstructionClaim,
     plan: PreparedMemoryRecallPlan,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
+    runtime_observation=None,
 ) -> _FinalizedMemoryRecallCallerSeal:
     if type(claim) is not _MemoryRecallProfileCallerConstructionClaim:
         raise _unavailable()
-    evidence = claim._take_for_finalization(plan=plan)
+    evidence = claim._take_for_finalization(plan=plan, runtime_observation=runtime_observation)
     seal: _FinalizedMemoryRecallCallerSeal | None = None
     try:
         _validate_execution_identity_final_plan(
@@ -390,10 +365,11 @@ def _finalize_memory_observe_profile_caller_for_execution_identity(
     claim: _MemoryObserveProfileCallerConstructionClaim,
     plan: PreparedMemoryObservePlan,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
+    runtime_observation=None,
 ) -> _FinalizedMemoryObserveCallerSeal:
     if type(claim) is not _MemoryObserveProfileCallerConstructionClaim:
         raise _unavailable()
-    evidence = claim._take_for_finalization(plan=plan)
+    evidence = claim._take_for_finalization(plan=plan, runtime_observation=runtime_observation)
     seal: _FinalizedMemoryObserveCallerSeal | None = None
     try:
         _validate_execution_identity_final_plan(

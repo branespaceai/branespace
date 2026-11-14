@@ -257,7 +257,7 @@ class RelevanceAuthorizationCeremony:
         caller_coordinate: str,
         expected_grant_state: RelevanceGrantState | None = None,
         return_grant_state: bool = False,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> (
         RelevanceAuthorizationInspection
         | tuple[RelevanceAuthorizationInspection, RelevanceGrantState]
@@ -376,7 +376,7 @@ class RelevanceAuthorizationCeremony:
         *,
         active: bool,
         expected_grant_state: RelevanceGrantState | None = None,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> RelevanceGrantState | None:
         try:
             guards = {}

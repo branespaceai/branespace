@@ -535,7 +535,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.data_layer.sqlite.extensions.plugins.store."
-                    "SQLitePluginLifecycleStore.list_records",
+                    "SQLitePluginLifecycleStore.current_activation_facts",
                     side_effect=PluginLifecycleReadError("private lifecycle detail"),
                 ),
                 self.assertRaises(DefaultConnectionCredentialUnavailable) as context,

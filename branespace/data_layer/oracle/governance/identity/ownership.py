@@ -64,15 +64,16 @@ _FACT_QUERY = (
 
 
 _BATCH_QUERY = (
-    "WITH wanted AS (SELECT * FROM JSON_TABLE(:wanted, '$[*]' COLUMNS(resource_id VARCHAR2(36) PATH "
+    "WITH wanted AS (SELECT /*+ MATERIALIZE */ * FROM JSON_TABLE(:wanted, '$[*]' COLUMNS(resource_id VARCHAR2(36) PATH "
     "'$.resource_id',relation_id VARCHAR2(36) PATH '$.relation_id',event_id VARCHAR2(36) PATH "
-    "'$.event_id')) w) SELECT " + _FACT_SELECT + ","
+    "'$.event_id')) input_rows) SELECT /*+ LEADING(w n c r e) USE_NL(n c r e) "
+    "INDEX(n) INDEX(c) INDEX(r) INDEX(e) */ " + _FACT_SELECT + ","
     "CASE WHEN oc.id IS NULL THEN 0 ELSE 1 END AS candidate_count,oc.id AS candidate_id "
     "FROM wanted w JOIN branes n ON n.id=w.resource_id "
     "LEFT JOIN events c ON c.id=n.source_event_id "
     "LEFT JOIN relations r ON r.id=w.relation_id "
     "LEFT JOIN events e ON e.id=w.event_id "
-    "OUTER APPLY (SELECT cr.id FROM relation_participants cp "
+    "OUTER APPLY (SELECT /*+ LEADING(cp cr) USE_NL(cr) INDEX(cr) */ cr.id FROM relation_participants cp "
     "JOIN relations cr ON cr.id=cp.relation_id WHERE cp.target_type='brane' "
     "AND cp.target_id=w.resource_id AND cp.role='resource' AND cr.relation_type=:kind FETCH FIRST 2 ROWS ONLY) oc "
     "OUTER APPLY (SELECT * FROM relation_participants "
@@ -149,7 +150,10 @@ class OracleResourceOwnershipStore:
 
     def _get_owned(self, resource_id, principal_scope):
         with self._transactions.coherent_read():
-            if resource_id in excluded_conversation_ids(self._connection, self._transactions):
+            if resource_id in read_observed_record(
+                self, participant="ownership", key=("restored_exclusions",),
+                read=lambda: excluded_conversation_ids(self._connection, self._transactions),
+            ):
                 return None
             parameters = {
                 "resource_id": resource_id, "principal_id": principal_scope.principal_id,

@@ -101,7 +101,7 @@ class DomainRecordToolServiceTests(unittest.TestCase):
         _write_plugin(cls.sources)
         install_enable_activate_plugin(cls.home, PLUGIN_ID, cls.sources)
 
-    def _prepare(self, *, scope=None):
+    def _prepare(self, *, scope=None, storage_session=None):
         return prepare_domain_record_service(
             home=self.home,
             plugin_source_roots=(self.sources,),
@@ -109,7 +109,19 @@ class DomainRecordToolServiceTests(unittest.TestCase):
             provider_plugin_id=PLUGIN_ID,
             scope=scope or _scope(),
             storage_provider=sqlite_storage_provider(self.home),
+            storage_session=storage_session,
         )
+
+    def test_preparation_and_validation_join_the_callers_read_without_retaining_it(self):
+        provider = sqlite_storage_provider(self.home)
+        with (provider.session(readonly=True) as session, session.read_snapshot(),
+              patch.object(type(provider), "session", side_effect=AssertionError("extra session")),
+              patch.object(type(provider), "phase_session", side_effect=AssertionError("extra phase"))):
+            prepared = self._prepare(storage_session=session)
+            prepared.require_current(storage_session=session)
+        with self.assertRaises(DomainRecordServiceUnavailable):
+            prepared.require_current(storage_session=session)
+        prepared.require_current()
 
     def test_frozen_sdk_descriptor_scope_prepares_the_same_exact_service(self):
         mutable = self._prepare(scope=_scope())

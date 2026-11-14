@@ -110,10 +110,7 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _arranged_live_bound(Path(temporary)) as arranged,
         ):
-            sealed = arranged.currentness._authority_snapshot_for_consumption(
-                prepare_result=arranged.prepare_result,
-                binding=arranged.binding,
-            )
+            sealed = _authority_snapshot(arranged)
 
         self.assertEqual(
             {
@@ -270,10 +267,7 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _arranged_live_bound(Path(temporary)) as arranged,
         ):
-            probe = arranged.currentness._authority_snapshot_for_consumption(
-                prepare_result=arranged.prepare_result,
-                binding=arranged.binding,
-            )
+            probe = _authority_snapshot(arranged)
             count = len(
                 tuple(grant for grant in probe.grants if grant.invalidation_code is memory_code)
             )
@@ -333,10 +327,7 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _arranged_live_bound(Path(temporary)) as arranged,
         ):
-            probe = arranged.currentness._authority_snapshot_for_consumption(
-                prepare_result=arranged.prepare_result,
-                binding=arranged.binding,
-            )
+            probe = _authority_snapshot(arranged)
             count = len(probe.participants)
         self.assertGreaterEqual(count, 3)
 
@@ -560,18 +551,17 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             before = _lifecycle_counts(arranged.base.app_home)
             settings_read_under_lock = Event()
             replacement_attempted = Event()
-            original_get = SQLitePluginSettingsStore.get
+            from branespace.app.services.agents.runs.sequential.preparation.session import (
+                initialization,
+            )
+            original_check = initialization._invalidate_if_consumption_seal_changed_in_current_transaction
 
-            def observe_transactional_read(
-                store: SQLitePluginSettingsStore,
-                *,
-                plugin_id: str,
-            ):
-                current = original_get(store, plugin_id=plugin_id)
-                if store._connection.in_transaction:  # noqa: SLF001
-                    settings_read_under_lock.set()
-                    if not replacement_attempted.wait(timeout=5.0):
-                        raise AssertionError("replacement did not contend with consumption")
+            def observe_writer_check(**values):
+                values["storage"].require_participants(values["scope"])
+                current = original_check(**values)
+                settings_read_under_lock.set()
+                if not replacement_attempted.wait(timeout=5.0):
+                    raise AssertionError("replacement did not contend with consumption")
                 return current
 
             def replace_after_transactional_read() -> None:
@@ -597,10 +587,9 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    SQLitePluginSettingsStore,
-                    "get",
-                    autospec=True,
-                    side_effect=observe_transactional_read,
+                    initialization,
+                    "_invalidate_if_consumption_seal_changed_in_current_transaction",
+                    observe_writer_check,
                 ),
                 ThreadPoolExecutor(max_workers=1) as executor,
             ):
@@ -771,3 +760,14 @@ def _persistence_admitted(selection: object):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _authority_snapshot(arranged):
+    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+
+    inputs = arranged.currentness._storage_inputs(arranged.base.app_home)
+    with (closing(RunStorage(inputs["storage_provider"], inputs["expected_history"])) as owner,
+          owner.read("test.consumption.seal") as phase):
+        return arranged.currentness._authority_snapshot_for_consumption(
+            prepare_result=arranged.prepare_result, binding=arranged.binding, storage_phase=phase,
+        )

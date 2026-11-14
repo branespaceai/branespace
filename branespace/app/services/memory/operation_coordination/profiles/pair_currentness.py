@@ -28,6 +28,9 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallPlan,
 )
+from branespace.app.services.memory.operation_coordination.plans.settings import (
+    _MemoryPairSettingsObservation,
+)
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationPairIdentity,
     _PreparedMemoryObserveProfileCoordination,
@@ -163,7 +166,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             with self.__observe_pair(
                 capsules, storage_session=storage_session, transaction_scope=transaction_scope,
                 authority_facts=authority_facts,
-            ) as (observed, authority_states):
+            ) as (observed, authority_states, settings):
                 self.__execution_identity._revalidate_pair(
                     recall_plan=self.__recall_plan, observe_plan=self.__observe_plan,
                     runtime_observation=observed,
@@ -172,6 +175,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                     try:
                         capsule._validate_runtime_currentness(
                             runtime_observation=observed, storage_session=storage_session,
+                            settings_observation=settings,
                         )
                     except BaseException:
                         capsule._revoke_no_raise()
@@ -283,7 +287,15 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         capsules = self.__phase_custodies(recall_phase=recall_phase, observe_phase=observe_phase)
         _, publication, _, grants, publications = self.__pair_inputs(capsules)
         oldest = min((value._state.cursor for value in publications), key=lambda value: value.sequence)
-        return RuntimeAuthorityRequest(publication.history, (oldest,), (), grants)
+        return RuntimeAuthorityRequest(publication.history, (oldest,), self.__settings_plugin_ids(), grants)
+
+    def __settings_plugin_ids(self):
+        return tuple(dict.fromkeys(
+            participant.provider_activation.plugin_id
+            for plan in (self.__recall_plan, self.__observe_plan)
+            for participant in plan.participants
+            if participant.selection.dependency.desired_embedding_settings_revision is not None
+        ))
 
     @contextmanager
     def __observe_pair(self, capsules, *, storage_session, transaction_scope, authority_facts=None):
@@ -303,7 +315,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                                               plugin_source_roots=self.__source_roots)
             cursors = tuple(value._state.cursor for value in publications)
             oldest = min(cursors, key=lambda cursor: cursor.sequence)
-            request = RuntimeAuthorityRequest(publication.history, (oldest,), (), grants)
+            request = RuntimeAuthorityRequest(publication.history, (oldest,), self.__settings_plugin_ids(), grants)
             if authority_facts is not None:
                 if (storage_session is not None or transaction_scope is not None
                         or type(authority_facts) is not RuntimeAuthorityFacts
@@ -334,7 +346,9 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 records = storage_session.scoped_permissions.get_current_set_with_event_revisions(
                     grants=grants,
                 )
-                facts = RuntimeAuthorityFacts(request, (changes,), (), tuple(
+                settings = tuple((key, storage_session.settings.get(plugin_id=key))
+                                 for key in request.settings_plugin_ids)
+                facts = RuntimeAuthorityFacts(request, (changes,), settings, tuple(
                     RuntimeScopedGrantFacts(grant, record, revision)
                     for grant, (record, revision) in zip(grants, records, strict=True)
                 ), None, None)
@@ -342,7 +356,8 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                     or runtime._publication_metadata is not publication
                     or tuple(value.selector for value in facts.scoped_grants) != grants
                     or len(facts.runtime_changes) != 1
-                    or facts.settings or facts.permissions is not None or facts.identity is not None):
+                    or tuple(key for key, _ in facts.settings) != request.settings_plugin_ids
+                    or facts.permissions is not None or facts.identity is not None):
                 raise _unavailable()
             records = {value.selector: value.record for value in facts.scoped_grants}
             states = tuple(_inspect_memory_plan_records(
@@ -351,13 +366,18 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             observed = RuntimePublicationObservation(
                 publications, cursors, facts.runtime_changes * len(publications),
             )
+            settings = None if storage_session is not None else _MemoryPairSettingsObservation(
+                home=self.__app_home, roots=self.__source_roots, runtime=runtime, facts=facts,
+            )
             try:
-                yield observed, states
+                yield observed, states, settings
                 if storage_session is not None:
                     _require_pair_storage(storage_session, transaction_scope, publication.history)
                 observed.finish(publish=storage_session is None)
             finally:
                 observed.close()
+                if settings is not None:
+                    settings.close()
 
     def __copy__(self) -> NoReturn:
         raise TypeError(_PAIR_CURRENTNESS_UNAVAILABLE_REASON)
@@ -388,6 +408,7 @@ def _seal_memory_profile_coordination_pair_currentness(
     *,
     recall: _PreparedMemoryRecallProfileCoordination,
     observe: _PreparedMemoryObserveProfileCoordination,
+    storage_session=None,
 ) -> _MemoryProfileCoordinationPairCurrentnessSeal:
     """Seal one exact still-ready pair without rederiving either plan."""
 
@@ -405,7 +426,7 @@ def _seal_memory_profile_coordination_pair_currentness(
             execution_identity,
             recall_plan,
             observe_plan,
-        ) = recall._capture_profile_pair_currentness_seal(counterpart=observe)
+        ) = recall._capture_profile_pair_currentness_seal(counterpart=observe, storage_session=storage_session)
         return _MemoryProfileCoordinationPairCurrentnessSeal(
             _guard=_PAIR_CURRENTNESS_SEAL_GUARD,
             app_home=app_home,

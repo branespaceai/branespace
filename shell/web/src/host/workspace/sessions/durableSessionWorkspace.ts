@@ -1,4 +1,4 @@
-import { createSignal, type Accessor } from "solid-js";
+import { batch, createSignal, type Accessor } from "solid-js";
 import { requestSessionAction } from "../presentation/sessionActionDialog";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import { withDeadline } from "../../../composition/lifecycle";
@@ -424,31 +424,17 @@ export function createDurableSessionWorkspace(
     setSessionChanging(true);
     options.showToast("Restoring workspaces…", { persistent: true });
     try {
-      let baselineRevision: number | undefined;
-      try {
-        baselineRevision = (
-          await workspace.waitForAgentSessionCorpusRevision({
-            afterRevision: 0,
-            waitMilliseconds: 0,
-            signal: controller.signal,
-          })
-        ).revision;
-      } catch {
-        if (destroyed || controller.signal.aborted) return;
-        // The catalog remains useful for restoration, but semantic projections
-        // stay degraded until the revision observation and catalog fence both
-        // recover successfully.
-        options.corpus.markUnavailable();
-      }
       const catalog = await workspace.listAgentSessions({
         limit: 100,
         includeArchived: true,
         signal: controller.signal,
       });
       if (destroyed || controller.signal.aborted) return;
-      if (baselineRevision !== undefined) {
-        options.corpus.restoreBaseline(baselineRevision);
+      if (catalog.corpusRevision !== undefined) {
+        options.corpus.restoreBaseline(catalog.corpusRevision);
       }
+      // Hosts without a joined watermark can still restore tabs. Their corpus
+      // observer keeps relevance stale until its ordinary revision/catalog fence.
       setArchivedSessionSummaries(
         catalog.sessions.filter((session) => session.archived),
       );
@@ -469,10 +455,8 @@ export function createDurableSessionWorkspace(
         new Map(sessions.map((session) => [session.sessionId, session])),
       );
       options.publishSummaries(sessions);
-      const requestedSemanticTarget =
-        requestedSemanticNavigationTargetFromUrl();
-      const requestedSessionId =
-        requestedSemanticTarget?.sessionId ?? requestedSessionIdFromUrl();
+      const requestedSemanticTarget = requestedSemanticNavigationTargetFromUrl();
+      const requestedSessionId = requestedSemanticTarget?.sessionId ?? requestedSessionIdFromUrl();
       const restorableRequestedSessionId =
         requestedSessionId !== undefined &&
           !archivedSessionIds.has(requestedSessionId)
@@ -491,47 +475,51 @@ export function createDurableSessionWorkspace(
         }
       }
       if (destroyed || controller.signal.aborted) return;
-      for (const session of [...sessions].reverse()) {
-        const existingViewId = viewBySession.get(session.sessionId);
-        if (existingViewId !== undefined) {
-          options.projection.setTitle(existingViewId, session.title);
-          continue;
+      const preferredSessionId = restorableRequestedSessionId ?? sessions[0]?.sessionId;
+      let preferredViewId: string | undefined;
+      // Publish the final selection together with restored tabs: creating a
+      // summary must not briefly activate and mount each hidden workspace.
+      batch(() => {
+        for (const session of [...sessions].reverse()) {
+          const existingViewId = viewBySession.get(session.sessionId);
+          if (existingViewId !== undefined) {
+            options.projection.setTitle(existingViewId, session.title);
+            continue;
+          }
+          const viewId = options.projection.create(
+            session.sessionId,
+            session.title,
+            false,
+          );
+          if (viewId !== undefined) viewBySession.set(session.sessionId, viewId);
         }
-        const viewId = options.projection.create(
-          session.sessionId,
-          session.title,
-          false,
-        );
-        if (viewId !== undefined) viewBySession.set(session.sessionId, viewId);
-      }
-      if (
-        restorableRequestedSessionId !== undefined &&
-        !viewBySession.has(restorableRequestedSessionId)
-      ) {
-        const viewId = options.projection.create(
-          restorableRequestedSessionId,
-          "Restoring session…",
-          false,
-        );
-        if (viewId !== undefined) {
-          viewBySession.set(restorableRequestedSessionId, viewId);
+        if (
+          restorableRequestedSessionId !== undefined &&
+          !viewBySession.has(restorableRequestedSessionId)
+        ) {
+          const viewId = options.projection.create(
+            restorableRequestedSessionId,
+            "Restoring session…",
+            false,
+          );
+          if (viewId !== undefined) {
+            viewBySession.set(restorableRequestedSessionId, viewId);
+          }
         }
-      }
-      const preferredSessionId =
-        restorableRequestedSessionId ?? sessions[0]?.sessionId;
-      const preferredViewId =
-        preferredSessionId === undefined
-          ? undefined
-          : viewBySession.get(preferredSessionId);
-      if (preferredViewId !== undefined) {
-        options.projection.activate(preferredViewId);
-        setSelectedSessionUrl(
-          preferredSessionId,
-          requestedSemanticTarget?.sessionId === preferredSessionId
-            ? requestedSemanticTarget
-            : undefined,
-        );
-      }
+        preferredViewId =
+          preferredSessionId === undefined
+            ? undefined
+            : viewBySession.get(preferredSessionId);
+        if (preferredViewId !== undefined) {
+          options.projection.activate(preferredViewId);
+          setSelectedSessionUrl(
+            preferredSessionId,
+            requestedSemanticTarget?.sessionId === preferredSessionId
+              ? requestedSemanticTarget
+              : undefined,
+          );
+        }
+      });
       options.dismissToast();
       if (
         preferredViewId !== undefined &&
@@ -607,17 +595,22 @@ export function createDurableSessionWorkspace(
     }
   }
 
-  async function archiveSessionView(viewId: string): Promise<void> {
+  async function archiveSessionView(viewId: string, { confirm = true } = {}): Promise<void> {
     const summary = sessionSummaryForView(options.projection.snapshots().get(viewId), sessionSummaries());
     const workspace = options.workspace();
-    if (destroyed || summary === undefined || workspace === undefined || sessionChanging()) {
+    if (destroyed || summary === undefined || workspace === undefined || sessionChanging() ||
+        options.busy() || options.safeMode() || options.authorityState() !== "active") {
       return;
     }
-    actionDialogController?.abort();
-    actionDialogController = new AbortController();
-    const accepted = await requestSessionAction({ action: "archive", title: summary.title,
-      signal: actionDialogController.signal });
-    if (destroyed || options.workspace() !== workspace || options.authorityState() !== "active" || sessionChanging() || accepted === undefined) {
+    if (confirm) {
+      actionDialogController?.abort();
+      actionDialogController = new AbortController();
+      const accepted = await requestSessionAction({ action: "archive", title: summary.title,
+        signal: actionDialogController.signal });
+      if (accepted === undefined) return;
+    }
+    if (destroyed || options.workspace() !== workspace || options.authorityState() !== "active" ||
+        sessionChanging() || options.busy() || options.safeMode()) {
       return;
     }
     setSessionChanging(true);

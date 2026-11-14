@@ -45,7 +45,7 @@ class AppRoutingProfilesEndpoint:
         )
 
     def require_surface(
-        self, *, authority_scope, shell_origin, presenter_session_id, mutation=False
+        self, *, authority_scope, shell_origin, presenter_session_id, mutation=False, _storage_session=None
     ):
         with _boundary():
             if authority_scope != f"app_home:{self._profiles.home}" or (
@@ -57,6 +57,8 @@ class AppRoutingProfilesEndpoint:
             require_correlation_id(presenter_session_id)
             if (
                 self._registry.resolve_active_successor(
+                    preliminary=True,
+                    storage_session=_storage_session,
                     presenter_session_id=presenter_session_id,
                     shell_origin=self._origin,
                     actor_id="local.node.operator",

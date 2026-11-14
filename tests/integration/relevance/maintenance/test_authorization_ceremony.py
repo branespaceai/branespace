@@ -139,7 +139,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
             )
             proof = adapter.authorize(
-                observed, "index-adapter-test", {}, require_review_current=lambda: None
+                observed, "index-adapter-test", {}, require_review_current=lambda **_: None
             )
             record, revision = ceremony.read_grant_state(scope.grant)
             self.assertEqual(proof, {scope.grant: ("active", revision)})
@@ -156,7 +156,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 ceremony = _ceremony(home, scope)
                 checks = []
 
-                def require_current(fail_at=fail_at, checks=checks):
+                def require_current(fail_at=fail_at, checks=checks, *, storage_session):
                     checks.append(True)
                     if len(checks) == fail_at:
                         raise RelevanceAuthorizationCeremonyConflict("Review expired.")

@@ -18,12 +18,32 @@ from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 STATUS = "/api/v1/operational-status"
 HISTORY = "/api/v1/operational-failures/failure-1/history"
 ACTION = "/api/v1/operational-failures/failure-1/actions"
+ACKNOWLEDGE = "/api/v1/operational-status/reporting-gap/acknowledge"
 AUTHORIZATION = {"Authorization": "Bearer operational-test"}
 COMMAND = {"action_id": "inspect", "expected_revision": 2, "request_id": "request-1"}
 DEFAULT_VERIFIER = object()
 
 
 class HttpOperationalTests(unittest.TestCase):
+    def test_reporting_acknowledgement_is_explicit_exact_and_content_free(self):
+        command = {"gap_id": "a" * 64, "history_digest": "b" * 64}
+        endpoint = _endpoint()
+        endpoint.acknowledge_reporting_gap = Mock(return_value={"mode": "normal"})
+        client = _client(endpoint)
+        response = client.post(ACKNOWLEDGE, headers=AUTHORIZATION, json=command)
+        self.assertEqual(response.status_code, 200, response.text)
+        endpoint.acknowledge_reporting_gap.assert_called_once_with(**command)
+        for error, status in ((OperationalRequestConflict, 409), (OperationalUnavailable, 503)):
+            endpoint.acknowledge_reporting_gap.side_effect = error("private-sentinel")
+            response = client.post(ACKNOWLEDGE, headers=AUTHORIZATION, json=command)
+            self.assertEqual(response.status_code, status)
+            self.assertNotIn("private-sentinel", response.text)
+        for payload in ({**command, "extra": True}, {**command, "gap_id": "private"},
+                        {**command, "history_digest": []}):
+            response = client.post(ACKNOWLEDGE, headers=AUTHORIZATION, json=payload)
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(endpoint.acknowledge_reporting_gap.call_count, 3)
+
     def test_reads_are_authorized_paginated_and_do_not_recover(self):
         endpoint = _endpoint()
         client = _client(endpoint)
@@ -61,7 +81,7 @@ class HttpOperationalTests(unittest.TestCase):
 
     def test_all_routes_require_exactly_one_authorization_header_before_parsing(self):
         for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION)):
+            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION), ("POST", ACKNOWLEDGE)):
                 with self.subTest(method=method, path=path, headers=headers):
                     endpoint = _endpoint()
                     response = _client(endpoint).request(
@@ -78,7 +98,7 @@ class HttpOperationalTests(unittest.TestCase):
             (None, 503),
             (FakeAuthorityVerifier(authority_scope=None), 503),
         ):
-            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION)):
+            for method, path in (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION), ("POST", ACKNOWLEDGE)):
                 with self.subTest(method=method, path=path, verifier=verifier):
                     endpoint = _endpoint()
                     response = _client(endpoint, verifier=verifier).request(
@@ -217,6 +237,20 @@ class HttpOperationalTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertNotIn("resolved", response.json())
         endpoint.recover.assert_called_once()
+
+    def test_status_reason_is_closed_and_never_uses_exception_prose(self):
+        for reason, expected in (
+            ("operational_reporting_incomplete", "operational_reporting_incomplete"),
+            ("private-sentinel", "operational_status_unavailable"),
+            ({"private": "sentinel"}, "operational_status_unavailable"),
+        ):
+            endpoint = _endpoint()
+            endpoint.status.side_effect = OperationalUnavailable("private-sentinel", reason=reason)
+            response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"detail": expected})
+            self.assertNotIn("private", response.text)
+            endpoint.recover.assert_not_called()
 
 
 def _client(endpoint, *, verifier=DEFAULT_VERIFIER):

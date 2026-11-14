@@ -293,3 +293,38 @@ captured product/source/catalog/ADR files unchanged. The two
 diagnostics (exit 1 for comparison of the untracked documents with an empty file).
 No product tests, native database runs, deployment or release qualification were
 performed. Only this inventory and its parent proposal were written.
+
+
+## Direct-connection writer inventory (14 November 2026)
+
+This is a source inventory, not native-engine qualification. Paths below are
+relative to `branespace/data_layer`; `{native}` means PostgreSQL, MySQL, Oracle
+and SQL Server. Ordinary selected sessions use the shared connection owner and
+`transactions/connections.py::publishes_storage_changes`. An opener alone is
+not a writer: confirmations, privilege inspection and archive capture also open
+independent read connections. The relevant direct writer classes are:
+
+| Writer outside the shared physical owner | Custody and observation treatment |
+| --- | --- |
+| `sqlite/extensions/domain_records/preparation.py`; `{native}/extensions/record_preparation.py` | Record preparation owns operator access. The selected identity's local mutation fence encloses DDL and settlement; DDL failure cannot publish a preparation observation. Runtime verification connections are read only. |
+| `sqlite/runtime/provider_selection.py::maintain_personal_selection`; `{native}/runtime/personal.py` maintenance | Explicit personal maintenance and native exclusion. The local mutation fence starts before mutation and survives commit or rollback cleanup. Blank-home initialization has no earlier selected observations. |
+| `sqlite/runtime/personal_backup.py`; `{native}/runtime/personal.py` backup owners | Backup custody and the local mutation fence enclose durable receipt writes and native cleanup. Capturing archive bytes is not a new application permission. |
+| `{native}/runtime/namespace.py`, `maintenance.py`, `restoration.py` | Managed drain/control/barrier custody and recovery state machines exclude ordinary sessions. Maintenance is not an online preparation shortcut; resumed sessions must acquire the new namespace/history. Personal recovery also requires its independently admitted, exclusive recovery owner. |
+| `oracle/models/native_vector_provisioning.py`; `postgresql/models/native_vector_provisioning.py` | Explicit vector preparation/repair uses the selected identity's mutation fence. Native provider construction does not exempt its DDL from the fence. |
+| `oracle/agents/memory/initial_provisioning.py`, `native_provisioning.py`; `postgresql/agents/memory/native_provisioning.py` | Initial/repair provisioning carries the selected identity fence across native DDL and settlement. Memory effects still use their normal current authority. |
+| `sqlite/runtime/initialization.py`; `postgresql/runtime/initialization.py`; native bootstrap branches in `runtime/personal.py` | Blank-node startup precedes selection; there is no host preparation observation to retain. Existing-home migration uses the maintenance paths above. |
+| `{native}/runtime/privileges.py`; `mysql/extensions/record_recovery.py` | Grants/recovery belong to the invoking bootstrap or exclusive maintenance owner; these helpers do not acquire online permission on their own. Read-only privilege verification is separate. |
+| `oracle/substrate/statistics.py` | Canonical invocation statistics and their rebuildable projections use an independently admitted transaction. Its UOW receives the selected identity’s local-change owner, so begin/settlement fence host observations even when the physical connection is independent. |
+
+Direct openers in native governance composition, Oracle browser-binding and
+preparation-change readers, native runtime providers, Oracle Agent composition,
+and runtime archives are also in the search inventory. Their ordinary commands
+use the selected transaction owner; standalone confirmation/inspection/capture
+branches do not mutate application facts. Native fixture setup is outside the
+product: it must target the separately owned disposable database and is never
+covered by authorization to activate a build on a user's home.
+
+The inventory can be reproduced with `rg -l 'open_connection\(|connect_existing_database\(|connect_database\(' branespace/data_layer`,
+then inspecting each opener's enclosing command and transaction. A new direct
+writer must declare one of the above custody paths and its invalidation fence;
+an unclassified online writer is not eligible for retained preparation facts.

@@ -31,7 +31,10 @@ from branespace.app.services.agents.sessions.personal.artifacts import (
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
 from branespace.app.services.agents.tools.preparation.profile import _require_typed_authorizations
-from branespace.app.services.agents.tools.preparation.services import require_profile_tool_services
+from branespace.app.services.agents.tools.preparation.services import (
+    original_profile_services,
+    require_profile_tool_services,
+)
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_BRANE_TYPE,
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
@@ -132,12 +135,13 @@ class SelectedFunctionToolCurrentness:
         live._require_live_worker(allow_ready=False)
 
     def require_profile_configuration(self, live, *, cancellation=False, phase=None):
+        phase = phase if phase is not None and phase.scope is not None else None
         with self.observe_profile_configuration(live, cancellation=cancellation, phase=phase):
             pass
 
     @contextmanager
     def observe_profile_configuration(self, live, *, cancellation=False, phase=None):
-        """Host metadata joins a serialized writer, never a plugin callback."""
+        """Host metadata joins its guarded phase, never a plugin callback."""
         from branespace.app.services.agents.tools.preparation.profile import (
             FunctionToolProfileConfigurationChanged,
             FunctionToolProfileUnavailable,
@@ -149,7 +153,7 @@ class SelectedFunctionToolCurrentness:
         )
 
         try:
-            if phase is not None and phase.scope is not None:
+            if phase is not None:
                 self.require(phase, phase.scope)
                 with live._profile._configuration_in_storage(
                     phase.session, scope=phase.scope, cancellation=cancellation,
@@ -268,7 +272,12 @@ class SelectedFunctionToolCurrentness:
             live._binding.payload["agent_provider_plugin_id"],
             live._binding.payload["model_provider_plugin_id"],
         }
-        _require_typed_authorizations(profile, selected=selected)
+        joined = original_profile_services(profile, self.storage.provider)
+        _require_typed_authorizations(profile, selected=selected, **({} if not joined else {
+            "storage_session": phase.session, "transaction_scope": phase.scope,
+        }))
+        if joined and not original_profile_services(profile, self.storage.provider):
+            raise FunctionToolSessionUnavailable("function_tool_service_source_changed")
         for binding in profile.record.document.function_tool_bindings.bindings:
             if binding.digest in selected and binding.payload["source_class"] == "typed_capability":
                 active_plugins.update(
@@ -520,6 +529,7 @@ class SelectedFunctionToolCurrentness:
                             read_steering_inputs=read_steering_inputs and boundary == 1,
                             context=context_request if boundary == 1 else None,
                             public_catalogs=() if public is None else public.selectors,
+                            settings_plugin_ids=() if memory_request is None else memory_request.settings_plugin_ids,
                         )
                     except BaseException:
                         profile._configuration.lease.fail_observation(observation)
@@ -641,6 +651,7 @@ class SelectedFunctionToolCurrentness:
                             else expected_moves[-1].move_type if expected_moves else None),
                         move_states=(MoveState.COMPLETED, MoveState.FAILED) if delivery
                         else (MoveState.RUNNING,),
+                        settings_plugin_ids=() if memory_request is None else memory_request.settings_plugin_ids,
                     )
                 except BaseException:
                     profile._configuration.lease.fail_observation(observation)
@@ -705,7 +716,7 @@ class SelectedFunctionToolCurrentness:
         grants = {item.selector: item for item in facts.grants}
         authority = RuntimeAuthorityFacts(
             replace(request, runtime_cursors=(facts.request.runtime_cursor,)),
-            (facts.runtime_changes,), (), tuple(
+            (facts.runtime_changes,), facts.settings, tuple(
                 RuntimeScopedGrantFacts(selector, grants[selector].record, grants[selector].event_revision)
                 for selector in request.scoped_grants
             ), None, None,
@@ -877,8 +888,10 @@ def invocation_parent_rows(live, phase):
         yield claim.rows
         claim.require()
         return
-    turn = live._turn
+    turn, native = live._turn, phase.session.transactions._storage_phase
+    # After owned writes, ordinary readers own freshness; never rebase admission.
     if (turn is None or turn.attachments
+            or native is not None and native._accepted != native._initial
             or not uses_original_invocation_currentness(live)):
         yield None
         return
@@ -984,14 +997,3 @@ def _require_private_invocation_facts(facts, request, execution_profile):
     if (ownership.resource_id, ownership.principal_id, ownership.private_space_id) != (
             turn.conversation_id, identity.principal_id, identity.private_space_id):
         raise ValueError("function_tool_invocation_private_scope_changed")
-
-
-def _capture_invocation_implementations(currentness_type):
-    return tuple((name, getattr(currentness_type, name)) for name in (
-        '_rows',
-        '_require_parent_facts',
-        '_require_turn_current',
-        '_read_turn_claim',
-        '_require_turn_claim_rows',
-        '_check',
-    ))

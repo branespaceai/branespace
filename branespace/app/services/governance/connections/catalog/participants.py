@@ -20,12 +20,12 @@ def prepare_catalog_participants(
     if runtime_observation is not None and type(runtime_observation) is not _CatalogRuntimeObservation:
         raise ValueError
     if transaction_scope is not None and (
-        storage_session is None or source_inputs is None
-        or runtime_observation is not None or namespace_observation is not None
+        storage_session is None or runtime_observation is not None or namespace_observation is not None
     ):
         raise ValueError("Catalog namespace writer is unavailable")
     published_inputs = source_inputs if source_inputs is not None else (
-        owner._options._published_inputs(generation) if runtime_observation is None else None
+        owner._options._published_inputs(generation, storage_session=storage_session,
+            transaction_scope=transaction_scope) if runtime_observation is None else None
     )
     published = published_inputs is not None
     discovery = published_inputs[0] if published else None
@@ -68,7 +68,7 @@ def prepare_catalog_participants(
             home=owner._home, plugin_source_roots=owner._roots, mounted_runtime=owner._mounted,
             selected_plugin_ids=(client.owner.plugin_id,), require_unchanged_activation_namespace=True,
             **({} if namespace_observation is None else {"runtime_observation": namespace_observation}),
-            **({} if transaction_scope is None else {
+            **({} if storage_session is None or namespace_observation is not None else {
                 "storage_session": storage_session, "transaction_scope": transaction_scope,
             }),
         )

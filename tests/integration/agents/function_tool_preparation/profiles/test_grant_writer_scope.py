@@ -218,7 +218,7 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
     def test_combined_review_expiry_after_write_rolls_back_grants(self):
         checks = []
 
-        def current():
+        def current(*, storage_session):
             checks.append(True)
             if len(checks) == 2:
                 raise FunctionToolAuthorityUnavailable("combined_review_expired")

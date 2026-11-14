@@ -202,12 +202,15 @@ class SQLiteRecordSchemaMaintenance:
                 connection.rollback()
 
     def prepare(self, request, *, expected_inputs=None):
-        try:
-            return self._prepare(request, expected_inputs=expected_inputs)
-        except sqlite3.Error as exc:
-            # Unknown commit/rollback outcomes have distinct transaction errors
-            # and deliberately do not enter this sanitized native-error branch.
-            raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
+        with fence_local_storage_mutation(self.revision.identity):
+            try:
+                return self._prepare(request, expected_inputs=expected_inputs)
+            except sqlite3.Error as exc:
+                # Unknown commit/rollback outcomes have distinct transaction errors
+                # and deliberately do not enter this sanitized native-error branch.
+                raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
 
     def _prepare(self, request, *, expected_inputs=None):
         plan = schema_plan(request)

@@ -1,6 +1,6 @@
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
-import { UiAlert } from "../../../host/ui/UiPrimitives";
+import { UiAlert, UiApprovalPanel, UiApprovalDetails } from "../../../host/ui/UiPrimitives";
 import { createDialogController, type DialogController } from "@brane-uikit";
 import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
@@ -47,6 +47,10 @@ export interface WorkspaceElements {
   readonly artifactDialogPdfPrevious: HTMLButtonElement;
   readonly artifactDialogPdfPage: HTMLElement;
   readonly artifactDialogPdfNext: HTMLButtonElement;
+  readonly artifactDialogPdfZoomOut: HTMLButtonElement;
+  readonly artifactDialogPdfZoomIn: HTMLButtonElement;
+  readonly artifactDialogPdfFit: HTMLButtonElement;
+  readonly artifactDialogPdfZoom: HTMLElement;
   readonly artifactDialogTextFrame: HTMLElement;
   readonly artifactDialogText: HTMLElement;
   readonly artifactDialogFallback: HTMLElement;
@@ -157,18 +161,13 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   const operationApprovalCopy = element(
     "p",
     "agentic-operation-approval__copy",
-    "The agent is paused. This command can change files, install software, use network devices, or cause a physical-world effect. Review it carefully; approval applies once to this operation only.",
+    "Can change files and access networks or devices; approval applies once to this exact command.",
   );
   operationApprovalCopy.id = `agentic-operation-approval-copy-${suffix}`;
   operationApproval.setAttribute("aria-labelledby", operationApprovalHeading.id);
   operationApproval.setAttribute("aria-describedby", operationApprovalCopy.id);
-  const operationApprovalContent = element("div", "agentic-operation-approval__content");
-  operationApprovalContent.append(
-    operationApprovalHeading,
-    operationApprovalCopy,
-  );
   const operationApprovalFacts = element(
-    "dl",
+    "div",
     "agentic-operation-approval__facts",
   );
   operationApprovalFacts.tabIndex = 0;
@@ -176,31 +175,33 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     "aria-label",
     "Exact computer operation details",
   );
+  const primaryOperationFacts = element("dl", "agentic-operation-approval__facts");
+  const additionalOperationFacts = element("dl", "agentic-operation-approval__facts");
   const operationApprovalCommand = operationFact(
-    operationApprovalFacts,
+    primaryOperationFacts,
     "Command",
     true,
   );
   const operationApprovalCwd = operationFact(
-    operationApprovalFacts,
+    primaryOperationFacts,
     "Working directory",
   );
   const operationApprovalResource = operationFact(
-    operationApprovalFacts,
+    additionalOperationFacts,
     "Computer resource",
   );
   const operationApprovalFingerprint = operationFact(
-    operationApprovalFacts,
+    additionalOperationFacts,
     "Approval fingerprint",
   );
   const operationApprovalExpiry = operationFact(
-    operationApprovalFacts,
+    additionalOperationFacts,
     "Expires",
   );
   const operationApprovalStatus = element(
     "p",
     "agentic-operation-approval__status",
-    "Waiting for your decision.",
+    "",
   );
   operationApprovalStatus.setAttribute("role", "status");
   const operationApprovalActions = element(
@@ -220,13 +221,15 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   setUiTooltip(approveOperation, "Approve this exact computer operation once");
   setUiTooltip(denyOperation, "Deny this computer operation");
   operationApprovalActions.append(approveOperation, denyOperation);
-  operationApprovalContent.append(operationApprovalFacts, operationApprovalStatus);
-  const disposeOperationApproval = render(() => createComponent(UiAlert, {
-    severity: "warning",
-    role: "status",
-    children: operationApprovalContent,
+  const disposeOperationFacts = render(() => [primaryOperationFacts,
+    createComponent(UiApprovalDetails, { children: additionalOperationFacts })], operationApprovalFacts);
+  const disposeOperationPanel = render(() => createComponent(UiApprovalPanel, {
+    heading: operationApprovalHeading,
+    description: operationApprovalCopy,
+    children: [operationApprovalFacts, operationApprovalStatus],
     actions: operationApprovalActions,
   }), operationApproval);
+  const disposeOperationApproval = () => { disposeOperationFacts(); disposeOperationPanel(); };
   const operationApprovalDock = element(
     "div",
     "agentic-operation-approval-dock",
@@ -473,12 +476,33 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     "nav",
     "agentic-artifact-dialog__pdf-controls",
   );
-  artifactDialogPdfControls.setAttribute("aria-label", "PDF page navigation");
+  artifactDialogPdfControls.setAttribute("aria-label", "PDF page and zoom controls");
   artifactDialogPdfControls.hidden = true;
+  const artifactDialogPdfZoomOut = button("", "br-icon-button");
+  const artifactDialogPdfZoomIn = button("", "br-icon-button");
+  const artifactDialogPdfFit = button("", "br-icon-button");
+  for (const [control, label, icon] of [
+    [artifactDialogPdfZoomOut, "Zoom out", "minus"],
+    [artifactDialogPdfZoomIn, "Zoom in", "plus"],
+    [artifactDialogPdfFit, "Fit to width", "expandHorizontal"],
+  ] as const) {
+    control.setAttribute("aria-label", label);
+    setUiTooltip(control, label);
+    control.append(createIconElement(icon));
+    control.disabled = true;
+  }
+  artifactDialogPdfFit.setAttribute("aria-pressed", "true");
+  const artifactDialogPdfZoom = element("output", "agentic-artifact-dialog__pdf-zoom", "");
+  artifactDialogPdfZoom.setAttribute("aria-label", "PDF zoom");
+  artifactDialogPdfZoom.setAttribute("aria-live", "polite");
   artifactDialogPdfControls.append(
     artifactDialogPdfPrevious,
     artifactDialogPdfPage,
     artifactDialogPdfNext,
+    artifactDialogPdfZoomOut,
+    artifactDialogPdfZoom,
+    artifactDialogPdfZoomIn,
+    artifactDialogPdfFit,
   );
   artifactDialogPdf.append(artifactDialogPdfViewport);
   const artifactDialogTextFrame = element(
@@ -737,6 +761,10 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     artifactDialogPdfPrevious,
     artifactDialogPdfPage,
     artifactDialogPdfNext,
+    artifactDialogPdfZoomOut,
+    artifactDialogPdfZoomIn,
+    artifactDialogPdfFit,
+    artifactDialogPdfZoom,
     artifactDialogTextFrame,
     artifactDialogText,
     artifactDialogFallback,

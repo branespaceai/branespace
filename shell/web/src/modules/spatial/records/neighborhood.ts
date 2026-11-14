@@ -36,6 +36,7 @@ const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 45_000;
 interface RecordQueryContext {
   readonly active: boolean;
+  readonly turnActive?: boolean;
   readonly focus: SpatialSemanticFocus | undefined;
   readonly neighborhood: SpatialSemanticNeighborhood | null;
   readonly neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness;
@@ -87,6 +88,7 @@ export class SpatialRecordNeighborhood {
       toolbar,
       overlayOwner,
       operations: () => this.options.domainRecords?.(),
+      pluginName: id => this.options.sourceName?.(id),
       onRecordsChanged: () => this.invalidateDomainRecordProjection(),
     });
     this.#contextualViewHost = new ContextualPluginViewHost({
@@ -112,10 +114,17 @@ export class SpatialRecordNeighborhood {
   }
 
   sync(context: RecordQueryContext): void {
+    // A formerly current message projection becoming stale also signals corpus
+    // invalidation. Refresh independently; its eventual ranking is not a gate.
+    if (this.#context.neighborhoodFreshness === "current" &&
+      context.neighborhoodFreshness === "refreshing") {
+      this.retireDomainRecordQuery();
+      this.#domainRecordFreshness = "refreshing";
+    }
     this.#context = context;
     this.#contextualViewHost?.setConversation(context.focus?.sessionId);
     if (this.options.pluginViews?.() === undefined) this.#contextualViewHost?.invalidate();
-    if (!context.active && this.#domainRecordRetryTimer !== undefined) {
+    if ((!context.active || context.turnActive) && this.#domainRecordRetryTimer !== undefined) {
       window.clearTimeout(this.#domainRecordRetryTimer);
       this.#domainRecordRetryTimer = undefined;
       // Only proved pre-dispatch refusals have a retry timer. Resume that
@@ -282,7 +291,7 @@ export class SpatialRecordNeighborhood {
   }
 
   private refreshAfterFeedback(): void {
-    if (!this.#feedbackRefreshPending || this.#disposed || !this.#context.active ||
+    if (!this.#feedbackRefreshPending || this.#disposed || !this.#context.active || this.#context.turnActive ||
       this.#domainRecordRequest !== undefined ||
       this.#domainRecordRetryTimer !== undefined ||
       this.#domainRecordCatalogRefresh !== undefined)
@@ -310,6 +319,16 @@ export class SpatialRecordNeighborhood {
     // Navigation pauses optional admission, not an already dispatched read.
     // Its result may settle once, without replay on the next activation.
     if (this.#disposed || !this.#context.active) return;
+    // The canonical turn already drives surface notifications. Defer optional
+    // federation work until it settles, without another timer or polling lane.
+    // An earlier dispatched read keeps its existing settlement/fencing rules.
+    if (this.#context.turnActive) {
+      if (this.#domainRecordFreshness === "current") {
+        this.#domainRecordFreshness = "refreshing";
+        this.changed("status");
+      }
+      return;
+    }
     if (this.#domainRecordCatalogRefresh !== undefined) {
       this.#domainRecordFreshness = "refreshing";
       this.changed("status");
@@ -332,17 +351,8 @@ export class SpatialRecordNeighborhood {
       this.clearDomainRecordProjection();
       return;
     }
-    // Conversation indexing and its query already own the current refresh.
-    // Do not spend the record query on that intermediate state and retain its
-    // failure for the rest of the conversation revision.
-    if (this.#context.neighborhoodFreshness === "refreshing") {
-      if (this.#domainRecordQueryKey !== undefined) {
-        this.retireDomainRecordQuery();
-      }
-      this.#domainRecordFreshness = "refreshing";
-      this.changed("status");
-      return;
-    }
+    // Record and message relevance share canonical focus, not each other's
+    // ranking result. Each Core lane owns its readiness and currentness checks.
     const catalogFence = catalog.recordTypes
       .map((item) => `${item.recordTypeId}:${item.declarationDigest}`)
       .sort()

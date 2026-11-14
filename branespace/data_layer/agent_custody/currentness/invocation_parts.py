@@ -68,10 +68,9 @@ def invocation_parts(request, *, dialect, identity_parts, challenge_fields, owne
             f"AND r.relation_type={bind('iv_attachment_kind')}) THEN 1 ELSE 0 END AS iv_attachments",
             f"CASE WHEN EXISTS (SELECT 1 FROM {table('events')} h WHERE "
             "h.event_type='kernel.storage.history_transitioned.v1' "
-            f"AND h.sequence>(SELECT MIN(e.sequence) FROM {table('events')} e "
-            "JOIN ft_turn_lifecycle l ON l.id=e.id) "
-            f"AND h.sequence<=(SELECT MAX(e.sequence) FROM {table('events')} e "
-            "JOIN ft_turn_lifecycle l ON l.id=e.id)) THEN 1 ELSE 0 END AS iv_transition",
+            "AND h.sequence>(SELECT MIN(sequence) FROM ft_turn_lifecycle) "
+            "AND h.sequence<=(SELECT MAX(sequence) FROM ft_turn_lifecycle)) "
+            "THEN 1 ELSE 0 END AS iv_transition",
             f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
             f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('iv_exclusion_kind')}) "
             "THEN 1 ELSE 0 END AS iv_exclusions",

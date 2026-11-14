@@ -22,6 +22,7 @@ from branespace.data_layer.transactions.fact_retention import retain_session_fac
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
+    CoreStorageUnavailable,
     CoreStoreIdentity,
 )
 from branespace.kernel.ports.substrate.transactions import (
@@ -39,6 +40,10 @@ class PostgreSQLConversationProofProvider:
     expected_revision: CoreStorageRevision | None = None
     expected_history: CoreHistoryAdmission | None = None
     connection_owner: object = field(default=None, repr=False, compare=False)
+
+    @property
+    def local_changes(self):
+        return None if self.connection_owner is None else self.connection_owner.changes
 
     _no_work_proof: NoWorkProof = field(
         default_factory=NoWorkProof, init=False, repr=False, compare=False
@@ -92,10 +97,8 @@ class PostgreSQLConversationProofProvider:
     def phase_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
         """Open an opaque owner; its first phase acquires current admission."""
         from branespace.data_layer.postgresql.runtime.history import read_current_admission
-        from branespace.data_layer.transactions.phase import (
-            DeferredStorageSession,
-            read_history_pin,
-        )
+        from branespace.data_layer.transactions.admission import read_history_pin
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
 
         revision = self.expected_revision
         history = read_history_pin(self.expected_history, expected_history)
@@ -104,13 +107,12 @@ class PostgreSQLConversationProofProvider:
             if revision is not None
             else (history.identity if history is not None else None)
         )
-        if (
-            type(identity) is not CoreStoreIdentity
-            or identity.store_id != self.expected_store_id
-            or history is not None
-            and history.identity != identity
-        ):
+        if type(identity) is not CoreStoreIdentity:
             raise TransactionScopeError("Storage phase requires a previously captured identity.")
+        if identity.store_id != self.expected_store_id or (
+            history is not None and history.identity != identity
+        ):
+            raise CoreStorageUnavailable("Storage phase differs from its captured identity.")
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = PostgreSQLCleanupReceipt()
         try:

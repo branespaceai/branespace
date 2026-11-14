@@ -4,13 +4,12 @@ import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_private_conversation_in_transaction,
 )
@@ -67,7 +66,6 @@ from branespace.kernel.domain.relevance.query_v1 import (
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record,
     authority_declaration,
@@ -196,8 +194,10 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self._home = Path(self._temporary.name) / ".branespace"
         initialize_selected_core(self._home)
+        selected_storage = select_core_storage(self._home)
+        self.addCleanup(selected_storage.close)
         self._mounted = mounted_runtime(
-            storage_provider=sqlite_storage_provider(self._home),
+            storage_provider=selected_storage.conversation_storage(),
             app_home=self._home,
             readiness_handler=lambda _request, _context: {},
         )
@@ -246,11 +246,11 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.sources.catalog.list_activated_relevance_sources",
+                "branespace.app.services.relevance.sources.catalog.relevance_sources_from_activated",
                 return_value=(activated_source,),
             ),
             patch(
-                "branespace.app.services.relevance.sources.catalog.list_activated_domain_record_types",
+                "branespace.app.services.relevance.sources.catalog.domain_record_types_from_activated",
                 return_value=(activated,),
             ),
             patch(
@@ -281,12 +281,6 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             self.assertEqual(route.disclosure_class, "query_content")
 
             discovered = self._service._discover_routes(resolve_grants=True)[0]
-            excluded = replace(
-                discovered,
-                source=replace(
-                    discovered.source, source_plugin_id="ai.branespace.core.conversations"
-                ),
-            )
             focus = SimpleNamespace(
                 context_focus={
                     "authority_id": "ai.branespace.core.conversations/local",
@@ -299,8 +293,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             with (
                 patch.object(self._service, "_read_completed_focus", return_value=focus),
                 patch.object(
-                    self._service, "_discover_routes", return_value=(excluded, discovered)
-                ),
+                    self._service, "_discover_routes", return_value=(discovered,)
+                ) as discover,
                 patch.object(
                     self._service, "_prepare_query_lane", wraps=self._service._prepare_query_lane
                 ) as prepare,
@@ -313,6 +307,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     source_plugin_ids=("example.records",),
                 )
             self.assertEqual(prepare.call_count, 1)
+            discover.assert_called_once_with(resolve_grants=True, source_plugin_ids=("example.records",))
             self.assertIs(prepare.call_args.args[0], discovered)
             self.assertEqual(len(narrowed.lanes), 1)
             self.assertEqual(narrowed.lanes[0].source_plugin_id, "example.records")

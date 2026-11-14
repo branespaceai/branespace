@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
@@ -29,6 +31,18 @@ MEMORY_ACTIVE_GENERATION_PIN_DATABASE_READ_UNAVAILABLE_REASON = (
 
 class MemoryActiveGenerationPinDatabaseReadUnavailable(RuntimeError):
     """Fixed internal failure for the one-shot active-generation database read."""
+
+
+def _report_pin_read_failure(error):
+    """Retain bounded host evidence before the public fixed failure loses it."""
+    with suppress(Exception):
+        from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
+
+        families, sites, database_errors = failure_evidence(error)
+        logging.getLogger(__name__).warning(
+            "memory_pin_read_failure exception_families=%s host_sites=%s database_errors=%s",
+            families, sites, database_errors,
+        )
 
 
 def _read_prepared_memory_active_generation_pin_database(
@@ -96,8 +110,8 @@ def _read_prepared_memory_active_generation_pin_database(
             raise ValueError
         _require_exact_one_shot_read_snapshot(snapshot)
         succeeded = True
-    except Exception:
-        pass
+    except Exception as error:
+        _report_pin_read_failure(error)
     except BaseException:
         _interrupt_controller_no_raise(controller)
         _revoke_scope_no_raise(scope)
@@ -116,6 +130,7 @@ def _read_prepared_memory_profile_active_generation_pin_database(
     work: Callable[[Any], Any],
     memory_scope_id: str,
     revalidate: Callable[[], None],
+    revalidate_in_storage=None,
 ) -> Any:
     """Run one read bound to an already-selected exact profile contract route."""
 
@@ -144,7 +159,23 @@ def _read_prepared_memory_profile_active_generation_pin_database(
                 _close_invalid_result_no_raise(revalidation_result)
                 raise ValueError
 
-        revalidate_all()
+        session_authority = None
+        if revalidate_in_storage is not None:
+            from .commands import _MemoryProviderSessionAuthority
+
+            def joined(session, transaction_scope):
+                if transaction_scope is not None:
+                    raise ValueError
+                scope.ensure_active()
+                _revalidate_prepared_memory_profile_active_generation_pin_database(
+                    prepared, storage_session=session)
+                if revalidate_in_storage(session) is not None:
+                    raise ValueError
+
+            session_authority = _MemoryProviderSessionAuthority(prepared, scope, lane_authority=joined)
+
+        # Enter, post-acquisition admission and result release belong to the
+        # controller below. Do not duplicate its checks around inert setup.
         controller = SelectedMemoryCorpusController(
             storage_provider=runtime_storage_provider(
                 prepared._app_home, prepared._mounted_runtime.loading_result
@@ -154,10 +185,11 @@ def _read_prepared_memory_profile_active_generation_pin_database(
             generation_pin=None,
             causal_exclusion_id=prepared.binding.operation_nonce,
             require_authority=revalidate_all,
+            require_session_authority=session_authority,
         ).__enter__()
 
         def synchronous_work(database: Any) -> Any:
-            revalidate_all()
+            # The controller has just admitted this exact callback.
             callback_result = work(database)
             if (
                 inspect.isawaitable(callback_result)
@@ -169,16 +201,15 @@ def _read_prepared_memory_profile_active_generation_pin_database(
             return callback_result
 
         result = controller.with_transaction(synchronous_work)
-        # Never release a result that crossed a host-currentness change.
-        revalidate_all()
+        # with_transaction rechecks the host after native cleanup before return.
         snapshot = controller.freeze_and_revoke()
         scope.revoke()
         if scope.active:
             raise ValueError
         _require_exact_one_shot_read_snapshot(snapshot)
         succeeded = True
-    except Exception:
-        pass
+    except Exception as error:
+        _report_pin_read_failure(error)
     except BaseException:
         _interrupt_controller_no_raise(controller)
         _revoke_scope_no_raise(scope)

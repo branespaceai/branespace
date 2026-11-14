@@ -105,6 +105,7 @@ def resolve_oauth_mcp_authorization(
     admission=True,
     maintenance=False,
     storage_provider,
+    storage_session=None, transaction_scope=None,
 ):
     provider = connection_storage(storage_provider)
     with mounted_runtime.open_operation_scope() as runtime_scope:
@@ -121,9 +122,12 @@ def resolve_oauth_mcp_authorization(
                     plugin_source_roots=plugin_source_roots,
                     mounted_runtime=mounted_runtime,
                     runtime=runtime,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 ) as source_inputs,
-                provider.session(readonly=True) as storage,
-                storage.read_snapshot(),
+                (provider.session(readonly=True) if storage_session is None
+                 else nullcontext(storage_session)) as storage,
+                storage.read_snapshot() if storage_session is None else nullcontext(),
             ):
                 return _resolve(
                     storage=storage,

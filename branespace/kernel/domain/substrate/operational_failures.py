@@ -55,6 +55,17 @@ RECOVERY_LABEL_KEYS = frozenset(
 )
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}\Z")
 
+REPORTING_ACKNOWLEDGED = "core.operational_reporting.gap_acknowledged"
+REPORTING_SOURCE = "kernel.operational_reporting"
+REPORTING_BRANE_TYPE = "core.operational_reporting.acknowledgement"
+REPORTING_STAGES = frozenset({"unknown", "capture", "observation", "resolution"})
+
+
+def reporting_gap_id(value):
+    if type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise ValueError("reporting gap identity is invalid")
+    return value
+
 
 class OperationalFailureConflict(ValueError):
     """The observed failure or recovery binding has changed."""

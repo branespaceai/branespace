@@ -19,7 +19,6 @@ from branespace.app.runtime.agent_worker.session import (
 )
 from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
     SelectedFunctionToolCurrentness,
-    _capture_invocation_implementations,
     invocation_parent_rows,
     uses_original_invocation_currentness,
 )
@@ -332,7 +331,8 @@ class FunctionToolRunCurrentness:
     ):
         self._require_composition_binding()
         owner = self._selected if persistence is None else persistence
-        if (phase is not None and phase.scope is not None and owner is self._selected
+        if (phase is not None and owner is self._selected
+                and (phase.scope is not None or not resolve_computer)
                 and uses_original_invocation_currentness(self)
                 and original_profile_configuration(self._profile)):
             with owner.observe_profile_configuration(self, cancellation=cancellation, phase=phase):
@@ -936,7 +936,10 @@ class FunctionToolRunCurrentness:
 _REVALIDATION_IMPLEMENTATIONS = _capture_currentness_implementations(FunctionToolRunCurrentness)
 
 
-_INVOCATION_IMPLEMENTATIONS = _capture_invocation_implementations(FunctionToolRunCurrentness)
+_INVOCATION_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, name)) for name in (
+    "_rows", "_require_parent_facts", "_require_turn_current", "_read_turn_claim",
+    "_require_turn_claim_rows", "_check",
+))
 
 _TERMINAL_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, name)) for name in (
     "inspect_lifecycle_currentness", "_turn_cancellation_requested",

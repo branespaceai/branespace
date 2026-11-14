@@ -233,16 +233,16 @@ class _RelevanceProviderExecutionContext:
 
     @property
     def projection_storage(self) -> MessageProjectionQueryStorage | RecordProjectionQueryStorage:
-        self.__require_authority()
         with self.__lock:
             self.__require_active()
+            self.__database._require_live()
             return self.__database
 
     @property
     def vector_space(self) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
-        self.__require_authority()
         with self.__lock:
             self.__require_active()
+            self.__database._require_live()
             vector_space = self.__vector_space
             if vector_space is None:
                 raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
@@ -354,6 +354,7 @@ class RelevanceQueryLocalExecutionBinding:
         Any,
     ]
     revalidate_currentness: Callable[[], None]
+    revalidate_selected_currentness: Callable[[object], None] | None = None
     revalidate_recovery_currentness: Callable[[], None] | None = None
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext
 
@@ -404,8 +405,9 @@ class RelevanceQueryLocalExecutionBinding:
             or not callable(operation_authority_guard)
         ):
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        if not _authority_guard_succeeds(operation_authority_guard):
-            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        # Creating the inert handle lends no data or effect authority. Its
+        # actual reads and embedding dispatches acquire fresh authority after
+        # any wait; local matching still enforces thread, deadline and custody.
         try:
             database = self.open_projection_storage(
                 operation_binding,
@@ -416,9 +418,6 @@ class RelevanceQueryLocalExecutionBinding:
         if type(database) is not SelectedProjectionQueryController or not database.matches(
             operation_binding, self.vector_space
         ):
-            database.revoke()
-            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        if not _authority_guard_succeeds(operation_authority_guard):
             database.revoke()
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         if _timings is not None:
@@ -655,13 +654,6 @@ def _valid_query_inputs(value: object) -> bool:
             and sum(encoded_lengths) <= MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES
         )
     except AttributeError, UnicodeError:
-        return False
-
-
-def _authority_guard_succeeds(callback: Callable[[], bool]) -> bool:
-    try:
-        return callback() is True
-    except BaseException:
         return False
 
 

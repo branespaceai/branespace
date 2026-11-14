@@ -30,8 +30,12 @@ class PendingSnapshotTests(unittest.TestCase):
         pending = PendingInputs("unused", execution=execution)
         turns = SimpleNamespace(_execution=execution)
         with (
-            patch.object(pending, "sessions", side_effect=RuntimeError("full authority")) as sessions,
-            patch.object(operations, "claim_next_turn", side_effect=RuntimeError("full authority")) as claim,
+            patch.object(
+                pending, "sessions", side_effect=RuntimeError("full authority")
+            ) as sessions,
+            patch.object(
+                operations, "claim_next_turn", side_effect=RuntimeError("full authority")
+            ) as claim,
         ):
             self.assertEqual(pending.poll_sessions(), ())
             self.assertIsNone(operations.poll_next_turn(turns, generation_id="inert"))
@@ -150,3 +154,107 @@ class PendingSnapshotTests(unittest.TestCase):
         self.assertEqual(result["items"], [])
         store.advance.assert_not_called()
         store.set_control.assert_not_called()
+
+
+class RoutingReadSetTests(unittest.TestCase):
+    def test_one_statement_preserves_canonical_and_graph_rejections(self):
+        import json
+        import sqlite3
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+        from branespace.kernel.domain.agents.routing.attempts import (
+            ROUTING_ATTEMPT_EVENT,
+            ROUTING_ATTEMPT_SOURCE,
+            RoutingAttempt,
+            RoutingAttemptConflict,
+        )
+
+        database = sqlite3.connect(":memory:")
+        self.addCleanup(database.close)
+        database.row_factory = sqlite3.Row
+        database.executescript("""
+            CREATE TABLE events(sequence INTEGER PRIMARY KEY,id,event_type,actor_id,source,payload_json,created_at);
+            CREATE TABLE branes(id,brane_type,source_event_id,created_at);
+            CREATE TABLE relations(id,relation_type,source_event_id,created_at,weight,schema_version);
+            CREATE TABLE relation_participants(relation_id,role,target_type,target_id,position);
+            CREATE TABLE conversation_routing_attempts(attempt_id,conversation_id,request_key_digest,state,
+                revision,turn_id,latest_event_id,payload_json,history_transition_id);
+        """)
+        record = RoutingAttempt(
+            str(uuid4()),
+            str(uuid4()),
+            "preset_" + uuid4().hex,
+            "rev_" + uuid4().hex,
+            "sha256:" + "1" * 64,
+            "sha256:" + "2" * 64,
+            "3" * 64,
+        )
+        event, timestamp = str(uuid4()), "2026-11-14T00:00:00.000Z"
+        database.execute(
+            "INSERT INTO events VALUES (1,?,?,?,?,?,?)",
+            (
+                event,
+                ROUTING_ATTEMPT_EVENT,
+                "local.node.operator",
+                ROUTING_ATTEMPT_SOURCE,
+                json.dumps(record.payload()),
+                timestamp,
+            ),
+        )
+        database.execute(
+            "INSERT INTO branes VALUES (?,?,?,?)",
+            (record.attempt_id, "core.conversation.routing_attempt.v1", event, timestamp),
+        )
+        database.execute(
+            "INSERT INTO conversation_routing_attempts VALUES (?,?,?,?,?,?,?,?,NULL)",
+            (
+                record.attempt_id,
+                record.session_id,
+                record.request_key_digest,
+                record.state,
+                record.revision,
+                None,
+                event,
+                json.dumps(record.payload()),
+            ),
+        )
+        store = SQLiteRoutingAttemptStore(database)
+        fields = store._relation_fields(record, "conversation", record.session_id, event)
+        relation = fields["relation_id"]
+        database.execute(
+            "INSERT INTO relations VALUES (?,?,?,?,1,1)",
+            (relation, fields["relation_type"], event, timestamp),
+        )
+        database.executemany(
+            "INSERT INTO relation_participants VALUES (?,?,?,?,?)",
+            [
+                (relation, item.role, item.target_type.value, item.target_id, item.position)
+                for item in fields["participants"]
+            ],
+        )
+        statements = []
+        database.set_trace_callback(statements.append)
+        history = SimpleNamespace(transition_sequence=None, transition_event_id=None)
+        with patch.object(SQLiteHistoryReader, "current", return_value=history):
+            self.assertEqual(store.get(record.attempt_id), record)
+            self.assertEqual(len(statements), 1)
+            database.execute(
+                "UPDATE relation_participants SET target_id='foreign' WHERE position=2"
+            )
+            with self.assertRaises(RoutingAttemptConflict):
+                store.get(record.attempt_id)
+            database.execute(
+                "UPDATE relation_participants SET target_id=? WHERE position=2",
+                (record.session_id,),
+            )
+            database.execute(
+                "INSERT INTO events SELECT 2,?,event_type,actor_id,source,payload_json,created_at "
+                "FROM events WHERE sequence=1",
+                (str(uuid4()),),
+            )
+            with self.assertRaises(RoutingAttemptConflict):
+                store.get(record.attempt_id)

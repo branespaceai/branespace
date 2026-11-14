@@ -576,6 +576,7 @@ class SequentialFixtureComputerCurrentnessProof:
             candidate.payload.get("operation_id") == operation_id
             for candidate in event_store.list_events_by_type(
                 event_types=(SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
+                operation_id=operation_id, limit=1,
             )
         ):
             raise ValueError("active computer operation already has terminal evidence.")

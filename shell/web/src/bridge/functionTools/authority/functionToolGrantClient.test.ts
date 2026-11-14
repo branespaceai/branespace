@@ -7,7 +7,7 @@ import {
   wire,
 } from "../../../../test-support/functionTools";
 import { ApiClientError } from "../../transport/apiClient";
-import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 
@@ -63,6 +63,17 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test("classifies exact catalog expiry without starting discovery or a grant command", async () => {
+    const { client, operations } = bridge();
+    client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_catalog_expired"));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toMatchObject({
+      name: "FunctionToolCatalogReadinessError", state: "expired",
+    });
+    client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 503, "profile_catalog_expired"));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.not.toBeInstanceOf(FunctionToolCatalogReadinessError);
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.post).not.toHaveBeenCalled();
+  });
   test.each(["v4", "v5"])("reads exact context %s authority without converting historical grants", async version => {
     const { client, operations } = bridge();
     const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "conversation_context"
@@ -97,7 +108,7 @@ describe("captured function-tool grants", () => {
     const { client, operations } = bridge();
     client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_tools_changed"));
     await expect(operations.inspectFunctionToolGrants(query)).rejects.toBeInstanceOf(FunctionToolProfileToolsChangedError);
-    expect(client.get.mock.calls[0]![1].errorDetails).toEqual({ 409: ["profile_tools_changed"] });
+    expect(client.get.mock.calls[0]![1].errorDetails).toEqual({ 409: ["profile_tools_changed", "profile_catalog_expired"] });
     client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 503, "profile_tools_changed"));
     await expect(operations.inspectFunctionToolGrants(query)).rejects.toBeInstanceOf(ApiClientError);
     client.post.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_tools_changed"));

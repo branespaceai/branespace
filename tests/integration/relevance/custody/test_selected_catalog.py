@@ -210,7 +210,7 @@ class SelectedCatalogContract:
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["routes"][0]["state"], "permission_needed")
 
-    def test_changed_or_disabled_source_invalidates_retained_route(self):
+    def test_source_edit_keeps_loaded_route_and_explicit_disable_invalidates_it(self):
         self.prepare()
         route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
         sealed = route.resolution.sealed_route
@@ -220,13 +220,46 @@ class SelectedCatalogContract:
         manifest = json.loads(original)
         manifest["name"] += " changed artifact"
         path.write_text(json.dumps(manifest))
-        self.assertIsNone(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
-        self.assertFalse(self.owner._route_scope_is_current(route, route=sealed))
+        # ADR-118/159: source edits describe a future release. Only explicit
+        # canonical lifecycle changes retire this already loaded publication.
+        self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), route)
+        self.assertTrue(self.owner._route_scope_is_current(route, route=sealed))
         path.write_bytes(original)
         self.assertTrue(self.owner._route_scope_is_current(route, route=sealed))
         disable_plugin(**self.arguments)
         self.assertIsNone(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
         self.assertFalse(self.owner._route_scope_is_current(route, route=sealed))
+
+    def test_runtime_catalog_uses_published_declarations_but_observes_disable(self):
+        self.prepare()
+        original = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        with patch.object(catalog, "discover_source_plugins",
+                          side_effect=AssertionError("Runtime query rescanned source files")):
+            self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), original)
+            disable_plugin(**self.arguments)
+            self.assertIsNone(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
+            self.assertFalse(self.owner._route_scope_is_current(
+                original, route=original.resolution.sealed_route,
+            ))
+
+    def test_source_inspection_does_not_resolve_unrelated_routes(self):
+        from dataclasses import replace
+
+        from branespace.app.services.relevance.sources import catalog
+
+        self.prepare()
+        route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        unrelated = replace(route.source, source_plugin_id="example.unrelated")
+        with (
+            patch.object(catalog, "relevance_sources_from_activated",
+                         return_value=(route.source, unrelated)),
+            patch.object(self.owner, "_discover_source_route",
+                         wraps=self.owner._discover_source_route) as resolve,
+        ):
+            self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), route)
+            self.assertTrue(self.owner._route_scope_is_current(route, route=route.resolution.sealed_route))
+            self.assertIsNone(self.owner.inspect_source("example.absent"))
+        self.assertEqual([call.args[0] for call in resolve.call_args_list], [route.source] * 2)
 
     def test_message_growth_advances_watermark_without_changing_corpus_identity(self):
         self.prepare()
@@ -248,7 +281,7 @@ class SelectedCatalogContract:
         self.prepare()
         client = self.client()
         before = self.events()
-        original = operations.relevance_source_storage
+        original = operations.relevance_source_read
 
         @contextmanager
         def unsettled(*args, **kwargs):
@@ -256,7 +289,7 @@ class SelectedCatalogContract:
                 yield source
             raise RuntimeError("synthetic private adapter detail")
 
-        with patch.object(operations, "relevance_source_storage", unsettled):
+        with patch.object(operations, "relevance_source_read", unsettled):
             response = self.http_inspect(client)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(

@@ -353,37 +353,42 @@ class SQLServerRecordSchemaMaintenance:
                 return self._preparation_inputs(session, plugin_id)
 
     def prepare(self, request, *, expected_inputs=None):
-        from branespace.data_layer.sqlserver.agents.composition.session import (
-            SQLServerConversationSession,
-        )
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        if expected_inputs is not None:
-            require(type(expected_inputs) is RecordSchemaPreparationInputs
-                    and expected_inputs.plugin_id == request.plugin_id)
-        with (
-            open_connection(self.operator) as connection,
-            _initialization_lock(connection, self.operator.namespace) as lease,
-        ):
-            _require_operator(connection)
-            session = SQLServerConversationSession(
-                connection, self.revision.identity.store_id, expected_revision=self.revision,
-                expected_history=self.history,
+        with fence_local_storage_mutation(self.revision.identity):
+            from branespace.data_layer.sqlserver.agents.composition.session import (
+                SQLServerConversationSession,
+            )
+            from branespace.kernel.domain.domain_records.storage import (
+                RecordSchemaPreparationInputs,
             )
 
-            def current(transactions):
-                require(transactions is session.transactions)
-                lease.require_held()
-                _require_personal_namespace(connection)
-                if expected_inputs is not None:
-                    require(self._preparation_inputs(session, request.plugin_id) == expected_inputs)
-                else:
-                    require_session_admission(
-                        connection, expected_store_id=self.revision.identity.store_id,
-                        expected_revision=self.revision, expected_history=self.history,
-                        transactions=transactions,
-                    )
+            if expected_inputs is not None:
+                require(type(expected_inputs) is RecordSchemaPreparationInputs
+                        and expected_inputs.plugin_id == request.plugin_id)
+            with (
+                open_connection(self.operator) as connection,
+                _initialization_lock(connection, self.operator.namespace) as lease,
+            ):
+                _require_operator(connection)
+                session = SQLServerConversationSession(
+                    connection, self.revision.identity.store_id, expected_revision=self.revision,
+                    expected_history=self.history,
+                )
 
-            return prepare_under_custody(
-                connection, self.runtime, request, current, transactions=session.transactions
-            )
+                def current(transactions):
+                    require(transactions is session.transactions)
+                    lease.require_held()
+                    _require_personal_namespace(connection)
+                    if expected_inputs is not None:
+                        require(self._preparation_inputs(session, request.plugin_id) == expected_inputs)
+                    else:
+                        require_session_admission(
+                            connection, expected_store_id=self.revision.identity.store_id,
+                            expected_revision=self.revision, expected_history=self.history,
+                            transactions=transactions,
+                        )
+
+                return prepare_under_custody(
+                    connection, self.runtime, request, current, transactions=session.transactions
+                )

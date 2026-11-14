@@ -1,4 +1,4 @@
-"""Real owner commits produce safe notices independently of their work outcomes."""
+"""User-facing owner completions notify; routine index maintenance stays quiet."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from unittest.mock import patch
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.notifications.completions import (
     publish_agent_turn_completion,
-    publish_index_completion,
 )
 from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -199,139 +198,29 @@ class IndexCompletionNotificationTests(unittest.TestCase):
             self.assertEqual(notices(self.home), ())
         return self.owner.run_once()
 
-    def test_completion_reads_only_bounded_job_state_facts(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-        from tests.integration.relevance.performance.meter import SQLiteMeter
-
-        with patch(PUBLICATION):
-            self.assertIs(
-                self.advance_to_promotion().state, RelevanceHostProjectionMaintenanceState.PROMOTED
-            )
-        meter = SQLiteMeter(root=Path.cwd())
-        counts, publications = [], []
-        history_read = SQLiteEventStore.list_events_for_job_or_run
-        typed_read = SQLiteEventStore.list_events_by_type
-        returned = []
-
-        def observe(read):
-            def wrapped(store, **values):
-                events = read(store, **values)
-                if values.get("job_id") == self.record.job_id:
-                    returned.append(len(events))
-                return events
-
-            return wrapped
-
-        with (
-            meter.enabled(),
-            patch.object(SQLiteEventStore, "list_events_for_job_or_run", observe(history_read)),
-            patch.object(SQLiteEventStore, "list_events_by_type", observe(typed_read)),
-        ):
-            with meter.measure("setup"):
-                selected = select_core_storage(self.home)
-                provider = selected.conversation_storage()
-            try:
-                previous = 0
-                for total in (0, 32, 512):
-                    if total > previous:
-                        with (
-                            meter.measure(f"seed.{total}"),
-                            provider.session() as session,
-                            session.transaction(),
-                        ):
-                            for index in range(previous, total):
-                                session.events.append(
-                                    event_type="fixture.index.progress",
-                                    source="fixture.index",
-                                    actor_id=None,
-                                    payload={
-                                        "job_id": self.record.job_id,
-                                        "run_id": self.record.job_id,
-                                        "ordinal": index,
-                                    },
-                                )
-                    returned.clear()
-                    with meter.measure(f"completion.{total}"), patch(PUBLICATION) as publish:
-                        publish_index_completion(self.record.job_id, storage_provider=provider)
-                    publish.assert_called_once()
-                    publications.append(publish.call_args.kwargs["source_key"])
-                    counts.append(sum(returned))
-                    previous = total
-            finally:
-                with meter.measure("cleanup"):
-                    selected.close()
-        self.completion_work_report = meter.report()
-        self.completion_payload_rows = counts
-        self.assertTrue(self.completion_work_report["valid"])
-        self.assertEqual(self.completion_work_report["lifecycle"]["live"], 0)
-        self.assertEqual(len(set(publications)), 1)
-        self.assertEqual(counts, [2, 2, 2])
-
-    def test_duplicate_job_terminal_withholds_completion_notice(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.kernel.domain.extensions.runtime import (
-            JOB_STATE_CHANGED_EVENT_TYPE,
-            RUNTIME_EVENT_SOURCE,
-        )
-
-        with patch(PUBLICATION):
-            self.assertIs(
-                self.advance_to_promotion().state, RelevanceHostProjectionMaintenanceState.PROMOTED
-            )
-        with select_core_storage(self.home) as selected:
-            provider = selected.conversation_storage()
-            with provider.session() as session, session.transaction():
-                session.events.append(
-                    event_type=JOB_STATE_CHANGED_EVENT_TYPE,
-                    source=RUNTIME_EVENT_SOURCE,
-                    actor_id=None,
-                    payload={
-                        "job_id": self.record.job_id,
-                        "from_state": JobState.RUNNING.value,
-                        "to_state": JobState.COMPLETED.value,
-                    },
-                )
-            with patch(PUBLICATION) as publish:
-                publish_index_completion(self.record.job_id, storage_provider=provider)
-            publish.assert_not_called()
-        self.assertIs(self.fixture._job(self.record.job_id).state, JobState.COMPLETED)
-
-    def test_only_promoted_completed_index_is_notified_and_reobservation_is_idempotent(self):
+    def test_successful_indexing_is_quiet_and_keeps_its_completed_owner_facts(self):
         self.assertIs(
             self.advance_to_promotion().state, RelevanceHostProjectionMaintenanceState.PROMOTED
         )
-        first = notices(self.home)
-        self.assertEqual(len(first), 1)
-        self.assertEqual(first[0].title, "Local index updated")
-        self.assertIn(
-            (RelationTargetType.JOB, self.record.job_id),
-            {(item.target_type, item.target_id) for item in first[0].evidence},
-        )
+        self.assertEqual(notices(self.home), ())
+        self.assertIs(self.fixture._job(self.record.job_id).state, JobState.COMPLETED)
+        promoted = self.fixture._record(self.record.job_id)
+        self.assertIsNotNone(promoted.promotion.promoted_at)
         requests = len(self.owner.requests)
-        publish_index_completion(
-            self.record.job_id,
-            storage_provider=self.provider,
-        )
-        self.assertEqual(notices(self.home), first)
         self.assertIs(self.owner.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
         self.assertEqual(len(self.owner.requests), requests)
+        self.assertEqual(notices(self.home), ())
 
-    def test_delivery_failure_preserves_index_and_job_success_without_repeating_effects(self):
-        with patch(PUBLICATION, side_effect=RuntimeError("inbox write failed")) as publish:
+    def test_successful_indexing_never_opens_a_notification_writer(self):
+        with patch(
+            "branespace.app.services.governance.notifications.completions.notification_storage",
+            side_effect=AssertionError("routine indexing must not open the inbox"),
+        ) as inbox:
             result = self.advance_to_promotion()
         self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.PROMOTED)
-        publish.assert_called_once()
+        inbox.assert_not_called()
         self.assertIs(self.fixture._job(self.record.job_id).state, JobState.COMPLETED)
         self.assertEqual(notices(self.home), ())
-        self.assertIs(self.owner.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
-        publish_index_completion(
-            self.record.job_id,
-            storage_provider=self.provider,
-        )
-        self.assertEqual(len(notices(self.home)), 1)
-        self.assertEqual(len(self.owner.requests), 2)
-
 
 if __name__ == "__main__":
     unittest.main()

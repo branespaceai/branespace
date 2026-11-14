@@ -19,6 +19,7 @@ from branespace.data_layer.agent_custody.currentness.invocation_private import (
     private_ownership_parts,
 )
 from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.agent_custody.turns.records import (
@@ -32,6 +33,7 @@ from branespace.data_layer.transactions.observations import (
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 from branespace.kernel.domain.agents.sessions.personal_turns import (
+    TURN_EVENT_TYPES,
     require_local_scope,
     require_turn_facts,
 )
@@ -50,6 +52,100 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 _ATTACHMENT_FIELDS = tuple(AgentSessionTurnAttachment.__dataclass_fields__)
 # Projection1 + lifecycle9 + attachment9 + ownership1/graph4 + witness1.
 _MAXIMUM_ROWS = 25
+
+
+def read_personal_turn_set(personal, turn_ids, *, conversation_id, principal_scope,
+                           allowed_profiles, scope=None):
+    """Exact selected history in one caller-owned observation; no retained proof."""
+    if type(turn_ids) is not tuple or len(turn_ids) > 101:
+        raise AgentSessionTurnValidationError("Personal turn set exceeds its bound.")
+    identities = tuple(dict.fromkeys(validate_uuid("turn_id", identity) for identity in turn_ids))
+    conversation_id = validate_uuid("conversation_id", conversation_id)
+    with personal._snapshot(principal_scope, allowed_profiles, scope) as current:
+        ownership = personal._ownership.get_owned(conversation_id, principal_scope)
+        if ownership is None:
+            raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+        records = personal._read_adapter.acquire_inventory(
+            personal, identities, principal_scope, current, ownership,
+        ) if type(personal._read_adapter) is PersonalTurnReadAdapter else NotImplemented
+        if records is NotImplemented:
+            records = tuple(personal._read_inventory_record(identity, principal_scope, current, ownership)
+                            for identity in identities)
+        result = {}
+        for identity, record in zip(identities, records, strict=True):
+            if record is not None:
+                personal._require_selected(record, allowed_profiles)
+                if record.turn_id != identity or record.conversation_id != conversation_id:
+                    raise AgentSessionTurnValidationError("Personal turn set contradicts its owner.")
+            result[identity] = record
+        return tuple(result[identity] for identity in turn_ids)
+
+
+def _inventory_rows(connection, identities, *, dialect):
+    """One set of projections, bounded lifecycle facts and attachment witnesses."""
+    from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows, unpack
+
+    native = _Native(dialect)
+    bind, table = native.bind, native.table
+    dual = " FROM dual" if dialect == "oracle" else ""
+    parameters = {f"ptr_id_{i}": value for i, value in enumerate(identities)}
+    requested = "requested AS (" + " UNION ALL ".join(
+        f"SELECT {bind(name)} AS turn_id{dual}" for name in parameters
+    ) + ")"
+    cohort = "history_transition_id" if dialect == "sqlite" else "history_id"
+    fields = (*TURN_FIELDS, *SELECTION_FIELDS, cohort)
+    kinds = {f"ptr_kind_{i}": kind for i, kind in enumerate(TURN_EVENT_TYPES)}
+    parameters.update(kinds)
+    join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+    lifecycle = ("lifecycle AS (SELECT q.turn_id AS selected_turn_id,e.*,ROW_NUMBER() OVER "
+        "(PARTITION BY q.turn_id ORDER BY e.sequence) AS ordinal FROM requested q "
+        f"{join} {table('events')} e ON (" + native.match("turn_id", value="q.turn_id") + ") "
+        "WHERE e.event_type IN (" + ",".join(bind(name) for name in kinds) + "))")
+    attachment_fields = (*_ATTACHMENT_FIELDS, "relation_id", "egress_confirmed")
+    attachments = ("attachments AS (SELECT a.*,ROW_NUMBER() OVER (PARTITION BY a.turn_id "
+        f"ORDER BY a.position) AS ordinal FROM {table('conversation_agent_turn_attachments')} a "
+        "JOIN requested q ON q.turn_id=a.turn_id)")
+    event_rows = packed_rows(tuple((name, "e." + name) for name in (*EVENT_FIELDS, "ordinal")),
+        "lifecycle e", "e.selected_turn_id=q.turn_id AND e.ordinal<=9", dialect=dialect)
+    attachment_rows = packed_rows(tuple((name, "a." + name) for name in (*attachment_fields, "ordinal")),
+        "attachments a", "a.turn_id=q.turn_id AND a.ordinal<=9", dialect=dialect)
+    query = ("WITH " + requested + "," + lifecycle + "," + attachments
+        + " SELECT q.turn_id AS inventory_turn_id,"
+        + ",".join(f"t.{name} AS ctx_turn_{name}" for name in fields)
+        + "," + event_rows + " AS lifecycle_rows," + attachment_rows + " AS attachment_rows,"
+        + f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
+        + f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('ptr_exclusion_kind')}) "
+        + "THEN 1 ELSE 0 END AS ptr_exclusions,"
+        + f"CASE WHEN EXISTS (SELECT 1 FROM {table('relation_participants')} p "
+        + f"JOIN {table('relations')} r ON r.id=p.relation_id "
+        + "WHERE p.target_type='brane' AND p.target_id=q.turn_id "
+        + f"AND r.relation_type={bind('ptr_attachment_kind')}) THEN 1 ELSE 0 END AS ptr_attachment_graph,"
+        + f"CASE WHEN EXISTS (SELECT 1 FROM {table('events')} h "
+        + "WHERE h.event_type='kernel.storage.history_transitioned.v1' "
+        + "AND h.sequence>(SELECT MIN(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id) "
+        + "AND h.sequence<=(SELECT MAX(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)) "
+        + "THEN 1 ELSE 0 END AS ptr_transition FROM requested q "
+        + f"LEFT JOIN {table('conversation_agent_turns')} t ON t.turn_id=q.turn_id")
+    parameters.update(ptr_exclusion_kind=RESTORED_DELETION_EVENT,
+        ptr_attachment_kind=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE)
+    records = _read(connection, query, parameters, dialect=dialect, bound=len(identities))
+    if len(records) != len(identities) or {r["inventory_turn_id"] for r in records} != set(identities):
+        raise TransactionScopeError("Personal inventory differs from its selectors.")
+    selected = {}
+    for record in records:
+        rows = []
+        if record["ctx_turn_turn_id"] is not None:
+            rows.append(record | {"record_role": "ctx_turn"})
+        rows.extend({"record_role": "ctx_lifecycle", "record_position": row["ordinal"],
+                     **{"ctx_event_" + name: row[name] for name in EVENT_FIELDS}}
+                    for row in unpack(record["lifecycle_rows"]))
+        rows.extend({"record_role": "ptr_attachment", "record_position": row["ordinal"],
+                     **{"ptr_attachment_" + name: row[name] for name in attachment_fields}}
+                    for row in unpack(record["attachment_rows"]))
+        rows.append({"record_role": "ptr_witness", **{name: record[name] for name in (
+            "ptr_exclusions", "ptr_transition", "ptr_attachment_graph")}})
+        selected[record["inventory_turn_id"]] = tuple(rows)
+    return tuple(selected[identity] for identity in identities)
 
 
 def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_ownership):
@@ -150,6 +246,34 @@ class PersonalTurnReadAdapter:
         records = _read(connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS)
         return self._decode(personal, records, principal, current, ownership)
 
+    def acquire_inventory(self, personal, identities, principal, current, ownership):
+        """Compose only the original native inventory, with its acquired owner."""
+        owners = (personal, personal._turns, personal._identities,
+                  personal._ownership, personal._history)
+        if (type(self) is not PersonalTurnReadAdapter
+                or getattr(self.acquire, "__func__", None) is not _SCALAR_ACQUIRE
+                or getattr(self._decode, "__func__", None) is not _SCALAR_DECODE
+                or type(current) is not CoreHistoryAdmission or current.transition_event_id is not None
+                or current.history_id != current.identity.history_id
+                or personal._expected_history is not None and personal._expected_history != current
+                or not native_readers_match(owners, self.readers, personal._connection)
+                or any(getattr(module, name) is not value for module, name, value in self.functions)):
+            return NotImplemented
+        if any(getattr(owner, "_transactions", personal._transactions) is not personal._transactions
+               for owner in owners):
+            raise TransactionScopeError("Personal inventory belongs to another native owner.")
+        if type(identities) is not tuple or not 0 <= len(identities) <= 101:
+            raise AgentSessionTurnValidationError("Personal inventory selectors are invalid.")
+        identities = tuple(validate_uuid("turn_id", value) for value in identities)
+        if len(set(identities)) != len(identities):
+            raise AgentSessionTurnValidationError("Personal inventory contains duplicate turns.")
+        selected = []
+        for offset in range(0, len(identities), 100):
+            facts = _inventory_rows(personal._connection, identities[offset:offset + 100],
+                                    dialect=self.dialect)
+            selected.extend(self._decode(personal, rows, principal, current, ownership) for rows in facts)
+        return tuple(selected)
+
     def _decode(self, personal, records, principal, current, ownership):
         def rows(role):
             return tuple(row for row in records if row["record_role"] == role)
@@ -180,7 +304,7 @@ class PersonalTurnReadAdapter:
             selection=AgentSessionTurnSelection(**{name: row["ctx_turn_" + name] for name in SELECTION_FIELDS}),
             attachments=attachments, attachment_egress_confirmed=bool(attachments),
         )
-        events = tuple(self.personal.event_from_row({
+        events = tuple(event_decoder(self.dialect)({
             name: item["ctx_event_" + name] for name in EVENT_FIELDS
         }) for item in sorted(lifecycle, key=lambda item: item["record_position"]))
         managed = require_turn_facts(record, events)
@@ -234,3 +358,7 @@ def acknowledge_personal_write(personal, result, principal, current):
                 )
             return result
     return personal._validate(result, personal._facts(result.turn_id), principal, current)
+
+
+_SCALAR_ACQUIRE = PersonalTurnReadAdapter.acquire
+_SCALAR_DECODE = PersonalTurnReadAdapter._decode

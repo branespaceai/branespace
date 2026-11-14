@@ -87,6 +87,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from tests.integration.memory.profile_routing.caller_evidence.test_caller_bridge_currentness import (
+    _runtime_reads,
+)
 from tests.support.agents.sequential import runtime as runtime_support
 from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
@@ -125,10 +128,9 @@ _HANDLER_SOURCE = (
 
 
 class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._temporary = tempfile.TemporaryDirectory()
-        root = Path(cls._temporary.name)
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        root = Path(self._temporary.name)
         base, _ = _build_dependency_fixture(root)
         _copy_contract_stewards(base.source_root)
         _write_agent_plugin(
@@ -152,14 +154,14 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             plugin_source_roots=(base.source_root,),
         )
         _require_runtime_ready(runtime)
-        cls.fixture = replace(base, runtime=runtime)
-        cls.child = _model_child(cls.fixture)
-        cls.mounted = mount_plugin_runtime(
-            home=cls.fixture.app_home,
+        self.fixture = replace(base, runtime=runtime)
+        self.child = _model_child(self.fixture)
+        self.mounted = mount_plugin_runtime(
+            home=self.fixture.app_home,
             loading_result=runtime,
-            source_roots=(cls.fixture.source_root,),
+            source_roots=(self.fixture.source_root,),
         )
-        records = cls.mounted.computer_resources.inspection_records(
+        records = self.mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=(),
         )
         record = next(
@@ -167,14 +169,14 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             for item in records
             if item.descriptor.display_label == "Sequential fixture computer"
         )
-        prepared_computer = cls.mounted.computer_resources.prepare_resource_for_challenge(
+        prepared_computer = self.mounted.computer_resources.prepare_resource_for_challenge(
             resource_reference=record.descriptor.resource_reference,
             durable_quarantined_physical_resource_lock_ids=(),
         )
-        cls.computer_resource = prepare_sequential_run_computer_resource(
-            app_home=cls.fixture.app_home,
-            storage_provider=runtime_storage_provider(cls.fixture.app_home, runtime),
-            catalog=cls.mounted.computer_resources,
+        self.computer_resource = prepare_sequential_run_computer_resource(
+            app_home=self.fixture.app_home,
+            storage_provider=runtime_storage_provider(self.fixture.app_home, runtime),
+            catalog=self.mounted.computer_resources,
             prepared_resource=prepared_computer,
             presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
             approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
@@ -183,21 +185,22 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             delegation_lifetime_seconds=300,
             challenge_token="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
         )
-        cls.facet = next(
+        self.facet = next(
             item
             for item in runtime.agent_run_sequential_worker_facets
             if item.provider_id == AGENT_PROVIDER_ID
         )
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        asyncio.run(cls.mounted.stop())
-        cls._temporary.cleanup()
+    def tearDown(self) -> None:
+        asyncio.run(self.mounted.stop())
+        self._temporary.cleanup()
 
     def test_outer_sources_share_mount_reader_with_independent_fresh_checks(self) -> None:
         from branespace.data_layer.sqlite.substrate.events import (
             profile_preparation_changes as changes,
         )
+        from branespace.data_layer.sqlite.transactions import fixed_reads
+        from branespace.data_layer.transactions import admission_rows
         from tests.support.memory.operations.operation_plans import _total_calls
 
         mounted = self._mount(self.fixture.runtime)
@@ -225,7 +228,8 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 patch.object(
                     changes, "connect_readonly_database", wraps=changes.connect_readonly_database
                 ) as opened,
-                patch.object(changes, "_snapshot", wraps=changes._snapshot) as snapshots,
+                patch.object(fixed_reads, "observe_preparation_current",
+                             wraps=fixed_reads.observe_preparation_current) as snapshots,
             ):
                 for outer in outers:
                     outer._revalidate_currentness()
@@ -238,14 +242,13 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 self.assertFalse(proof._state.owns_reader)
 
             with (
-                patch.object(changes, "_snapshot", side_effect=RuntimeError("fixture read fault")),
+                patch.object(admission_rows, "read_current_preparation_frontier",
+                             side_effect=RuntimeError("fixture read fault")),
                 self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
             ):
                 outers[0]._revalidate_currentness()
-            self.assertIsNone(reader._connection)
             self.assertFalse(reader._closed)
             outers[0]._revalidate_currentness()
-            self.assertIsNotNone(reader._connection)
 
             proofs[0]._state.close()
             self.assertFalse(reader._closed)
@@ -254,7 +257,6 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             outers[1]._revalidate_currentness()
             asyncio.run(mounted.stop())
             self.assertTrue(reader._closed)
-            self.assertIsNone(reader._connection)
             with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
                 outers[1]._revalidate_currentness()
             self.assertEqual(_total_calls(self.fixture), 0)
@@ -262,6 +264,40 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             for outer in outers:
                 outer._revoke()
             asyncio.run(mounted.stop())
+
+    def test_published_outer_checks_keep_fresh_lifecycle_without_rescanning_bytes(self) -> None:
+        from branespace.app.services.agents.runs.memory_aware import outer_evidence
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from tests.support.memory.operations.operation_plans import _total_calls
+
+        outer = self._outer()
+        evidence = outer._AgentRunSequentialMemoryOuterPrebinding__evidence
+        before = _total_calls(self.fixture)
+        activation = evidence.agent.activation
+        revision = activation.runtime_artifact_revision
+        try:
+            with patch.object(
+                outer_evidence, "verify_plugin_runtime_artifact_stage",
+                side_effect=AssertionError("published preparation must not reload executable bytes"),
+            ):
+                for _ in range(3):
+                    outer._revalidate_currentness()
+                try:
+                    object.__setattr__(activation, "runtime_artifact_revision", _CHANGED_DIGEST)
+                    with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                        outer._revalidate_currentness()
+                finally:
+                    object.__setattr__(activation, "runtime_artifact_revision", revision)
+                outer._revalidate_currentness()
+                disable_plugin(
+                    home=self.fixture.app_home, plugin_id=AGENT_PLUGIN_ID,
+                    plugin_source_roots=(self.fixture.source_root,), command_origin="local.cli",
+                )
+                with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                    outer._revalidate_currentness()
+            self.assertEqual(_total_calls(self.fixture), before)
+        finally:
+            outer._revoke()
 
     def test_exact_pair_constructs_once_and_requires_the_same_memory_activation(self) -> None:
         outer = self._outer()
@@ -626,13 +662,17 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             recall_plan=admission.recall_admitted.plan,
             observe_plan=admission.observe_admitted.plan,
         )
-        recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
-            recall_claim=admission.recall_claim,
-            observe_claim=admission.observe_claim,
-            execution_identity=identity,
-            recall_plan=admission.recall_admitted.plan,
-            observe_plan=admission.observe_admitted.plan,
-        )
+        with _runtime_reads(admission.outer_prebinding) as reads:
+            recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
+                recall_claim=admission.recall_claim,
+                observe_claim=admission.observe_claim,
+                execution_identity=identity,
+                recall_plan=admission.recall_admitted.plan,
+                observe_plan=admission.observe_admitted.plan,
+            )
+        # Local wrapper handoffs must not repeat the canonical pair inspection.
+        self.assertGreater(len(reads), 0)
+        self.assertLessEqual(len(reads), 11)
 
         recall_seal._revoke()
 

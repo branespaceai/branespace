@@ -430,6 +430,97 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         self.assertFalse(self.owner.state().closing)
         self.owner.close()
 
+    def test_shared_reader_does_not_block_dependent_confirmations_behind_waiting_root(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, Event, current_thread
+
+        from branespace.data_layer.oracle.extensions.preparation_changes import (
+            OracleProfilePreparationChangeReader,
+        )
+        from branespace.data_layer.oracle.transactions import fixed_reads
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangeCursor,
+            ProfilePreparationChanges,
+        )
+
+        reader = OracleProfilePreparationChangeReader(
+            self.destination, "store", connection_owner=self.owner
+        )
+        self.addCleanup(reader.close)
+        self.addCleanup(self.owner.close)
+        self.owner._owner._wait_timeout = 0.5
+        cursor = ProfilePreparationChangeCursor("store", "history", 0, None, None, None)
+        changes = ProfilePreparationChanges(cursor, frozenset(), False, None)
+        roots_ready, standalone_started = Barrier(3), Event()
+
+        def confirm(operation, **_kwargs):
+            if current_thread().name.startswith("standalone"):
+                standalone_started.set()
+            with operation._borrow(confirmation=True):
+                return changes
+
+        def dependent():
+            with self.owner.lease(readonly=True) as root:
+                try:
+                    roots_ready.wait(timeout=2)
+                    self.assertTrue(standalone_started.wait(2))
+                    return reader.read(cursor=cursor, runtime_only=True)
+                finally:
+                    self.owner.finish(root, self.unit(root.connection))
+
+        with (
+            patch.object(fixed_reads, "confirm_admission", confirm),
+            ThreadPoolExecutor(2, thread_name_prefix="dependent") as roots,
+            ThreadPoolExecutor(1, thread_name_prefix="standalone") as other,
+        ):
+            futures = [roots.submit(dependent) for _ in range(2)]
+            roots_ready.wait(timeout=2)
+            futures.append(other.submit(reader.read, cursor=cursor, runtime_only=True))
+            outcomes = []
+            for future in futures:
+                try:
+                    outcomes.append(future.result(timeout=3))
+                except Exception as error:
+                    outcomes.append(type(error).__name__)
+        self.assertEqual(outcomes, [changes] * 3)
+        self.assertEqual(self.owner.state().active, 0)
+        self.assertLessEqual(self.owner.state().owned, 5)
+
+    def test_isolated_read_preserves_selection_and_rejects_close_before_release(self):
+        from branespace.data_layer.oracle.extensions.preparation_changes import (
+            OracleProfilePreparationChangeReader,
+        )
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangesUnavailable,
+        )
+
+        revision, history = object(), object()
+        reader = OracleProfilePreparationChangeReader(
+            self.destination, "store", expected_revision=revision, expected_history=history,
+            connection_owner=self.owner,
+        )
+        self.addCleanup(reader.close)
+        self.addCleanup(self.owner.close)
+
+        def observe(operation, **_kwargs):
+            self.assertIsNot(operation, reader)
+            self.assertIs(operation._destination, self.destination)
+            self.assertEqual(operation._expected_store_id, "store")
+            self.assertIs(operation._expected_revision, revision)
+            self.assertIs(operation._expected_history, history)
+            self.assertIs(operation._connection_owner, self.owner)
+            reader.close()
+            return object()
+
+        with (
+            patch.object(OracleProfilePreparationChangeReader, "_read_with_current_head", observe),
+            self.assertRaises(ProfilePreparationChangesUnavailable),
+        ):
+            reader.read()
+        with self.assertRaises(ProfilePreparationChangesUnavailable):
+            reader.read()
+        self.connect.assert_not_called()
+
     def test_retained_direct_and_derived_readers_cannot_use_reborrowed_transport(self):
         from branespace.data_layer.oracle.extensions.domain_records import (
             OracleDomainRecordProjectionStore,

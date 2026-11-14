@@ -49,6 +49,10 @@ class SQLiteConversationStorageProvider:
         default_factory=NoWorkProof, init=False, repr=False, compare=False
     )
 
+    @property
+    def local_changes(self):
+        return None if self.connection_owner is None else self.connection_owner.changes
+
     @retain_session_facts("sqlite")
     @contextmanager
     def session(
@@ -152,10 +156,8 @@ class SQLiteConversationStorageProvider:
     def phase_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
         """Open an opaque transport; the first phase owns fresh current admission."""
         from branespace.data_layer.sqlite.transactions.resources import SQLiteCleanupReceipt
-        from branespace.data_layer.transactions.phase import (
-            DeferredStorageSession,
-            read_history_pin,
-        )
+        from branespace.data_layer.transactions.admission import read_history_pin
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
 
         history = read_history_pin(self.expected_history, expected_history)
         identity = self.expected_identity

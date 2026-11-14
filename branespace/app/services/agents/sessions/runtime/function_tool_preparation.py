@@ -7,7 +7,7 @@ transfer to the existing initial-consent owner; closing revokes unused custody.
 
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
@@ -29,12 +29,17 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _surface_authority_scope,
     _web_presenter_context,
 )
+from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
+    FunctionToolProfileToolsExpired,
     PreparedFunctionToolProfile,
     prepare_function_tool_profile,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    runtime_storage_provider,
+)
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -53,6 +58,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+from branespace.kernel.services.permissions.computer_delegation_policy import (
+    ComputerDelegationPolicyService,
+)
 
 _UNAVAILABLE = "function_tool_run_roles_unavailable"
 
@@ -65,6 +73,10 @@ class FunctionToolRunRolesToolsChanged(FunctionToolRunRolesUnavailable):
     """Profile preparation stopped because its saved catalog lineage changed."""
 
 
+class FunctionToolRunRolesCatalogExpired(FunctionToolRunRolesUnavailable):
+    """New preparation needs explicit freshening of the saved tool catalog."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class PreparedFunctionToolRunRoles:
     profile: PreparedFunctionToolProfile = field(repr=False)
@@ -75,27 +87,43 @@ class PreparedFunctionToolRunRoles:
     _challenge_expires: datetime = field(repr=False)
     _owner_thread: int
     memory: _SequentialBoundMemoryPreparation | None = field(default=None, repr=False)
+    _observations: PreparationObservations | None = field(default=None, repr=False, compare=False)
 
-    def require_current(self):
+    def require_current(self, *, _storage_session=None, _transaction_scope=None, _readiness=None):
         try:
-            if self._owner_thread != get_ident():
+            if self._owner_thread != get_ident() or (
+                _transaction_scope is not None and _storage_session is None
+            ):
                 raise ValueError
-            self._scope._run_while_active(self._require_current)
+            self._scope._run_while_active(lambda: self._require_current(
+                storage_session=_storage_session, transaction_scope=_transaction_scope,
+                readiness=_readiness,
+            ))
         except FunctionToolProfileToolsChanged:
             raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
+        except FunctionToolProfileToolsExpired:
+            raise FunctionToolRunRolesCatalogExpired("profile_catalog_expired") from None
         except Exception:
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
 
-    def _require_current(self):
-        self._require_context_current()
+    def _require_current(self, *, storage_session=None, transaction_scope=None, readiness=None, preliminary=False):
+        if storage_session is not None:
+            if transaction_scope is None:
+                storage_session.require_coherent_read()
+            else:
+                storage_session.require_participant_lifetime(transaction_scope)
+        self._require_context_current(storage_session=storage_session, preliminary=preliminary)
         self.profile.require_binding_current(
-            self.binding, computer=self.computer, memory=self.memory
+            self.binding, computer=self.computer, memory=self.memory,
+            storage_session=storage_session, transaction_scope=transaction_scope,
+            _readiness=readiness, _preliminary=preliminary,
         )
 
-    def _require_context_current(self):
+    def _require_context_current(self, *, storage_session=None, preliminary=False):
         if self._owner_thread != get_ident():
             raise ValueError
-        _require_role_context(self.profile, self.computer, self._surface, self._challenge_expires)
+        _require_role_context(self.profile, self.computer, self._surface, self._challenge_expires,
+                              storage_session=storage_session, preliminary=preliminary)
 
     def __repr__(self):
         return "<private prepared function-tool Run roles>"
@@ -110,22 +138,53 @@ class PreparedFunctionToolRunRoles:
         raise TypeError(_UNAVAILABLE)
 
 
-def _require_role_context(profile, computer, surface, expires):
+def _require_role_context(profile, computer, surface, expires, *, storage_session=None, preliminary=False):
     if datetime.now(UTC) >= expires:
         raise ValueError
-    inspect_computer_delegation_policy(
+    policy = inspect_computer_delegation_policy(
         storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
-    ).policy.require_permits(
+    ) if storage_session is None else ComputerDelegationPolicyService(
+        storage_session.computer_delegation_policy
+    ).inspect()
+    policy.policy.require_permits(
         computer_allowance=computer.policy.payload["computer_allowance"],
         delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
     )
     _surface_authority_scope(surface, app_home=profile.home)
     _resolve_presenter_session(
-        surface,
+        surface, preliminary=preliminary,
+        storage_session=storage_session,
         mounted_runtime=profile.mounted_runtime,
         challenge_expires=expires,
         delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
     )
+
+
+def preparation_input_cancellation(*, session_id, routing_attempt_id, idempotency_key, stop):
+    """Fresh pre-acceptance cancellation; no result or request lives in a cache."""
+    def require_current(session):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+
+        if stop.is_set():
+            raise ValueError("preparation_cancelled")
+        session.require_coherent_read()
+        principal = require_personal_scope(session)
+        if session.ownership.get_owned(session_id, principal) is None:
+            raise ValueError("preparation_conversation_unavailable")
+        if routing_attempt_id is not None:
+            route = session.routing_attempts.get(routing_attempt_id)
+            if (route is None or route.session_id != session_id or route.cancellation_requested
+                    or route.state == "cancelled"):
+                raise ValueError("preparation_route_unavailable")
+        if idempotency_key.startswith("pending-input-"):
+            with session.personal_inputs.reader(principal) as inputs:
+                pending = inputs.get(idempotency_key.removeprefix("pending-input-"))
+                if (pending is None or pending.session_id != session_id
+                        or pending.state in {"held", "removed"}):
+                    raise ValueError("preparation_input_unavailable")
+    return require_current
 
 
 def prepare_function_tool_cli_roles(**selectors):
@@ -178,6 +237,7 @@ def prepare_function_tool_web_roles(
     shell_origin,
     presenter_registry,
     presenter_session_id,
+    _grant_review_only=False,
     **selectors,
 ):
     """Require the live host-owned Web presenter before computer preparation."""
@@ -193,7 +253,7 @@ def prepare_function_tool_web_roles(
         )
     except Exception:
         raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
-    return _prepare_roles(surface=surface, **selectors)
+    return _prepare_roles(surface=surface, _grant_review_only=_grant_review_only, **selectors)
 
 
 @contextmanager
@@ -210,9 +270,13 @@ def _prepare_roles(
     delegation_lifetime_seconds,
     remote_catalog=None,
     channel_grant_review=None,
+    _grant_review_only=False,
+    _read_cancellation=None,
 ):
     with ExitStack() as resources:
         try:
+            if type(_grant_review_only) is not bool:
+                raise ValueError
             if type(mounted_runtime) is not MountedPluginRuntime or any(
                 type(value) is not int or not 1 <= value <= maximum
                 for value, maximum in (
@@ -231,6 +295,7 @@ def _prepare_roles(
                     preset_id=preset_id,
                     expected_revision=expected_revision,
                     remote_catalog=remote_catalog,
+                    _read_cancellation=_read_cancellation,
                 )
             )
             _surface_authority_scope(surface, app_home=profile.home)
@@ -239,52 +304,64 @@ def _prepare_roles(
             )
             presenter = _resolve_presenter_session(
                 surface,
+                preliminary=True,
                 mounted_runtime=mounted_runtime,
                 challenge_expires=expires,
                 delegation_lifetime_seconds=delegation_lifetime_seconds,
             )
             catalog = mounted_runtime.computer_resources
-            raw = catalog.prepare_resource_for_challenge(
-                resource_reference=profile.computer_resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(
-                    durable_quarantined_computer_resource_lock_ids(
-                        home=profile.home,
-                        storage_provider=runtime_storage_provider(
-                            profile.home, profile.agent.generation
-                        ),
-                    )
-                ),
-            )
-            # Register cleanup before deriving policy: any later failure must
-            # withdraw this exact preparation without invalidating another one.
-            resources.callback(catalog.revoke_prepared_resource_for_challenge, raw)
-            computer = prepare_sequential_run_computer_resource(
-                app_home=profile.home,
-                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
-                catalog=catalog,
-                prepared_resource=raw,
-                presenter_id=surface.presenter_id
-                if channel_grant_review is None
-                else channel_grant_review.presenter_id,
-                approval_method=surface.approval_method
-                if channel_grant_review is None
-                else channel_grant_review.approval_method,
-                predicate_count=predicate_count,
-                computer_allowance=computer_allowance,
-                delegation_lifetime_seconds=delegation_lifetime_seconds,
-                challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
-                # A local channel grant review retains no Web operation custody.
-                # The actual Shell presenter is still checked above and on every
-                # currentness check through its preparation surface.
-                web_presenter=(
-                    _web_presenter_context(surface, presenter_session=presenter)
+            with (profile_read_session(profile.home, profile.agent.generation)
+                  if surface.remote is None and channel_grant_review is None
+                  else nullcontext()) as computer_read:
+                if _read_cancellation is not None:
+                    if computer_read is None:
+                        raise ValueError("preparation_cancellation_reader_unavailable")
+                    _read_cancellation(computer_read)
+                raw = catalog.prepare_resource_for_challenge(
+                    resource_reference=profile.computer_resource_reference,
+                    durable_quarantined_physical_resource_lock_ids=(
+                        durable_quarantined_computer_resource_lock_ids(
+                            home=profile.home,
+                            storage_provider=runtime_storage_provider(
+                                profile.home, profile.agent.generation
+                            ),
+                            storage_session=computer_read,
+                        )
+                    ),
+                )
+                # Register cleanup before deriving policy: any later failure must
+                # withdraw this exact preparation without invalidating another one.
+                resources.callback(catalog.revoke_prepared_resource_for_challenge, raw)
+                computer = prepare_sequential_run_computer_resource(
+                    app_home=profile.home,
+                    storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+                    catalog=catalog,
+                    prepared_resource=raw,
+                    presenter_id=surface.presenter_id
                     if channel_grant_review is None
-                    else None
-                ),
-                remote_presenter=surface.remote,
-                channel_grant_review=channel_grant_review,
-            )
-            resources.callback(computer._revoke_initial_challenge_preparation)
+                    else channel_grant_review.presenter_id,
+                    approval_method=surface.approval_method
+                    if channel_grant_review is None
+                    else channel_grant_review.approval_method,
+                    predicate_count=predicate_count,
+                    computer_allowance=computer_allowance,
+                    delegation_lifetime_seconds=delegation_lifetime_seconds,
+                    challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
+                    # A local channel grant review retains no Web operation custody.
+                    # The actual Shell presenter is still checked above and on every
+                    # currentness check through its preparation surface.
+                    web_presenter=(
+                        _web_presenter_context(surface, presenter_session=presenter)
+                        if channel_grant_review is None
+                        else None
+                    ),
+                    remote_presenter=surface.remote,
+                    channel_grant_review=channel_grant_review,
+                    _storage_session=computer_read,
+                )
+                resources.callback(computer._revoke_initial_challenge_preparation)
+            observations = PreparationObservations.for_profile(profile, read_cancellation=_read_cancellation)
+            resources.callback(observations.close)
             document = profile.record.document
             memory = None
             if document.memory_mode.value == "bound":
@@ -297,6 +374,7 @@ def _prepare_roles(
                     app_home=profile.home,
                     source_roots=profile.source_roots,
                     runtime_snapshot=profile.agent.generation,
+                    host_observations=observations,
                 )
                 memory = _prepare_sequential_bound_memory(
                     app_home=profile.home,
@@ -307,12 +385,24 @@ def _prepare_roles(
                     model_id=document.model_id,
                     recall_selection=selections[0],
                     observe_selection=selections[1],
+                    host_observations=observations,
                 )
                 resources.callback(memory.revoke)
 
             def checked_binding():
-                _require_role_context(profile, computer, surface, expires)
-                return profile.bind(computer=computer, memory=memory)
+                from branespace.app.services.agents.tools.preparation.profile import (
+                    _require_computer_source,
+                )
+
+                with observations.stage() as stage:
+                    _require_role_context(profile, computer, surface, expires,
+                                          storage_session=stage.session, preliminary=True)
+                    if not _grant_review_only:
+                        stage.profile(profile)
+                        _require_computer_source(profile, computer, storage_session=stage.session,
+                                                 preliminary=True)
+                    return profile._capture_review_binding(computer=computer, memory=memory,
+                                                           _preliminary=True, storage_session=stage.session)
 
             roles = PreparedFunctionToolRunRoles(
                 profile,
@@ -323,9 +413,12 @@ def _prepare_roles(
                 expires,
                 get_ident(),
                 memory,
+                observations,
             )
         except FunctionToolProfileToolsChanged:
             raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
+        except FunctionToolProfileToolsExpired:
+            raise FunctionToolRunRolesCatalogExpired("profile_catalog_expired") from None
         except Exception:
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
         yield roles

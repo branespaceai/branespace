@@ -23,6 +23,20 @@ describe("declared module settings", () => {
     vi.clearAllMocks();
   });
 
+  test.each(["menu", "module"] as const)("defers closed catalogs until %s is requested", async (trigger) => {
+    const views = { listPluginViewTypes: vi.fn().mockResolvedValue({ schemaVersion: 1, viewTypes: [] }),
+      readPluginViewAsset: vi.fn() } satisfies PluginViewOperations;
+    const state = mount({ credentials: authority(), menuOpen: false, pluginViews: views });
+    await Promise.resolve();
+    expect(fetchActivatedSettingsCatalog).not.toHaveBeenCalled();
+    expect(views.listPluginViewTypes).not.toHaveBeenCalled();
+    if (trigger === "menu") state.setMenuOpen(true);
+    else state.setModuleRequest({ id: 1, pluginId: ids[1]! });
+    await waitFor(() => trigger === "menu" ? !!findMenuItem("Search service") : !!findButton("Save credential"));
+    expect(fetchActivatedSettingsCatalog).toHaveBeenCalledTimes(1);
+    expect(views.listPluginViewTypes).toHaveBeenCalledTimes(1);
+  });
+
   test.each([0, 1])("derives plugin %s and its credential coordinate without provider registration", async (index) => {
     const credentials = authority();
     mount({ credentials });
@@ -313,20 +327,21 @@ function authority(): DefaultConnectionCredentialOperations {
     configureDefaultConnectionCredential: vi.fn().mockResolvedValue({ configured: true, operation: "created", managedProfileReconciliation: "completed" }),
   };
 }
-function mount(options: { credentials?: DefaultConnectionCredentialOperations; settings?: PluginSettingsOperations; pluginViews?: PluginViewOperations; channels?: ChannelSetupOperations; inventory?: PluginInventory; catalog?: ActivatedSettingsCatalog }) {
+function mount(options: { menuOpen?: boolean; credentials?: DefaultConnectionCredentialOperations; settings?: PluginSettingsOperations; pluginViews?: PluginViewOperations; channels?: ChannelSetupOperations; inventory?: PluginInventory; catalog?: ActivatedSettingsCatalog }) {
   vi.mocked(fetchActivatedSettingsCatalog).mockResolvedValue(options.catalog ?? catalog());
   const [currentInventory, setInventory] = createSignal(options.inventory ?? inventory());
   const [loading, setLoading] = createSignal(false);
+  const [menuOpen, setMenuOpen] = createSignal(options.menuOpen);
   const [moduleRequest, setModuleRequest] = createSignal<DeclaredModuleOpenRequest>();
   const unavailable = vi.fn();
   const [safeMode, setSafeMode] = createSignal(false);
   const [credentials, setCredentials] = createSignal<DefaultConnectionCredentialOperations | undefined>(options.credentials);
   const root = document.createElement("div"); document.body.append(root);
-  disposers.push(render(() => <DeclaredModuleHost renderMenu={renderModuleMenu} inventory={currentInventory()} inventoryLoading={loading()}
+  disposers.push(render(() => <DeclaredModuleHost menuOpen={menuOpen()} renderMenu={renderModuleMenu} inventory={currentInventory()} inventoryLoading={loading()}
     moduleRequest={moduleRequest()} onModuleRequestUnavailable={unavailable}
     safeMode={safeMode()} pluginViews={options.pluginViews} channels={options.channels} settings={options.settings} credentials={credentials()} onOpenConnections={() => {}}
     onRequestCloseMenu={() => {}} onRequestRestoreFocus={() => {}} />, root));
-  return { setInventory, setSafeMode, setCredentials, setLoading, setModuleRequest, unavailable };
+  return { setMenuOpen, setInventory, setSafeMode, setCredentials, setLoading, setModuleRequest, unavailable };
 }
 function catalog(): ActivatedSettingsCatalog {
   return { activatedPluginCount: 2, settingsSchemaCount: 1, connectionTypeCount: 2, lifecycleError: null, activationError: null,

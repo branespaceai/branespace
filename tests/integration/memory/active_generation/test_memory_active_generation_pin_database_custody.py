@@ -38,6 +38,22 @@ class _StopRead(BaseException):
 
 
 class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
+    def test_pin_failure_diagnostics_exclude_private_exception_content(self):
+        from branespace.app.services.memory.provider_databases.pin_reads import (
+            _report_pin_read_failure,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        logger = "branespace.app.services.memory.provider_databases.pin_reads"
+        private = "private credential and request content"
+        with self.assertLogs(logger, level="WARNING") as logs:
+            _report_pin_read_failure(TransactionAdmissionBusy(private))
+        self.assertIn("database_errors=storage_admission_busy", logs.output[0])
+        self.assertNotIn(private, repr([record.__dict__ for record in logs.records]))
+        self.assertIsNone(logs.records[0].exc_info)
+        with patch(logger + ".logging.getLogger", side_effect=RuntimeError(private)):
+            _report_pin_read_failure(ValueError(private))
+
     def test_current_provider_evidence_seals_exact_read_only_preflight_binding(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))

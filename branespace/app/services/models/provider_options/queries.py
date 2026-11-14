@@ -30,6 +30,7 @@ from branespace.app.services.governance.connection_context import (
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.model_context.metadata import parse_model_context_facts
@@ -603,20 +604,21 @@ def _query_selected_model_provider_options(
     artifact_digest = selected.provider_artifact_digest
     if _SHA256_DIGEST_PATTERN.fullmatch(artifact_digest) is None:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
-    if authority.connection_type_id is not None:
-        resolved_connection_type = resolve_activated_connection_type(
-            app_home,
-            plugin_source_roots,
-            authority.connection_type_id,
-            storage_provider=storage_provider,
-            _source_discovery=_source_discovery,
-            _activation_candidates=_activation_candidates,
-        )
-        if (
-            resolved_connection_type.plugin_id != provider.provider_plugin_id
-            or resolved_connection_type.connection_type_id != authority.connection_type_id
-        ):
+    def read_current_facts(session):
+        if authority.connection_type_id is not None:
+            resolve = (resolve_activated_connection_type if session is None
+                       else resolve_activated_connection_type_in_session)
+            resolved = resolve(app_home, plugin_source_roots, authority.connection_type_id,
+                **({"storage_provider": storage_provider} if session is None else {"storage_session": session}),
+                _source_discovery=_source_discovery, _activation_candidates=_activation_candidates)
+            if (resolved.plugin_id != provider.provider_plugin_id
+                    or resolved.connection_type_id != authority.connection_type_id):
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        if _before_current_read is not None and _before_current_read(session) is not None:
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+
+    if revalidate is None:
+        read_current_facts(None)
 
     query = ModelProviderOptionsQuery(
         requested_model_id=requested_model_id,
@@ -633,11 +635,9 @@ def _query_selected_model_provider_options(
     )
     try:
         if revalidate is not None:
-            revalidation_result = (
-                revalidate()
-                if _before_current_read is None
-                else revalidate(read_facts=_before_current_read)
-            )
+            # Every production caller supplies model_options_storage's owner;
+            # custom host callbacks still execute after that read has closed.
+            revalidation_result = revalidate(read_facts=read_current_facts)
             if revalidation_result is not None:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         raw_result = (

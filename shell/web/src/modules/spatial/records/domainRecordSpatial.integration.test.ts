@@ -261,7 +261,7 @@ describe("generic record spatial projection", () => {
     hasFocus = true;
     notifySpatialChange?.();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).not.toHaveBeenCalled();
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledOnce();
     messageFreshness = "current";
     notifySpatialChange?.();
     await waitFor(() =>
@@ -494,13 +494,13 @@ describe("generic record spatial projection", () => {
 
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockRejectedValueOnce(new SpatialRelevanceQueryError("unavailable", "Source unavailable."));
+    vi.useFakeTimers();
     turnId = "turn-6";
     messageFreshness = "refreshing";
     notifySpatialChange?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(7);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(8);
     expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
-    vi.useFakeTimers();
     try {
       messageFreshness = "current";
       notifySpatialChange?.();

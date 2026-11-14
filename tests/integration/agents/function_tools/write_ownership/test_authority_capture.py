@@ -38,6 +38,32 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
         with self.case.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.list_jobs(), ())
 
+    def test_inert_owner_defers_live_authority_to_challenge_preparation(self):
+        from branespace.app.services.agents.runs.function_tools.preparation import owner
+
+        with patch.object(initial.PreparedFunctionToolInitialConsent, "require_current",
+                          side_effect=initial.FunctionToolInitialConsentUnavailable("stale")) as current:
+            inert = owner.FunctionToolInitialRunOwner(guard=owner._GUARD, prepared=self.case.prepared)
+            self.addCleanup(inert.close)
+            current.assert_not_called()
+            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
+                inert._prepare()
+            current.assert_called_once()
+        self.assertFalse(inert._preparation_written)
+        self.assert_no_execution()
+
+    def test_grant_derivation_defers_consent_admission_to_its_capture_owner(self):
+        with patch.object(initial.PreparedFunctionToolInitialConsent, "require_current",
+                          side_effect=initial.FunctionToolInitialConsentUnavailable("stale")) as current:
+            derived = FunctionToolProfileAuthority.from_initial_consent(self.case.prepared)
+            self.addCleanup(derived.close)
+            self.assertIs(derived._binding, self.case.prepared.binding)
+            current.assert_not_called()
+            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
+                self.capture()
+            current.assert_called_once()
+        self.assert_no_execution()
+
     @contextmanager
     def acquisitions(self):
         original, acquired = ConnectionOwner.lease, []
@@ -123,6 +149,29 @@ class InitialAuthorityCaptureTests(unittest.TestCase):
                 raise RuntimeError("Synthetic supplied clock refusal.")
 
             with (patch.object(options, "_clock", clock),
+                  self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+                self.capture()
+        self.assertEqual(reached, [False])
+        self.assert_no_execution()
+
+    def test_generic_participants_settle_before_the_fresh_grant_snapshot(self):
+        factory = FunctionToolProfileAuthority.__dict__["from_initial_consent"]
+        participants, reached = authority._participants, []
+
+        def ordinary(kind, prepared, **arguments):
+            self.assertEqual(arguments, {})
+            return factory.__func__(kind, prepared)
+
+        with active_read(RunStorage, "read") as active:
+            def revoke(prepared, **arguments):
+                self.assertEqual(arguments, {})
+                reached.append(bool(active))
+                result = participants(prepared)
+                self._revoke_mcp()
+                return result
+
+            with (patch.object(FunctionToolProfileAuthority, "from_initial_consent", classmethod(ordinary)),
+                  patch.object(authority, "_participants", revoke),
                   self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
                 self.capture()
         self.assertEqual(reached, [False])

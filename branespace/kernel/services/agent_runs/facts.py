@@ -32,6 +32,7 @@ from branespace.kernel.services.agent_runs.child_facts import (
 from branespace.kernel.services.agent_runs.child_facts import (
     strict_child_trace_result_semantic_errors as strict_child_trace_result_semantic_errors,
 )
+from branespace.kernel.services.agent_runs.event_candidates import read_agent_candidates
 from branespace.kernel.services.agent_runs.fact_contracts import (
     AGENT_RUN_COMPLETED_REASON as AGENT_RUN_COMPLETED_REASON,
 )
@@ -93,7 +94,6 @@ from branespace.kernel.services.agent_runs.fact_contracts import (
 )
 from branespace.kernel.services.agent_runs.memory_facts import _read_memory_aware_prefix_facts
 from branespace.kernel.services.agent_runs.parent_facts import (
-    _RUNTIME_EVENT_TYPES,
     _read_parent_facts,
 )
 from branespace.kernel.services.agent_runs.terminal_shapes import (
@@ -110,7 +110,6 @@ from branespace.kernel.services.agent_runs.terminal_shapes import (
 )
 
 _MODEL_ONLY_AGENT_FACT_EVENT_TYPES = (
-    *_RUNTIME_EVENT_TYPES,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
@@ -161,7 +160,7 @@ def _classify_agent_run_facts(
 
     all_events = _read_agent_events(
         events,
-        execution_profile=parent.execution_profile,
+        parent=parent,
     )
 
     memory_prefix = _read_memory_aware_prefix_facts(parent=parent, all_events=all_events)
@@ -291,15 +290,15 @@ def validate_agent_run_running_prefix(
 def _read_agent_events(
     events: AgentRunEventReader,
     *,
-    execution_profile: str,
+    parent,
 ) -> tuple[Event, ...]:
     event_types = (
         _MEMORY_AWARE_AGENT_FACT_EVENT_TYPES
-        if execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        if parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
         else _MODEL_ONLY_AGENT_FACT_EVENT_TYPES
     )
     try:
-        return events.list_events_by_type(event_types=event_types)
+        return read_agent_candidates(events, parent=parent, event_types=event_types)
     except Exception as exc:
-        # See _read_parent_facts: this API is global, not operation-scoped.
+        # Acquisition failure is unavailable, not evidence of parent corruption.
         raise _AgentRunFactReadUnavailable from exc

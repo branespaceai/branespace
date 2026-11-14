@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.ports.substrate.transactions import (
@@ -77,12 +77,12 @@ def sqlite_transaction_utc_timestamp(connection: sqlite3.Connection) -> str:
 
 
 @contextmanager
-def _admitted_writer(transactions):
+def _admitted_writer(transactions, *, defer_unstarted):
     """Defer only contention proven to have occurred before writer admission."""
     with ExitStack() as lifetime:
         try:
-            with defer_unstarted_write(transactions._connection):
-                scope = lifetime.enter_context(transactions.transaction())
+            with (defer_unstarted_write(transactions._connection) if defer_unstarted else nullcontext()):
+                scope = lifetime.enter_context(transactions.transaction(defer_unstarted=defer_unstarted))
         except SQLiteWriteAdmissionBusy as error:
             raise TransactionAdmissionBusy("Core write admission is busy.") from error
         try:
@@ -92,7 +92,7 @@ def _admitted_writer(transactions):
 
 
 @contextmanager
-def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
+def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_unstarted=False):
     """Acquire once in a fresh owned phase and run its owner's confirmation.
 
     Acquisition is a trusted adapter participant returning (admission, facts).
@@ -115,6 +115,7 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
         or transactions._storage_phase is not None
         or connection.in_transaction
         or type(writer) is not bool
+        or type(defer_unstarted) is not bool or (defer_unstarted and not writer)
         or not callable(acquire)
         or (writer or confirm is not None) and not callable(confirm)
     ):
@@ -148,7 +149,7 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
         session._idle_proof.begin_snapshot()
     try:
         boundary = (
-            _admitted_writer(transactions)
+            _admitted_writer(transactions, defer_unstarted=defer_unstarted)
             if writer
             else sqlite_read_snapshot(connection, transactions=transactions)
         )

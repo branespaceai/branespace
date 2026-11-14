@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -58,6 +60,77 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
     def discover(self, **changes):
         return self.f.discovery.discover_command(**(self.command | changes))
+
+    def test_result_failure_keeps_safe_diagnostics_and_known_rejection(self):
+        from branespace.app.services.governance.connections.catalog import (
+            context,
+            runtime_observation,
+        )
+
+        with (
+            fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
+            patch.object(context._CatalogContext, "_admit_normalized",
+                         side_effect=RuntimeError("private catalog response canary")),
+            self.assertLogs(runtime_observation.__name__, level="WARNING") as logs,
+        ):
+            result = self.discover()
+        self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
+        self.assertEqual(len(seen), 1)
+        self.assertIsNone(result.response)
+        rendered = "\n".join(logs.output)
+        self.assertIn("phase=catalog_result exception_families=RuntimeError", rendered)
+        self.assertNotIn("private catalog response canary", rendered)
+        with patch.object(runtime_observation.logging.getLogger(runtime_observation.__name__),
+                          "warning", side_effect=RuntimeError("private logger canary")):
+            for phase in ("dispatch", "credential_release", "response_admission", "catalog_result"):
+                runtime_observation.report_catalog_review_failure(ValueError("private"), phase=phase)
+
+    def test_http_command_waits_for_busy_preparation_without_false_selection_conflict(self):
+        from branespace.app.server.features.governance.connections.remote_tools import (
+            AppRemoteToolEndpoint,
+        )
+
+        endpoint = object.__new__(AppRemoteToolEndpoint)
+        endpoint.catalog = self.f.discovery
+        command = {key: value for key, value in self.command.items() if key != "command_origin"}
+        preparing, release, busy_seen = Event(), Event(), Event()
+        discover = self.f.discovery.discover_command
+
+        def credentials(*_):
+            preparing.set()
+            if not release.wait(5):
+                raise AssertionError("Credential fixture was not released")
+            return False
+
+        def observed(**values):
+            from branespace.app.services.governance.connections.catalog.discovery import (
+                RemoteCatalogDiscoveryBusy,
+            )
+            try:
+                return discover(**values)
+            except RemoteCatalogDiscoveryBusy:
+                busy_seen.set()
+                raise
+
+        with (
+            patch("branespace.app.services.governance.connections.catalog.discovery."
+                  "prepare_catalog_credentials", side_effect=credentials),
+            patch.object(self.f.discovery, "discover_command", side_effect=observed),
+            fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            first = pool.submit(endpoint.discover_catalog, **command)
+            try:
+                self.assertTrue(preparing.wait(5))
+                second = pool.submit(endpoint.discover_catalog, **(command | {"idempotency_key": str(uuid4())}))
+                self.assertTrue(busy_seen.wait(5))
+                self.assertFalse(second.done())
+                release.set()
+                self.assertEqual(first.result(timeout=5).status, "observed")
+                self.assertEqual(second.result(timeout=5).status, "observed")
+                self.assertEqual(len(seen), 2)
+            finally:
+                release.set()
 
     def test_successful_request_and_replacement_owner_retry_return_one_operation(self):
         before = last_event_sequence(self.f.home)

@@ -365,6 +365,7 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
         admitted_plan: object,
         lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
         final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        storage_session=None,
     ) -> None:
         try:
             with self.__lock:
@@ -374,6 +375,7 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
                     admitted_plan=admitted_plan,
                     lanes=lanes,
                     final_plan=final_plan,
+                    storage_session=storage_session,
                 )
                 if self.__state != "ready" or self.__owner is not admitted_plan:
                     raise _pin_unavailable()
@@ -457,11 +459,12 @@ class _AdmittedMemoryRecallProfilePlan:
             final_plan=final_plan,
         )
 
-    def _revalidate_for_profile_authority(self) -> None:
+    def _revalidate_for_profile_authority(self, *, storage_session=None) -> None:
         self._claim._revalidate_for_profile_authority(
             admitted_plan=self,
             lanes=self.lanes,
             final_plan=self.plan,
+            storage_session=storage_session,
         )
 
     def _revoke(self) -> None:
@@ -532,11 +535,12 @@ class _AdmittedMemoryObserveProfilePlan:
             final_plan=final_plan,
         )
 
-    def _revalidate_for_profile_authority(self) -> None:
+    def _revalidate_for_profile_authority(self, *, storage_session=None) -> None:
         self._claim._revalidate_for_profile_authority(
             admitted_plan=self,
             lanes=self.lanes,
             final_plan=self.plan,
+            storage_session=storage_session,
         )
 
     def _revoke(self) -> None:

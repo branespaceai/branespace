@@ -106,7 +106,7 @@ def apply_recipient_proof(registry, *, proof, review, acceptance_cas):
         value = exact.payload
         with registry._lock:
             now = registry._utc_snapshot()
-            record = registry._active_record(value["presenter_session_id"], now=now)
+            record = registry._live_record(value["presenter_session_id"], now=now)
             nonce = value["authority_requirement_id"]
             if (
                 record is None

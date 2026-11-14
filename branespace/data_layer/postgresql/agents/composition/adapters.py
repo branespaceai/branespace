@@ -52,6 +52,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     "postgresql", PostgreSQLPersonalTurnStore, PostgreSQLAgentSessionTurnStore,
     PostgreSQLLocalIdentityStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
     PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLFunctionToolTurnStore,
+    relation_class=PostgreSQLRelationStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

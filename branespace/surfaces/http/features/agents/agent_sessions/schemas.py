@@ -336,6 +336,7 @@ class AgentSessionTurnResponse(BaseModel):
 
 class AgentSessionListResponse(BaseModel):
     sessions: list[AgentSessionSummaryResponse]
+    corpus_revision: int = Field(ge=0)
 
 
 class AgentSessionCorpusRevisionResponse(BaseModel):

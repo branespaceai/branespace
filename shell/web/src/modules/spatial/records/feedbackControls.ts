@@ -9,6 +9,8 @@ export function feedbackControls(options: {
   subject: () => FeedbackSubject | undefined;
   signal: AbortSignal;
   visibility?: FeedbackVisibility;
+  /** The card owner admits inspection after applying its display filter. */
+  deferInspection?: boolean;
 }): HTMLElement {
   const root = document.createElement("div");
   root.className = "spatial-feedback";
@@ -124,7 +126,7 @@ export function feedbackControls(options: {
   clear.addEventListener("click", () => void vote(0), { signal: options.signal });
   strength.addEventListener("change", () => void vote(current?.direction || 1, Number(strength.value) as 1 | 2 | 3), { signal: options.signal });
   render();
-  void preview();
+  if (!options.deferInspection) void preview();
   return root;
 }
 

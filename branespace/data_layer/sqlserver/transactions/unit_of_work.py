@@ -12,6 +12,7 @@ from branespace.data_layer.sqlserver.database.change_tracking import change_trac
 from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
+from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.data_layer.transactions.phase import require_read_observation
@@ -354,12 +355,15 @@ class SQLServerUnitOfWork:
         self.observations.invalidate()
 
     def _require_read_snapshot(self, *, allow_observed=False):
+        # A refused foreign caller cannot retire the legitimate reader's
+        # observation or touch its native transport.
+        if self._read_thread != get_ident():
+            raise TransactionScopeError("An owned SQLServer snapshot is required.")
         try:
             unchanged = (
                 not self._read_retired
                 and not self._uncertain
                 and self._reading
-                and self._read_thread == get_ident()
                 and self._connection.autocommit
                 and self._read_token is not None
                 and (
@@ -407,6 +411,7 @@ class SQLServerUnitOfWork:
             scope.mutation_profile = scope.native_context
         return scope.mutation_profile == scope.native_context
 
+    @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._readonly:

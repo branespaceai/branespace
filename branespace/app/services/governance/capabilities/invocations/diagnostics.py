@@ -20,6 +20,8 @@ _PHASES = frozenset(
         "model_membrane",
         "model_authority",
         "model_response",
+        "pre_handler",
+        "operation_authority",
     }
 )
 _OUTCOMES = frozenset(
@@ -27,7 +29,7 @@ _OUTCOMES = frozenset(
 )
 
 
-def report_invocation_failure(*, invocation_id, phase, outcome, code=None) -> None:
+def report_invocation_failure(*, invocation_id, phase, outcome, code=None, error=None) -> None:
     """Never retain exception messages, tracebacks, request data, or provider identities."""
     with suppress(Exception):
         if type(phase) is not str or phase not in _PHASES:
@@ -45,3 +47,12 @@ def report_invocation_failure(*, invocation_id, phase, outcome, code=None) -> No
             outcome,
             provider_failure_code_or_none(code) or "unavailable",
         )
+        if isinstance(error, Exception):
+            from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
+
+            families, sites, database_errors = failure_evidence(error)
+            _LOGGER.warning(
+                "provider_invocation_host_failure invocation=%s phase=%s "
+                "exception_families=%s host_sites=%s database_errors=%s",
+                correlation, phase, families, sites, database_errors,
+            )

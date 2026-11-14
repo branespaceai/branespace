@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocations.queries import (
@@ -195,6 +195,100 @@ class BoundProviderConnectionContextTests(unittest.TestCase):
 
 
 class CapturedConnectionValidationTests(unittest.TestCase):
+    def test_native_custody_preserves_one_owned_guard_and_post_vault_revocation(self):
+        from branespace.plugin_api.model_context import (
+            ModelContextFacts,
+            prepared_native_model_request,
+        )
+
+        self.resolve(self.record())
+        allowed, calls, released = [True], [], []
+
+        def guard():
+            calls.append(allowed[0])
+            return allowed[0]
+
+        def read_secret(_):
+            allowed[0] = False
+            return SecretValue("synthetic-secret")
+
+        def handle(request, context):
+            context.consume_prepared_model_request(request.payload)
+            connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+            released.append(connection.require_secret("api_key"))
+            return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            preparation, request = invocation_inputs(Path(directory))
+            preparation.capability_name = "model.infer"
+            request = replace(request, capability_name="model.infer", selected_capability_name="model.infer")
+            native = prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=ModelContextFacts("fixture", context_window_tokens=1000),
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+            result = _invoke_provider_handler_membrane(
+                preparation=preparation, request_envelope=request,
+                handler_ref=ProviderHandlerReference(
+                    provider_id=PROVIDER_ID, provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    capability_name="model.infer", handler=handle,
+                ),
+                plugin_source_roots=(), vault=SimpleNamespace(read_secret=read_secret),
+                operation_authority_guard=guard,
+                connection_record_validator=connection_queries._ConnectionValidationAuthority(
+                    guard, lambda _: None,
+                ),
+                native_model_request=native, provider_exception_is_outcome_unknown=True,
+            )
+        self.assertEqual(calls, [True, True, True, False])
+        self.assertEqual(released, [])
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+
+    def test_owned_connection_guard_is_fresh_once_per_release_and_preserves_other_guard(self):
+        approved = self.record()
+        self.resolve(approved)
+        for same_guard in (True, False):
+            with self.subTest(same_guard=same_guard):
+                checks, outer_checks = [], []
+
+                def guard(checks=checks):
+                    checks.append(True)
+                    return True
+
+                def outer(outer_checks=outer_checks):
+                    outer_checks.append(True)
+                    return True
+
+                validator = connection_queries._ConnectionValidationAuthority(guard, lambda _: None)
+                vault = SimpleNamespace(read_secret=lambda _: SecretValue("synthetic-secret"))
+                context = self.context(validator, vault, guard if same_guard else outer)
+                self.addCleanup(context._invalidate_operation_scope)
+                connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+                self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
+                self.assertEqual(len(checks), 3)  # connection, before vault, after vault
+                self.assertEqual(len(outer_checks), 0 if same_guard else 2)
+
+    def test_owned_guard_denies_revocation_during_vault_read(self):
+        approved = self.record()
+        self.resolve(approved)
+        allowed, reads = [True], []
+
+        def guard():
+            return allowed[0]
+
+        def read(reference):
+            reads.append(reference)
+            allowed[0] = False
+            return SecretValue("synthetic-secret")
+
+        validator = connection_queries._ConnectionValidationAuthority(guard, lambda _: None)
+        context = self.context(validator, SimpleNamespace(read_secret=read), guard)
+        self.addCleanup(context._invalidate_operation_scope)
+        connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+        with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
+            connection.require_secret("api_key")
+        self.assertEqual(len(reads), 1)
+
     def record(self):
         return ConnectionRecord(
             connection_id="conn_" + "a" * 32,
@@ -210,17 +304,13 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         )
 
     def resolve(self, record):
-        self.enterContext(
-            patch.object(
-                connection_queries,
-                "resolve_activated_connection_type",
-                return_value=SimpleNamespace(plugin_id=PROVIDER_PLUGIN_ID),
-            )
-        )
+        self.enterContext(patch.object(connection_queries, "connection_storage", return_value=MagicMock()))
+        self.enterContext(patch.object(connection_queries, "resolve_activated_connection_type_in_session",
+            return_value=SimpleNamespace(plugin_id=PROVIDER_PLUGIN_ID)))
         return self.enterContext(
             patch.object(
                 connection_queries,
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 return_value=SimpleNamespace(
                     available=True, connection=connection_record_result(record)
                 ),
@@ -229,6 +319,7 @@ class CapturedConnectionValidationTests(unittest.TestCase):
 
     def context(self, validator, vault, guard=lambda: True):
         return ProviderInvocationContext(
+            storage_provider=MagicMock(),
             app_home=Path("/synthetic-unused"),
             plugin_source_roots=(),
             selected_provider_plugin_id=PROVIDER_PLUGIN_ID,

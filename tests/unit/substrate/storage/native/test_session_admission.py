@@ -476,3 +476,94 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
                 self.assertEqual(
                     require(self.connection, **self.pins(expected_history=current)), current
                 )
+
+    @contextmanager
+    def oracle_statistics(self, *, owned=True):
+        from branespace.data_layer.oracle.database.connection import (
+            OracleConnectionOwner,
+            OracleDestination,
+        )
+        from branespace.data_layer.oracle.substrate import statistics
+
+        destination = OracleDestination(
+            "127.0.0.1", 1521, "fixture", "FIXTURE", "FIXTURE", lambda: "unused",
+            local_tcp=True,
+        )
+        resource_owner = OracleConnectionOwner(
+            destination, expected_revision=self.revision, expected_history=self.history,
+        ) if owned else None
+        if resource_owner is not None:
+            self.addCleanup(resource_owner.close)
+        repository = statistics.OracleNativeStatsRepository(
+            destination, expected_identity=self.identity, expected_revision=self.revision,
+            expected_history=self.history, connection_owner=resource_owner,
+        )
+        owner, acquired = _SnapshotOwner(self.connection), []
+
+        def acquire(connection, transactions, **pins):
+            self.assertIs(transactions, owner)
+            owner.require_readable(connection)
+            acquired.append(dict(pins))
+            return read_current_admission(connection, **pins)
+
+        with patch.object(statistics, "read_current_admission", acquire, create=True):
+            yield repository, owner, acquired, statistics
+
+    def test_owned_statistics_acquires_fresh_pins_and_refuses_later_schema_change(self):
+        with (
+            self.oracle_statistics() as (repository, owner, acquired, statistics),
+            patch.object(statistics, "require_selected_revision", side_effect=AssertionError(
+                "Ordinary statistics replayed the full provider audit"
+            )),
+        ):
+            for _ in range(2):
+                repository._require_identity(self.connection, transactions=owner)
+            self.assertEqual((owner.opened, owner.settled), (2, 2))
+            self.assertEqual(acquired, [dict(
+                expected_identity=self.identity, expected_revision=self.revision,
+                expected_history=self.history,
+            )] * 2)
+            self.connection.execute("UPDATE core_schema_current SET complete=0")
+            self.connection.commit()
+            before = self.connection.total_changes
+            with self.assertRaises(CoreStorageUnavailable):
+                repository._require_identity(self.connection, transactions=owner)
+            self.assertEqual(len(acquired), 3)
+            self.assertEqual(self.connection.total_changes, before)
+            self.assertFalse(self.connection.in_transaction)
+
+    def test_owned_statistics_rejects_changed_identity_revision_and_history(self):
+        other = replace(self.identity, initialization_id=str(uuid4()))
+        variants = (
+            ("_identity", other),
+            ("_revision", replace(self.revision, revision=2)),
+            ("_history", CoreHistoryAdmission(other, other.history_id)),
+        )
+        with (
+            self.oracle_statistics() as (repository, owner, acquired, _),
+            sqlite_read_snapshot(self.connection),
+        ):
+            repository._require_identity(self.connection, transactions=owner)
+            for attribute, value in variants:
+                with (
+                    self.subTest(pin=attribute), patch.object(repository, attribute, value),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    repository._require_identity(self.connection, transactions=owner)
+            self.assertEqual((owner.opened, owner.settled), (0, 0))
+            self.assertEqual(len(acquired), 4)
+            self.assertTrue(self.connection.in_transaction)
+
+    def test_unowned_statistics_retains_independent_full_audit(self):
+        with (
+            self.oracle_statistics(owned=False) as (repository, owner, acquired, statistics),
+            patch.object(
+                statistics, "require_selected_revision", side_effect=CoreStorageUnavailable(
+                    "Full audit unavailable"
+                ),
+            ) as audit,
+        ):
+            with self.assertRaises(CoreStorageUnavailable):
+                repository._require_identity(self.connection, transactions=owner)
+            audit.assert_called_once_with(self.connection, self.revision, transactions=owner)
+            self.assertEqual(acquired, [])

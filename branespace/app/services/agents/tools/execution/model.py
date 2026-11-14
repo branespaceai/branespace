@@ -449,7 +449,13 @@ class _BoundFunctionToolModel:
                 artifacts=artifacts,
                 read_steering_inputs=read_steering_inputs,
             )
-        if self.artifact_custody is not None and artifacts is not None:
+        # Empty local membership releases no artifact bytes or provenance.
+        # Recheck it at every boundary; acquired/disclosed inputs still use
+        # their full authority path. Model/Run checks below remain mandatory.
+        if (
+            self.artifact_custody is not None and artifacts is not None
+            and (artifacts or self.artifact_custody.has_model_inputs)
+        ):
             with self._storage.read("model_artifact_currentness") as phase:
                 try:
                     self.artifact_custody.require_model_inputs_current(
@@ -570,7 +576,9 @@ class _BoundFunctionToolModel:
             )
 
         artifacts = self.artifacts
-        if self.artifact_custody is not None:
+        if self.artifact_custody is not None and (
+            artifacts or self.artifact_custody.has_model_inputs
+        ):
             with self._storage.write("model_artifact_inputs") as phase:
                 scope = phase.scope
                 require_move(phase, move)
@@ -801,7 +809,8 @@ class _BoundFunctionToolModel:
                 pre_handler_check=pre_handler,
                 operation_authority_guard=authority_guard,
                 native_model_request=None if native is None else native.native_request,
-                connection_record_validator=validate_connection,
+                connection_record_validator=(validate_connection if native is None else
+                    native.connection_validator(authority_guard, fallback=validate_connection)),
             )
         except BaseException:
             report_invocation_failure(

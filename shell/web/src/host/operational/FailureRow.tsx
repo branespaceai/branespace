@@ -75,7 +75,7 @@ export function FailureRow(props: {
         />
         <FailureActionButton label={props.dismissed ? "Restore warning" : "Dismiss"}
           icon={props.dismissed ? "reset" : "close"}
-          description={props.dismissed ? "Show this warning again in this tab." : "Hide this warning in this tab. The issue stays unresolved."}
+          description={props.dismissed ? "Show this warning in the attention list and System badge." : "Dismiss this warning from the attention list and System badge. The issue stays unresolved."}
           accessibleLabel={`${props.dismissed ? "Restore" : "Dismiss"} warning: ${props.failure.title}`}
           onClick={() => props.dismissed ? props.onRestore() : props.onDismiss()}
         />

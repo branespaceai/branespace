@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
+from enum import Enum
+from types import MappingProxyType
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_manifests import (
@@ -43,7 +45,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     validate_runtime_artifact_paths,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, to_json_compatible
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import TransactionManager
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
@@ -205,14 +207,56 @@ class PluginRuntimeArtifactPhaseResult:
         )
 
 
+def _manifest_witness(value):
+    kind = type(value)
+    if value is None or kind in (str, int, bool, float) or isinstance(value, Enum):
+        return kind, value
+    if kind in (dict, MappingProxyType):
+        return kind, tuple((key, _manifest_witness(item)) for key, item in value.items())
+    if kind in (tuple, FrozenJsonArray):
+        return kind, tuple(_manifest_witness(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return kind, tuple((item.name, _manifest_witness(getattr(value, item.name)))
+                           for item in fields(value))
+    raise TypeError("Manifest witness contains unsupported metadata.")
+
+
+def _manifest_matches(witness, value):
+    kind, expected = witness
+    if type(value) is not kind:
+        return False
+    if value is None or kind in (str, int, bool, float) or isinstance(value, Enum):
+        return value == expected
+    if kind in (dict, MappingProxyType):
+        return len(value) == len(expected) and all(
+            key in value and _manifest_matches(item, value[key]) for key, item in expected
+        )
+    if kind in (tuple, FrozenJsonArray):
+        actual = value if kind is tuple else object.__getattribute__(value, "_values")
+        return type(actual) is tuple and len(actual) == len(expected) and all(
+            _manifest_matches(item, other) for item, other in zip(expected, actual, strict=True)
+        )
+    return all(_manifest_matches(item, object.__getattribute__(value, name))
+               for name, item in expected)
+
+
 def manifest_contract_digest(manifest: PluginManifest) -> str:
+    # The cache belongs to this inert value, not a process-global authority map.
+    # Witness comparison detects even frozen DTO/backing-array mutation; callers
+    # cannot make an old digest describe different declarations.
+    memo = getattr(manifest, "_contract_digest_memo", None)
+    if type(memo) is tuple and len(memo) == 2 and _manifest_matches(memo[0], manifest):
+        return memo[1]
     payload_json = json.dumps(
         manifest_contract_payload(manifest),
         allow_nan=False,
         separators=(",", ":"),
         sort_keys=True,
     )
-    return "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+    result = "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+    if type(manifest) is PluginManifest:
+        object.__setattr__(manifest, "_contract_digest_memo", (_manifest_witness(manifest), result))
+    return result
 
 
 def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:

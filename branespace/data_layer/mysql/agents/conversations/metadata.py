@@ -16,7 +16,6 @@ from branespace.data_layer.mysql.agents.conversations.queries import (
     SELECT_SESSION,
 )
 from branespace.data_layer.mysql.database.statements import execute, row, rows
-from branespace.data_layer.mysql.extensions.runtime import _type_key
 from branespace.data_layer.mysql.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
 from branespace.data_layer.mysql.substrate.events import _event
@@ -51,6 +50,7 @@ class MySQLConversationMetadataStore:
 
     def read_context_operation_candidates(self, **values):
         parameters = context_operation_parameters(**values)
+        summaries = parameters.pop("context_summaries")
         fields = (
             ("conversation_id", "context_conversation"),
             ("model_target.provider_id", "context_provider"),
@@ -81,9 +81,15 @@ class MySQLConversationMetadataStore:
                 )
         if parameters["context_before"] is not None:
             predicates.append("sequence < %(context_before)s")
+        if summaries:
+            from branespace.data_layer.agent_custody.inputs.context_operations import (
+                summary_candidate_predicate,
+            )
+
+            predicates.append(summary_candidate_predicate("mysql"))
         records = rows(
             self._connection,
-            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events WHERE "
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events context_operation WHERE "
             + " AND ".join(predicates)
             + " ORDER BY sequence DESC LIMIT %(context_limit)s",
             parameters,
@@ -93,49 +99,15 @@ class MySQLConversationMetadataStore:
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
     ) -> tuple[int, int]:
-        values = {
-            f"kind_{index}": require_non_empty("event_type", value)
-            for index, value in enumerate(event_types)
-        }
-        predicate = (
-            "event_type IN (" + ",".join("%(" + name + ")s" for name in values) + ")"
-            if values
-            else "1=0"
-        )
-        values |= {
-            "feedback": require_non_empty("feedback_event_type", feedback_event_type),
-            "job_type": require_non_empty("projection_job_type", projection_job_type),
-        }
-        values["job_type_key"] = _type_key(values["job_type"])
-        result = row(
+        from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
+
+        return read_watermarks(
             self._connection,
-            (
-                f"SELECT (SELECT COALESCE(MAX(sequence),0) FROM events WHERE "
-                f"{predicate}"
-                f") AS corpus_revision, (SELECT COALESCE(MAX(sequence),0) FROM events WHERE "
-                f"event_type=%(feedback)s) AS feedback_revision, (SELECT "
-                f"COALESCE(MAX(e.sequence),0) FROM events e JOIN jobs j ON j.id=(CASE WHEN "
-                f"CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(e.payload_json, "
-                f"'$.job_id')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') "
-                f"THEN (JSON_UNQUOTE(JSON_EXTRACT(e.payload_json, '$.job_id')) COLLATE "
-                f"utf8mb4_0900_bin) END)<=36 THEN CASE WHEN "
-                f"(JSON_TYPE(JSON_EXTRACT(e.payload_json, '$.job_id')) COLLATE "
-                f"utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN "
-                f"(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json, '$.job_id')) COLLATE "
-                f"utf8mb4_0900_bin) END END) WHERE e.source='kernel.runtime' AND ((CASE "
-                f"(JSON_TYPE(JSON_EXTRACT(e.payload_json, '$.job_id')) COLLATE "
-                f"utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN "
-                f"'number' WHEN 'DECIMAL' THEN 'number' ELSE "
-                f"LOWER((JSON_TYPE(JSON_EXTRACT(e.payload_json, '$.job_id')) COLLATE "
-                f"utf8mb4_0900_bin)) END)='string') AND e.event_type IN "
-                f"('kernel.job.created','kernel.job.state_changed') AND "
-                f"j.job_type_key=%(job_type_key)s AND STRCMP(j.job_type,%(job_type)s)=0) AS "
-                f"projection_revision FROM dual"
-            ),
-            values,
+            dialect="mysql",
+            event_types=event_types,
+            feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type,
         )
-        non_feedback = max(result["corpus_revision"], result["projection_revision"])
-        return max(non_feedback, result["feedback_revision"]), non_feedback
 
     def latest_metadata_events(self, conversation_id: str):
         return tuple(

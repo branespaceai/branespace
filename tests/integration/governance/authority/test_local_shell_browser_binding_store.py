@@ -77,6 +77,34 @@ class LocalShellBrowserBindingStoreTests(unittest.TestCase):
             [(row["binding_id"], row["last_used_at"]) for row in rows], [(BINDING_ID, None)]
         )
 
+    def test_operation_snapshot_joins_pairing_and_rejects_revocation_or_retired_scope(self):
+        from unittest.mock import patch
+
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.services.governance.local_access.browser_bindings.authority_gate import (
+            BrowserBindingAuthorityGate,
+        )
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        selected = self.enterContext(select_core_storage(self.app_home))
+        provider, store = selected.conversation_storage(), selected.browser_binding_storage()
+        store.register(_registration(), active_binding_limit=16)
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
+            pass
+        gate = BrowserBindingAuthorityGate(store=store, installation_id=INSTALLATION_ID,
+                                          shell_origin=SHELL_ORIGIN, expected_history=history)
+        counter = StorageVisitCounter()
+        with counter.capture(), patch.object(store, "get", side_effect=AssertionError("separate visit")):
+            with (provider.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _)):
+                self.assertTrue(gate.allows_in_storage(BINDING_ID, session))
+            self.assertFalse(gate.allows_in_storage(BINDING_ID, session))
+        self.assertEqual(counter.snapshot()["visits"], 1)
+        store.revoke(LocalShellBrowserBindingRevocation(BINDING_ID, REVOCATION_REQUEST_ID, "key_lost"))
+        with (provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            self.assertFalse(gate.allows_in_storage(BINDING_ID, session))
+
     def test_conflicting_idempotency_identity_and_transactional_quota_fail_closed(self) -> None:
         self.store.register(_registration(), active_binding_limit=1)
 

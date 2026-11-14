@@ -5,10 +5,12 @@ scan; work selection and every authority check stay in the existing consumers.
 There is no database lease or permission decision in the published value.
 """
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from threading import Condition, Event, Thread
+from time import monotonic
 
-from branespace.kernel.domain.agents.scheduling.contract import timestamp
+from branespace.kernel.domain.agents.scheduling.contract import timestamp, utc_time
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import AgentWorkAvailability
 
@@ -19,12 +21,29 @@ class AgentWorkPolling:
         self._condition, self._stop = Condition(), Event()
         self._thread = None
         self._sequence = 0
+        self._pending_sequence = 0
         self._value = None
+        self._relevance_listeners = set()
         self._observing = False
         self._hold = None
+        self._wake = Event()
+        self._changes = (provider.local_changes
+            if hasattr(type(provider), "local_changes") else None)
+        self._unsubscribe = (None if self._changes is None
+            else self._changes.subscribe(self._wake.set))
 
-    def subscribe(self):
-        return _Subscription(self)
+    def subscribe(self, kind="all"):
+        if kind not in {"all", "pending"}:
+            raise ValueError("Unknown work observation consumer.")
+        return _Subscription(self, kind)
+
+    def subscribe_relevance(self, callback):
+        with self._condition:
+            self._relevance_listeners.add(callback)
+        def remove():
+            with self._condition:
+                self._relevance_listeners.discard(callback)
+        return remove
 
     def start(self):
         with self._condition:
@@ -34,19 +53,42 @@ class AgentWorkPolling:
             self._thread.start()
 
     def _run(self):
+        reconciliation_at = 0.0
         try:
             while not self._stop.is_set():
-                self._observe()
-                self._stop.wait(0.5)
+                # Clear before reading: a commit during the read must cause a
+                # further observation, including one that races its cleanup.
+                self._wake.clear()
+                reconcile = monotonic() >= reconciliation_at
+                if reconcile:
+                    reconciliation_at = monotonic() + 10.0
+                if not self._observe(reconcile=reconcile):
+                    # A consumed commit signal must survive one transient read
+                    # failure. Retry once, then keep the normal reconciliation
+                    # bound during a persistent outage; never busy-poll it.
+                    if self._stop.wait(0.1):
+                        break
+                    self._observe(reconcile=reconcile)
+                self._wake.wait(self._delay(reconciliation_at))
         finally:
             with self._condition:
                 self._stop.set()
                 self._publish(None)
 
-    def _observe(self):
+    def _delay(self, reconciliation_at):
+        delay = max(0.0, reconciliation_at - monotonic())
+        with self._condition:
+            value = self._value
+        if value is not None and value.next_due_at is not None:
+            due = (utc_time(value.next_due_at) - datetime.now(UTC)).total_seconds()
+            if due > 0:
+                delay = min(delay, due)
+        return delay
+
+    def _observe(self, *, reconcile=False):
         with self._condition:
             if self._stop.is_set() or self._hold is not None:
-                return
+                return True
             self._observing = True
         value = None
         try:
@@ -58,11 +100,30 @@ class AgentWorkPolling:
             # old negative hint. Their ordinary error/settlement handling owns it.
             pass
         finally:
+            changed = False
+            if reconcile and self._changes is not None:
+                changed = self._changes.reconcile(None if value is None else value.change_clock)
             with self._condition:
                 self._observing = False
-                self._publish(value if self._hold is None and not self._stop.is_set() else None)
+                value = value if self._hold is None and not self._stop.is_set() else None
+                previous = self._value
+                wake_relevance = (value is None or previous is None
+                    or value.relevance_revision is None
+                    or value.relevance_revision != previous.relevance_revision
+                    or reconcile and (changed or self._changes is None))
+                callbacks = tuple(self._relevance_listeners)
+                self._publish(value, force=reconcile)
+            for callback in callbacks:
+                with suppress(Exception):
+                    callback(wake_relevance, reconcile=reconcile)
+        return value is not None
 
-    def _publish(self, value):
+    def _publish(self, value, *, force=False):
+        previous = self._value
+        if (force or value is None or previous is None or value.pending_revision is None
+                or value.pending_revision != previous.pending_revision
+                or value.pending_inputs != previous.pending_inputs):
+            self._pending_sequence += 1
         self._value = value
         self._sequence += 1
         self._condition.notify_all()
@@ -73,6 +134,7 @@ class AgentWorkPolling:
                 raise RuntimeError("Agent polling update pause is unavailable.")
             self._hold = hold = object()
             self._publish(None)
+            self._wake.set()
             return hold
 
     def _require_hold(self, hold):
@@ -88,27 +150,36 @@ class AgentWorkPolling:
         with self._condition:
             self._require_hold(hold)
             self._hold = None
+            self._wake.set()
 
     def stop(self):
         with self._condition:
             self._stop.set()
             self._publish(None)
+            self._wake.set()
         if self._thread is not None:
             self._thread.join(5)
             if self._thread.is_alive():
                 raise RuntimeError("Agent polling has not released storage custody.")
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
 
 
 class _Subscription:
-    def __init__(self, owner):
-        self._owner, self._sequence = owner, 0
+    def __init__(self, owner, kind):
+        self._owner, self._kind, self._sequence = owner, kind, 0
+
+    def _current_sequence(self):
+        return (self._owner._pending_sequence if self._kind == "pending"
+                else self._owner._sequence)
 
     def read(self):
         owner = self._owner
         with owner._condition:
-            owner._condition.wait_for(lambda: owner._sequence != self._sequence
+            owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
                 or owner._stop.is_set() or owner._hold is not None)
-            self._sequence = owner._sequence
+            self._sequence = self._current_sequence()
             value = owner._value
             if value is None or owner._stop.is_set() or owner._hold is not None:
                 raise CoreStorageUnavailable("Agent work observation is unavailable.")

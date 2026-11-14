@@ -11,7 +11,6 @@ from branespace.data_layer.sqlite.substrate.events.store import (
     EVENT_READ_FAILED_REASON,
     EventReadError,
 )
-from branespace.kernel.domain.substrate.events import require_non_empty
 
 
 def read_corpus_revision_watermarks(
@@ -33,41 +32,12 @@ def read_corpus_revision_watermarks(
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
 
 
-def corpus_revision_watermarks(
-    connection: sqlite3.Connection,
-    *,
-    event_types: tuple[str, ...],
-    feedback_event_type: str,
-    projection_job_type: str,
-) -> tuple[int, int]:
-    """Return (overall, non-feedback) from one SQLite statement snapshot.
+def corpus_revision_watermarks(connection, *, event_types, feedback_event_type, projection_job_type) -> tuple[int, int]:
+    from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
 
-    Separate connection reads could misclassify a concurrent deletion followed
-    by feedback as feedback-only. The aggregate and its partition must share
-    one snapshot, even when their event sequences are far apart.
-    """
-    normalized = tuple(require_non_empty("event_type", value) for value in event_types)
-    placeholders = ", ".join("?" for _ in normalized)
-    feedback_event_type = require_non_empty("feedback_event_type", feedback_event_type)
-    projection_job_type = require_non_empty("projection_job_type", projection_job_type)
     try:
-        row = connection.execute(
-            f"""
-                SELECT
-                    (SELECT COALESCE(MAX(sequence), 0) FROM events
-                     WHERE event_type IN ({placeholders})) AS corpus_revision,
-                    (SELECT COALESCE(MAX(sequence), 0) FROM events
-                     WHERE event_type = ?) AS feedback_revision,
-                    (SELECT COALESCE(MAX(e.sequence), 0)
-                     FROM events e
-                     JOIN jobs j ON j.id = json_extract(e.payload_json, '$.job_id')
-                     WHERE e.source = 'kernel.runtime'
-                       AND e.event_type IN ('kernel.job.created', 'kernel.job.state_changed')
-                       AND j.job_type = ?) AS projection_revision
-                """,
-            (*normalized, feedback_event_type, projection_job_type),
-        ).fetchone()
+        return read_watermarks(connection, dialect="sqlite",
+            event_types=event_types, feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type)
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
-    non_feedback = max(int(row["corpus_revision"]), int(row["projection_revision"]))
-    return max(non_feedback, int(row["feedback_revision"])), non_feedback

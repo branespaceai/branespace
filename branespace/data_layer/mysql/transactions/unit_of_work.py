@@ -16,6 +16,7 @@ from branespace.data_layer.mysql.database.change_tracking import (
 )
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
+from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
@@ -265,6 +266,7 @@ class MySQLUnitOfWork:
         self._structural_profile_candidate = key, profile
         return profile
 
+    @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._readonly:

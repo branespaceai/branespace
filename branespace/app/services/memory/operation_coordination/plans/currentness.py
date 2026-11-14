@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import (
     dataclass,
     field,
@@ -27,8 +28,8 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+    _retain_published_runtime_participant,
 )
 from branespace.app.services.governance.permissions.storage import permission_read_session
 from branespace.app.services.memory.operation_contracts.bindings import (
@@ -136,6 +137,7 @@ def _capture_memory_provider_runtime_currentness(
     source: _MemorySourceEvidence,
     evidence: _MemoryProviderRuntimeEvidence,
     mounted_runtime=None,
+    host_observations=None,
 ) -> _MemoryProviderRuntimeCurrentness:
     if type(source) is not _MemorySourceEvidence:
         raise _plan_unavailable()
@@ -194,7 +196,7 @@ def _capture_memory_provider_runtime_currentness(
         _handler_callable=object.__getattribute__(evidence.handler, "handler"),
         _runtime_route=route,
     )
-    published = _capture_published_runtime_participant(
+    published = _retain_published_runtime_participant(
         mounted_runtime=mounted_runtime,
         home=app_home,
         plugin_source_roots=roots,
@@ -213,10 +215,12 @@ def _capture_memory_provider_runtime_currentness(
             currentness, _source_discovery=discovery
         )
         currentness = replace(currentness, _published=(published, prepared_source, discovery))
-    _revalidate_memory_provider_runtime_currentness(
-        runtime_snapshot=runtime_snapshot,
-        currentness=currentness,
-    )
+    with (nullcontext(None) if host_observations is None
+          else host_observations.host_runtime((published,))) as observed:
+        _revalidate_memory_provider_runtime_currentness(
+            runtime_snapshot=runtime_snapshot, currentness=currentness,
+            runtime_observation=observed,
+        )
     return currentness
 
 
@@ -332,6 +336,7 @@ def _capture_memory_retention_inference_currentness(
     provider_currentness: _MemoryProviderRuntimeCurrentness,
     owner_activation: ActivatedPluginManifestDigest,
     dependency: MemoryRetentionInferenceDependency,
+    runtime_observation=None,
 ) -> _MemoryRetentionInferenceCurrentness:
     if type(dependency) is not MemoryRetentionInferenceDependency:
         raise _plan_unavailable()
@@ -370,6 +375,7 @@ def _capture_memory_retention_inference_currentness(
             owner_activation=owner_activation,
             dependency=dependency,
             currentness=currentness,
+            runtime_observation=runtime_observation,
         )
         return currentness
     except MemoryOperationPlanError:

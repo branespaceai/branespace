@@ -59,12 +59,13 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
             _require_read_participants=lambda: None,
         )
 
-    def run_phase(self, confirm, completed):
+    def run_phase(self, confirm, completed, *, defer_unstarted=False):
         with sqlite_observation_phase(
             self.session,
             lambda scope: (self.observation, "validated facts"),
             confirm,
             writer=True,
+            defer_unstarted=defer_unstarted,
         ) as (scope, facts):
             self.scope = scope
             self.connection.execute("INSERT INTO witness VALUES('owner',1)")
@@ -111,7 +112,9 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
             ),
             self.assertRaises(TransactionAdmissionBusy),
         ):
-            self.run_phase(lambda cursor: self.fail("confirmation ran"), completed)
+            self.run_phase(
+                lambda cursor: self.fail("confirmation ran"), completed, defer_unstarted=True
+            )
         self.assertEqual(completed, [])
         self.assertFalse(self.connection.in_transaction)
         self.assertIsNone(self.transactions._storage_phase)

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,7 +57,9 @@ def verify_selected_operational_read_phase(case, provider, home):
     endpoint = AppOperationalEndpoint(
         storage_provider=provider, app_home=home, expected_history=history
     )
-    case.assertEqual(endpoint.status()["failures"], [])
+    initial_status = endpoint.status()
+    case.assertEqual(initial_status["failures"], [])
+    case.assertEqual(endpoint.status()["projection"], initial_status["projection"])
     with operational_storage(
         provider=provider, readonly=True, expected_history=history
     ) as owner, owner.snapshot():
@@ -73,6 +77,8 @@ def verify_selected_operational_read_phase(case, provider, home):
             failure = service.observe_failure(observation, scope=scope)
     for _ in range(2):
         result = endpoint.status()
+        case.assertEqual(result["projection"]["history_id"], initial_status["projection"]["history_id"])
+        case.assertGreater(result["projection"]["revision"], initial_status["projection"]["revision"])
         case.assertEqual(result["unresolved_count"], 1)
         case.assertEqual(result["failures"][0]["id"], failure.failure_id)
         case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 1)
@@ -85,6 +91,19 @@ def verify_selected_operational_read_phase(case, provider, home):
             )
     case.assertEqual(endpoint.status()["unresolved_count"], 0)
     case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 2)
+    # Scope selection remains exact on every engine, including binary case.
+    observations = tuple(replace(observation, problem_key=f"scope-problem-{index}", **changed)
+        for index, changed in enumerate(({}, {"plugin_id": "FIXTURE.plugin"},
+            {"operation": "plugin.runtime.other"}, {"scope_id": "other-scope"})))
+    with provider.session() as session:
+        service, transactions, _ = service_for_session(session, expected_history=history)
+        with transactions.transaction() as scope:
+            failures = tuple(service.observe_failure(item, scope=scope) for item in observations)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        for item, failure in zip(observations, failures, strict=True):
+            case.assertEqual(session.operational_failures.list_active_for_scope(
+                operation=item.operation, scope_id=item.scope_id, plugin_id=item.plugin_id, limit=1,
+            ), (failure,))
 
 
 def verify_operational_readiness_rows(case, provider):
@@ -103,6 +122,7 @@ def verify_operational_readiness_rows(case, provider):
             detached["active_count"] = 999
             store.require_ready()
             case.assertEqual(store.active_count(), 0)
+            case.assertEqual(store.projection_revision(), detached["event_sequence"])
             case.assertEqual(store.list_active(), ())
             case.assertEqual(read.call_count, 1)
             foreign = type(store)(object(), store._transactions)
@@ -204,6 +224,31 @@ class OperationalStatusTests(unittest.TestCase):
                 resolves=resolves,
             )
 
+    def test_scope_lookup_work_is_independent_of_unrelated_active_failures(self):
+        from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
+        failure = self.observe()
+        native = native_sqlite_connection(self.connection)
+
+        def observed():
+            steps = []
+            native.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            try:
+                found = self.store.list_active_for_scope(operation=self.observation.operation,
+                    scope_id=self.observation.scope_id, plugin_id=self.observation.plugin_id)
+            finally:
+                native.set_progress_handler(None, 0)
+            self.assertEqual(found, (failure,))
+            return len(steps) * 100
+
+        before = observed()
+        with self.transactions.transaction() as scope:
+            for index in range(1000):
+                self.service.observe_failure(replace(self.observation,
+                    problem_key=f"unrelated-problem-{index}", scope_id=f"unrelated-scope-{index}"),
+                    scope=scope)
+        self.assertLessEqual(observed(), before + 1000)
+
     def test_new_recovery_options_preserve_the_old_unknown_fact_and_replay(self):
         original = replace(self.observation, outcome="outcome_unknown", actions=())
         first = self.observe(original)
@@ -229,6 +274,9 @@ class OperationalStatusTests(unittest.TestCase):
     def test_empty_status_and_paginated_active_counts_use_current_canonical_facts(self):
         endpoint = self.endpoint()
         empty = endpoint.status()
+        self.assertEqual(empty["projection"]["revision"], 0)
+        self.assertEqual(len(empty["projection"]["history_id"]), 64)
+        self.assertEqual(endpoint.status()["projection"], empty["projection"])
         self.assertEqual(
             (empty["mode"], empty["unresolved_count"], empty["failures"]), ("normal", 0, [])
         )
@@ -238,6 +286,9 @@ class OperationalStatusTests(unittest.TestCase):
         ]
         first = endpoint.status(limit=2)
         second = endpoint.status(after=first["next_cursor"], limit=2)
+        self.assertEqual(first["projection"], second["projection"])
+        self.assertEqual(first["projection"]["history_id"], empty["projection"]["history_id"])
+        self.assertGreater(first["projection"]["revision"], empty["projection"]["revision"])
         self.assertEqual((first["mode"], first["unresolved_count"]), ("alternate", 3))
         self.assertEqual(second["unresolved_count"], 3)
         self.assertEqual(
@@ -254,6 +305,7 @@ class OperationalStatusTests(unittest.TestCase):
                     scope=scope,
                 )
         self.assertEqual(endpoint.status()["mode"], "normal")
+        self.assertGreater(endpoint.status()["projection"]["revision"], first["projection"]["revision"])
         self.assertEqual(self.endpoint().status()["unresolved_count"], 0)
 
     def test_reporting_revision_change_withholds_the_read_status(self):
@@ -461,16 +513,15 @@ class OperationalStatusTests(unittest.TestCase):
                 record_observation(self.home, self.observation, storage_provider=provider)
             )
         marker = self.home / "operational-status-unavailable"
-        self.assertEqual(marker.read_bytes(), b"")
+        self.assertEqual(json.loads(marker.read_bytes())["stage"], "observation")
+        self.assertNotIn("private-provider-error-token", marker.read_text())
         self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.events.list_events(), before)
         for _ in range(2):
-            with self.assertRaises(OperationalStatusUnavailable):
-                self.endpoint().status()
+            self.assertEqual(self.endpoint().status()["mode"], "incomplete")
         with self.transactions.transaction():
             self.store.rebuild()
-        with self.assertRaises(OperationalStatusUnavailable):
-            self.endpoint().status()
+        self.assertEqual(self.endpoint().status()["mode"], "incomplete")
 
     def test_busy_prior_lookup_recovers_http_status_without_writing_or_restarting(self):
         endpoint = self.endpoint()
@@ -478,8 +529,11 @@ class OperationalStatusTests(unittest.TestCase):
         with (
             _client(endpoint) as client,
             patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0),
+            closing(sqlite3.connect(self.path)) as blocker,
         ):
-            self.connection.execute("BEGIN EXCLUSIVE")
+            # A competing database connection owns the lock; managed sessions
+            # correctly reject raw transaction commands outside their owner.
+            blocker.execute("BEGIN EXCLUSIVE")
             try:
                 self.assertIsNone(
                     read_active_failure(
@@ -491,7 +545,7 @@ class OperationalStatusTests(unittest.TestCase):
                 self.assertEqual(unavailable.status_code, 503, unavailable.text)
                 self.assertEqual(unavailable.headers["cache-control"], "no-store")
             finally:
-                self.connection.rollback()
+                blocker.rollback()
             restored = client.get(STATUS, headers=AUTHORIZATION)
             self.assertEqual(restored.status_code, 200, restored.text)
             self.assertEqual(restored.json()["mode"], "normal")
@@ -502,8 +556,11 @@ class OperationalStatusTests(unittest.TestCase):
     def test_lost_publication_after_busy_lookup_still_withholds_normal(self):
         endpoint = self.endpoint()
         before = self.events.list_events()
-        with patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0):
-            self.connection.execute("BEGIN EXCLUSIVE")
+        with (
+            patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0),
+            closing(sqlite3.connect(self.path)) as blocker,
+        ):
+            blocker.execute("BEGIN EXCLUSIVE")
             try:
                 self.assertIsNone(
                     read_active_failure(
@@ -519,18 +576,19 @@ class OperationalStatusTests(unittest.TestCase):
                     )
                 )
             finally:
-                self.connection.rollback()
+                blocker.rollback()
         # A healthy read cannot prove that the failed publication was recovered.
         self.assertIsNone(
             read_active_failure(
                 self.observation.problem_key, storage_provider=sqlite_storage_provider(self.home)
             )
         )
-        self.assertEqual((self.home / "operational-status-unavailable").read_bytes(), b"")
+        marker = json.loads((self.home / "operational-status-unavailable").read_bytes())
+        self.assertEqual(marker["stage"], "observation")
+        self.assertEqual(marker["report_digest"], self.observation.receipt_id)
         self.assertEqual(self.events.list_events(), before)
         for current in (endpoint, self.endpoint()):
-            with self.assertRaises(OperationalStatusUnavailable):
-                current.status()
+            self.assertEqual(current.status()["mode"], "incomplete")
 
     def test_corrupt_prior_lookup_does_not_turn_status_healthy_or_poison_rebuild(self):
         failure = self.observe()
@@ -564,15 +622,41 @@ class OperationalStatusTests(unittest.TestCase):
         self.assertEqual(status.json()["mode"], "alternate")
         mark_reporting_unavailable(self.home)
         unavailable = client.get(STATUS, headers=AUTHORIZATION)
-        self.assertEqual(unavailable.status_code, 503, unavailable.text)
+        self.assertEqual(unavailable.status_code, 200, unavailable.text)
         self.assertEqual(unavailable.headers["cache-control"], "no-store")
+        self.assertEqual(unavailable.json()["mode"], "incomplete")
+        self.assertEqual(unavailable.json()["unresolved_count"], 1)
         self.assertNotIn("private", unavailable.text)
+        before = self.path.read_bytes()
+        marker = self.home / "operational-status-unavailable"
+        before_marker = marker.stat()
+        for _ in range(2):
+            current = client.get(STATUS, headers=AUTHORIZATION).json()
+            self.assertEqual(current["mode"], "incomplete")
+            self.assertEqual(current["reporting_coverage"], unavailable.json()["reporting_coverage"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(marker.stat(), before_marker)
         history = client.get(
             f"/api/v1/operational-failures/{failure.failure_id}/history", headers=AUTHORIZATION
         )
         self.assertEqual(history.status_code, 200, history.text)
         self.assertEqual(len(history.json()["items"]), 1)
         self.assertEqual(history.headers["cache-control"], "no-store")
+
+    def test_known_status_read_failures_return_distinct_content_free_reasons(self):
+        endpoint = self.endpoint()
+        endpoint._projection_audit_failed = True
+        response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "operational_startup_check_failed"})
+        endpoint._projection_audit_failed = False
+        def incomplete():
+            raise OperationalStatusUnavailable("private-sentinel")
+        endpoint._reporting_complete = incomplete
+        response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "operational_reporting_pending"})
+        self.assertNotIn("private-sentinel", response.text)
 
     def test_missing_database_does_not_get_created_by_startup_or_status_reads(self):
         missing = self.home / "missing-home"

@@ -172,7 +172,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 self.assertEqual(inspect_agent_run_model_authority(**selection).state, "missing")
                 currentness_checks = []
 
-                def require_current(currentness_checks=currentness_checks):
+                def require_current(currentness_checks=currentness_checks, *, storage_session):
                     currentness_checks.append(True)
                     if len(currentness_checks) == 2:
                         raise RuntimeError("Review expired before commit")
@@ -208,7 +208,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                     observed,
                     "fixture-model-consent",
                     {},
-                    require_review_current=lambda checks=checks: checks.append(True),
+                    require_review_current=lambda checks=checks, **_: checks.append(True),
                 )
                 self.assertEqual(len(checks), 2)
                 self.assertEqual(set(proof), set(observed.states))

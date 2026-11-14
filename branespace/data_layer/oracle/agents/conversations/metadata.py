@@ -4,6 +4,7 @@ import json
 
 from branespace.data_layer.agent_custody.inputs.context_operations import (
     context_operation_parameters,
+    summary_candidate_predicate,
 )
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
@@ -16,7 +17,6 @@ from branespace.data_layer.oracle.agents.conversations.queries import (
     SELECT_SESSION,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
-from branespace.data_layer.oracle.extensions.runtime import _type_key
 from branespace.data_layer.oracle.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
 from branespace.data_layer.oracle.substrate.events import _event
@@ -51,6 +51,7 @@ class OracleConversationMetadataStore:
 
     def read_context_operation_candidates(self, **values):
         parameters = context_operation_parameters(**values)
+        summaries = parameters.pop("context_summaries")
         fields = (
             ("conversation_id", "context_conversation"),
             ("model_target.provider_id", "context_provider"),
@@ -79,10 +80,12 @@ class OracleConversationMetadataStore:
                     f"JSON_EXISTS(payload_json,'$?(@.{path}.type() == \"string\")') "
                     f"AND DBMS_LOB.COMPARE({scalar},:{name})=0"
                 )
+        if summaries:
+            predicates.append(summary_candidate_predicate("oracle"))
         if parameters["context_before"] is not None:
             predicates.append("sequence < :context_before")
         statement = (
-            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events WHERE "
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events context_operation WHERE "
             + " AND ".join(predicates)
             + " ORDER BY sequence DESC FETCH FIRST :context_limit ROWS ONLY"
         )
@@ -101,39 +104,13 @@ class OracleConversationMetadataStore:
         )
         return tuple(_event(record) for record in records)
 
-    def corpus_revision_watermarks(
-        self, *, event_types, feedback_event_type, projection_job_type
-    ) -> tuple[int, int]:
-        values = {
-            f"kind_{index}": require_non_empty("event_type", value)
-            for index, value in enumerate(event_types)
-        }
-        predicate = (
-            "event_type IN (" + ",".join(":" + name for name in values) + ")" if values else "1=0"
-        )
-        values |= {
-            "feedback": require_non_empty("feedback_event_type", feedback_event_type),
-            "job_type": require_non_empty("projection_job_type", projection_job_type),
-        }
-        values["job_type_key"] = _type_key(values["job_type"])
-        result = row(
-            self._connection,
-            "SELECT (SELECT COALESCE(MAX(sequence),0) FROM events WHERE "
-            + predicate
-            + ") AS corpus_revision, "
-            "(SELECT COALESCE(MAX(sequence),0) FROM events WHERE event_type=:feedback) "
-            "AS feedback_revision, (SELECT COALESCE(MAX(e.sequence),0) FROM events e "
-            "JOIN jobs j ON j.id=JSON_VALUE(e.payload_json, '$.job_id' "
-            "RETURNING VARCHAR2(36) NULL ON ERROR) WHERE e.source='kernel.runtime' "
-            "AND JSON_EXISTS(e.payload_json, '$?(@.job_id.type() == \"string\")') "
-            "AND e.event_type IN ('kernel.job.created','kernel.job.state_changed') "
-            "AND j.job_type_key=:job_type_key AND DBMS_LOB.COMPARE(j.job_type,:job_type)=0) "
-            "AS projection_revision FROM dual",
-            values,
-            clob_parameters=("job_type",),
-        )
-        non_feedback = max(result["corpus_revision"], result["projection_revision"])
-        return max(non_feedback, result["feedback_revision"]), non_feedback
+    def corpus_revision_watermarks(self, *, event_types, feedback_event_type, projection_job_type) -> tuple[int, int]:
+        from branespace.data_layer.agent_custody.inputs.corpus_revision import read_watermarks
+
+        return read_watermarks(self._connection, dialect="oracle",
+            event_types=event_types, feedback_event_type=feedback_event_type,
+            projection_job_type=projection_job_type)
+
 
     def latest_metadata_events(self, conversation_id: str):
         return tuple(

@@ -18,7 +18,8 @@ class AcceptedOAuthAdrTests(unittest.TestCase):
         storage = " ".join(records["175"].split())
         for clause in (
             "Only detached typed raw facts may outlive a lease",
-            "Every reuse requires fresh complete protected dependency evidence",
+            "Except for the bounded preparation observations below, "
+            "every reuse requires fresh complete protected dependency evidence",
             "projection-only mutations/deletions and other processes",
             "cannot replace rollback-sensitive native mutation",
             "Changed evidence cannot rebase an operation's sealed authority",
@@ -29,32 +30,39 @@ class AcceptedOAuthAdrTests(unittest.TestCase):
             "A proven commit followed by denial remains committed",
         ):
             self.assertIn(clause, storage)
-        self.assertIn("Amended by ADR-175 on 2026-10-31", markdown_section(records["160"], "Status"))
+        self.assertIn(
+            "Amended by ADR-175 on 2026-10-31", markdown_section(records["160"], "Status")
+        )
 
     def test_direct_boundary_schedule_and_refresh_proof_remain_explicit(self) -> None:
-        rules = companion(160).split(
-            "### Operation-owned observations and fixed transitions (2026-10-31)", 1
-        )[1].split("\nFor typed OAuth invocations only,", 1)[0]
+        rules = (
+            companion(160)
+            .split("### Operation-owned observations and fixed transitions (2026-10-31)", 1)[1]
+            .split("\nFor typed OAuth invocations only,", 1)[0]
+        )
         boundaries = {
             line.split("|")[1].strip()
             for line in rules.splitlines()
             if line.startswith("| ") and not line.startswith(("| Boundary", "| ---"))
         }
-        self.assertEqual(boundaries, {
-            "Reservation and provider-context entry",
-            "Public endpoint property",
-            "Public marker entry before preparation DNS",
-            "After preparation DNS and dispatch marker",
-            "Transport entry before DNS recheck",
-            "After DNS before TLS",
-            "After TLS before final DNS recheck",
-            "After final DNS before vault access",
-            "After vault access before token release",
-            "Immediately before authenticated send",
-            "After response before raw bytes return",
-            "Public raw-response admission",
-            "After provider parsing before successful disclosure",
-        })
+        self.assertEqual(
+            boundaries,
+            {
+                "Reservation and provider-context entry",
+                "Public endpoint property",
+                "Public marker entry before preparation DNS",
+                "After preparation DNS and dispatch marker",
+                "Transport entry before DNS recheck",
+                "After DNS before TLS",
+                "After TLS before final DNS recheck",
+                "After final DNS before vault access",
+                "After vault access before token release",
+                "Immediately before authenticated send",
+                "After response before raw bytes return",
+                "Public raw-response admission",
+                "After provider parsing before successful disclosure",
+            },
+        )
         normalized = " ".join(rules.split())
         for clause in (
             "at its actual statement/snapshot visibility cut",

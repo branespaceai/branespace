@@ -53,6 +53,7 @@ class SelectedProjectionQueryController:
         require_authority,
         require_selected_authority,
         semantic_facets=(),
+        require_entry_authority=None,
     ):
         if (
             type(record) is not RelevanceHostProjectionCoordinationRecord
@@ -66,6 +67,7 @@ class SelectedProjectionQueryController:
                     open_snapshot,
                     require_authority,
                     require_selected_authority,
+                    require_authority if require_entry_authority is None else require_entry_authority,
                 )
             )
         ):
@@ -95,6 +97,9 @@ class SelectedProjectionQueryController:
         self._operation, self._record, self._space = operation, record, vector_space
         self._history, self._open_snapshot = history, open_snapshot
         self._require_authority = require_authority
+        self._require_entry_authority = (
+            require_authority if require_entry_authority is None else require_entry_authority
+        )
         self._require_selected_authority = require_selected_authority
         self._thread, self._lock = get_ident(), Lock()
         self._active, self._busy, self._used = True, False, False
@@ -172,7 +177,7 @@ class SelectedProjectionQueryController:
         self.require_outside_transaction()
         if not callable(work):
             raise ProjectionStorageUnavailable("Projection query callback is unavailable.")
-        self._require_authority()
+        self._require_entry_authority()
         self._busy, self._used = True, True
         view, finish = None, None
         try:
@@ -189,8 +194,9 @@ class SelectedProjectionQueryController:
                 try:
                     result = work(view)
                     view._require_clean()
-                    if self._current(storage) != generation:
-                        raise ProjectionStorageUnavailable("Projection publication changed.")
+                    # The generation is immutable within this read snapshot.
+                    # Native scope/mutation guards and cleanup remain with its
+                    # owner; authority is freshly checked after the callback.
                 finally:
                     view._revoke()
             self._require_authority()
@@ -265,12 +271,26 @@ class _MessageQuerySnapshot:
                 or any(type(value) is not int or value < 0 for value in revision)
             ):
                 raise ProjectionStorageUnavailable("Message source revision is invalid.")
+            indexed = self.__generation.promoted.indexed_through_revision
+            if revision[0] < indexed:
+                raise ProjectionStorageUnavailable("Message source precedes its generation.")
+            preserved = revision[0] == indexed
+            if not preserved:
+                preserved = self.__session.relevance_messages.growth_preserves_messages(
+                    after_revision=indexed, minimum_revision=revision[0],
+                )
+                if type(preserved) is not bool:
+                    raise ProjectionStorageUnavailable("Message growth proof is invalid.")
+            # New immutable messages outside this sealed generation do not change
+            # its lexical membership. Non-append changes retain the full revision
+            # fence, including archive/restore change-back and unproven growth.
+            source_revision = {"indexed_through_revision": indexed} if preserved else revision
             return storage_payload_digest(
                 {
                     "protocol": "relevance.lexical_snapshot.v1",
                     "history": self.__owner._history.to_payload(),
                     "generation": dict(self.__generation.promoted.payload),
-                    "source_revision": revision,
+                    "source_revision": source_revision,
                     "eligible_count": self.vector_count(),
                 }
             )

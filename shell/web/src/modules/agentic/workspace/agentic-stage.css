@@ -17,10 +17,10 @@
   /* A short viewport can scroll the surrounding controls instead of squeezing
      an active review to zero between the recovery notice and composer. */
   .product-shell .agentic-layout:has(.agentic-operation-approval-dock > :not([hidden])) { overflow-y: auto; }
-  .product-shell .agentic-operation-approval-dock { position: relative; z-index: 30; flex: 0 0 auto; min-height: 0; width: min(880px, calc(100% - 2rem)); max-height: 45%; overflow-y: auto; margin: 0 auto; padding: .5rem; }
+  .product-shell .agentic-operation-approval-dock { position: relative; z-index: 30; flex: 0 0 auto; min-height: 0; width: min(880px, calc(100% - 2rem)); margin: 0 auto; padding: .5rem; }
   /* Above the spatial outlet, with pointer access retained outside the notice. */
   .product-shell .agentic-layout:has(> .agentic-reader[hidden]) { z-index: 5; pointer-events: none; }
-  .product-shell .agentic-layout:has(> .agentic-reader[hidden]) .agentic-operation-approval-dock { margin-top: auto; max-height: calc(100% - 1rem); pointer-events: auto; }
+  .product-shell .agentic-layout:has(> .agentic-reader[hidden]) .agentic-operation-approval-dock { margin-top: auto; pointer-events: auto; }
   .product-shell .agentic-layout::after { content: ""; flex: 0 0 1rem; }
   .product-shell .agentic-workspace[data-empty-conversation="true"] .agentic-layout::after { flex: 1 1 0; }
   .product-shell .agentic-workspace[data-empty-conversation="true"] .agentic-reader { padding-block: 0; }

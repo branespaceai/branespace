@@ -269,10 +269,10 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
                 self.home,
                 storage_provider=sqlite_storage_provider(self.home),
             ),
-            inspect_source=lambda _: SimpleNamespace(
+            inspect_source=lambda _, **_values: SimpleNamespace(
                 active_grant=object(), resolution=SimpleNamespace(sealed_route=sealed)
             ),
-            presentation_coordinate=lambda _: "sha256:" + "d" * 64,
+            presentation_coordinate=lambda _, **_values: "sha256:" + "d" * 64,
             query=lambda **_: SimpleNamespace(
                 source_refresh_pending=False,
                 lanes=(
@@ -378,6 +378,7 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         )
         service._storage_provider = service._projection_storage.provider
         service._storage_history = service._projection_storage.history
+        service._storage_principal = service._projection_storage.principal
         service._plugin_source_roots = (catalog,)
         service._discover_source_route = lambda source, **_: SimpleNamespace(
             source=source, active_grant=object(), resolution=SimpleNamespace(sealed_route=route)

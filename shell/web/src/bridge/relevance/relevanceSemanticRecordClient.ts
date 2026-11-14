@@ -144,14 +144,14 @@ export async function queryRelevanceSemanticRecordNeighborhood(
     throw classifyQueryFailure(error);
   }
   const federation = parseFederation(response, resultLimit);
-  if (federation.state === "unavailable") {
+  if (federation.state === "unavailable" || federation.results.length === 0) {
     return projection({
       federation,
       focusSessionId,
       focusTurnId,
       presentationAnchorBraneId,
       records: [],
-      state: "unavailable",
+      state: federation.state,
     });
   }
 

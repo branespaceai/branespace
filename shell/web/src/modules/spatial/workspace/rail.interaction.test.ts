@@ -88,7 +88,7 @@ describe("persistent particles rail", () => {
     expect(chrome.relevanceLoading.hidden).toBe(true);
   });
 
-  test("keeps pending-source and failure controls outside the collapsed field", async () => {
+  test("keeps routine source updates out of the composer while failure details stay reachable", async () => {
     vi.useFakeTimers();
     const { chrome, composer, update } = chromeFixture();
     const pending: SpatialViewProjection = {
@@ -105,14 +105,19 @@ describe("persistent particles rail", () => {
     expect(chrome.relevanceLoading.dataset.uiTooltip).toBe("Waiting for related sources…");
     chrome.root.dataset.readerLayout = "ambient";
     chrome.placeRelatedStatus();
-    expect(chrome.alternative.parentElement).toBe(composer.parentElement);
+    expect(chrome.alternative.parentElement).toBe(chrome.root);
     chrome.root.dataset.readerLayout = "grid";
     chrome.placeRelatedStatus();
     expect(chrome.alternative.parentElement).toBe(chrome.root);
     chrome.readerToggle.click();
-    expect(chrome.alternative.parentElement).toBe(composer.parentElement);
-    expect(chrome.alternative.nextElementSibling).toBe(chrome.status);
+    expect(chrome.alternative.parentElement).toBe(chrome.root);
+    expect(chrome.status.hidden).toBe(true);
     expect(chrome.status.nextElementSibling).toBe(composer);
+    for (const freshness of ["refreshing", "current"] as const) {
+      update({ ...pending, domainRecordFreshness: freshness });
+      expect(chrome.alternative.parentElement).toBe(chrome.root);
+      expect(chrome.status.hidden).toBe(true);
+    }
     update({ ...projection(true), domainRecordRelevanceState: "unavailable" });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(chrome.relevanceLoading.hidden).toBe(true);

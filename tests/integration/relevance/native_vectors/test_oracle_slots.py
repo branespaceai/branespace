@@ -63,6 +63,9 @@ class OracleNativeSlotTests(
                 transform_metadata=(
                     lambda value: _changed_coordinates(
                         value,
+                        provider_runtime_artifact_digest=(
+                            f"sha256:{value.target_generation.generation:064x}"
+                        ),
                         maintenance_authority_scope_digest=(
                             "sha256:" + str(value.target_generation.generation) * 64
                         ),
@@ -76,6 +79,12 @@ class OracleNativeSlotTests(
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             base = session.relevance_projections.get(first.job_id)
         second = successor(base, first.vector_space)
+        if change_route:
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertNotEqual(
+                    session.relevance_projections.get(second.job_id).maintenance_route_digest,
+                    base.maintenance_route_digest,
+                )
         self.provisioner.prepare_message_layout(second)
         self.assertEqual(self.seed(second, base).inherited_count, 2)
         first_binding, original_rows = self.inventory(first)

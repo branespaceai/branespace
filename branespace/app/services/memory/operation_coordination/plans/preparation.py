@@ -674,7 +674,7 @@ def _prepare_memory_observe_profile_participant(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
-        storage_session=storage_session,
+        storage_session=storage_session if runtime_observation is None else None,
         runtime_observation=runtime_observation,
     )
     _revalidate_profile_dependencies(
@@ -719,7 +719,7 @@ def _prepare_memory_recall_profile_participant(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
-        storage_session=storage_session,
+        storage_session=storage_session if runtime_observation is None else None,
         runtime_observation=runtime_observation,
     )
     _revalidate_profile_dependencies(
@@ -766,7 +766,7 @@ def _require_prepared_memory_profile_participant_current(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
-        storage_session=storage_session,
+        storage_session=storage_session if runtime_observation is None else None,
         runtime_observation=runtime_observation,
     )
     if type(participant) is PreparedMemoryObserveParticipant:

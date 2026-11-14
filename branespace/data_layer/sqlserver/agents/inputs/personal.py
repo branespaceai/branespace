@@ -3,11 +3,21 @@
 import json
 from contextlib import closing, contextmanager
 from copy import copy
-from functools import wraps
+from functools import partial
 from itertools import groupby
 from threading import get_ident
 from uuid import UUID, uuid5
 
+from branespace.data_layer.agent_custody.inputs.inventory import (
+    candidate_inputs as worker_candidates,
+)
+from branespace.data_layer.agent_custody.inputs.personal_reads import (
+    PersonalInputReadAdapter,
+)
+from branespace.data_layer.agent_custody.inputs.personal_reads import (
+    native_operation as _native_operation,
+)
+from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
 from branespace.data_layer.sqlserver.agents.inputs.personal_queries import (
     ROUTE_FIELDS,
     input_events,
@@ -18,7 +28,6 @@ from branespace.data_layer.sqlserver.agents.inputs.personal_queries import (
     candidate_inputs as _candidate_inputs,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
-    identity_facts,
     identity_key,
     identity_match,
 )
@@ -84,25 +93,6 @@ _PROFILES = tuple(
 )
 
 
-def _native_operation(method):
-    """Reuse immutable custody only inside one native call; never across calls."""
-
-    @wraps(method)
-    def invoke(self, *args, **kwargs):
-        outer = self._operation_admission
-        if outer is None:
-            current = self._require()
-            self._operation_admission = (current, set(), {})
-        try:
-            self._require()
-            return method(self, *args, **kwargs)
-        finally:
-            if outer is None:
-                self._operation_admission = None
-
-    return invoke
-
-
 class SQLServerPersonalPendingInputStore:
     def __init__(
         self,
@@ -124,6 +114,7 @@ class SQLServerPersonalPendingInputStore:
         models,
         require_readable,
         expected_history=None,
+        input_prefix=None,
     ):
         self._connection, self._transactions = (connection, transactions)
         self._personal_turns, self._conversations = (personal_turns, conversations)
@@ -148,6 +139,7 @@ class SQLServerPersonalPendingInputStore:
         self._steering = SQLServerSteeringInputContentStore(
             connection, transactions, content=content, require_readable=require_readable
         )
+        self._input_prefix = input_prefix
         self._expected_history = expected_history
         self._principal_scope = self._scope = None
         self._operation_admission = None
@@ -267,11 +259,11 @@ class SQLServerPersonalPendingInputStore:
         self._transactions.require_active_for_connection(self._scope, connection=self._connection)
 
     def _history_pair(self, event_type, key, identity):
-        if key not in {"input_id", "session_id"}:
-            raise PendingInputConflict("Invalid personal queue lookup.")
-        first = identity_facts(self._connection, (event_type,), key, identity, first=True, limit=1)
-        last = identity_facts(self._connection, (event_type,), key, identity, first=False, limit=1)
-        return (first[0] if first else None, last[0] if last else None)
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_history_pair
+
+        return read_history_pair(
+            self._connection, event_type, key, identity, dialect="sqlserver", decode=event_from_row
+        )
 
     def _no_capture(self, input_id):
         capture = native_row(
@@ -317,6 +309,12 @@ class SQLServerPersonalPendingInputStore:
 
     @_native_operation
     def get(self, input_id):
+        if _INPUT_READS.eligible(self):
+            return _INPUT_READS.read(self, (input_id,))[0][0]
+        return self._get_scalar(input_id)
+
+    @_native_operation
+    def _get_scalar(self, input_id):
         self._require()
         validate_uuid("input_id", input_id)
         self._no_capture(input_id)
@@ -399,27 +397,9 @@ class SQLServerPersonalPendingInputStore:
 
     @_native_operation
     def list(self, session_id, *, active=True):
-        if self._deleted(session_id):
-            return ()
-        self._owner(session_id)
-        if type(active) is not bool:
-            raise PendingInputConflict("Invalid personal input inventory.")
-        records = []
-        with closing(self._input_ids(session_id, active)) as candidates:
-            for input_id in candidates:
-                record = self.get(input_id)
-                if (
-                    record is None
-                    or record.session_id != session_id
-                    or (active and record.state not in ACTIVE_INPUT_STATES)
-                ):
-                    raise PendingInputConflict(
-                        "Personal input inventory contradicts canonical facts."
-                    )
-                records.append(record)
-                if active and len(records) > MAX_PENDING_INPUTS:
-                    raise PendingInputConflict("Personal queue exceeds its active input bound.")
-        return tuple(sorted(records, key=lambda record: (record.position, record.input_id)))
+        from branespace.data_layer.agent_custody.inputs.personal_reads import read_personal_list
+
+        return read_personal_list(self, session_id, active=active, adapter=_INPUT_READS)
 
     @_native_operation
     def snapshot_facts(self, session_id):
@@ -438,30 +418,60 @@ class SQLServerPersonalPendingInputStore:
         return record["ledger_empty"] == 1
 
     @_native_operation
+    def has_work_candidates(self):
+        # Omission uses the same canonical lineage proof as the writer inventory.
+        with closing(
+            worker_candidates(
+                self,
+                partial(_candidate_inputs, self._connection, work_only=True),
+                dialect="sqlserver",
+            )
+        ) as candidates:
+            for _ in candidates:
+                return True
+        return False
+
+    @_native_operation
     def sessions(self):
+        # Held intent has no automatic transition. Validate its entire lineage
+        # before omission; ordinary queue reads keep it visible for review.
         self._require()
         selected = set()
-        with closing(_candidate_inputs(self._connection)) as candidates:
-            for input_id in candidates:
-                validate_uuid("input_id", input_id)
-                first, _ = self._history_pair(INPUT_EVENT, "input_id", input_id)
-                if first is None:
-                    raise PendingInputConflict("Personal recovery input provenance is unavailable.")
-                session_id = first.payload.get("session_id")
-                owner = self._recovery_owner(session_id)
-                if self._deleted(session_id, owner):
-                    continue
-                self._ownership.require_private_scope(owner)
-                if self._ownership.get_owned(session_id, owner) is None:
-                    raise PendingInputConflict("Recovery ownership projection is unavailable.")
-                if owner != self._principal_scope:
-                    continue
+        with closing(
+            worker_candidates(
+                self,
+                partial(_candidate_inputs, self._connection, work_only=True),
+                dialect="sqlserver",
+            )
+        ) as iterator:
+            candidates = tuple(iterator)
+        selected_set = _INPUT_READS.recovery_sessions(self, candidates)
+        if selected_set is not NotImplemented:
+            return selected_set
+        for input_id in candidates:
+            validate_uuid("input_id", input_id)
+            first, _ = self._history_pair(INPUT_EVENT, "input_id", input_id)
+            if first is None:
+                raise PendingInputConflict("Personal recovery input provenance is unavailable.")
+            session_id = first.payload.get("session_id")
+            owner = self._recovery_owner(session_id)
+            if self._deleted(session_id, owner):
+                continue
+            self._ownership.require_private_scope(owner)
+            if self._ownership.get_owned(session_id, owner) is None:
+                raise PendingInputConflict("Recovery ownership projection is unavailable.")
+            if owner != self._principal_scope:
+                continue
+            if self._readonly:
+                self._no_capture(input_id)
+                capture = None
+            else:
                 capture = self._managed.get_capture(session_id, input_id, scope=self._scope)
-                if capture is None:
-                    record = self.get(input_id)
-                    if record is None or record.state not in ACTIVE_INPUT_STATES:
-                        raise PendingInputConflict("Personal recovery inventory is incomplete.")
-                    selected.add(session_id)
+            if capture is None:
+                record = self.get(input_id)
+                if record is None or record.state not in ACTIVE_INPUT_STATES:
+                    raise PendingInputConflict("Personal recovery inventory is incomplete.")
+                selected.add(session_id)
         return tuple(sorted(selected))
 
     def _recovery_owner(self, session_id):
@@ -470,7 +480,9 @@ class SQLServerPersonalPendingInputStore:
         rows = native_rows(
             self._connection,
             (
-                f"SELECT * FROM events WHERE event_type=%(kind)s AND "
+                "SELECT * FROM events WITH (INDEX(events_ownership_resource)) WHERE "
+                f"{recovery_locator('sqlserver')} IN (%(session_id)s, '?') AND "
+                f"event_type=%(kind)s AND "
                 f"{identity_match('relation_type')}"
                 f" AND EXISTS (SELECT 1 FROM OPENJSON(payload_json,N'$.participants') items "
                 f"WHERE ((CASE [__core__].core_json_type(items.[value],N'$',N'role') WHEN 0 "
@@ -589,26 +601,27 @@ class SQLServerPersonalPendingInputStore:
             reviewed_turn_id=reviewed_turn_id,
         )
         with self._atomic():
-            event = self._events.append(
-                event_type=CONTROL_EVENT,
-                source=INPUT_SOURCE,
-                actor_id="local.node.operator",
-                payload={**value, "history_id": self._require().history_id},
-            )
-            project(
-                self._connection,
-                self._transactions,
-                "conversation_input_controls",
-                {
-                    "session_id": session_id,
-                    "revision": value["revision"],
-                    "paused": int(paused),
-                    "reviewed_turn_id": reviewed_turn_id,
-                    "latest_event_id": event.id,
-                    "history_id": self._require().history_id,
-                },
-                keys=("history_id", "session_id"),
-            )
+            with repository_write(self, self._scope):
+                event = self._events.append(
+                    event_type=CONTROL_EVENT,
+                    source=INPUT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload={**value, "history_id": self._require().history_id},
+                )
+                project(
+                    self._connection,
+                    self._transactions,
+                    "conversation_input_controls",
+                    {
+                        "session_id": session_id,
+                        "revision": value["revision"],
+                        "paused": int(paused),
+                        "reviewed_turn_id": reviewed_turn_id,
+                        "latest_event_id": event.id,
+                        "history_id": self._require().history_id,
+                    },
+                    keys=("history_id", "session_id"),
+                )
             return self.control(session_id)
 
     @_native_operation
@@ -667,7 +680,9 @@ class SQLServerPersonalPendingInputStore:
                     self._branes.create_brane(
                         brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
                     )
-                    self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+                    self._create_relation(
+                        record.input_id, "conversation", record.session_id, event.id
+                    )
             if content is not None:
                 if record.mode == "steer":
                     self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
@@ -963,3 +978,8 @@ def _route_facts(events):
         return require_routing_attempt_facts(events)
     except TypeError, ValueError, RoutingAttemptConflict:
         raise PendingInputConflict("Personal route lineage is unavailable.") from None
+
+
+_INPUT_READS = PersonalInputReadAdapter(
+    SQLServerPersonalPendingInputStore, "sqlserver", event_from_row
+)

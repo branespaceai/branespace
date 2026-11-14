@@ -44,6 +44,9 @@ class OracleMemoryNativeVectorLayoutProvisioner:
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
         self._history = expected_history
+        from branespace.data_layer.transactions.connections import local_storage_changes
+
+        self._local_changes = local_storage_changes(revision.identity)
 
     def prepare_initial_layout(self, request):
         from branespace.data_layer.oracle.agents.memory.initial_provisioning import (
@@ -131,73 +134,76 @@ class OracleMemoryNativeVectorLayoutProvisioner:
 
     @contextmanager
     def _custody(self, request, *, building_index=False):
-        if type(request) is not MemoryNativeVectorLayoutRequest:
-            raise CoreStorageUnavailable("Memory native layout request is invalid.")
-        request.__post_init__()
-        with (
-            open_connection(self._runtime) as runtime_connection,
-            OracleUnitOfWork(runtime_connection, readonly=True).read_snapshot(),
-        ):
-            require_runtime_privileges(runtime_connection, self._runtime)
-        namespace = self._operator.namespace
-        with (
-            open_connection(self._operator) as connection,
-            session_lock(connection, namespace, "initialization", shared=True) as maintenance,
-            session_lock(connection, namespace, "memory-vector:" + request.job_id) as owner,
-        ):
-            if not admitted_index_version(connection.version):
-                raise CoreStorageUnavailable(
-                    "Memory native layout requires its admitted Oracle profile."
-                )
-            transactions = OracleUnitOfWork(connection)
-            authorizations = OracleMemoryRevectorizeJobAuthorizationStore(connection, transactions)
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-            def require_current():
-                maintenance.require_held()
-                owner.require_held()
-                _require_personal_namespace(connection)
-                history = require_session_admission(
-                    connection,
-                    expected_store_id=self._revision.identity.store_id,
-                    expected_revision=self._revision,
-                    expected_history=self._history,
-                    transactions=transactions,
-                )
-                key, corpus_owner, rebuild = require_target(
-                    connection, transactions, request, authorizations, building_index=building_index
-                )
-                populated = row(
-                    connection,
-                    "SELECT 1 FROM memory_corpus_vectors "
-                    "WHERE scope_key=:key AND generation_pin=:pin FETCH FIRST 1 ROW ONLY",
-                    {"key": key, "pin": rebuild.target.generation_pin},
-                )
-                prepared = row(
-                    connection,
-                    "SELECT 1 FROM memory_native_vector_steps "
-                    "WHERE job_id=:job AND step='grant' AND completion_event_id IS NOT NULL",
-                    {"job": request.job_id},
-                )
-                if populated is not None and prepared is None:
+        with fence_local_storage_mutation(self._revision.identity):
+            if type(request) is not MemoryNativeVectorLayoutRequest:
+                raise CoreStorageUnavailable("Memory native layout request is invalid.")
+            request.__post_init__()
+            with (
+                open_connection(self._runtime) as runtime_connection,
+                OracleUnitOfWork(runtime_connection, readonly=True).read_snapshot(),
+            ):
+                require_runtime_privileges(runtime_connection, self._runtime)
+            namespace = self._operator.namespace
+            with (
+                open_connection(self._operator) as connection,
+                session_lock(connection, namespace, "initialization", shared=True) as maintenance,
+                session_lock(connection, namespace, "memory-vector:" + request.job_id) as owner,
+            ):
+                if not admitted_index_version(connection.version):
                     raise CoreStorageUnavailable(
-                        "Memory native layout must precede shadow publication."
+                        "Memory native layout requires its admitted Oracle profile."
                     )
-                return history, key, corpus_owner, rebuild
+                transactions = OracleUnitOfWork(connection, local_changes=self._local_changes)
+                authorizations = OracleMemoryRevectorizeJobAuthorizationStore(connection, transactions)
 
-            with transactions.transaction():
-                history, key, corpus_owner, rebuild = require_current()
-                journal = MemoryLayoutJournal(
-                    connection,
-                    transactions,
-                    request,
-                    layout_facts(
+                def require_current():
+                    maintenance.require_held()
+                    owner.require_held()
+                    _require_personal_namespace(connection)
+                    history = require_session_admission(
+                        connection,
+                        expected_store_id=self._revision.identity.store_id,
+                        expected_revision=self._revision,
+                        expected_history=self._history,
+                        transactions=transactions,
+                    )
+                    key, corpus_owner, rebuild = require_target(
+                        connection, transactions, request, authorizations, building_index=building_index
+                    )
+                    populated = row(
+                        connection,
+                        "SELECT 1 FROM memory_corpus_vectors "
+                        "WHERE scope_key=:key AND generation_pin=:pin FETCH FIRST 1 ROW ONLY",
+                        {"key": key, "pin": rebuild.target.generation_pin},
+                    )
+                    prepared = row(
+                        connection,
+                        "SELECT 1 FROM memory_native_vector_steps "
+                        "WHERE job_id=:job AND step='grant' AND completion_event_id IS NOT NULL",
+                        {"job": request.job_id},
+                    )
+                    if populated is not None and prepared is None:
+                        raise CoreStorageUnavailable(
+                            "Memory native layout must precede shadow publication."
+                        )
+                    return history, key, corpus_owner, rebuild
+
+                with transactions.transaction():
+                    history, key, corpus_owner, rebuild = require_current()
+                    journal = MemoryLayoutJournal(
+                        connection,
+                        transactions,
                         request,
-                        self._revision,
-                        history,
-                        self._runtime.user,
-                        key,
-                        corpus_owner,
-                        rebuild,
-                    ),
-                )
-            yield connection, transactions, journal, require_current, key, rebuild
+                        layout_facts(
+                            request,
+                            self._revision,
+                            history,
+                            self._runtime.user,
+                            key,
+                            corpus_owner,
+                            rebuild,
+                        ),
+                    )
+                yield connection, transactions, journal, require_current, key, rebuild

@@ -312,7 +312,7 @@ class SelectedHostFixture(SelectedWorkerFixture):
         self.addCleanup(self.storage.close)
         self.prepare_worker_session()
         self.resources = self.enterContext(ExitStack())
-        self.outer, self.callbacks, self.custody, _ = _callbacks(
+        self.outer, self.callbacks, self.custody, _, self.admit_disclosure = _callbacks(
             self.resources,
             self.prepared,
             self.claim,
@@ -350,7 +350,8 @@ class SelectedHostFixture(SelectedWorkerFixture):
         )
         self.host.mark_worker_execution_started()
         try:
-            return self.worker.execute(semantic_input=semantic, host_callbacks=self.host)
+            return self.worker.execute(semantic_input=semantic, host_callbacks=self.host,
+                                       before_disclosure=self.admit_disclosure)
         finally:
             self.worker.terminate()
             self.host.freeze_callbacks()

@@ -93,19 +93,27 @@ the shared UIKit patterns and intentional exceptions agreed during the redesign.
 
 ### Brand assets
 
-The official 256×256 purple/cyan icon is bundled with UIKit at
+The official 256×256 gradient symbol (the open lowercase "b") is bundled with
+UIKit at
 [`src/brane_uikit/components/icon/branespace-mark.png`](src/brane_uikit/components/icon/branespace-mark.png).
 Use `BraneMark` in Solid views or `createBraneMarkElement()` in imperative DOM
 views so headers and conversation marks stay consistent. The browser's
-[`public/favicon.png`](public/favicon.png) is an identical copy; update both
-files together when the icon changes. Keep the original colors in every skin.
+[`public/favicon.png`](public/favicon.png) is the logo kit's own favicon, a
+white symbol on violet, not a copy of the mark. Keep the original colors in
+every skin.
 
-The full 1502×848 logo is preserved in
-[`public/branespace-logo.png`](public/branespace-logo.png) for About and the
-repository README. Both assets are exact copies of the supplied artwork.
+About shows the horizontal logo from the kit's horizontal refinements, whose
+first letter is the gradient "b", supplied once for dark surfaces
+([`public/branespace-unified-gradient-on-dark.svg`](public/branespace-unified-gradient-on-dark.svg))
+and once for light ones
+([`public/branespace-unified-gradient-on-light.svg`](public/branespace-unified-gradient-on-light.svg));
+CSS shows the one that matches the skin's color scheme. The earlier 1502×848
+logo in [`public/branespace-logo.png`](public/branespace-logo.png) remains for
+the repository README only. All of these are exact copies of the supplied
+artwork.
 
 System → About opens a compact modal with the full logo, release version,
-license, source links, and the upcoming website, documentation, and plugin
+license, source links, and the website, documentation, and plugin
 registry. Vite reads the version from
 [`branespace/release_identity/__init__.py`](../../branespace/release_identity/__init__.py)
 at startup/build time, so it identifies this build rather than polling a
@@ -269,9 +277,13 @@ durably attached the terminal message.
 **Stop** is an explicit idempotent cancellation request. A queued turn can be
 cancelled before dispatch. A running turn first becomes
 `cancellation_requested`; Core does not claim that an already dispatched model
-request or external effect stopped. Rename and Delete are also Core commands;
-Delete archives the session without erasing its history. A plain tab close only
-closes that disposable view.
+request or external effect stopped. Rename and Archive are also Core commands;
+Archive preserves history, which can be restored from Archived conversations.
+Press **Cmd+Shift+A** on macOS or **Ctrl+Shift+A** on Windows/Linux to archive the
+active conversation immediately and select its neighbor. The shortcut works in
+the composer, ignores held-key repeats, and is inactive while a dialog or menu is
+open. The Archive menu item retains its confirmation dialog. A plain tab close
+only closes that disposable view.
 
 After a graceful server shutdown, the worker settles its bounded in-flight
 call before runtime unload. After hard process loss, undispatched queued turns

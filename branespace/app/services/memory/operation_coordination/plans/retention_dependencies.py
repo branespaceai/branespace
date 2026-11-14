@@ -7,7 +7,9 @@ from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsInspectResult,
     PluginSettingsSnapshotResult,
-    get_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.queries import (
+    plugin_settings_snapshot_result,
 )
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -17,7 +19,7 @@ from branespace.app.services.extensions.runtime import (
     handler_ready_active_capabilities,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
+    _retain_published_runtime_participant,
 )
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
@@ -74,6 +76,7 @@ def _resolve_memory_retention_dependency_from_settings(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     memory_observe_provider_id: str,
+    host_observations=None,
 ) -> MemoryRetentionInferenceDependency | None:
     """Resolve one exact terminal retention model from the Memory owner's settings."""
 
@@ -111,6 +114,7 @@ def _resolve_memory_retention_dependency_from_settings(
             memory_activation=memory_activation,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
             runtime_snapshot=runtime_snapshot,
+            host_observations=host_observations,
         )
         model_provider = _exact_provider(
             runtime_snapshot,
@@ -121,7 +125,7 @@ def _resolve_memory_retention_dependency_from_settings(
             runtime_snapshot,
             model_provider.provider_plugin_id,
         )
-        publication = _capture_published_runtime_participant(
+        publication = _retain_published_runtime_participant(
             home=resolve_home(home),
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime_snapshot,
@@ -135,17 +139,14 @@ def _resolve_memory_retention_dependency_from_settings(
             ),
         )
 
-        def require_current() -> None:
-            if publication is not None:
-                publication._require_current(
-                    runtime_snapshot=runtime_snapshot,
-                    home=resolve_home(home),
-                    plugin_source_roots=source_roots,
-                )
-
-        discovery, candidates = (
-            publication._source_inputs() if publication is not None else (None, None)
+        from branespace.app.services.models.provider_options.storage import (
+            _PublishedModelCurrentness,
         )
+
+        require_current = _PublishedModelCurrentness(
+            publication, runtime_snapshot, resolve_home(home), source_roots,
+        )
+
         accepted = _accepted_retention_contracts(runtime_snapshot, memory_activation, source_roots)
         model_contract = _exact_sidecar(runtime_snapshot, model_provider.provider_id, accepted)
         model_authority = _exact_model_authority(
@@ -158,6 +159,10 @@ def _resolve_memory_retention_dependency_from_settings(
             or model_authority.data_egress_class == DATA_EGRESS_CLASS_DELEGATED
         ):
             raise _unavailable()
+        discovery, candidates = (
+            publication._connection_inputs(model_authority.connection_type_id)
+            if publication is not None else (None, None)
+        )
         option_inspection = inspect_model_provider_option(
             home=home,
             plugin_source_roots=source_roots,
@@ -191,7 +196,14 @@ def _resolve_memory_retention_dependency_from_settings(
             data_egress_class=model_authority.data_egress_class,
             connection_type_id=model_authority.connection_type_id,
         )
-        require_current()
+        if host_observations is None:
+            require_current()
+        else:
+            # Provider callbacks above keep their fresh guards. Constructing
+            # the returned dependency is only host preparation metadata.
+            with host_observations.host_runtime((publication,)) as observed:
+                observed.require_current(publication, runtime_snapshot=runtime_snapshot,
+                    home=resolve_home(home), plugin_source_roots=source_roots)
         return MemoryRetentionInferenceDependency(
             caller_activation=memory_activation,
             provider=model_provider,
@@ -213,8 +225,40 @@ def _memory_model_selector(
     memory_activation: ActivatedPluginManifestDigest,
     capability_name: str,
     runtime_snapshot: PluginRuntimeLoadingResult,
+    host_observations=None,
 ) -> PluginSettingsModelSelector:
-    publication = _capture_published_runtime_participant(
+    published = runtime_snapshot._publication_metadata
+    if published is None:
+        raise _unavailable()
+    if host_observations is not None:
+        with host_observations.stage() as stage:
+            stage.runtime_namespace(published)
+            return _memory_model_selector_in_storage(
+                home=home, source_roots=source_roots, memory_activation=memory_activation,
+                capability_name=capability_name, runtime_snapshot=runtime_snapshot,
+                session=stage.session,
+            )
+    with (published.storage_provider.phase_session(readonly=True, expected_history=published.history) as owner,
+          owner.admitted_read() as (session, _)):
+        return _memory_model_selector_in_storage(
+            home=home, source_roots=source_roots, memory_activation=memory_activation,
+            capability_name=capability_name, runtime_snapshot=runtime_snapshot, session=session,
+        )
+
+
+def _memory_model_selector_in_storage(
+    *, home, source_roots, memory_activation, capability_name, runtime_snapshot, session,
+):
+    return _memory_model_selection_in_storage(
+        home=home, source_roots=source_roots, memory_activation=memory_activation,
+        capability_name=capability_name, runtime_snapshot=runtime_snapshot, session=session,
+    )[0]
+
+
+def _memory_model_selection_in_storage(
+    *, home, source_roots, memory_activation, capability_name, runtime_snapshot, session,
+):
+    publication = _retain_published_runtime_participant(
         home=resolve_home(home),
         plugin_source_roots=source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -224,7 +268,7 @@ def _memory_model_selector(
         raise _unavailable()
     records = tuple(
         record
-        for record in publication._source_discovery().records
+        for record in publication._source_discovery(plugin_ids=(memory_activation.plugin_id,)).records
         if record.manifest.id == memory_activation.plugin_id
     )
     if (
@@ -239,11 +283,11 @@ def _memory_model_selector(
         manifest_digest=memory_activation.manifest_digest,
         schema=manifest.settings_schema,
     )
-    inspection = get_plugin_settings(
-        home=home,
-        plugin_id=memory_activation.plugin_id,
-        storage_provider=runtime_snapshot._publication_metadata.storage_provider,
-    )
+    current = session.settings.get(plugin_id=memory_activation.plugin_id)
+    if current is None:
+        raise _unavailable()
+    inspection = PluginSettingsInspectResult(
+        app_home=resolve_home(home), snapshot=plugin_settings_snapshot_result(current))
     if (
         type(artifact) is not PluginSettingsSchemaArtifact
         or type(inspection) is not PluginSettingsInspectResult
@@ -275,8 +319,9 @@ def _memory_model_selector(
             runtime_snapshot=runtime_snapshot,
             home=resolve_home(home),
             plugin_source_roots=source_roots,
+            storage_session=session,
         )
-    return selectors[0]
+    return selectors[0], snapshot.revision
 
 
 def _exact_provider(

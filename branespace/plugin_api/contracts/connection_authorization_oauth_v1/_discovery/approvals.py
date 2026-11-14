@@ -172,22 +172,25 @@ def validate_approval_header(value, *, schema_id, phase):
 
 
 def transition_approval(current, expected, successor, presenter_proof_digest):
+    return type(current)(_transition_payload(current, expected, successor, presenter_proof_digest))
+
+
+def _transition_payload(current, expected, successor, presenter_proof_digest):
+    """Derive exact successor fields; construction/replay validates the full result."""
     if type(expected) is not type(current) or expected != current:
         _invalid()
     state = current.state.transition(expected=expected.state, successor=successor)
     if successor not in ("approved", "denied") and presenter_proof_digest is not None:
         _invalid()
-    return type(current)(
-        dict(
-            current.payload,
-            state=state.state,
-            revision=state.revision,
-            presenter_proof_digest=(
-                presenter_proof_digest
-                if successor in ("approved", "denied")
-                else current.payload["presenter_proof_digest"]
-            ),
-        )
+    return dict(
+        current.payload,
+        state=state.state,
+        revision=state.revision,
+        presenter_proof_digest=(
+            presenter_proof_digest
+            if successor in ("approved", "denied")
+            else current.payload["presenter_proof_digest"]
+        ),
     )
 
 

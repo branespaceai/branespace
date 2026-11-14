@@ -230,6 +230,15 @@ class _ActiveSessionEndpoint:
         self.state["activity_reads"] += 1
         return ()
 
+    def open_corpus_revision_wait(self):
+        return self
+
+    def changed(self):
+        return False
+
+    def close(self):
+        self.state["wait_closed"] = True
+
 
 def _wait_until_ready(port, process):
     deadline = time.monotonic() + 5

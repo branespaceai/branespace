@@ -17,6 +17,13 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 CORE_PROTECTED_TABLES = (
     "notification_projection_state",
     "conversation_intake_heads",
+    "conversation_turn_heads",
+    "worker_wake_state",
+    "turn_projection_changes",
+    "input_projection_changes",
+    "event_type_heads",
+    "job_event_heads",
+    "agent_relation_targets", "agent_job_invocations",
     "scheduled_current_events",
     "conversation_relevance_state",
     "local_identity_fact_state",

@@ -43,7 +43,7 @@ describe("Agentic semantic surface publication", () => {
       turnFixture({ turnId: "later-turn", state: "running", latestEventSequence: 50 }),
     ]);
     expect(surface.getSemanticFocus?.()).toEqual({
-      sessionId: "current-session", sourceTitle: "Current conversation", conversationRevision: 42,
+      sessionId: "current-session", sourceTitle: "Current conversation", turnId: "current-turn", conversationRevision: 42,
     });
     const target = { sessionId: "target-session", turnId: "target-turn", messageBraneId: "target-message" };
     expect(await surface.navigateToTarget(target)).toBe(true);

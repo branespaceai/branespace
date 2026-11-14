@@ -307,7 +307,7 @@ def grant_agent_run_model_authority(
     expected_preset_revision: str | None = None,
     expected_compaction_scope_digest: str | None = None,
     expected_review: AgentRunModelAuthorityReview | None = None,
-    require_review_current: Callable[[], None] | None = None,
+    require_review_current: Callable[..., None] | None = None,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_GRANT_COMMAND,
@@ -370,7 +370,7 @@ def grant_agent_run_model_authority(
             if expected_review is not None and expected_review != review:
                 raise AgentRunModelAuthorityRejected("Reviewed model permissions changed.")
             if require_review_current is not None:
-                require_review_current()
+                require_review_current(storage_session=session)
             already_granted = _all_active(existing)
             reactivated = any(
                 record is not None and record.status is ScopedPermissionGrantStatus.REVOKED
@@ -393,7 +393,7 @@ def grant_agent_run_model_authority(
             )
             records, review = _read_required_with_review(grant_store, derived)
             if require_review_current is not None:
-                require_review_current()
+                require_review_current(storage_session=session)
     except TransactionOutcomeUnknownError as exc:
         raise AgentRunModelAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
     except (

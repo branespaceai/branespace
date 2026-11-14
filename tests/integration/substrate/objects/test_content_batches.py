@@ -473,10 +473,10 @@ class SQLiteContentFaultTests(unittest.TestCase):
 class OracleContentLocatorTests(unittest.TestCase):
     """Locator calls remain bounded and are completed before any content escapes."""
 
-    def fixture(self, *, fail_close=False, fail_locator=False, actual_units=None):
+    def fixture(self, *, fail_close=False, fail_locator=False, actual_units=None, small=False):
         from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
 
-        content = message_content_bytes_from_text("Exact 🌦️ locator content")
+        content = message_content_bytes_from_text("Exact 🌦️ locator content" + ("" if small else "x" * 1100))
         request = StructuredContentReadRequest("message", MESSAGE_CONTENT_SCHEMA_ID, ObjectId.from_bytes(content))
         calls = []
 
@@ -498,8 +498,10 @@ class OracleContentLocatorTests(unittest.TestCase):
 
             def fetchall(self):
                 units = len(content.decode().encode("utf-16-le")) // 2 if actual_units is None else actual_units
-                return [(0, request.object_id.value, len(content), Locator(), units),
-                        (1, request.object_id.value, 70_000, Locator(), 70_000)]
+                return [(0, request.object_id.value, len(content),
+                         None if units <= 1000 else Locator(), units,
+                         content.decode() if units <= 1000 else None),
+                        (1, request.object_id.value, 70_000, Locator(), 70_000, None)]
 
             def __exit__(self, *error):
                 calls.append(("close",))
@@ -513,7 +515,7 @@ class OracleContentLocatorTests(unittest.TestCase):
         store = OracleStructuredContentStore(connection, transactions, require_readable=lambda: None)
         return store, request, content, calls
 
-    def test_only_small_locator_is_read_and_all_cursors_close_before_yield(self):
+    def test_only_bounded_locator_is_read_and_all_cursors_close_before_yield(self):
         store, request, content, calls = self.fixture()
         results = store.read_batch((request, request), max_bytes=65_536)
         self.assertEqual(calls, [
@@ -523,6 +525,13 @@ class OracleContentLocatorTests(unittest.TestCase):
         self.assertEqual(next(results).resolve(), content)
         self.assertEqual(next(results).state, StructuredContentReadState.TOO_LARGE)
         self.assertEqual(len(calls), 3)
+
+    def test_small_content_uses_the_set_query_without_a_locator_round_trip(self):
+        store, request, content, calls = self.fixture(small=True)
+        results = store.read_batch((request, request), max_bytes=65_536)
+        self.assertEqual([call[0] for call in calls], ["execute", "close"])
+        self.assertEqual(next(results).resolve(), content)
+        self.assertEqual(next(results).state, StructuredContentReadState.TOO_LARGE)
 
     def test_native_locator_or_close_failure_withholds_results(self):
         for kind in ("fail_close", "fail_locator"):

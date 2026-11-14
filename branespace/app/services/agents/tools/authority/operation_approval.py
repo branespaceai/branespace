@@ -254,7 +254,7 @@ class FunctionToolOperationApprovals:
         self._approved = None
         self._last_acknowledged = None
         self._presenter_attached = False
-        self._presenter = self._resolve_presenter()
+        self._presenter = self._resolve_presenter(preliminary=True)
         if remote:
             admission._remote_presenter = self._remote
         journal._operation_approvals = self
@@ -770,7 +770,7 @@ class FunctionToolOperationApprovals:
         with self._snapshot(phase=phase) as current:
             return current.session.tool_approvals.get_by_id(approval_id)
 
-    def _resolve_presenter(self, *, for_review=False):
+    def _resolve_presenter(self, *, for_review=False, preliminary=False):
         if self._remote is not None:
             try:
                 return self._remote.require_current()
@@ -788,6 +788,7 @@ class FunctionToolOperationApprovals:
             job_id=self._admission._job_id,
             presenter_session_id=self._presenter_id,
             for_review=for_review,
+            preliminary=preliminary,
         )
         if (
             session is None

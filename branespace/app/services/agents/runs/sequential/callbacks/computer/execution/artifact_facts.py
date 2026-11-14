@@ -226,6 +226,6 @@ class ComputerArtifactFacts:
     def _matching(self, event_type, move_id, storage_phase):
         return tuple(
             event
-            for event in self._ledger(storage_phase).list_events_by_type(event_types=(event_type,))
+            for event in self._ledger(storage_phase).list_events_by_type(event_types=(event_type,), move_id=move_id)
             if event.payload.get("move_id") == move_id
         )

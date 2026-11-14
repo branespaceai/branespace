@@ -31,6 +31,7 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
 from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
 from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
+    require_captured_remote_destinations,
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
@@ -95,6 +96,10 @@ class FunctionToolAuthorityUnavailable(RuntimeError):
 
 class FunctionToolAuthorityToolsChanged(FunctionToolAuthorityUnavailable):
     """The saved catalog lineage requires Profile review, not another grant."""
+
+
+class FunctionToolAuthorityCatalogExpired(FunctionToolAuthorityUnavailable):
+    """The saved tool catalog needs an explicit refresh before grant review."""
 
 
 class FunctionToolAuthorityConflict(FunctionToolAuthorityUnavailable):
@@ -206,7 +211,7 @@ class FunctionToolProfileAuthority:
     def from_initial_consent(
         cls, prepared, *, monotonic=time.monotonic, _storage_session=None, _readiness=None,
     ):
-        """Check consent custody once and use its exact already constructed binding."""
+        """Derive requirements; the capture owner admits consent before release."""
         from branespace.app.services.agents.runs.function_tools.preparation.initial import (
             PreparedFunctionToolInitialConsent,
         )
@@ -214,13 +219,16 @@ class FunctionToolProfileAuthority:
         with _boundary():
             if type(prepared) is not PreparedFunctionToolInitialConsent:
                 raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
-            prepared.require_current(
-                **({} if _storage_session is None else {"_storage_session": _storage_session}),
-                **({} if _readiness is None else {"_readiness": _readiness}),
+            # This factory publishes no inspection, grant or execution authority.
+            # Its sole host caller checks complete consent after acquiring facts.
+            prepared.profile._require_captured_binding(
+                prepared.binding, computer=prepared.computer, memory=prepared.memory,
+                storage_session=_storage_session,
             )
             authority = cls.__new__(cls)
             authority._initialize(
                 prepared.profile, prepared.computer, prepared.memory, monotonic, prepared.binding,
+                _initial_capture=True,
                 **({} if _storage_session is None else {"_storage_session": _storage_session}),
                 **({} if _readiness is None else {"_readiness": _readiness}),
             )
@@ -245,10 +253,11 @@ class FunctionToolProfileAuthority:
 
     def _initialize(
         self, profile, computer, memory, monotonic, binding, *, _storage_session=None, _readiness=None,
+        _initial_capture=False,
     ):
         initialize_requirements(
             self, profile, computer, memory, monotonic, binding,
-            storage_session=_storage_session, readiness=_readiness,
+            storage_session=_storage_session, readiness=_readiness, initial_capture=_initial_capture,
         )
 
     def _initialize_metadata(self, home, preset_id, preset_revision, monotonic, provider, history):
@@ -372,7 +381,7 @@ class FunctionToolProfileAuthority:
         expected_preset_revision: str,
         idempotency_key: str,
         command_origin: str | None,
-        require_review_current: Callable[[], None] | None = None,
+        require_review_current: Callable[..., None] | None = None,
     ) -> FunctionToolAuthorityMutationResult:
         _admit("authorize_all", command_origin)
         with self._entry():
@@ -469,7 +478,7 @@ class FunctionToolProfileAuthority:
                 self._require_revisions(action, payload, requirements, before)
                 if require_review_current is not None:
                     with grant_validation(session, scope):
-                        require_review_current()
+                        require_review_current(storage_session=session)
                 if action == "authorize_all":
                     with grant_validation(session, scope):
                         self._require_current(session, scope)
@@ -503,7 +512,7 @@ class FunctionToolProfileAuthority:
                 self._require_deadline(snapshot)
                 if require_review_current is not None:
                     with grant_validation(session, scope):
-                        require_review_current()
+                        require_review_current(storage_session=session)
                 receipt = idempotency.complete(
                     expected_reservation=reservation.record,
                     scope=idempotency_scope,
@@ -665,6 +674,7 @@ class FunctionToolProfileAuthority:
         for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(
             profile, **({} if storage_session is None else {"_storage_session": storage_session}),
             **({} if _readiness is None else {"_readiness": _readiness}),
+            _capture_remote_metadata=True,
         ):
             tool = saved.payload
             policy = tool["effective_policy"]
@@ -850,6 +860,7 @@ class FunctionToolProfileAuthority:
             storage_session=session, transaction_scope=scope,
             **({} if _readiness is None else {"_readiness": _readiness}),
         )
+        require_captured_remote_destinations(self._profile, self._requirements)
         if self._read_compaction(session) != self._compaction_selection:
             raise FunctionToolAuthorityUnavailable("tool_profile_compaction_changed")
         if self._memory_child_currentness is not None:
@@ -949,6 +960,7 @@ _GRANT_REVIEW_DISPATCH = tuple(
 _GRANT_REVIEW_READERS = tuple((name, globals()[name]) for name in (
     "initialize_requirements", "prepared_function_tool_leaves", "read_compaction_selection",
     "read_current_grant_set", "profile_read_session", "publish_inspection",
+    "require_captured_remote_destinations",
 ))
 
 

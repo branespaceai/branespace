@@ -1,8 +1,8 @@
-"""Retain model metadata and pure planner results within one host maintenance attempt."""
+"""Reuse pure model planning inputs behind fresh host dependency and grant checks."""
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Lock, get_ident
@@ -10,6 +10,9 @@ from typing import TYPE_CHECKING
 
 from branespace.app.services.models.embedding.multimodal_binding import (
     resolve_projection_embedding_binding,
+)
+from branespace.kernel.domain.extensions.relevance_declarations import (
+    MAX_ACTIVATED_RELEVANCE_SOURCES,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
@@ -99,6 +102,8 @@ class ProjectionEmbeddingPlanBindings:
     Maintenance stages may retain one completed set of pure inputs. A new
     attempt adopts it only for the identical request and freshly checked
     provider dependencies. It never retains source counts or a storage session.
+    Independent inspections and queries retain separate bounded inputs per
+    source, with the same exact-request and fresh-dependency adoption rules.
     One raw fixed-fact comparison input may live within an attempt; it is never
     authority until a fresh acquisition proves complete equality and host policy
     reruns. Concurrent attempts do not share their mutable observations.
@@ -110,11 +115,21 @@ class ProjectionEmbeddingPlanBindings:
         )
         self._lock = Lock()
         self._prepared = None
+        self._source_inputs = {}
+
+    def source_scope(self, source_plugin_id, purpose):
+        """Reuse pure inputs for independent reads, without replacing an owned attempt."""
+        if self._active_attempt() is not None:
+            return nullcontext()
+        return self.scope(reuse_prepared=True, source_key=(source_plugin_id, purpose))
 
     @contextmanager
-    def scope(self, *, reuse_prepared=False):
+    def scope(self, *, reuse_prepared=False, source_key=None):
         with self._lock:
-            previous = self._prepared if reuse_prepared else None
+            previous = (
+                (self._prepared if source_key is None else self._source_inputs.get(source_key))
+                if reuse_prepared else None
+            )
         attempt = _AttemptBindings(get_ident(), seed=previous)
         token = self._retained.set(attempt)
         try:
@@ -122,8 +137,14 @@ class ProjectionEmbeddingPlanBindings:
             if reuse_prepared and attempt.binding is not None and attempt.selection is not None:
                 completed = _PreparedPlanInputs(attempt.binding, attempt.selection, attempt.ranking)
                 with self._lock:
-                    if self._prepared is previous:
+                    if source_key is None and self._prepared is previous:
                         self._prepared = completed
+                    elif source_key is not None and self._source_inputs.get(source_key) is previous:
+                        self._source_inputs.pop(source_key, None)
+                        self._source_inputs[source_key] = completed
+                        # At most one inspection and one query recipe per catalog source.
+                        while len(self._source_inputs) > 2 * MAX_ACTIVATED_RELEVANCE_SOURCES:
+                            self._source_inputs.pop(next(iter(self._source_inputs)))
         finally:
             attempt.active = False
             attempt.binding = None

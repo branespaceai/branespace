@@ -6,6 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175: local commit signals and one shared
+reconciliation no faster than ten seconds replace periodic maintenance change reads to remove repeated idle
+database work. Wake hints carry no authority; actual planning, source access, embedding and publication retain
+fresh admission. A lost signal is repaired by reconciliation or restart; no interrupted effect is replayed.
+
 | Amendment | Scope |
 | --- | --- |
 | Clarified 2026-11-08 | Prospective live no-entry custody; provider-owned terminal proof and uncertainty fences. |
@@ -21,10 +26,13 @@ Accepted
 | Amended by ADR-167 on 2026-09-17 | Registered recovery stays with the host-local owner. |
 | In-place amended on 2026-09-10 | Immutable messages and eligibility changes join maintenance; source adapters materialize, providers own indexes and model-free compaction. |
 
+Amended by ADR-167: registered recovery stays with the host-local owner.
+Amended by ADR-175: selected storage owns projection persistence and bounded planner admission.
+
 Amends: ADR-013, ADR-118, ADR-121, ADR-156, ADR-157, ADR-158
 
-Builds on ADR-008, ADR-010, ADR-016, ADR-023, ADR-028, ADR-034, ADR-040, ADR-064,
-ADR-074, ADR-079, ADR-117, ADR-118, ADR-121, ADR-150, ADR-154, and ADR-157.
+Builds on ADR-008, ADR-010, ADR-016, ADR-023, ADR-028, ADR-034, ADR-040, ADR-064, ADR-074, ADR-079, ADR-117,
+ADR-118, ADR-121, ADR-150, ADR-154, and ADR-157.
 
 ## Context
 
@@ -32,10 +40,10 @@ ADR-156/158 leave maintenance ownership open. Core-local data needs one host pro
 
 ## Decision
 
-Core-owned immutable message sources share domain-record Jobs, generation custody,
-embedding authority and worker contract. Their rebuildable contiguous feed covers
-accepted input, published output and archive/restore/deletion eligibility changes.
-Source adapters supply canonical material and validate references; providers own scoring and indexes.
+Core-owned immutable message sources share domain-record Jobs, generation custody, embedding authority and
+worker contract. Their rebuildable contiguous feed covers accepted input, published output and
+archive/restore/deletion eligibility changes. Source adapters supply canonical material and validate
+references; providers own scoring and indexes.
 
 Relevance projection maintenance follows the effective ADR-156 placement. It has exactly two ownership regimes:
 
@@ -45,13 +53,13 @@ Relevance projection maintenance follows the effective ADR-156 placement. It has
   work, claims/leases, retries, generation, checkpoint, and promotion. Core owns none
   of those records and observes only bounded readiness and watermarks.
 
-In both regimes the relevance provider owns features, embeddings, index and ranking
-implementation, private projections and score meaning. Canonical truth keeps its
-existing owner; slow or unavailable maintenance changes neither route kind nor authority and never revives an older dataset.
-Neither owner guesses the other's terminal state; dormant generations cannot answer.
+In both regimes the relevance provider owns features, embeddings, index and ranking implementation, private
+projections and score meaning. Canonical truth keeps its existing owner; slow or unavailable maintenance
+changes neither route kind nor authority and never revives an older dataset. Neither owner guesses the other's
+terminal state; dormant generations cannot answer.
 
-Jobs, queues, leases, checkpoints, embeddings, indexes, receipts and generations
-are derived state, not branes, relations, canonical records, durable similarity or read/presentation permission.
+Jobs, queues, leases, checkpoints, embeddings, indexes, receipts and generations are derived state, not
+branes, relations, canonical records, durable similarity or read/presentation permission.
 
 ### Host-Local Maintenance
 
@@ -85,18 +93,16 @@ Construction has two ordered stages. `select_embedding_target` receives the exac
 `revalidate_ranking` proves that fresh settings continue to admit the exact promoted descriptor recipe with the unchanged selected target, not a same-space substitute, binding, vector space, and provider artifact, except for the proved release compatibility below. It neither receives the size bound, reruns the size-dependent construction choice, nor scans corpus or content. Fresh maintenance plan resolution recounts and redescribes; a size-band descriptor change invalidates the plan, while query corpus-revision fences staleness and never starts maintenance.
 Job metadata and authorization persist only the content-free selected embedding-target and resolved embedding-binding digests; after restart Core re-resolves and compares both, or proves the bounded compatibility below, before work or query execution because vector-space equality alone cannot prove an unchanged target or binding. The planner receives no content, vector, secret, database, I/O, model-call, or source-read authority. Absence, ambiguity, grant denial, malformed output, or fence, target, space, or descriptor drift makes the route unavailable without fallback.
 
-The acquired attempt supplies one operation-scoped context for a sealed batch,
-migration-current private projection database and bounded idempotent receipt.
-It exposes no source store, arbitrary brane query, Job mutator, scheduler, grant service,
-provider selector, model router, connection resolver, path, raw connection or cross-plugin transaction.
+The acquired attempt supplies one operation-scoped context for a sealed batch, migration-current private
+projection database and bounded idempotent receipt. It exposes no source store, arbitrary brane query, Job
+mutator, scheduler, grant service, provider selector, model router, connection resolver, path, raw connection
+or cross-plugin transaction.
 
-Under ADR-175, construction and revalidation may consume host-validated,
-content-free native vector/index capabilities. The planner remains pure: no
-handle, DDL callback or credential. Its descriptor seals dimensions,
-representation, metric and algorithm/version; unavailable HNSW cannot silently
-become IVF or an exact scan. Only the trusted adapter provisions exact
-space/generation objects under independent operator authority and durable custody.
-Query validation stays read-only; grants, rebuild confirmation, receipts and
+Under ADR-175, construction and revalidation may consume host-validated, content-free native vector/index
+capabilities. The planner remains pure: no database handle, DDL callback or credential. Its descriptor seals
+dimensions, representation, metric and algorithm/version; unavailable HNSW cannot silently become IVF or an
+exact scan. Only the trusted adapter provisions exact space/generation objects under independent operator
+authority and durable custody. Query validation stays read-only; grants, rebuild confirmation, receipts and
 promotion rules above still apply. Old promoted generations serve during preparation.
 
 Before dispatch, Core durably opens exactly one `seed`, `apply`, or `finalize` operation with acquisition, checkpoint, target, generation, revision-range, and batch-digest fences but no source payload.
@@ -113,20 +119,19 @@ reconstructed after restart, or used to rewrite an existing `effect_unresolved`
 terminal. Lost commit, cleanup or retirement acknowledgement retains uncertainty.
 Any current or prior model dispatch whose effect cannot be proved instead returns `outcome_unknown`/`effect_unresolved`; Core durably freezes the exact generation as `outcome_unknown`, retains the operation and proof, and blocks automatic recovery, successors, or re-embedding for that source authority, corpus, and plugin across route or provider drift until explicit operator resolution exists.
 
-Explicit registered operator recovery may retire the exact unfinished generation only after
-disclosing that rebuilding may repeat an embedding call. Abandonment never resolves the prior
-effect's uncertainty. Core preserves the frozen Job, operation, outcome, and failure history;
-an append-only abandonment fact binds the target and provider retirement receipt. The provider
-retires only its private unfinished index, preserving canonical data, the promoted base, and uncertainty.
-The content-free retirement context has no source or model authority. An activated replacement
-release may retire its predecessor only through this explicit recovery, with old target and
-current runtime fenced; ordinary recovery retains the original release.
+Explicit registered operator recovery may retire the exact unfinished generation only after disclosing that
+rebuilding may repeat an embedding call. Abandonment never resolves the prior effect's uncertainty. Core
+preserves the frozen Job, operation, outcome, and failure history; an append-only abandonment fact binds the
+target and provider retirement receipt. The provider retires only its private unfinished index, preserving
+canonical data, the promoted base, and uncertainty. The content-free retirement context has no source or model
+authority. An activated replacement release may retire its predecessor only through this explicit recovery,
+with old target and current runtime fenced; ordinary recovery retains the original release.
 
-Only the confirmed receipt and Core fact release quarantine. Lost replies recover that receipt
-without materialization or embedding. Successors need new Job, generation, and operation identities
-and current model/maintenance authorization. Abandonment grants none. Query/status reads cannot
-start abandonment or rebuilding. Dispatch bookkeeping occurs after preflight and the started fact,
-at the admitted model boundary; proven pre-dispatch failure must not impersonate a model call.
+Only the confirmed receipt and Core fact release quarantine. Lost replies recover that receipt without
+materialization or embedding. Successors need new Job, generation, and operation identities and current
+model/maintenance authorization. Abandonment grants none. Query/status reads cannot start abandonment or
+rebuilding. Dispatch bookkeeping occurs after preflight and the started fact, at the admitted model boundary;
+proven pre-dispatch failure must not impersonate a model call.
 
 If an in-flight operation loses its exact recovery route before provider proof, Core applies the same conservative model-effect freeze. Transient exact receipt lookup remains nonterminal. No source read, model or network call, provider-private write, and Core Job write share one transaction.
 
@@ -149,38 +154,37 @@ privacy, ranking descriptor, and authority still match. Provider-private data ca
 relabel the active host generation. Queries accept only the exact Core-promoted generation and
 ranking facts and revalidate every returned identity against current source truth.
 
-The selected adapter may retain at most two serving slots for one exact source/provider, corpus,
-facet set, vector/index semantics, privacy and tenant scope. Each serving revision binds an exact
-logical generation; immutable artifact membership and unfinished-operation custody remain
-independent of slot reuse. Preparing a successor cannot change the promoted view. Historical
-membership or retained generation facts do not authorize a new query against a superseded index.
+The selected adapter may retain at most two serving slots for one exact source/provider, corpus, facet set,
+vector/index semantics, privacy and tenant scope. Each serving revision binds an exact logical generation;
+immutable artifact membership and unfinished-operation custody remain independent of slot reuse. Preparing a
+successor cannot change the promoted view. Historical membership or retained generation facts do not authorize
+a new query against a superseded index.
 
-Every query callback acquires selected-database shared custody before its coherent snapshot,
-verifies the exact promoted generation and serving revision, and retains custody through native
-cleanup. Reuse requires exclusive custody across all processes using that object set. Existing
-readers may finish coherently, while fresh release checks still reject changed promotion or
-authority. A timeout is not proof that native work stopped. Failed cleanup or unresolved effects
-block reuse; no third slot, forced reader eviction or automatic replay supplies progress.
-Resource exhaustion defers maintenance through the existing worker/status path without blocking
-canonical source mutation. Authority-local applications retain their own maintenance and query
-contracts; this host-local representation does not restrict their historical-query features.
+Every query callback acquires selected-database shared custody before its coherent snapshot, verifies the
+exact promoted generation and serving revision, and retains custody through native cleanup. Reuse requires
+exclusive custody across all processes using that object set. Existing readers may finish coherently, while
+fresh release checks still reject changed promotion or authority. A timeout is not proof that native work
+stopped. Failed cleanup or unresolved effects block reuse; no third slot, forced reader eviction or automatic
+replay supplies progress. Resource exhaustion defers maintenance through the existing worker/status path
+without blocking canonical source mutation. Authority-local applications retain their own maintenance and
+query contracts; this host-local representation does not restrict their historical-query features.
 
-Ordinary source mutation never waits for embedding, index construction or promotion;
-maintenance failure never disables CRUD. Mutation may only advance canonical revision
-and coalesce bounded derived work. Tombstones, permission loss, semantic disablement,
-authority switch or facet drift fence release immediately despite physical cleanup lag.
+Ordinary source mutation never waits for embedding, index construction or promotion; maintenance failure never
+disables CRUD. Mutation may only advance canonical revision and coalesce bounded derived work. Tombstones,
+permission loss, semantic disablement, authority switch or facet drift fence release immediately despite
+physical cleanup lag.
 
 ### Authority-Local Maintenance
 
-A canonical write may atomically enqueue a bounded identity/revision marker, never run embedding, ranking or index construction.
-Branespace clients never independently scan, mirror, queue, or rebuild that corpus.
+A canonical write may atomically enqueue a bounded identity/revision marker, never run embedding, ranking or
+index construction. Branespace clients never independently scan, mirror, queue, or rebuild that corpus.
 
 Core invokes only selected `relevance.query.v1` under the exact route, connection, disclosure and grant. It validates canonical-corpus, indexed-through, generation,
 readiness, coverage and freshness claims. Core may retain last-observed status, never an authority-local Job, checkpoint, vector, document or fallback index.
 
-External scheduling, storage, models and credentials remain provider-owned.
-Source, connection or route selection grants no paid indexing, query-content egress
-or downstream model use; each requires separately explicit configuration and authority.
+External scheduling, storage, models and credentials remain provider-owned. Source, connection or route
+selection grants no paid indexing, query-content egress or downstream model use; each requires separately
+explicit configuration and authority.
 
 ### Plugin-Local Authority-Owned Worker
 
@@ -195,92 +199,80 @@ database facet           relevance.projection.plugin_local.database_maintenance.
 The source plugin owns records, projection and private durable work in its one migration-current database.
 Record transactions may append or coalesce bounded work for that revision; asynchronous indexing cannot change the record operation outcome.
 
-The host may lend process time to one exact activated worker facet. Before each
-bounded attempt, application composition proves the selected mode, source and
-relevance provider, release and runtime, declarations, migrations, route,
-local-process egress, deadline, and fresh nonce, then supplies one short
-same-plugin maintenance transaction. The provider claims its own work, updates
-its own projection and checkpoint, and releases its own claim. Core creates no
-Job, lease, checkpoint, generation, or success fact for that authority-local
-work and does not interpret the provider's private schema.
+The host may lend process time to one exact activated worker facet. Before each bounded attempt, application
+composition proves the selected mode, source and relevance provider, release and runtime, declarations,
+migrations, route, local-process egress, deadline, and fresh nonce, then supplies one short same-plugin
+maintenance transaction. The provider claims its own work, updates its own projection and checkpoint, and
+releases its own claim. Core creates no Job, lease, checkpoint, generation, or success fact for that
+authority-local work and does not interpret the provider's private schema.
 
-The context exposes no path, raw or retainable connection, migration ledger,
-generic SQL, cross-plugin access, Core Jobs, network, secret, capability invoker
-or canonical mutation. It cannot outlive the attempt or span a model/network call;
-such a call needs a closed transaction and separately admitted exact operation.
+The context exposes no path, raw or retainable connection, migration ledger, generic SQL, cross-plugin access,
+Core Jobs, network, secret, capability invoker or canonical mutation. It cannot outlive the attempt or span a
+model/network call; such a call needs a closed transaction and separately admitted exact operation.
 
-The separate query context is read-only. A query cannot claim work, advance a checkpoint, repair an index, or promote a generation.
-Missing implementation, mismatched private state or unproved readiness is unavailable,
+The separate query context is read-only. A query cannot claim work, advance a checkpoint, repair an index, or
+promote a generation. Missing implementation, mismatched private state or unproved readiness is unavailable,
 never a host-local or external dataset fallback.
 
 ### Readiness, Recovery, And Failure
 
-Only a ready route with complete coverage through its reported canonical revision may return an
-authoritative zero-result answer. Indexing, lag, degradation, denial, timeout, malformed status,
-lost runtime, or unresolved work remains explicit partial or unavailable coverage under ADR-156.
+Only a ready route with complete coverage through its reported canonical revision may return an authoritative
+zero-result answer. Indexing, lag, degradation, denial, timeout, malformed status, lost runtime, or unresolved
+work remains explicit partial or unavailable coverage under ADR-156.
 
 ### Completed Projection Compatibility
 
-Release or business-logic byte changes alone do not require re-embedding. Core may
-reuse only an exact promoted, ready, complete base with no in-flight operation.
-It must prove the same source authority, corpus, provider identities, privacy and
-tenant semantics, ordered facets, materialization recipe, vector semantics and
-ranking recipe. Source changes still follow canonical revisions and tombstones.
+Release or business-logic byte changes alone do not require re-embedding. Core may reuse only an exact
+promoted, ready, complete base with no in-flight operation. It must prove the same source authority, corpus,
+provider identities, privacy and tenant semantics, ordered facets, materialization recipe, vector semantics
+and ranking recipe. Source changes still follow canonical revisions and tombstones.
 
-Canonical Job authorization and the promoted record prove historical source and
-relevance-owner coordinates. Reconstruction preserves unchanged non-release
-authority facts except proved settings revisions below; dropping privacy or tenant commitments is forbidden. Current
-runtime integrity remains verified. Model identity or dimensions alone is insufficient.
-ADR-121's text proof and ADR-157's separate multimodal proof verify successful
-embedding activation provenance and current/historical stages. They retain the
-historical descriptor only when substituting its verified artifact leaf reconstructs
-the stored digest; all other semantic leaves must agree. Current pure recipe revalidation
-must accept the exact retained ranking descriptor without corpus scans or model calls.
-A different current recipe is typed incompatibility only after response, target, space
-and generation validation; exceptions or malformed responses prove no recipe change.
+Canonical Job authorization and the promoted record prove historical source and relevance-owner coordinates.
+Reconstruction preserves unchanged non-release authority facts except proved settings revisions below;
+dropping privacy or tenant commitments is forbidden. Current runtime integrity remains verified. Model
+identity or dimensions alone is insufficient. ADR-121's text proof and ADR-157's separate multimodal proof
+verify successful embedding activation provenance and current/historical stages. They retain the historical
+descriptor only when substituting its verified artifact leaf reconstructs the stored digest; all other
+semantic leaves must agree. Current pure recipe revalidation must accept the exact retained ranking descriptor
+without corpus scans or model calls. A different current recipe is typed incompatibility only after response,
+target, space and generation validation; exceptions or malformed responses prove no recipe change.
 
-For a Core-local source, settings revision alone is not a semantic change.
-Canonical Job creation and settings events prove its historical revision or
-absence, and agree with the current settings projection. That revision must reconstruct
-historical authority, privacy and tenant digests exactly for the same current Core-local mode, source and corpus.
-Facets, materialization, embedding and ranking semantics still need the proof above.
-This includes an explicit save of the default, never remote/local fallback, copying or
-synchronization. Current settings still fence authority and require the fresh Job and grants below.
+For a Core-local source, settings revision alone is not a semantic change. Canonical Job creation and settings
+events prove its historical revision or absence, and agree with the current settings projection. That revision
+must reconstruct historical authority, privacy and tenant digests exactly for the same current Core-local
+mode, source and corpus. Facets, materialization, embedding and ranking semantics still need the proof above.
+This includes an explicit save of the default, never remote/local fallback, copying or synchronization.
+Current settings still fence authority and require the fresh Job and grants below.
 
-Same-route queries may use that exact promoted generation with freshly resolved
-current bindings and grants. A source or relevance-owner route change requires
-a fresh current-route Job and generation, seeded model-free from the exact proved
-old base before query use. The provider must validate the sealed handoff and its
-stored format; only unchanged exact material vectors are reused. Later source
-revisions are applied before normal coverage and promotion checks. Historical
-Jobs, authorizations, receipts, descriptors and generation coordinates remain
-immutable; no vector or old runtime is relabeled or revived.
+Same-route queries may use that exact promoted generation with freshly resolved current bindings and grants. A
+source or relevance-owner route change requires a fresh current-route Job and generation, seeded model-free
+from the exact proved old base before query use. The provider must validate the sealed handoff and its stored
+format; only unchanged exact material vectors are reused. Later source revisions are applied before normal
+coverage and promotion checks. Historical Jobs, authorizations, receipts, descriptors and generation
+coordinates remain immutable; no vector or old runtime is relabeled or revived.
 
-Compatibility supplies no authority: current source, query, maintenance and model
-grants and dispatch/release fences remain conjunctive. New Jobs snapshot current
-authority; revoked grants never revive. Inspection and queries start no maintenance.
-Unfinished or uncertain work retains exact recovery custody and cannot become a
-reuse base or escape quarantine through a release change. Proved semantic, facet,
-materialization, dataset or ranking changes require the existing rebuild path.
-Missing, ambiguous, malformed or unavailable proof means unavailable, not proof
-that rebuilding is necessary. Authority-local owners retain their own maintenance.
+Compatibility supplies no authority: current source, query, maintenance and model grants and dispatch/release
+fences remain conjunctive. New Jobs snapshot current authority; revoked grants never revive. Inspection and
+queries start no maintenance. Unfinished or uncertain work retains exact recovery custody and cannot become a
+reuse base or escape quarantine through a release change. Proved semantic, facet, materialization, dataset or
+ranking changes require the existing rebuild path. Missing, ambiguous, malformed or unavailable proof means
+unavailable, not proof that rebuilding is necessary. Authority-local owners retain their own maintenance.
 
 ### Ownership And Boundary
 
-The source authority retains canonical branes/records, revisions, eligibility,
-permission and tombstones; provider responsibilities follow the two regimes above.
-Kernel owns provider-neutral Job, route, generation, checkpoint, authority and validation values.
-Application services own host-local plan sealing, acquisition, bounded batches, contexts, recovery and federation.
-The data layer owns Core Job/checkpoint persistence and isolated plugin-database custody.
+The source authority retains canonical branes/records, revisions, eligibility, permission and tombstones;
+provider responsibilities follow the two regimes above. Kernel owns provider-neutral Job, route, generation,
+checkpoint, authority and validation values. Application services own host-local plan sealing, acquisition,
+bounded batches, contexts, recovery and federation. The data layer owns Core Job/checkpoint persistence and
+isolated plugin-database custody.
 
 These two paths admit no generic scheduler, worker pool, outbox, database service, event subscriber, model router, vector store or cross-authority transaction.
 
-No index/ranking algorithm, model, database, queue, trigger, scheduler, batch size,
-endpoint, UI, deployment, benchmark or provider is chosen. The boundaries above
-exclude remote client backfill/mirroring, synchronous indexing, query-time
-maintenance and foreign checkpoint writes (provider-written Core or Core-written
-remote). No global vector store, plugin vector injection, generic background API,
-Agent context, presentation authority or automatic fallback is admitted.
+No index/ranking algorithm, model, database, queue, trigger, scheduler, batch size, endpoint, UI, deployment,
+benchmark or provider is chosen. The boundaries above exclude remote client backfill/mirroring, synchronous
+indexing, query-time maintenance and foreign checkpoint writes (provider-written Core or Core-written remote).
+No global vector store, plugin vector injection, generic background API, Agent context, presentation authority
+or automatic fallback is admitted.
 
 ## Alternatives Considered
 
@@ -294,6 +286,6 @@ Agent context, presentation authority or automatic fallback is admitted.
 
 ## Consequences
 
-Host-local work gains restart-safe fences; shared authorities index once and plugin-local sources need no invented connection. Queries expose coverage without
-copying remote truth. Costs include two recovery models, cross-database idempotency,
-narrow contexts, compatibility and status proof. Performance remains empirical.
+Host-local work gains restart-safe fences; shared authorities index once and plugin-local sources need no
+invented connection. Queries expose coverage without copying remote truth. Costs include two recovery models,
+cross-database idempotency, narrow contexts, compatibility and status proof. Performance remains empirical.

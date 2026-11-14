@@ -1,0 +1,22 @@
+-- Coalesced wake hints only. Every claim and effect reads fresh facts.
+CREATE TABLE worker_wake_state (singleton INT PRIMARY KEY CHECK(singleton=1),pending_revision BIGINT NOT NULL CHECK(pending_revision>=0),configuration_revision BIGINT NOT NULL CHECK(configuration_revision>=0))
+/
+INSERT INTO worker_wake_state VALUES(1,0,0)
+/
+CREATE TRIGGER worker_wake_event_insert AFTER INSERT ON events FOR EACH ROW
+BEGIN
+    IF (NEW.event_type='kernel.conversation_inputs.updated' AND ((JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.state')) COLLATE utf8mb4_0900_bin) IS NULL OR (JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.state')) COLLATE utf8mb4_0900_bin) NOT IN ('dispatching','running','applied','completed'))) OR NEW.event_type IN ('kernel.agent_run.sequential_composition_preset.created','kernel.agent_run.sequential_composition_preset.default_cleared','kernel.agent_run.sequential_composition_preset.default_set','kernel.agent_run.sequential_composition_preset.deleted','kernel.agent_run.sequential_composition_preset.replaced','kernel.connection.created','kernel.connection.default_set','kernel.connection.deleted','kernel.connection.disabled','kernel.connection.updated','kernel.conversation.turn.cancelled','kernel.conversation.turn.completed','kernel.conversation.turn.failed','kernel.conversation.turn.outcome_unknown','kernel.conversation_inputs.control.updated','kernel.conversation_inputs.origin.captured','kernel.permission.granted','kernel.permission.revoked','kernel.plugin.activation.failed','kernel.plugin.activation.succeeded','kernel.plugin.disabled','kernel.plugin.enabled','kernel.plugin.installed','kernel.plugin.migration.failed','kernel.plugin.migration.succeeded','kernel.plugin.release.replaced','kernel.plugin_settings.replaced','kernel.setting.set') OR (NEW.event_type='kernel.profile_routing.attempt.updated' AND ((JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.state')) COLLATE utf8mb4_0900_bin) IS NULL OR (JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json,'$.state')) COLLATE utf8mb4_0900_bin) NOT IN ('classifying','dispatching','reserved','selected'))) THEN
+        UPDATE worker_wake_state SET pending_revision=GREATEST(pending_revision,NEW.sequence),
+            configuration_revision=GREATEST(configuration_revision,CASE WHEN NEW.event_type IN ('kernel.agent_run.sequential_composition_preset.created','kernel.agent_run.sequential_composition_preset.default_cleared','kernel.agent_run.sequential_composition_preset.default_set','kernel.agent_run.sequential_composition_preset.deleted','kernel.agent_run.sequential_composition_preset.replaced','kernel.connection.created','kernel.connection.default_set','kernel.connection.deleted','kernel.connection.disabled','kernel.connection.updated','kernel.permission.granted','kernel.permission.revoked','kernel.plugin.activation.failed','kernel.plugin.activation.succeeded','kernel.plugin.disabled','kernel.plugin.enabled','kernel.plugin.installed','kernel.plugin.migration.failed','kernel.plugin.migration.succeeded','kernel.plugin.release.replaced','kernel.plugin_settings.replaced','kernel.setting.set') THEN NEW.sequence ELSE 0 END)
+        WHERE singleton=1;
+        IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20036,
+            MESSAGE_TEXT='Worker wake projection is unavailable'; END IF;
+    END IF;
+END
+/
+CREATE TRIGGER mysql_changed_4bf5a5145be2ad8e BEFORE INSERT ON worker_wake_state FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_5e2f41470c698fb9 BEFORE UPDATE ON worker_wake_state FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/
+CREATE TRIGGER mysql_changed_21e42a6a53008ea9 BEFORE DELETE ON worker_wake_state FOR EACH ROW BEGIN UPDATE mysql_storage_changes SET revision=revision+1 WHERE singleton=1; IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20023,MESSAGE_TEXT='Core mutation clock is unavailable'; END IF; SET @branespace_mutation_count=COALESCE(@branespace_mutation_count,0)+1; END
+/

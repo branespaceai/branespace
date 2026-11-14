@@ -214,9 +214,20 @@ class RemoteSubmissionTests(unittest.TestCase):
             )
             self.assertEqual(duplicate.status_code, 202, duplicate.text)
             self.assertTrue(duplicate.json()["duplicate"])
-            reloaded = client.get(f"{PATH}/{claim.conversation_id}", headers=AUTHORIZATION)
+            from branespace.data_layer.sqlite.agents.conversation_turns.store import (
+                SQLiteAgentSessionTurnStore,
+            )
+
+            # The page already has the locator. Remote disclosure must still
+            # acquire its canonical private inventory, without a general reread.
+            with patch.object(
+                SQLiteAgentSessionTurnStore, "get", autospec=True,
+                side_effect=SQLiteAgentSessionTurnStore.get,
+            ) as read:
+                reloaded = client.get(f"{PATH}/{claim.conversation_id}", headers=AUTHORIZATION)
             self.assertEqual(reloaded.status_code, 200, reloaded.text)
             self.assertEqual(reloaded.json()["turns"][0]["turn_id"], claim.turn_id)
+            self.assertEqual(read.call_count, 2)
 
     def test_restart_retains_remote_unknown_custody_after_route_revocation(self):
         _, claim = self.submit()

@@ -27,10 +27,13 @@ def compose_session_endpoints(
     lifecycle_admission,
     presenter_registry,
     shell_origin,
+    relevance_maintenance=None,
 ):
     function_tool_endpoint = agent_run_endpoints["function_tool_web_endpoint"]
     remote_tools = agent_run_endpoints["remote_tool_endpoint"]
     polling = AgentWorkPolling(service._execution.provider) if database_is_current else None
+    if polling is not None and relevance_maintenance is not None:
+        relevance_maintenance.worker.bind_work_observations(polling.subscribe_relevance)
     worker = (
         AgentSessionWorker(
             service=service,
@@ -88,7 +91,7 @@ def compose_session_endpoints(
             function_tools=function_tool_endpoint,
             routing=routing,
             execution=service._execution,
-            work_poll=polling.subscribe(),
+            work_poll=polling.subscribe("pending"),
         )
         if database_is_current
         else None

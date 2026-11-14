@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock, get_ident
@@ -124,6 +124,8 @@ class SequentialMemoryPrebindingAdmissionCustody(
         outer_prebinding: _AgentRunSequentialMemoryOuterPrebinding,
         recall_admitted: _AdmittedMemoryRecallProfilePlan,
         observe_admitted: _AdmittedMemoryObserveProfilePlan,
+        storage_session=None,
+        runtime_observation=None,
     ) -> None:
         if (
             _guard is not _PREBINDING_GUARD
@@ -134,9 +136,9 @@ class SequentialMemoryPrebindingAdmissionCustody(
             or type(observe_admitted.plan) is not PreparedMemoryObservePlan
         ):
             raise TypeError(_MEMORY_OWNER_UNAVAILABLE)
-        outer_prebinding._revalidate_currentness()
-        recall_admitted._revalidate_for_profile_authority()
-        observe_admitted._revalidate_for_profile_authority()
+        outer_prebinding._revalidate_currentness(runtime_observation=runtime_observation)
+        recall_admitted._revalidate_for_profile_authority(storage_session=storage_session)
+        observe_admitted._revalidate_for_profile_authority(storage_session=storage_session)
         self._outer_prebinding = outer_prebinding
         self._recall_admitted = recall_admitted
         self._observe_admitted = observe_admitted
@@ -198,16 +200,28 @@ def _capture_sequential_memory_prebinding_admission_for_initial_challenge(
     outer_prebinding: _AgentRunSequentialMemoryOuterPrebinding,
     recall_admitted: _AdmittedMemoryRecallProfilePlan,
     observe_admitted: _AdmittedMemoryObserveProfilePlan,
+    publication=None,
 ) -> SequentialMemoryPrebindingAdmissionCustody:
     """Capture the exact post-preflight pair before a final binding exists."""
 
     try:
-        return SequentialMemoryPrebindingAdmissionCustody(
-            _guard=_PREBINDING_GUARD,
-            outer_prebinding=outer_prebinding,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
+        from branespace.app.services.extensions.runtime.mounted.observations import (
+            observe_runtime_publications,
         )
+
+        with ExitStack() as lifetime:
+            session, observed = None, None
+            if publication is not None:
+                owner = lifetime.enter_context(publication.storage_provider.phase_session(
+                    readonly=True, expected_history=publication.history))
+                session, _ = lifetime.enter_context(owner.admitted_read())
+                observed = lifetime.enter_context(observe_runtime_publications(
+                    outer_prebinding._runtime_publications(), storage_session=session))
+            return SequentialMemoryPrebindingAdmissionCustody(
+                _guard=_PREBINDING_GUARD, outer_prebinding=outer_prebinding,
+                recall_admitted=recall_admitted, observe_admitted=observe_admitted,
+                storage_session=session, runtime_observation=observed,
+            )
     except Exception:
         raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE) from None
 
@@ -575,8 +589,9 @@ class SequentialBoundMemoryInitialOwner:
         prepare_result: SequentialRunPrepareResult,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
+        storage_session=None, transaction_scope=None,
     ) -> None:
-        """Claim immediately before the lifecycle transaction, without claiming a lane."""
+        """Claim at the lifecycle boundary, without claiming a Memory lane."""
 
         with self._lock:
             if (
@@ -585,6 +600,7 @@ class SequentialBoundMemoryInitialOwner:
                     prepare_result=prepare_result,
                     binding=binding,
                     authority_scope=authority_scope,
+                    storage_session=storage_session, transaction_scope=transaction_scope,
                 )
                 != "current"
                 or self._state != "ready"
@@ -720,6 +736,7 @@ def _mint_sequential_bound_memory_initial_owner(
     authority_scope: SequentialAgentRunAuthorityScope,
     prepare_result: SequentialRunPrepareResult,
     request: AgentRunRequest,
+    storage_session=None,
 ) -> SequentialBoundMemoryInitialOwner:
     """Seal the exact pair and original-input envelope before challenge commit."""
 
@@ -756,6 +773,7 @@ def _mint_sequential_bound_memory_initial_owner(
         pair_seal = _seal_memory_profile_coordination_pair_currentness(
             recall=recall_prepared_owner,
             observe=observe_prepared_owner,
+            storage_session=storage_session,
         )
         captured_identity, _recall_plan, observe_plan = (
             pair_seal._execution_identity_evidence_for_join()
@@ -768,6 +786,7 @@ def _mint_sequential_bound_memory_initial_owner(
             mounted_runtime=mounted_runtime,
             recall_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
             observe_phase=_MemoryProfileCoordinationCurrentnessPhase.READY,
+            storage_session=storage_session,
         )
         if currentness_state is not _MemoryOperationAuthorityInspectionState.READY:
             raise ValueError(f"sequential Memory pair currentness is {currentness_state.value}")
@@ -803,5 +822,9 @@ def _mint_sequential_bound_memory_initial_owner(
             observe_prepared_owner._revoke()
         raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE) from None
 
+
+_CONSUMPTION_DISPATCH = tuple((name, vars(SequentialBoundMemoryInitialOwner)[name]) for name in (
+    "_exact_plans_for_consumption_fence", "_require_thread",
+))
 
 __all__: tuple[str, ...] = ()

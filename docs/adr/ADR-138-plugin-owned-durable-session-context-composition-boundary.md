@@ -6,6 +6,9 @@ Date: 2026-08-24
 
 Accepted
 
+Amended in place 2026-11-14 with ADR-095/105/175, owner approved: verified
+selection changes replace repeated per-turn records without changing eligibility.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 
@@ -318,7 +321,20 @@ and source authority, and uncertain-effect rules remain required. No old grant
 implicitly authorizes a new compaction provider or summarizer destination.
 
 The current selection identity is `conversation.turn.context_selection.v3`.
-Its complete ordered coverage is normalized into per-source events and a final
-count/digest commitment; storage page sizes are I/O batching, never history
-selection policy. The old bounded selection identities cannot authorize this
+The previous representation normalized complete ordered coverage into per-source
+events and a final count/digest commitment. Storage page sizes remain I/O
+batching, never history selection policy. The old bounded selection identities cannot authorize this
 disclosure after the pre-public cutover.
+
+### Canonical selection changes (2026-11-14)
+
+Each selection now appends one metadata-only event naming the previous selection
+of that conversation, turns added and dropped, and the count and digest of the
+complete ordered set. Full checkpoints follow ADR-095's 32-record interval and
+are mandatory without a parent. Readers reconstruct the complete selection and
+verify its count, digest, conversation, chronology and exact turn identities
+before applying the unchanged v3 validator. Missing or conflicting ancestry,
+invalid changes and digest mismatches are rejected. Existing full records stay
+readable; nothing already written is rewritten. This eliminates writes per
+earlier turn while retaining exact provenance under ADR-105. The representation
+version is not a new context grant or a new disclosure policy.

@@ -175,6 +175,25 @@ def _graph_parts(dialect):
             + _bound(participants, 3, dialect)
             + ") p ON TRUE"
         )
+    elif dialect == "oracle":
+        # Acquire each indexed prefix directly. Correlated IN/FETCH makes
+        # Oracle expand these graph probes through the whole evidence query.
+        # Keep the same ordering and overflow witnesses in the same snapshot.
+        connection = (
+            "SELECT e.id FROM head h CROSS APPLY ("
+            + _bound(connection, 2, dialect)
+            + ") e"
+        )
+        relations = (
+            "SELECT r.id FROM graph_relation_sources s CROSS APPLY ("
+            + _bound(relations, 3, dialect)
+            + ") r"
+        )
+        participants = (
+            "SELECT p.relation_id,p.position FROM graph_relation_keys r CROSS APPLY ("
+            + _bound(participants, 3, dialect)
+            + ") p"
+        )
     else:
         connection = (
             "SELECT e.id FROM head h JOIN events e ON e.id IN ("
@@ -451,6 +470,11 @@ def _parts(target, parameters, bind, dialect):
         ctes.append(
             "canonical_tail AS (SELECT e.id FROM target t JOIN LATERAL (" + tail + ") e ON TRUE)"
         )
+    elif dialect == "oracle":
+        # Like the ordered subject witnesses above, the correlated IN/FETCH
+        # form can hold a renewal writer past the native admission budget.
+        # Acquire the same single latest event directly, without a second join.
+        ctes.append("canonical_tail AS (SELECT e.id FROM target t CROSS APPLY (" + tail + ") e)")
     else:
         ctes.append(
             "canonical_tail AS (SELECT e.id FROM target t JOIN events e ON e.id IN (" + tail + "))"
@@ -810,6 +834,27 @@ def load(
     part = current_query_parts(
         authorization_id, operation_id, bind=bind, dialect=dialect, **selectors
     )
+    if dialect == "oracle":
+        from .actor_witnesses import acquire_actor_witnesses
+
+        # Actor selection and the final decoder consume the same exact raw rows.
+        # Validate each once within this acquisition; no fact or permission is
+        # retained for another read. Include every column, not just the event id,
+        # so contradictory duplicate evidence still reaches the normal checks.
+        decoded = {}
+
+        def decode_event(row):
+            key = tuple(row[name] for name in _EVENT_COLUMNS)
+            if key not in decoded:
+                if len(decoded) >= _MAX_ROWS:
+                    raise AuthorizationCeremonyUnavailable
+                decoded[key] = event(row)
+            return decoded[key]
+
+        return decode_current_records(
+            acquire_actor_witnesses(part, read=read, event=decode_event, bind=bind, dialect=dialect),
+            event=decode_event, authorization_id=authorization_id, parameters=part[4],
+        )
     if dialect in ("mysql", "sqlserver"):
         from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
             acquire_current,
@@ -831,12 +876,18 @@ def load(
 
 def _read_part(part, *, read, dialect):
     ctes, keys, columns, joins, parameters = part
+    # These graph keys are already the bounded closure. Drive point reads from
+    # them rather than letting Oracle hash-join the home's entire graph. Exact
+    # row/duplicate validation and the caller's coherent snapshot are unchanged.
+    select = ("SELECT /*+ LEADING(k) USE_NL(g0 g1 g2 g3) "
+              "INDEX(g0) INDEX(g1) INDEX(g2) INDEX(g3) */ "
+              if dialect == "oracle" else "SELECT ")
     statement = (
         "WITH "
         + ",\n".join((*ctes, "selected_keys AS (" + " UNION ".join(keys) + ")"))
         + "\n"
         + _bound(
-            "SELECT " + ",".join(columns) + " FROM selected_keys k\n" + "\n".join(joins),
+            select + ",".join(columns) + " FROM selected_keys k\n" + "\n".join(joins),
             _MAX_ROWS + 1,
             dialect,
         )

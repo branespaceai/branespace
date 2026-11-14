@@ -167,6 +167,12 @@ def _read_relation_facts(
             source_events.append(source_event)
 
     source_ids = {event.id for event in source_events}
+    reader = getattr(events, "read_agent_relation_events", None)
+    if callable(reader):
+        try:
+            all_events = reader(tuple(sorted(targets)))
+        except Exception as exc:
+            raise _AgentRunFactReadUnavailable from exc
     orphan_events = tuple(
         event
         for event in all_events

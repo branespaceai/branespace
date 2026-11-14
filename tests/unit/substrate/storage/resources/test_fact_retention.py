@@ -27,6 +27,68 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
+class ContentDecodeTests(unittest.TestCase):
+    def test_slow_detached_hit_does_not_hold_the_shared_cache_lock(self):
+        from branespace.data_layer.transactions import observations
+
+        memo = observations.ContentDecodeMemo()
+        memo.read("slow", lambda: {"value": "slow"})
+        memo.read("fast", lambda: {"value": "fast"})
+        entered, release, finished = Event(), Event(), Event()
+        copy = observations.detached
+
+        def detach(value, *args):
+            if type(value) is dict and value.get("value") == "slow":
+                entered.set()
+                if not release.wait(2):
+                    raise AssertionError("detached hit did not finish")
+            return copy(value, *args)
+
+        with patch.object(observations, "detached", detach):
+            slow = Thread(target=lambda: memo.read("slow", lambda: self.fail("cache miss")))
+            fast = Thread(target=lambda: (memo.read("fast", lambda: self.fail("cache miss")), finished.set()))
+            slow.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                fast.start()
+                self.assertTrue(finished.wait(1), "unrelated cache hit was serialized behind copying")
+            finally:
+                release.set()
+                slow.join(2)
+                if fast.ident is not None:
+                    fast.join(2)
+
+    def test_identical_content_decodes_once_and_returns_detached_records(self):
+        from branespace.data_layer.transactions.observations import ContentDecodeMemo
+
+        memo, calls = ContentDecodeMemo(), []
+        def decode():
+            calls.append(True)
+            return {"values": ({"name": "original"},)}
+        first = memo.read(("bytes", 1), decode)
+        first["values"][0]["name"] = "changed"
+        second = memo.read(("bytes", 1), decode)
+        self.assertEqual(second["values"][0]["name"], "original")
+        self.assertEqual(calls, [True])
+        memo.read(("bytes", True), decode)
+        memo.read(("different bytes", 1), decode)
+        self.assertEqual(len(calls), 3)
+
+    def test_failures_and_oversize_values_are_not_retained(self):
+        from branespace.data_layer.transactions.observations import ContentDecodeMemo
+
+        memo = ContentDecodeMemo(maximum_bytes=1024)
+        calls = []
+        def decode():
+            calls.append(True)
+            return "value"
+        for _ in range(2):
+            memo.read("x" * 2048, decode)
+            with self.assertRaises(ValueError):
+                memo.read("invalid", lambda: (_ for _ in ()).throw(ValueError()))
+        self.assertEqual(calls, [True, True])
+
+
 class FactRetentionTests(unittest.TestCase):
     def setUp(self):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)

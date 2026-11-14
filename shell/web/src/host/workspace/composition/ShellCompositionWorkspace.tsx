@@ -52,6 +52,7 @@ import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 import { createSessionCorpusObserver } from "../runtime/sessionCorpusObserver";
 import { createWorkspaceNavigation } from "../navigation/workspaceNavigation";
+import { bindArchiveShortcut } from "../navigation/archiveShortcut";
 import { createDurableSessionWorkspace } from "../sessions/durableSessionWorkspace";
 import { sessionIdForView } from "../sessions/sessionViewIdentity";
 import { setSelectedSessionUrl } from "../navigation/sessionLocation";
@@ -194,6 +195,7 @@ export function ShellCompositionWorkspace(
   const installedViews = createInstalledViewLifecycle({
     pluginViews: () => props.pluginViews,
     domainRecords: () => props.domainRecords,
+    pluginName: id => props.sourceName?.(id),
     safeMode,
     onRecordsChanged: () => spatialCandidateCorpus.invalidate(),
   });
@@ -712,6 +714,13 @@ export function ShellCompositionWorkspace(
   });
 
   onMount(() => {
+    onCleanup(bindArchiveShortcut({
+      activeConversationView: () => activePluginViewId() === undefined &&
+        sessionIdForView(viewSnapshots().get(views.activeViewId ?? "")) !== undefined
+        ? views.activeViewId : undefined,
+      enabled: () => !busy() && !safeMode() && !sessionChanging() && currentAuthorityState() === "active",
+      archive: id => sessions.archiveSessionView(id, { confirm: false }),
+    }));
     navigation.mount();
     if (pluginRecordPresentationToolbar !== undefined) {
       installedViews.mountPresentations(pluginRecordPresentationToolbar);

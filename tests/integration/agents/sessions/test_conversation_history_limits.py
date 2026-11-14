@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.context import history
@@ -21,7 +24,172 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_turns import prepare_personal_turns
 
 
+class PersonalProjectionReadTests(unittest.TestCase):
+    def setUp(self):
+        from tests.support.agents.runs.session_service import configured_service, create_and_submit
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.service, preset, revision = configured_service(root)
+        self.addCleanup(self.service.close)
+        self.submitted = create_and_submit(
+            self.service, preset_id=preset, preset_revision=revision, suffix="owned-page"
+        )
+
+    def test_page_discloses_the_same_turn_without_a_second_general_lookup(self):
+        from branespace.data_layer.sqlite.agents.conversation_turns.store import (
+            SQLiteAgentSessionTurnStore,
+        )
+
+        expected = self.service.get_turn(
+            session_id=self.submitted.session_id, turn_id=self.submitted.turn_id
+        )
+        with patch.object(
+            SQLiteAgentSessionTurnStore,
+            "get",
+            autospec=True,
+            side_effect=SQLiteAgentSessionTurnStore.get,
+        ) as read:
+            page = self.service.get_session(session_id=self.submitted.session_id)
+        self.assertEqual(page.turns, (expected,))
+        # SQLite's inventory and fresh owned read each use the general reader
+        # internally. Rendering must not add a third standalone lookup.
+        self.assertEqual(read.call_count, 2)
+
+    def test_supplied_record_cannot_bypass_fresh_owned_facts(self):
+        from branespace.app.services.agents.sessions.personal import projections
+        from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
+
+        with personal_turn_session(
+            self.service._execution, readonly=True, profiles=self.service._execution.view_profiles
+        ) as context:
+            record = context.turns.get(self.submitted.turn_id)
+            for altered in (
+                replace(record, latest_event_sequence=record.latest_event_sequence + 1),
+                replace(record, command_origin="remote.channel"),
+            ):
+                with (
+                    self.subTest(origin=altered.command_origin),
+                    self.assertRaises(AgentSessionUnavailable),
+                ):
+                    projections.turn_view(self.service, context, altered)
+            with (
+                patch.object(context.turns, "get", return_value=None) as fresh,
+                self.assertRaises(AgentSessionUnavailable),
+            ):
+                projections.turn_view(self.service, context, record)
+            fresh.assert_called_once_with(record.turn_id)
+
+
 class ConversationHistoryCoverageTests(unittest.TestCase):
+    def test_scoped_active_candidates_do_not_read_unrelated_conversation_history(self):
+        connection = sqlite3.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.execute(
+            "CREATE TABLE events(id TEXT,sequence INTEGER,event_type TEXT,payload_json TEXT)"
+        )
+        connection.execute(
+            "CREATE TABLE conversation_agent_turns("
+            "turn_id TEXT PRIMARY KEY,conversation_id TEXT,state TEXT,history_transition_id TEXT)"
+        )
+        for field in ("turn_id", "conversation_id"):
+            connection.execute(
+                f"CREATE INDEX events_{field} ON events("
+                f"json_extract(payload_json,'$.{field}'),event_type,sequence) "
+                f"WHERE json_type(payload_json,'$.{field}')='text'"
+            )
+        connection.execute(
+            "CREATE INDEX projected_conversation ON conversation_agent_turns(conversation_id)"
+        )
+        kind = "kernel.conversation.turn.cancelled"
+
+        def append(number, turn, conversation):
+            connection.execute(
+                "INSERT INTO events VALUES (?,?,?,?)",
+                (
+                    str(number),
+                    number,
+                    kind,
+                    json.dumps(dict(turn_id=turn, conversation_id=conversation)),
+                ),
+            )
+
+        append(0, "selected-turn", "selected")
+        connection.execute(
+            "INSERT INTO conversation_agent_turns(turn_id,conversation_id,state) VALUES (?,?,?)",
+            ("selected-turn", "selected", "cancelled"),
+        )
+        query = conversation_candidate_query(
+            turn_key="json_extract(payload_json,'$.turn_id')",
+            conversation_key="json_extract(payload_json,'$.conversation_id')",
+            conversation_bind=":conversation_id",
+            ordering="candidates.turn_id",
+            history_column=False,
+        )
+        previous, costs = 0, []
+        for size in (100, 1000):
+            for number in range(previous + 1, size + 1):
+                append(number, f"other-{number}", f"other-{number}")
+            steps = [0]
+
+            def step(steps=steps):
+                steps[0] += 1
+                return 0
+
+            connection.set_progress_handler(step, 1)
+            try:
+                selected = connection.execute(query, {"conversation_id": "selected"}).fetchall()
+            finally:
+                connection.set_progress_handler(None, 0)
+            self.assertEqual(len(selected), 1)
+            costs.append(steps[0])
+            previous = size
+        self.assertLessEqual(costs[1], costs[0] * 1.1, costs)
+
+    def test_small_and_large_bodies_keep_exact_content_without_truncation(self):
+        from branespace.app.services.agents.conversations.messages.content import (
+            MessageContentReader,
+        )
+
+        class Objects:
+            def __init__(self, content):
+                self.content, self.reads, self.metadata_reads = content, [], []
+
+            def read(self, *, max_bytes, **_):
+                self.reads.append(max_bytes)
+                return self.content if len(self.content) <= max_bytes else None
+
+            def inspect_reference(self, **_):
+                self.metadata_reads.append(True)
+                return StoredObject(ObjectId.from_bytes(self.content), len(self.content))
+
+        for size in (10, 100_000):
+            with self.subTest(size=size):
+                content = message_content_bytes_from_text("x" * size)
+                identity = ObjectId.from_bytes(content)
+                store = Objects(content)
+                actual = history._read_history_content(
+                    MessageContentReader(store, "message"), identity
+                )
+                self.assertEqual(actual, content)
+                self.assertEqual(len(store.reads), 1 if size == 10 else 2)
+                self.assertEqual(len(store.metadata_reads), 0 if size == 10 else 1)
+
+    def test_large_body_changed_after_metadata_is_rejected(self):
+        from types import SimpleNamespace
+
+        from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
+
+        reader = SimpleNamespace(
+            get_bounded=lambda _, max_bytes: None if max_bytes == 65_536 else b"changed",
+            inspect_metadata=lambda identity: StoredObject(identity, 100_000),
+        )
+        identity = ObjectId("a" * 64)
+        with self.assertRaises(AgentSessionUnavailable):
+            history._read_history_content(reader, identity)
+        reader.get_bounded = lambda _, max_bytes: b"x" * (max_bytes + 1)
+        with self.assertRaises(ObjectStoreIntegrityError):
+            history._read_history_content(reader, identity)
+
     def test_selected_candidates_include_both_witnesses_and_all_lifecycle_facts(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
@@ -30,37 +198,63 @@ class ConversationHistoryCoverageTests(unittest.TestCase):
             "CREATE TABLE events(id TEXT, sequence INTEGER, event_type TEXT, payload_json TEXT)"
         )
         connection.execute(
-            "CREATE TABLE conversation_agent_turns(turn_id TEXT, conversation_id TEXT, state TEXT)"
+            "CREATE TABLE conversation_agent_turns(turn_id TEXT, conversation_id TEXT, "
+            "state TEXT, history_transition_id TEXT)"
         )
-        for number, (turn, conversation) in enumerate((
-            ("canonical-only", "selected"), ("canonical-only", "other"),
-            ("moved-projection", "selected"), ("moved-fact", "other"),
-            (None, "selected"), ("unrelated", "other"),
-        )):
+        for number, (turn, conversation) in enumerate(
+            (
+                ("canonical-only", "selected"),
+                ("canonical-only", "other"),
+                ("moved-projection", "selected"),
+                ("moved-fact", "other"),
+                (None, "selected"),
+                ("unrelated", "other"),
+            )
+        ):
             connection.execute(
                 "INSERT INTO events VALUES (?, ?, ?, ?)",
-                (str(number), number, "kernel.conversation.turn.cancelled", json.dumps({
-                    "turn_id": turn, "conversation_id": conversation,
-                })),
+                (
+                    str(number),
+                    number,
+                    "kernel.conversation.turn.cancelled",
+                    json.dumps(
+                        {
+                            "turn_id": turn,
+                            "conversation_id": conversation,
+                        }
+                    ),
+                ),
             )
         connection.executemany(
-            "INSERT INTO conversation_agent_turns VALUES (?, ?, 'cancelled')",
-            (("projection-only", "selected"), ("moved-projection", "other"),
-             ("moved-fact", "selected"), ("unrelated", "other")),
+            "INSERT INTO conversation_agent_turns(turn_id,conversation_id,state) VALUES (?, ?, 'cancelled')",
+            (
+                ("projection-only", "selected"),
+                ("moved-projection", "other"),
+                ("moved-fact", "selected"),
+                ("unrelated", "other"),
+            ),
         )
         rows = connection.execute(
             conversation_candidate_query(
                 turn_key="json_extract(payload_json, '$.turn_id')",
                 conversation_key="json_extract(payload_json, '$.conversation_id')",
-                conversation_bind=":conversation_id", ordering="candidates.turn_id",
+                conversation_bind=":conversation_id",
+                ordering="candidates.turn_id",
                 history_column=False,
             ),
             {"conversation_id": "selected"},
         ).fetchall()
         identities = {row["selected_turn_id"] for row in rows}
-        self.assertEqual(identities, {
-            "canonical-only", "projection-only", "moved-projection", "moved-fact", None,
-        })
+        self.assertEqual(
+            identities,
+            {
+                "canonical-only",
+                "projection-only",
+                "moved-projection",
+                "moved-fact",
+                None,
+            },
+        )
         self.assertEqual(
             [row["id"] for row in rows if row["selected_turn_id"] == "canonical-only"],
             ["0", "1"],
@@ -137,7 +331,7 @@ class ConversationHistoryCoverageTests(unittest.TestCase):
             )
             for i in range(125, 0, -1)
         )
-        with patch.object(history, "_require_history_candidate_graph"):
+        with patch.object(history, "_require_history_candidate_graphs"):
             source, rows = history._materialize_bounded_conversation_history(
                 branes=None,
                 relations=None,
@@ -149,7 +343,7 @@ class ConversationHistoryCoverageTests(unittest.TestCase):
         self.assertEqual(len(source.messages), 250)
         self.assertEqual([row["accepted_event_sequence"] for row in rows], list(range(1, 126)))
         self.assertTrue(all(message.text_blocks == (text,) for message in source.messages))
-        with patch.object(history, "_require_history_candidate_graph"):
+        with patch.object(history, "_require_history_candidate_graphs"):
             deferred, deferred_rows = history._materialize_bounded_conversation_history(
                 branes=None,
                 relations=None,
@@ -221,6 +415,35 @@ class OraclePersonalTurnTests(unittest.TestCase):
     test_malformed_active_identity_cannot_disappear_before_profile_filtering = (
         _shared.test_malformed_active_identity_cannot_disappear_before_profile_filtering
     )
+
+    def test_active_conversation_uses_correlation_seeks(self):
+        turn = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.personal_turns.active_for_conversation(turn.conversation_id, **self.args()),
+                turn,
+            )
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner "
+                "AND LTRIM(s.sql_text,CHR(10)||CHR(13)||' ') LIKE :prefix",
+                owner=self.native.owner.namespace,
+                prefix="WITH candidates AS (%",
+            )
+            plan = cursor.fetchall()
+        indexes = {
+            name
+            for operation, options, name in plan
+            if operation == "INDEX" and options == "RANGE SCAN"
+        }
+        self.assertTrue(
+            {"EVENTS_CORRELATION_TURN_ID", "EVENTS_CORRELATION_CONVERSATION_ID"} <= indexes, plan
+        )
+        self.assertFalse(
+            any("FULL" in (options or "") and name == "EVENTS" for _, options, name in plan), plan
+        )
 
     @staticmethod
     def sql(session, statement, values=None):

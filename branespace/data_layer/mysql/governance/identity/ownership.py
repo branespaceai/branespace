@@ -155,7 +155,10 @@ class MySQLResourceOwnershipStore:
 
     def _get_owned(self, resource_id, principal_scope):
         with self._transactions.coherent_read():
-            if resource_id in excluded_conversation_ids(self._connection, self._transactions):
+            if resource_id in read_observed_record(
+                self, participant="ownership", key=("restored_exclusions",),
+                read=lambda: excluded_conversation_ids(self._connection, self._transactions),
+            ):
                 return None
             parameters = {
                 "resource_id": resource_id, "principal_id": principal_scope.principal_id,

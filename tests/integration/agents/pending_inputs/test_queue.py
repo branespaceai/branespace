@@ -40,6 +40,11 @@ from tests.support.agents.runs.session_service import (
     configured_service,
 )
 
+from .test_selected_queue import (
+    assert_idle_pending_work_observation,
+    assert_pending_work_observation_rejects_corruption,
+)
+
 
 class PendingInputTests(unittest.TestCase):
     def setUp(self):
@@ -75,9 +80,11 @@ class PendingInputTests(unittest.TestCase):
             PersonalPendingInputAdmission,
         )
 
-        return PersonalPendingInputAdmission(
-            self.sessions._execution, record, lambda: {"authority_scope": AUTHORITY_SCOPE}
-        )
+        def presenter(storage):
+            storage.require_coherent_read()
+            self.assertIsNotNone(storage.transactions._scope)
+            return {"authority_scope": AUTHORITY_SCOPE}
+        return PersonalPendingInputAdmission(self.sessions._execution, record, presenter)
 
     def test_durable_fifo_edit_reorder_and_exact_revision(self):
         first, second = self.enqueue(), self.enqueue("Second")
@@ -115,12 +122,12 @@ class PendingInputTests(unittest.TestCase):
         with self.assertRaises(PendingInputConflict):
             self.enqueue("Changed", input_id=key)
         before = self.inputs.snapshot(self.session_id)
-        with self.inputs.transaction() as store:
+        with self.inputs.execution.provider.session() as session, session.transaction():
             from branespace.data_layer.sqlite.agents.pending_inputs.store import (
                 SQLitePendingInputStore,
             )
 
-            SQLitePendingInputStore(store._connection).rebuild()
+            SQLitePendingInputStore(session._connection).rebuild()
         self.assertEqual(before, self.inputs.snapshot(self.session_id))
 
     def test_concurrent_claim_only_one_dispatch(self):
@@ -128,6 +135,13 @@ class PendingInputTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             claims = list(pool.map(lambda _: self.inputs.claim(self.session_id), range(4)))
         self.assertEqual(sum(value is not None for value in claims), 1)
+
+    def test_held_input_needs_user_action_not_worker_polling(self):
+        self.enqueue()
+        self.inputs.claim(self.session_id)
+        PendingInputs(self.sessions.app_home).recover()
+        self.assertEqual(self.inputs.snapshot(self.session_id)["items"][0]["state"], "held")
+        self.assertFalse(self.sessions._execution.provider.pending_input_work_available())
 
     def test_unknown_handoff_pauses_and_is_never_retried(self):
         self.enqueue()
@@ -431,8 +445,8 @@ class PendingInputTests(unittest.TestCase):
             )
         self.assertEqual(self.inputs.command(item), json.loads(raw))
         # Intact JSON and a legacy file cannot conceal missing normalized fields.
-        with self.inputs.content_transaction() as (context, _store):
-            context.session._connection.execute(
+        with self.inputs.execution.provider.session() as session, session.transaction():
+            session._connection.execute(
                 "DELETE FROM personal_ordinary_commands WHERE object_id=?",
                 (item.command_object_id,),
             )
@@ -479,6 +493,9 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
+    test_idle_pending_work_observation_avoids_writer_and_sees_new_work = assert_idle_pending_work_observation
+    test_pending_work_observation_cannot_hide_malformed_inventory = assert_pending_work_observation_rejects_corruption
+
     def fixture_execute(self, session, statement, values=()):
         return session._connection.execute(statement, values)
 
@@ -563,12 +580,9 @@ class PersonalPendingContract:
         record = self.record()
         with self.transaction() as (_, writer, __):
             writer.put(record, content=self.input_content)
-        with (
-            self.storage.session() as session,
-            self.assertRaises(TransactionScopeError),
-            session.personal_inputs.reader(self.principal),
-        ):
-            self.fail("A reader without a caller snapshot was admitted.")
+        from .test_selected_queue import assert_pending_reader_requires_snapshot
+
+        assert_pending_reader_requires_snapshot(self)
         # A refused native observation may retire its participant irreversibly.
         with self.storage.session() as session, session.read_snapshot():
             before = session.events.list_events()
@@ -579,6 +593,7 @@ class PersonalPendingContract:
                 self.assertEqual(facts.inputs, (record,))
                 self.assertEqual(facts.control.payload(), reader.control(record.session_id))
                 self.assertFalse(reader.ledger_is_empty())
+                self.assertTrue(reader.has_work_candidates())
                 self.assertIsNone(reader._operation_admission)
                 with patch.object(
                     reader._history, "require_current", wraps=reader._history.require_current
@@ -608,6 +623,7 @@ class PersonalPendingContract:
                 reader.get(record.input_id)
             for read in (
                 reader.ledger_is_empty,
+                reader.has_work_candidates,
                 lambda: reader.snapshot_facts(record.session_id),
             ):
                 with self.assertRaises(TransactionScopeError):

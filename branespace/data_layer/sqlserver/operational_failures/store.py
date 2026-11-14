@@ -21,6 +21,7 @@ from branespace.data_layer.sqlserver.database.statements import (
     rows as native_rows,
 )
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
+from branespace.data_layer.sqlserver.substrate.events import _correlation
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
@@ -35,6 +36,13 @@ from branespace.kernel.domain.substrate.operational_failures import (
     identity,
 )
 from branespace.kernel.services.status.operational import failure_from_event, project_failure_links
+
+
+def _scope_match(field):
+    # Hashes select candidates only; the complete typed value still decides.
+    return (f"scope_{field}=CONVERT(binary(32),HASHBYTES('SHA2_256',"
+            f"CONVERT(varbinary(max),%({field})s))) AND "
+            + identity_match("observation." + field, field))
 
 
 class SQLServerOperationalFailureStore:
@@ -158,6 +166,10 @@ class SQLServerOperationalFailureStore:
         with authority_snapshot(self._connection, self._transactions):
             return self._read_ready_projection()["active_count"]
 
+    def projection_revision(self) -> int:
+        with authority_snapshot(self._connection, self._transactions):
+            return self._read_ready_projection()["event_sequence"]
+
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:
             raise ValueError("operational failure page is invalid")
@@ -185,7 +197,7 @@ class SQLServerOperationalFailureStore:
                 self._connection,
                 (
                     f"SELECT * FROM events WHERE source='kernel.operational_failures' AND "
-                    f"{identity_match('failure_id')}"
+                    f"{_correlation('failure_id')}"
                     f" AND sequence>%(after_sequence)s ORDER BY sequence OFFSET 0 ROWS FETCH "
                     f"NEXT %(limit)s ROWS ONLY"
                 ),
@@ -206,11 +218,11 @@ class SQLServerOperationalFailureStore:
                 self._connection,
                 (
                     f"SELECT payload_json FROM operational_failures WHERE active=1 AND "
-                    f"{identity_match('observation.operation', 'operation')}"
+                    f"{_scope_match('operation')}"
                     f" AND "
-                    f"{identity_match('observation.scope_id', 'scope_id')}"
+                    f"{_scope_match('scope_id')}"
                     f" AND "
-                    f"{identity_match('observation.plugin_id', 'plugin_id')}"
+                    f"{_scope_match('plugin_id')}"
                     f" ORDER BY failure_id OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY"
                 ),
                 {

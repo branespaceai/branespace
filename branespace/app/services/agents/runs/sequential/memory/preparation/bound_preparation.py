@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import ExitStack, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,11 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
+from branespace.app.services.memory.operation_authority.authority_commands import (
+    AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
+    MemoryOperationAuthorityOutcomeUnknown,
 )
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _finalize_sequential_memory_profile_scoped_callers,
@@ -78,6 +83,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .authority import (
     _grant_sequential_memory_profile_pair_authority,
@@ -235,6 +241,7 @@ class _SequentialBoundMemoryPreparation:
         request: AgentRunRequest,
         command_origin: str,
         remote=None,
+        expected_turn=None,
     ) -> SequentialBoundMemoryInitialOwner:
         """Finalize and transfer the exact pair into challenge-affine custody."""
 
@@ -261,66 +268,97 @@ class _SequentialBoundMemoryPreparation:
             )
             recall_plan = self._recall_admitted.plan
             observe_plan = self._observe_admitted.plan
-            execution_identity = self._own(
-                _mint_sequential_memory_profile_caller_execution_identity(
-                    outer_prebinding=self._outer,
-                    binding=binding,
-                    authority_scope=authority_scope,
-                    recall_plan=recall_plan,
-                    observe_plan=observe_plan,
-                )
+            from branespace.app.services.extensions.runtime.mounted.observations import (
+                observe_runtime_publications,
             )
-            recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
-                recall_claim=self._recall_claim,
-                observe_claim=self._observe_claim,
-                recall_plan=recall_plan,
-                observe_plan=observe_plan,
-                execution_identity=execution_identity,
-            )
-            self._own(recall_seal)
-            self._own(observe_seal)
-            if remote is None:
-                _grant_sequential_memory_profile_pair_authority(
-                    storage_provider=authority_runtime._publication_metadata.storage_provider,
-                    home=app_home,
-                    execution_identity=execution_identity,
-                    recall_plan=recall_plan,
-                    observe_plan=observe_plan,
-                    command_origin=command_origin,
-                    actor_id=None,
-                    runtime_snapshot=authority_runtime,
-                )
+
+            with ExitStack() as grants:
+                session = transaction = None
+                if remote is None:
+                    session, transaction = grants.enter_context(runtime_authority_transaction(
+                        home=app_home, runtime_loading_result=authority_runtime,
+                        storage_provider=authority_runtime._publication_metadata.storage_provider,
+                    ))
+                    from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+                        require_preparing_turn,
+                    )
+                    require_preparing_turn(session, expected_turn)
+                with observe_runtime_publications(self._outer._runtime_publications(),
+                        storage_session=session, transaction_scope=transaction) as observed:
+                    execution_identity = self._own(
+                        _mint_sequential_memory_profile_caller_execution_identity(
+                            outer_prebinding=self._outer,
+                            binding=binding,
+                            authority_scope=authority_scope,
+                            recall_plan=recall_plan,
+                            observe_plan=observe_plan, runtime_observation=observed,
+                        )
+                    )
+                    recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
+                        recall_claim=self._recall_claim,
+                        observe_claim=self._observe_claim,
+                        recall_plan=recall_plan,
+                        observe_plan=observe_plan,
+                        execution_identity=execution_identity, runtime_observation=observed,
+                    )
+                self._own(recall_seal)
+                self._own(observe_seal)
+                if remote is None:
+                    _grant_sequential_memory_profile_pair_authority(
+                        storage_provider=authority_runtime._publication_metadata.storage_provider,
+                        home=app_home, execution_identity=execution_identity,
+                        recall_plan=recall_plan, observe_plan=observe_plan,
+                        command_origin=command_origin, actor_id=None,
+                        runtime_snapshot=authority_runtime,
+                        _storage_session=session, _transaction_scope=transaction,
+                    )
             # Remote consumption uses already granted exact Memory scopes.
             # The original initial transaction rechecks them before Run creation.
-            recall_prepared, observe_prepared = (
-                _prepare_sequential_memory_profile_plan_coordinations(
-                    home=app_home,
+            publication = authority_runtime._publication_metadata
+            with publication.storage_provider.phase_session(
+                readonly=True, expected_history=publication.history,
+            ) as phase, phase.admitted_read() as (session, history):
+                if history != publication.history:
+                    raise RuntimeError
+                if expected_turn is not None:
+                    from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+                        require_preparing_turn,
+                    )
+                    require_preparing_turn(session, expected_turn)
+                recall_prepared, observe_prepared = (
+                    _prepare_sequential_memory_profile_plan_coordinations(
+                        home=app_home,
+                        plugin_source_roots=source_roots,
+                        mounted_runtime=mounted_runtime,
+                        execution_identity=execution_identity,
+                        recall_admitted=self._recall_admitted,
+                        observe_admitted=self._observe_admitted,
+                        recall_caller_seal=recall_seal,
+                        observe_caller_seal=observe_seal, storage_session=session,
+                    )
+                )
+                self._own(recall_prepared)
+                self._own(observe_prepared)
+                owner = _mint_sequential_bound_memory_initial_owner(
+                    app_home=app_home,
                     plugin_source_roots=source_roots,
                     mounted_runtime=mounted_runtime,
+                    prebinding_admission=self._initial_prebinding,
+                    recall_prepared_owner=recall_prepared,
+                    observe_prepared_owner=observe_prepared,
                     execution_identity=execution_identity,
-                    recall_admitted=self._recall_admitted,
-                    observe_admitted=self._observe_admitted,
-                    recall_caller_seal=recall_seal,
-                    observe_caller_seal=observe_seal,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    prepare_result=prepare_result,
+                    request=request, storage_session=session,
                 )
-            )
-            self._own(recall_prepared)
-            self._own(observe_prepared)
-            owner = _mint_sequential_bound_memory_initial_owner(
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                prebinding_admission=self._initial_prebinding,
-                recall_prepared_owner=recall_prepared,
-                observe_prepared_owner=observe_prepared,
-                execution_identity=execution_identity,
-                binding=binding,
-                authority_scope=authority_scope,
-                prepare_result=prepare_result,
-                request=request,
-            )
             self._state = "transferred"
             return owner
+        except TransactionOutcomeUnknownError as error:
+            self.revoke()
+            raise MemoryOperationAuthorityOutcomeUnknown(
+                AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON
+            ) from error
         except BaseException:
             self.revoke()
             raise
@@ -543,6 +581,7 @@ def _bound_memory_selections(
     app_home: Path,
     source_roots: tuple[Path, ...],
     runtime_snapshot: PluginRuntimeLoadingResult,
+    host_observations=None,
 ) -> tuple[_MemoryRecallPrebindingSelection, _MemoryObservePrebindingSelection] | None:
     if values is None:
         return None
@@ -558,6 +597,7 @@ def _bound_memory_selections(
         plugin_source_roots=source_roots,
         runtime_snapshot=runtime_snapshot,
         memory_observe_provider_id=observe_provider_id,
+        host_observations=host_observations,
     )
     profiles = {
         "memory_scope": MemoryScopeProfile(memory_scope_id),
@@ -596,6 +636,7 @@ def _prepare_sequential_bound_memory(
     recall_selection: _MemoryRecallPrebindingSelection,
     observe_selection: _MemoryObservePrebindingSelection,
     _publication_handoff: _SequentialResponseConstructionMemoryPreparationHandoff | None = None,
+    host_observations=None,
 ) -> _SequentialBoundMemoryPreparation:
     owners: list[object] = []
     prepared: _SequentialBoundMemoryPreparation | None = None
@@ -609,75 +650,92 @@ def _prepare_sequential_bound_memory(
             model_provider_id=model_provider_id,
             model_id=model_id,
             _response_construction_handoff=_publication_handoff,
+            host_observations=host_observations,
         )
         owners.append(outer)
-        caller_activation = outer._caller_activation_for_exact_mounted_runtime(
-            mounted_runtime=mounted_runtime,
-            app_home=app_home,
-            source_roots=source_roots,
-        )
-        recall_selections = (recall_selection,)
-        observe_selections = (observe_selection,)
-        recall_claim, observe_claim = _begin_sequential_memory_profile_caller_construction_pair(
-            outer_prebinding=outer,
-            recall_selections=recall_selections,
-            observe_selections=observe_selections,
-        )
-        owners.extend((recall_claim, observe_claim))
-        recall_admitted = _admit_memory_recall_profile_plan(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            prebinding_plan=_MemoryRecallPrebindingPlan(
-                caller_plugin_id=caller_activation.plugin_id,
-                selections=recall_selections,
-            ),
-            admission_lease=recall_claim._begin_plan_admission(
-                selections=recall_selections,
-            ),
-            _retain_for_response_construction=_publication_handoff is not None,
-        )
-        owners.append(recall_admitted)
-        observe_admitted = _admit_memory_observe_profile_plan(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            prebinding_plan=_MemoryObservePrebindingPlan(
-                caller_plugin_id=caller_activation.plugin_id,
-                selections=observe_selections,
-            ),
-            admission_lease=observe_claim._begin_plan_admission(
-                selections=observe_selections,
-            ),
-            _retain_for_response_construction=_publication_handoff is not None,
-        )
-        owners.append(observe_admitted)
-        initial_prebinding = _capture_sequential_memory_prebinding_admission_for_initial_challenge(
-            outer_prebinding=outer,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
-        )
-        prepared = _SequentialBoundMemoryPreparation(
-            outer=outer,
-            recall_claim=recall_claim,
-            observe_claim=observe_claim,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
-            initial_prebinding=initial_prebinding,
-        )
-        if _publication_handoff is not None:
-            if not _deposit_response_construction_memory_preparation_from_source(
-                _publication_handoff,
-                preparation=prepared,
-            ):
-                raise RuntimeError
-            if not _publish_response_construction_memory_preparation_from_source(
-                _publication_handoff,
-                preparation=prepared,
-            ):
-                raise RuntimeError
-        transferred = True
-        return prepared
+        def host_runtime():
+            return (nullcontext(None) if host_observations is None else
+                    host_observations.host_runtime(outer._runtime_publications()))
+
+        # One preparation stage owns these pure construction handoffs.
+        # Provider effects and Run custody retain their separate fresh readers.
+        with host_runtime():
+            with host_runtime() as observed:
+                caller_activation = outer._caller_activation_for_exact_mounted_runtime(
+                    mounted_runtime=mounted_runtime,
+                    app_home=app_home,
+                    source_roots=source_roots,
+                    runtime_observation=observed,
+                )
+                recall_selections = (recall_selection,)
+                observe_selections = (observe_selection,)
+                recall_claim, observe_claim = _begin_sequential_memory_profile_caller_construction_pair(
+                    outer_prebinding=outer,
+                    recall_selections=recall_selections,
+                    observe_selections=observe_selections,
+                    runtime_observation=observed,
+                )
+            owners.extend((recall_claim, observe_claim))
+            with host_runtime() as observed:
+                recall_lease = recall_claim._begin_plan_admission(
+                    selections=recall_selections, runtime_observation=observed)
+            recall_admitted = _admit_memory_recall_profile_plan(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                prebinding_plan=_MemoryRecallPrebindingPlan(
+                    caller_plugin_id=caller_activation.plugin_id,
+                    selections=recall_selections,
+                ),
+                admission_lease=recall_lease,
+                _retain_for_response_construction=_publication_handoff is not None,
+                host_observations=host_observations,
+            )
+            owners.append(recall_admitted)
+            with host_runtime() as observed:
+                observe_lease = observe_claim._begin_plan_admission(
+                    selections=observe_selections, runtime_observation=observed)
+            observe_admitted = _admit_memory_observe_profile_plan(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                prebinding_plan=_MemoryObservePrebindingPlan(
+                    caller_plugin_id=caller_activation.plugin_id,
+                    selections=observe_selections,
+                ),
+                admission_lease=observe_lease,
+                _retain_for_response_construction=_publication_handoff is not None,
+                host_observations=host_observations,
+            )
+            owners.append(observe_admitted)
+            initial_prebinding = _capture_sequential_memory_prebinding_admission_for_initial_challenge(
+                outer_prebinding=outer,
+                recall_admitted=recall_admitted,
+                observe_admitted=observe_admitted,
+                publication=mounted_runtime.loading_result._publication_metadata,
+            )
+            prepared = _SequentialBoundMemoryPreparation(
+                outer=outer,
+                recall_claim=recall_claim,
+                observe_claim=observe_claim,
+                recall_admitted=recall_admitted,
+                observe_admitted=observe_admitted,
+                initial_prebinding=initial_prebinding,
+            )
+            if _publication_handoff is not None:
+                if not _deposit_response_construction_memory_preparation_from_source(
+                    _publication_handoff,
+                    preparation=prepared,
+                ):
+                    raise RuntimeError
+                if not _publish_response_construction_memory_preparation_from_source(
+                    _publication_handoff,
+                    preparation=prepared,
+                ):
+                    raise RuntimeError
+            transferred = True
+            return prepared
+
     finally:
         if not transferred and not (
             prepared is not None
@@ -690,3 +748,6 @@ def _prepare_sequential_bound_memory(
             for owner in reversed(owners):
                 with suppress(BaseException):
                     object.__getattribute__(owner, "_revoke")()
+
+
+_CONSUMPTION_DISPATCH = (("binding_fields", _SequentialBoundMemoryPreparation.binding_fields),)

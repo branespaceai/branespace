@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import current_thread
 from time import monotonic_ns
@@ -31,7 +32,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
 
-from .inspection import inspect_router_binding
+from .inspection import RouterBinding, inspect_router_binding
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +68,7 @@ def invoke_profile_route(
     invocation_id,
     plugin_source_roots=(),
     vault=None,
+    _binding=None,
 ) -> RoutingInvocationResult:
     """The caller owns reservation and settlement; this owner never dispatches a target."""
     context = None
@@ -74,13 +76,18 @@ def invoke_profile_route(
         UUID(invocation_id)
         if type(deadline_ns) is not int or mounted_runtime is None:
             raise ValueError
-        binding = inspect_router_binding(
+        binding = _binding if _binding is not None else inspect_router_binding(
             app_home,
             profile.document.router_provider_id,
             plugin_source_roots,
             mounted_runtime,
             storage_provider=storage_provider,
         )
+        if _binding is not None and (type(binding) is not RouterBinding
+                or binding.storage_provider is not storage_provider
+                or binding.provider_id != profile.document.router_provider_id
+                or binding.home != app_home or binding.source_roots != tuple(plugin_source_roots)):
+            raise ValueError("Routing binding selection changed.")
         request = ProfileRoutingRequest(
             {
                 "schema_version": 1,
@@ -212,10 +219,9 @@ class _RoutingContext:
         self._live()
         return self.binding.classifier is not None
 
-    def require_current(self):
+    def require_current(self, context_request=None, *, storage_session=None):
         self._live()
         binding = self.binding
-        binding.require_runtime_current(self.home, self.roots)
         if (
             runtime_admission_unavailable_reason(
                 binding.runtime, caller_plugin_id=binding.plugin_id
@@ -223,11 +229,13 @@ class _RoutingContext:
             is not None
         ):
             self._fail("failed", "routing_runtime_changed")
-        with runtime_authority_snapshot(
+        with (runtime_authority_snapshot(
             home=self.home,
             runtime_loading_result=binding.runtime,
             storage_provider=self.storage_provider,
-        ) as session:
+        ) if storage_session is None else nullcontext(storage_session)) as session:
+            session.require_coherent_read()
+            binding.require_runtime_current(self.home, self.roots, storage_session=session)
             if session.routing_profiles.get(self.profile.profile_id) != self.profile:
                 self._fail("failed", "routing_profile_changed")
             settings = session.settings.get(plugin_id=binding.plugin_id)
@@ -237,6 +245,8 @@ class _RoutingContext:
             require_routing_profile_authority(
                 session.scoped_permissions, record=self.profile, binding=binding
             )
+            context_facts = (None if context_request is None else
+                             session.context_currentness_facts(context_request, scope=None))
         # Dedicated host admission uses the original caller's exact disclosure
         # grant. Optional routing is not a dependency of ordinary conversations.
         decision = CapabilityRoutePolicy(binding.runtime.active_capabilities).decide(
@@ -245,6 +255,7 @@ class _RoutingContext:
         command = decide_capability_invocation_command(command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
         if decision.selected_provider is None or not command.allowed:
             self._fail("failed", "routing_authority_denied")
+        return context_facts
 
     def invoke_bound_classifier(self, prompt, /, *, layout=None, max_output_tokens=None):
         try:
@@ -264,7 +275,6 @@ class _RoutingContext:
                 type(max_output_tokens) is not int or max_output_tokens <= 0
             ):
                 self._fail("failed", "routing_classifier_invalid")
-            self.require_current()
             classifier = self.binding.classifier
             if classifier is None:
                 self._fail("failed", "routing_classifier_unavailable")
@@ -294,6 +304,7 @@ class _RoutingContext:
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 vault=self.vault,
                 pre_provider_revalidation=self._revalidate_for_model,
+                pre_provider_read_revalidation=self._revalidate_model_in_read,
                 invocation_id=self.child_id,
                 on_provider_entry=lambda: setattr(self, "phase", "dispatching"),
                 prepare_context=lambda prepared: self._prepare_context(prepared, prompt, layout),
@@ -335,14 +346,49 @@ class _RoutingContext:
                 request=prepared.request_envelope,
                 model_scope=self.binding.classifier.authority_scope,
                 require_model_current=self._revalidate_for_model,
+                read_model_context_current=self._read_context_current,
+                read_model_context_dispatch=self._read_context_current,
                 vault=self.vault,
             )
         except CompactionOutcomeUnknown, TransactionOutcomeUnknownError:
             self._fail("outcome_unknown", "routing_context_outcome_unknown")
 
+    def _read_context_current(self, request):
+        from branespace.app.services.agents.routing.context import read_routing_context_current
+
+        self._live()
+        if getattr(self.require_current, "__func__", None) is not _ROUTING_CURRENT:
+            return self.require_current(request)
+        source, binding, profile = self.context_source, self.binding, self.profile
+        if runtime_admission_unavailable_reason(binding.runtime, caller_plugin_id=binding.plugin_id) is not None:
+            self._fail("failed", "routing_runtime_changed")
+        owner = None if source is None else source.context_owner
+        if owner is not None and owner.profile != self.profile:
+            self._fail("failed", "routing_profile_changed")
+        facts = read_routing_context_current(owner=owner, binding=binding, request=request)
+        if facts is NotImplemented:
+            return self.require_current(request)
+        self._live()
+        if self.context_source is not source or self.binding is not binding or self.profile is not profile:
+            self._fail("failed", "routing_context_expired")
+        decision = CapabilityRoutePolicy(binding.runtime.active_capabilities).decide(
+            CapabilityRouteRequest(capability_name="profile.route", provider_id=binding.provider_id)
+        )
+        command = decide_capability_invocation_command(command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
+        if decision.selected_provider is None or not command.allowed:
+            self._fail("failed", "routing_authority_denied")
+        return facts
+
     def _revalidate_for_model(self):
         try:
             self.require_current()
+        except Exception:
+            return "unavailable"
+        return None
+
+    def _revalidate_model_in_read(self, session):
+        try:
+            self.require_current(storage_session=session)
         except Exception:
             return "unavailable"
         return None
@@ -352,6 +398,9 @@ class _RoutingContext:
         self.request = None
         self.context_source = None
         self.vault = None
+
+
+_ROUTING_CURRENT = _RoutingContext.require_current
 
 
 def _result_schema(request):

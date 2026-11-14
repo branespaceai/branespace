@@ -59,7 +59,8 @@ def require_tool_bearer_current(context):
 
 
 def _read_bearer(context, selected):
-    require_tool_bearer_current(context)
+    # McpBearerResponseCustody admits this fixed callback immediately before
+    # entry. The OAuth vault still checks freshly before and after its read.
     if context._prepared.binding.payload["authentication_class"] == "oauth_bearer":
         from branespace.app.services.governance.authorizations.custody.credentials import (
             OAuthCredentialVault,

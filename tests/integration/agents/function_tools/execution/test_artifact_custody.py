@@ -167,6 +167,39 @@ class RunArtifactCustodyTests(unittest.TestCase):
             self.events.get_event(artifact.acquisition_event_id).sequence,
         )
 
+    def test_model_membership_changes_only_with_initial_or_disclosed_inputs(self):
+        self.assertTrue(self.custody(initial=(_block(),)).has_model_inputs)
+        custody = self.custody()
+        self.assertFalse(custody.has_model_inputs)
+        artifact = self.acquire(custody)
+        self.assertFalse(custody.has_model_inputs)
+        self.disclose(custody, artifact)
+        self.assertTrue(custody.has_model_inputs)
+        self.current = False
+        # Membership does not claim current disclosure authority.
+        self.assertTrue(custody.has_model_inputs)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "authority_revoked"):
+            self.materialize(custody)
+
+    def test_empty_membership_retains_custody_thread_and_close_fences(self):
+        custody = self.custody()
+        failures = []
+
+        def inspect():
+            try:
+                _ = custody.has_model_inputs
+            except RunArtifactCustodyUnavailable:
+                failures.append(True)
+
+        worker = Thread(target=inspect)
+        worker.start()
+        worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [True])
+        custody.close()
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "custody_unavailable"):
+            _ = custody.has_model_inputs
+
     def test_owner_loss_after_disclosure_approval_withholds_model_bytes(self):
         custody = self.custody()
         artifact = self.acquire(custody)
@@ -427,6 +460,83 @@ class RunArtifactCustodyTests(unittest.TestCase):
 
 
 class DynamicArtifactModelTests(unittest.TestCase):
+    def empty_worker(self):
+        from tests.integration.agents.function_tool_preparation.storage import test_profile
+        from tests.integration.agents.function_tools.native_storage.test_contextual import (
+            SelectedContextualContract,
+        )
+        from tests.integration.agents.function_tools.storage.test_currentness import (
+            SelectedWorkerFixture,
+        )
+
+        class ArtifactWorkerFixture(SelectedWorkerFixture, unittest.TestCase):
+            execution_profile = SelectedContextualContract.execution_profile
+            model_contract_id = SelectedContextualContract.model_contract_id
+            reopen = test_profile.SQLiteProfileTests.reopen
+
+            def setUp(self):
+                SelectedContextualContract.setup_contextual(self, test_profile.SQLiteProfileTests.setUp)
+                self.arrange()
+
+        harness = ArtifactWorkerFixture()
+        self.addCleanup(harness.doCleanups)
+        harness.setUp()
+        identity = harness.identity
+        custody = RunArtifactCustody(
+            home=harness.home,
+            identity=RunArtifactCustodyIdentity(
+                turn_id=harness.turn.turn_id,
+                job_id=identity.job_id,
+                run_id=identity.run_id,
+                worker_generation_id=identity.worker_generation_id,
+                binding_digest=identity.binding_digest,
+                model_scope_schema_id=harness.admission.model_scope.schema_id,
+                model_scope_digest=harness.admission.model_scope.digest,
+                actor_id=identity.agent_provider_plugin_id,
+            ),
+            initial_artifacts=(),
+            require_current=lambda *_, **__: self.fail("Empty artifact disclosure opened authority"),
+            require_acquisition=lambda *_, **__: self.fail("Unexpected acquisition"),
+            require_disclosure=lambda *_, **__: self.fail("Unexpected disclosure"),
+            require_artifact_authority=lambda phase: private_artifact_authority(phase.session),
+            storage=harness.storage,
+            expected_history=harness.history,
+        )
+        self.addCleanup(custody.close)
+        harness.bound.bind_artifact_custody(custody)
+        return harness
+
+    def test_text_only_worker_does_not_acquire_artifact_disclosure_facts(self):
+        harness = self.empty_worker()
+        harness.execute()
+        self.assertEqual(len(harness.requests()), 1)
+        self.assertEqual(len(harness.requests()[0]["input"]), 1)
+        self.assertEqual(len(harness.envelope.frames), 1)
+
+    def test_empty_artifact_path_still_checks_model_revocation_at_provider_entry(self):
+        from branespace.app.runtime.agent_worker.session import (
+            AgentRunSequentialWorkerUnavailableError,
+        )
+        from branespace.app.services.agents.tools.execution import model as model_effect
+
+        harness = self.empty_worker()
+        invoke = model_effect._invoke_provider_handler_membrane
+        revoked = []
+
+        def revoke(**values):
+            harness.revoke_model()
+            revoked.append(True)
+            return invoke(**values)
+
+        with (
+            patch.object(model_effect, "_invoke_provider_handler_membrane", revoke),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            harness.execute()
+        self.assertEqual(revoked, [True])
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.envelope.frames, [])
+
     def test_dynamic_context_reaches_provider_and_late_revocation_blocks_next_release(self):
         self.exercise_late_revocation(remove_owner=False)
 

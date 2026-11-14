@@ -137,6 +137,7 @@ class ComputerArtifactApprovalOwner:
         self._presenter = presenters.resolve_tool_operation_session(
             job_id=job_id,
             presenter_session_id=presenter_session_id,
+            preliminary=True,
         )
         if self._presenter is None or self._presenter.host_generation_id != host_generation_id:
             self._unavailable()
@@ -437,13 +438,14 @@ class ComputerArtifactApprovalOwner:
         self._pending = None
         return result
 
-    def _active(self, operation, *, for_review=False):
+    def _active(self, operation, *, for_review=False, preliminary=False):
         try:
             return self._presenters.run_while_tool_operation_session_active(
                 job_id=self._job_id,
                 binding=self._presenter,
                 operation=operation,
                 for_review=for_review,
+                preliminary=preliminary,
             )
         except WebShellPresenterUnavailableError:
             self._unavailable()

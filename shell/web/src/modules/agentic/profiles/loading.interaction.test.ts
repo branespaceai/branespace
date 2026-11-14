@@ -30,13 +30,28 @@ describe("Agentic workspace interaction boundary", () => {
     }
 
     expect(goal.value).toBe("Keep my draft while I check another view.");
-    expect(operations.listModelOnlyCompositionPresets).toHaveBeenCalledTimes(1);
+    expect(operations.listModelOnlyCompositionPresets).not.toHaveBeenCalled();
     expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
     expect(functionTools.listFunctionToolProfiles).toHaveBeenCalledTimes(1);
     expect(functionTools.inspectFunctionToolGrants).toHaveBeenCalledTimes(1);
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     expect(functionTools.submit).not.toHaveBeenCalled();
     expect(queryButton(host, "Refresh")).toBeUndefined();
+  });
+
+  test("tool-only startup does not wait for an unused model companion catalog", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const unrelated = deferred<ModelOnlyCompositionPresetCatalog>();
+    const listModelOnlyCompositionPresets = vi.fn(async () => unrelated.promise);
+    const functionTools = functionToolOperations();
+    const { host, operations } = await renderAgentic({ functionTools, listModelOnlyCompositionPresets,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await waitFor(() => functionTools.inspectFunctionToolGrants.mock.calls.length === 1);
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+    expect(host.querySelector<HTMLElement>(".agentic-profile-loading")!.hidden).toBe(true);
+    expect(listModelOnlyCompositionPresets).not.toHaveBeenCalled();
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledOnce();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
   });
 
   test("recovers a cancelled profile read through the standard warning without reloading the page", async () => {

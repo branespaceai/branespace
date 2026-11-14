@@ -8,13 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionRecord
-from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.domain.model_context.budgets import ModelContextTarget
+from branespace.kernel.domain.governance.http_command_authority import LocalShellBrowserBinding
 from branespace.kernel.domain.model_context.compaction import CompactionProgress
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.relevance.host_projection_jobs import (
@@ -37,7 +34,14 @@ from branespace.kernel.ports.agents.pending_inputs import (
     PendingInputStore,
 )
 from branespace.kernel.ports.agents.personal_pending_inputs import PersonalPendingInputStore
-from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnStore, PersonalTurnStore
+from branespace.kernel.ports.agents.personal_turns import (
+    AgentWorkAvailability as AgentWorkAvailability,
+)
+from branespace.kernel.ports.agents.personal_turns import (
+    ConversationMetadataStore,
+    FunctionToolTurnStore,
+    PersonalTurnStore,
+)
 from branespace.kernel.ports.agents.routing import RoutingAttemptStore, RoutingProfileStore
 from branespace.kernel.ports.agents.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetRevisionUse,
@@ -226,20 +230,6 @@ from branespace.kernel.ports.tools.remote_client_selections import RemoteClientS
 from branespace.kernel.ports.tools.remote_sources import RemoteSourceStore
 
 
-@dataclass(frozen=True, slots=True)
-class AgentWorkAvailability:
-    """One polling cycle's hints; never work selection, claims, or authority."""
-
-    pending_inputs: bool
-    queued_turns: bool
-    schedules: ScheduleWorkAvailability
-
-    def __post_init__(self):
-        if (type(self.pending_inputs) is not bool or type(self.queued_turns) is not bool
-                or type(self.schedules) is not ScheduleWorkAvailability):
-            raise CoreStorageUnavailable("Agent work availability is malformed.")
-
-
 class ConversationStorageError(CoreStorageUnavailable):
     """Content-free failure to open or use the selected conversation storage."""
 
@@ -288,6 +278,15 @@ class ConversationEventStore(EventAppender, Protocol):
 
     def list_events(self) -> tuple[Event, ...]: ...
 
+    def read_context_record_window(self, *, namespace: str, event_type: str,
+                                   before_sequence: int | None = None) -> tuple[Event, ...]:
+        """At most 33 newest canonical generation/selection records in this snapshot.
+
+        Namespace is only a metadata selector. Readers verify complete ancestry;
+        this query grants no source, history or model-disclosure authority.
+        """
+        ...
+
     def list_events_by_type(
         self,
         *,
@@ -316,119 +315,13 @@ class ConversationEventStore(EventAppender, Protocol):
         ...
 
 
-class ConversationMetadataStore(Protocol):
-    def read_first_submission_content(
-        self,
-        principal_scope: PrincipalScope,
-        *,
-        conversation_ids: tuple[str, ...],
-        max_bytes: int,
-    ) -> tuple[bytes | None, ...]:
-        """Exact first submitted bodies for up to 101 unique private conversations.
-
-        Call inside the admitted coherent read. Results retain input order and
-        bounded exact content custody. An absent, corrupt or oversized source
-        returns None for that item. This does not audit later turn execution.
-        """
-        ...
-
-    def read_context_operation_candidates(
-        self,
-        *,
-        conversation_id: str,
-        model_target: ModelContextTarget,
-        compaction_provider_id: str,
-        compaction_revision: str | None,
-        profile_revision: str,
-        before_sequence: int | None = None,
-        limit: int = 100,
-    ) -> tuple[Event, ...]:
-        """Exact binding candidates, newest first, in the caller's coherent snapshot.
-
-        Typed coordinates filter before the 1..100 event page. A supplied positive
-        cursor excludes its sequence and newer facts. Source, actor and other
-        payload validity never suppress a matching candidate. The consumer must
-        prove canonical operation, generation and source custody before reuse.
-        """
-        ...
-
-    def corpus_revision_watermarks(
-        self,
-        *,
-        event_types: tuple[str, ...],
-        feedback_event_type: str,
-        projection_job_type: str,
-    ) -> tuple[int, int]:
-        """Coherent (overall, non-feedback) event watermarks for presentation invalidation.
-
-        Non-feedback includes the supplied event types and kernel runtime Job
-        creation/state facts for the supplied projection Job type. Feedback
-        contributes only to overall. Empty populations have watermark zero.
-        """
-        ...
-
-    def latest_metadata_events(self, conversation_id: str) -> tuple[Event, ...]: ...
-
-    def private_message_relation_ids(
-        self,
-        principal_scope: PrincipalScope,
-        *,
-        event_id: str,
-        relation_type: str,
-        limit: int,
-    ) -> tuple[str, ...]:
-        """Scope message-to-event candidates before LIMIT, ordered by creation and ID.
-
-        The caller must validate canonical relation and parent facts before disclosure.
-        """
-        ...
-
-    def update_session_metadata(
-        self,
-        *,
-        conversation_id: str,
-        expected_revision: int,
-        title_override: str | None,
-        archived: bool,
-        event_id: str,
-        event_sequence: int,
-        timestamp: str,
-    ) -> AgentSessionRecord: ...
-
-    def insert_session_metadata(
-        self,
-        *,
-        conversation_id: str,
-        source_event_id: str,
-        source_event_sequence: int,
-        timestamp: str,
-    ) -> AgentSessionRecord: ...
-
-    def get_session(self, conversation_id: str) -> AgentSessionRecord | None: ...
-
-    def list_sessions(
-        self, *, limit: int, include_archived: bool = False
-    ) -> tuple[AgentSessionRecord, ...]: ...
-
-    def get_private_session(
-        self, conversation_id: str, principal_scope: PrincipalScope
-    ) -> AgentSessionRecord | None: ...
-
-    def list_private_sessions(
-        self,
-        principal_scope: PrincipalScope,
-        *,
-        limit: int,
-        include_archived: bool = False,
-        order_by: Literal["updated_desc", "created_asc"] = "updated_desc",
-    ) -> tuple[AgentSessionRecord, ...]:
-        """Scope before LIMIT; exact IDs break timestamp ties in the selected direction."""
-        ...
-
-
 class ConversationStorageSession(
     ContextStorageSession, FunctionToolModelSettlementWriter, _RelevanceSessionFacts, Protocol,
 ):
+    def read_browser_binding(self, binding_id: str) -> LocalShellBrowserBinding | None:
+        """Canonical local-browser binding in this operation's admitted read or writer."""
+        ...
+
     def oauth_resource_reader(self) -> object:
         """Acquire ordinary OAuth facts within the selected observation phase.
 
@@ -838,6 +731,14 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         This internal phase releases no driver handle or SQL callback. A read
         observation expires with its phase and independently confirms at release;
         a serialized writer confirms inside its transaction with native mutation guards.
+        """
+        ...
+
+    def context_message_graphs(self, sources, *, conversation_id):
+        """Read a source set's branes, selected relations and creation events together.
+
+        Returns aligned ContextMessageGraphFacts, or NotImplemented for custom
+        participants. The caller owns source authorization and pure validation.
         """
         ...
 

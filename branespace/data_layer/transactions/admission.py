@@ -38,6 +38,24 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 
+def read_history_pin(configured, requested):
+    """Add an owner's prior observation without relaxing configured admission.
+
+    An unpinned provider still requires its original, unenrolled history. The
+    supplied value is only an expectation; the new phase must prove it afresh.
+    """
+    if requested is None:
+        return configured
+    if type(requested) is not CoreHistoryAdmission or (
+        configured is not None
+        and requested != configured
+        or configured is None
+        and requested != CoreHistoryAdmission(requested.identity, requested.identity.history_id)
+    ):
+        raise CoreStorageUnavailable("The read owner cannot replace configured history.")
+    return requested
+
+
 def _participant_pin(session):
     return (session.transactions, session._connection, *(getattr(session, name, None) for name in (
         "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",

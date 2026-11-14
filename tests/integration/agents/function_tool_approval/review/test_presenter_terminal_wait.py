@@ -53,6 +53,44 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         finally:
             self.presenter._waiters = 0
 
+    def test_idle_reads_are_preliminary_but_review_delivery_rechecks_authority(self):
+        original = self.f.registry.run_while_tool_operation_session_active
+        checks = []
+
+        def active(_registry, **values):
+            checks.append((values.get("preliminary", False), values.get("for_review", False)))
+            return original(**values)
+
+        with patch.object(type(self.f.registry), "run_while_tool_operation_session_active", active):
+            idle = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+            self.assertEqual(idle.state, "idle")
+            self.assertEqual(checks, [(True, False)])
+            review = self.f.owner.prepare(**self.f.command)
+            self.presenter._publish("pending", review.approval.payload["approval_id"], review)
+            checks.clear()
+            result = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+            self.assertIs(result.review, review)
+            self.assertEqual(checks, [(True, False), (False, True)])
+
+    def test_remembered_active_binding_cannot_deliver_a_review_after_fresh_denial(self):
+        from branespace.app.services.governance.local_access.web_shell_presenter import (
+            WebShellPresenterUnavailableError,
+        )
+
+        review = self.f.owner.prepare(**self.f.command)
+        self.presenter._publish("pending", review.approval.payload["approval_id"], review)
+        original = self.f.registry.run_while_tool_operation_session_active
+
+        def denied_at_delivery(_registry, **values):
+            if values.get("for_review"):
+                raise WebShellPresenterUnavailableError("fixture_binding_revoked")
+            return original(**values)
+
+        with (patch.object(type(self.f.registry), "run_while_tool_operation_session_active", denied_at_delivery),
+              self.assertRaises(FunctionToolPresenterUnavailable)):
+            self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
+        self.f.assert_no_tool_move()
+
     def test_retained_artifact_uncertainty_survives_private_owner_erasure(self):
         owner, values = self.closed_web_owner()
         self.presenter.close()
@@ -186,8 +224,8 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         admitted, resume = Event(), Event()
         original = self.presenter._active_call
 
-        def active(operation):
-            result = original(operation)
+        def active(operation, **values):
+            result = original(operation, **values)
             if not admitted.is_set():
                 admitted.set()
                 self.assertTrue(resume.wait(timeout=5))
@@ -268,7 +306,8 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         self.assert_closed(snapshot, revision=2)
         self.assertIsNone(self.presenter._snapshot.approval_id)
         self.assertIsNone(self.presenter._snapshot.review)
-        self.assertEqual(self.f.owner._store.get_by_id(identity).payload["state"], "prepared")
+        with sqlite_storage_provider(self.f.h.home).session(readonly=True) as session:
+            self.assertEqual(session.tool_approvals.get_by_id(identity).payload["state"], "prepared")
 
     def test_revocation_before_close_withholds_the_waiter_receipt(self):
         def revoke_and_close():

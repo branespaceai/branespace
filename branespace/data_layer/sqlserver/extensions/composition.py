@@ -147,6 +147,10 @@ class SQLServerPluginConfigurationProofProvider:
     expected_history: CoreHistoryAdmission | None = None
     connections: object = field(kw_only=True, repr=False, compare=False)
 
+    @property
+    def local_changes(self):
+        return self.connections.changes
+
     def preparation_reader(self):
         return SQLServerProfilePreparationChangeReader(
             self.destination,

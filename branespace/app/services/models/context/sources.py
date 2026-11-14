@@ -1,9 +1,10 @@
 """Private conversation custody for derived model context in the selected store."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from inspect import getattr_static
+from itertools import groupby
 from types import MemberDescriptorType, MethodType
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid5
 
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
@@ -25,10 +26,26 @@ from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     message_content_payload_from_bytes,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import MAX_CONTENT_BATCH_ITEM_BYTES, ObjectId
 
 from .journal import _require_owned
 from .readback import _require_links
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ConversationTextReader:
+    owner: object
+    source: ContextSourceSpan
+
+    def __call__(self):
+        with (
+            self.owner.storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            return self.owner.read_source(session, self.source)
+
+
+_CONVERSATION_TEXT_READ = _ConversationTextReader.__call__
 
 
 def conversation_units(messages, *, owner=None):
@@ -44,17 +61,16 @@ def conversation_units(messages, *, owner=None):
             length, size, digest = message.text_metadata
             source = ContextSourceSpan(message.message_id, message.content_object_id, 0, length)
 
-            def read(source=source):
-                with (
-                    owner.storage_provider.session(readonly=True) as session,
-                    session.read_snapshot(),
-                ):
-                    return owner.read_source(session, source)
-
-            text = ContextTextReference(length, size, digest, read)
+            text = ContextTextReference(
+                length, size, digest, _ConversationTextReader(owner, source)
+            )
         result.append(
             ContextUnit(
-                uuid4().hex,
+                uuid5(
+                    NAMESPACE_URL,
+                    f"brane.context.source:{message.role}:{message.message_id}:"
+                    f"{message.content_object_id}:0:{length}",
+                ).hex,
                 text,
                 message.role,
                 (ContextSourceSpan(message.message_id, message.content_object_id, 0, length),),
@@ -215,13 +231,20 @@ def _require_context_owner_facts(owner, facts, selector):
         or (facts.authority.identity.principal_id, facts.authority.identity.private_space_id)
         != (owner.principal.principal_id, owner.principal.private_space_id)
         or facts.ownership is None
-        or (facts.ownership.resource_id, facts.ownership.principal_id, facts.ownership.private_space_id)
+        or (
+            facts.ownership.resource_id,
+            facts.ownership.principal_id,
+            facts.ownership.private_space_id,
+        )
         != (owner.conversation_id, owner.principal.principal_id, owner.principal.private_space_id)
-        or facts.conversation is None or facts.conversation.id != owner.conversation_id
+        or facts.conversation is None
+        or facts.conversation.id != owner.conversation_id
     ):
         raise ContextBudgetError("context private ownership changed")
     require_brane_fact(
-        facts.conversation, facts.conversation_creation, brane_type="core.conversation",
+        facts.conversation,
+        facts.conversation_creation,
+        brane_type="core.conversation",
     )
 
 
@@ -241,44 +264,61 @@ def _read_message_source(owner, session, source):
     parent = owned_message_parent(session, source.source_id)
     if parent is None or parent.id != owner.conversation_id:
         raise ContextBudgetError("context message is outside the owned conversation")
-    _require_links(session, (
-        ("core.conversation.has_message", (
-            ("conversation", "brane", owner.conversation_id),
-            ("message", "brane", source.source_id),
-        )),
-        ("core.message.has_content_object", (
-            ("message", "brane", source.source_id),
-            ("content", "object", source.source_revision),
-        )),
-    ))
+    _require_links(
+        session,
+        (
+            (
+                "core.conversation.has_message",
+                (
+                    ("conversation", "brane", owner.conversation_id),
+                    ("message", "brane", source.source_id),
+                ),
+            ),
+            (
+                "core.message.has_content_object",
+                (
+                    ("message", "brane", source.source_id),
+                    ("content", "object", source.source_revision),
+                ),
+            ),
+        ),
+    )
     return _read_message_body(session, source)
 
 
 def _read_message_body(session, source):
     """Read exact bounded content after the caller proves its message graph."""
+    return _read_message_content(session.structured_content, source)
+
+
+def _read_message_content(store, source, *, decoded=None):
     identity = ObjectId(source.source_revision)
-    metadata = session.structured_content.inspect_reference(
-        brane_id=source.source_id,
-        schema_id=MESSAGE_CONTENT_SCHEMA_ID,
-        object_id=identity,
+    values = dict(
+        brane_id=source.source_id, schema_id=MESSAGE_CONTENT_SCHEMA_ID, object_id=identity
     )
-    content = session.structured_content.read(
-        brane_id=source.source_id,
-        schema_id=MESSAGE_CONTENT_SCHEMA_ID,
-        object_id=identity,
-        max_bytes=metadata.size_bytes,
-    )
+    content = store.read(**values, max_bytes=MAX_CONTENT_BATCH_ITEM_BYTES)
+    if content is None:
+        metadata = store.inspect_reference(**values)
+        content = store.read(**values, max_bytes=metadata.size_bytes)
     if content is None:
         raise ContextBudgetError("context source changed")
-    text = "\n\n".join(
-        block["text"] for block in message_content_payload_from_bytes(content)["blocks"]
+    blocks = (
+        tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
+        if decoded is None
+        else decoded.blocks(content)
     )
+    text = "\n\n".join(blocks)
     if source.end > len(text):
         raise ContextBudgetError("context source coverage changed")
     return text[source.start : source.end]
 
 
-def _validate_message_source_graphs(owner, session, sources, messages):
+_MESSAGE_BODY_READER = _read_message_body
+
+
+def _validate_message_source_graphs(
+    owner, session, sources, messages, *, materialize=False, graph_facts=None
+):
     """Acquire source-specific raw graph facts within the original pure loop.
 
     The parent window preserves alternate-parent detection. The content match
@@ -302,35 +342,198 @@ def _validate_message_source_graphs(owner, session, sources, messages):
             RelationParticipant("message", "brane", source.source_id, 1),
             RelationParticipant("content", "object", source.source_revision, 2),
         )
-        requests.extend((
-            RelationTargetWindow("brane", source.source_id, ("core.conversation.has_message",), 2),
-            RelationMatch("core.message.has_content_object", content),
-        ))
+        requests.extend(
+            (
+                RelationTargetWindow(
+                    "brane", source.source_id, ("core.conversation.has_message",), 2
+                ),
+                RelationMatch("core.message.has_content_object", content),
+            )
+        )
         expected.append((parent, content))
-    rows = session.relations.read_matches(tuple(requests))
+    rows = (
+        session.relations.read_matches(tuple(requests))
+        if graph_facts is None
+        else tuple(
+            tuple(relation for relation, _ in group)
+            for fact in graph_facts
+            for group in (fact.parents, fact.contents)
+        )
+    )
     if len(rows) != len(requests) or any(len(row) != 1 for row in rows):
         raise ContextBudgetError("context source relation unavailable")
     relations = tuple(row[0] for row in rows)
-    events = session.events.get_events(tuple(
-        relation.source_event_id for relation in relations
-    ) + tuple(message.source_event_id for message in messages))
+    events = (
+        session.events.get_events(
+            tuple(relation.source_event_id for relation in relations)
+            + tuple(message.source_event_id for message in messages)
+        )
+        if graph_facts is None
+        else (
+            tuple(
+                event
+                for fact in graph_facts
+                for group in (fact.parents, fact.contents)
+                for _, event in group
+            )
+            + tuple(fact.creation for fact in graph_facts)
+        )
+    )
     if len(events) != len(relations) + len(messages):
         raise ContextBudgetError("context source creation evidence incomplete")
-    for index, (source, message, participants) in enumerate(zip(
-        sources, messages, expected, strict=True,
-    )):
+    for index, (source, message, participants) in enumerate(
+        zip(
+            sources,
+            messages,
+            expected,
+            strict=True,
+        )
+    ):
         if message.id != source.source_id:
             raise ContextBudgetError("context message identity changed")
-        require_brane_fact(message, events[len(relations) + index], brane_type=CORE_MESSAGE_BRANE_TYPE)
-        for offset, kind in enumerate(("core.conversation.has_message", "core.message.has_content_object")):
+        require_brane_fact(
+            message, events[len(relations) + index], brane_type=CORE_MESSAGE_BRANE_TYPE
+        )
+        for offset, kind in enumerate(
+            ("core.conversation.has_message", "core.message.has_content_object")
+        ):
             position = 2 * index + offset
-            require_relation_fact(relations[position], events[position],
-                                  relation_type=kind, participants=participants[offset])
-        _read_message_body(session, source)
+            require_relation_fact(
+                relations[position],
+                events[position],
+                relation_type=kind,
+                participants=participants[offset],
+            )
+    from branespace.app.services.agents.conversations.messages.content import (
+        MessageContentDecode,
+        message_content_batch,
+    )
+
+    texts = []
+    if _read_message_body is not _MESSAGE_BODY_READER:
+        for source in sources:
+            text = _read_message_body(session, source)
+            if materialize:
+                texts.append(text)
+    else:
+        selectors = tuple((source.source_id, source.source_revision) for source in sources)
+        with message_content_batch(session.structured_content, selectors) as store:
+            decoded = MessageContentDecode()
+            for source in sources:
+                text = _read_message_content(store, source, decoded=decoded)
+                if materialize:
+                    texts.append(text)
+    return tuple(texts)
 
 
 _SOURCE_READER_IMPLEMENTATION = read_context_source
 _MESSAGE_READER_IMPLEMENTATION = _read_message_source
+
+
+def _message_graph_facts(session, sources, conversation_id):
+    acquire = getattr(session, "context_message_graphs", None)
+    facts = (
+        NotImplemented
+        if not callable(acquire)
+        else acquire(sources, conversation_id=conversation_id)
+    )
+    if facts is NotImplemented:
+        return session.branes.get_branes(tuple(source.source_id for source in sources)), None
+    from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
+
+    if len(facts) != len(sources) or any(
+        type(fact) is not ContextMessageGraphFacts for fact in facts
+    ):
+        raise ContextBudgetError("context source acquisition is invalid")
+    return tuple(fact.message for fact in facts), facts
+
+
+def _history_owner_key(owner):
+    """Only the fixed host reader may share one render's selected snapshot."""
+    from branespace.app.services.agents.routing.context import (
+        _ROUTING_HISTORY_METHODS,
+        RoutingContextOwner,
+    )
+
+    if type(owner) is ConversationContextOwner:
+        methods = (
+            ("read_source", _CONVERSATION_SOURCE_READER),
+            ("require_in_session", _CONVERSATION_PROFILE_AUTHORITY),
+            ("current_turn", _CONVERSATION_CURRENT_TURN),
+            ("_require_turn", _CONVERSATION_TURN_VALIDATOR),
+            ("_require_profile", _CONVERSATION_PROFILE_VALIDATOR),
+        )
+    elif type(owner) is RoutingContextOwner:
+        methods = _ROUTING_HISTORY_METHODS
+    else:
+        return None
+    for name, original in methods:
+        method = getattr(owner, name)
+        if type(method) is not MethodType or method.__func__ is not original:
+            return None
+    selection = _source_selection_key(owner.storage_provider)
+    if (
+        selection is None
+        or read_context_source is not _SOURCE_READER_IMPLEMENTATION
+        or _read_message_source is not _MESSAGE_READER_IMPLEMENTATION
+    ):
+        return None
+    return selection, tuple(id(getattr(owner, item.name)) for item in fields(owner))
+
+
+def history_texts(units):
+    """Materialize one host render; no text or permission survives for reuse.
+
+    Every source graph is proved. Their common owner facts belong to one
+    admitted snapshot, not a new connection and admission per message.
+    Sliced references, tool readers and supplied callbacks keep scalar custody.
+    """
+    if any(type(unit) is not ContextUnit for unit in units):
+        return tuple(unit.materialized_text for unit in units)
+    references = tuple(unit.text for unit in units if type(unit.text) is ContextTextReference)
+    if (
+        _ConversationTextReader.__call__ is not _CONVERSATION_TEXT_READ
+        or len(references) < 2
+        or any(type(reference.reader) is not _ConversationTextReader for reference in references)
+    ):
+        return tuple(unit.materialized_text for unit in units)
+    owner = references[0].reader.owner
+    if any(reference.reader.owner is not owner for reference in references):
+        return tuple(unit.materialized_text for unit in units)
+    key = _history_owner_key(owner)
+    if key is None:
+        return tuple(unit.materialized_text for unit in units)
+    from .readback import _context_read_session
+
+    with _context_read_session(owner.storage_provider) as session:
+        checkpoint = session.transactions.phase_checkpoint(None)
+        owner.require_in_session(session)
+        sources = tuple(reference.reader.source for reference in references)
+        messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id)
+        texts = None
+        if all(
+            message is not None and message.brane_type == CORE_MESSAGE_BRANE_TYPE
+            for message in messages
+        ):
+            texts = _validate_message_source_graphs(
+                owner, session, sources, messages, materialize=True, graph_facts=graph_facts
+            )
+        session.transactions.require_phase_unchanged(None, checkpoint)
+        if _history_owner_key(owner) != key:
+            raise ContextBudgetError("context history owner changed during rendering")
+    if texts is None:
+        return tuple(unit.materialized_text for unit in units)
+    materialized = iter(texts)
+    # Keep the reference's length, byte count and digest checks. No callback
+    # or source reader runs after the selected snapshot has closed.
+    result = []
+    for unit in units:
+        if type(unit.text) is str:
+            result.append(unit.text)
+        else:
+            text = next(materialized)
+            result.append(replace(unit.text, reader=lambda text=text: text).read())
+    return tuple(result)
 
 
 def _source_selection_key(provider):
@@ -356,10 +559,12 @@ def _source_selection_key(provider):
             return None
         values.append(descriptor.__get__(native, type(native)))
     history, revision = values
-    if (type(history) not in (CoreHistoryAdmission, type(None))
-            or type(revision) is not CoreStorageRevision
-            or (history is not None and history.identity != revision.identity)
-            or (binding is not None and history is not None and binding.admission != history)):
+    if (
+        type(history) not in (CoreHistoryAdmission, type(None))
+        or type(revision) is not CoreStorageRevision
+        or (history is not None and history.identity != revision.identity)
+        or (binding is not None and history is not None and binding.admission != history)
+    ):
         return None
     expected_history = history if binding is None else binding.admission
     if expected_history is not None and expected_history.identity != revision.identity:
@@ -375,6 +580,10 @@ def _message_source_owner_key(journal, sources, validator):
     if type(validator) is not MethodType or type(sources) is not tuple or len(sources) < 2:
         return None
     owner = validator.__self__
+    from branespace.app.services.agents.routing.context import RoutingContextOwner
+
+    if type(owner) is RoutingContextOwner:
+        return _routing_message_source_key(journal, sources, validator)
     if (
         type(owner) is not ConversationContextOwner
         or type(owner.claimed) is not AgentSessionTurnRecord
@@ -386,17 +595,38 @@ def _message_source_owner_key(journal, sources, validator):
         or type(journal.conversation_id) is not str
         or type(journal.operation_id) is not str
         or type(journal.actor_id) not in (str, type(None))
-        or any(type(getattr(owner.claimed, key)) is not str for key in (
-            "turn_id", "conversation_id", "command_origin", "execution_profile", "accepted_event_id",
-        ))
-        or any(type(getattr(owner.claimed.selection, key)) is not str for key in (
-            "preset_id", "preset_revision", "preset_display_name", "agent_provider_id",
-            "agent_provider_plugin_id", "model_provider_id", "model_provider_plugin_id", "model_id",
-        ))
-        or any(type(value) is not str for value in (
-            owner.principal.principal_id, owner.principal.private_space_id,
-            journal.principal.principal_id, journal.principal.private_space_id,
-        ))
+        or any(
+            type(getattr(owner.claimed, key)) is not str
+            for key in (
+                "turn_id",
+                "conversation_id",
+                "command_origin",
+                "execution_profile",
+                "accepted_event_id",
+            )
+        )
+        or any(
+            type(getattr(owner.claimed.selection, key)) is not str
+            for key in (
+                "preset_id",
+                "preset_revision",
+                "preset_display_name",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+                "model_provider_id",
+                "model_provider_plugin_id",
+                "model_id",
+            )
+        )
+        or any(
+            type(value) is not str
+            for value in (
+                owner.principal.principal_id,
+                owner.principal.private_space_id,
+                journal.principal.principal_id,
+                journal.principal.private_space_id,
+            )
+        )
     ):
         return None
     selection = _source_selection_key(journal.provider)
@@ -426,26 +656,122 @@ def _message_source_owner_key(journal, sources, validator):
     for source in sources:
         if type(source) is not ContextSourceSpan:
             return None
-        if (type(source.source_id) is not str or not source.source_id
-                or type(source.source_revision) is not str or not source.source_revision
-                or type(source.start) is not int or type(source.end) is not int
-                or source.start < 0 or source.end <= source.start):
+        if (
+            type(source.source_id) is not str
+            or not source.source_id
+            or type(source.source_revision) is not str
+            or not source.source_revision
+            or type(source.start) is not int
+            or type(source.end) is not int
+            or source.start < 0
+            or source.end <= source.start
+        ):
             raise ContextBudgetError("context source coverage changed")
     return (
         selection,
-        id(owner), id(owner.storage_provider), id(owner.principal), id(owner.claimed),
-        id(owner.claimed.selection), id(journal.provider), id(journal.principal),
-        owner.generation_id, owner.bound_run_id, journal.conversation_id,
-        journal.operation_id, journal.actor_id,
-        owner.principal.principal_id, owner.principal.private_space_id,
-        tuple(getattr(owner.claimed, key) for key in (
-            "turn_id", "conversation_id", "command_origin", "execution_profile", "accepted_event_id",
-        )),
-        tuple(getattr(owner.claimed.selection, key) for key in (
-            "preset_id", "preset_revision", "preset_display_name", "agent_provider_id",
-            "agent_provider_plugin_id", "model_provider_id", "model_provider_plugin_id", "model_id",
-        )),
-        tuple((source.source_id, source.source_revision, source.start, source.end) for source in sources),
+        id(owner),
+        id(owner.storage_provider),
+        id(owner.principal),
+        id(owner.claimed),
+        id(owner.claimed.selection),
+        id(journal.provider),
+        id(journal.principal),
+        owner.generation_id,
+        owner.bound_run_id,
+        journal.conversation_id,
+        journal.operation_id,
+        journal.actor_id,
+        owner.principal.principal_id,
+        owner.principal.private_space_id,
+        tuple(
+            getattr(owner.claimed, key)
+            for key in (
+                "turn_id",
+                "conversation_id",
+                "command_origin",
+                "execution_profile",
+                "accepted_event_id",
+            )
+        ),
+        tuple(
+            getattr(owner.claimed.selection, key)
+            for key in (
+                "preset_id",
+                "preset_revision",
+                "preset_display_name",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+                "model_provider_id",
+                "model_provider_plugin_id",
+                "model_id",
+            )
+        ),
+        tuple(
+            (source.source_id, source.source_revision, source.start, source.end)
+            for source in sources
+        ),
+    )
+
+
+def _routing_message_source_key(journal, sources, validator):
+    from branespace.app.services.agents.routing.context import (
+        _ROUTING_BINDING_METHODS,
+        _ROUTING_SOURCE_VALIDATOR,
+        RouterBinding,
+    )
+    from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+        capture_validated_metadata,
+    )
+
+    owner = validator.__self__
+    if (
+        validator.__func__ is not _ROUTING_SOURCE_VALIDATOR
+        or type(owner.binding) is not RouterBinding
+        or any(
+            getattr(RouterBinding, name) is not method for name, method in _ROUTING_BINDING_METHODS
+        )
+        or type(owner.principal) is not PrincipalScope
+        or type(journal.principal) is not PrincipalScope
+        or owner.storage_provider is not journal.provider
+        or owner.principal != journal.principal
+        or owner.conversation_id != journal.conversation_id
+        or any(
+            type(value) is not str
+            for value in (
+                owner.conversation_id,
+                owner.attempt_id,
+                owner.generation_id,
+                journal.operation_id,
+                owner.principal.principal_id,
+                owner.principal.private_space_id,
+            )
+        )
+        or type(journal.actor_id) not in (str, type(None))
+    ):
+        return None
+    method = owner.validate_source
+    if type(method) is not MethodType or method.__func__ is not _ROUTING_SOURCE_VALIDATOR:
+        return None
+    key = _history_owner_key(owner)
+    if key is None or any(type(source) is not ContextSourceSpan for source in sources):
+        return None
+    for source in sources:
+        source.__post_init__()
+    return (
+        key[0],
+        key[1],
+        id(owner),
+        id(journal.principal),
+        journal.operation_id,
+        journal.actor_id,
+        owner.principal.principal_id,
+        owner.principal.private_space_id,
+        capture_validated_metadata(owner.profile),
+        capture_validated_metadata(owner.binding.plugin_settings),
+        tuple(
+            (source.source_id, source.source_revision, source.start, source.end)
+            for source in sources
+        ),
     )
 
 
@@ -470,28 +796,51 @@ def try_validate_message_sources(journal, session, scope, sources, validator):
         raise ContextBudgetError("context source observation is unavailable")
     before.__post_init__()
     *_, expected_history, expected_revision = key[0]
-    if (before.revision != expected_revision
-            or (expected_history is not None and before.history != expected_history)):
+    if before.revision != expected_revision or (
+        expected_history is not None and before.history != expected_history
+    ):
         raise ContextBudgetError("context source observation changed its selected storage")
     # Preserve denial before even source-kind metadata is acquired. The raw
     # brane type chooses eligibility; canonical message validation still proves
     # the type/creation/parent before any body is read.
     owner.require_in_session(session, scope=scope)
-    messages = []
-    for source in sources:
-        brane = session.branes.get_brane(source.source_id)
-        if brane is None:
-            raise ContextBudgetError("context source is unavailable")
-        if brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
-            # Discard all provisional facts. No common fact crosses into the
-            # generic/tool callback path, so it need not share this clock cut.
-            transactions.require_phase_unchanged(scope, checkpoint)
-            session.require_participants(scope)
-            if _message_source_owner_key(journal, sources, validator) != key:
-                raise ContextBudgetError("context source owner changed during classification")
+    messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id)
+    if len(messages) != len(sources) or any(brane is None for brane in messages):
+        raise ContextBudgetError("context source is unavailable")
+    if any(brane.brane_type != CORE_MESSAGE_BRANE_TYPE for brane in messages):
+        # A tool result must not push every preceding history message back to
+        # scalar reads. End this classification observation, then validate each
+        # contiguous message group in a fresh observation. No acquired fact or
+        # authority answer crosses a tool/custom callback.
+        transactions.require_phase_unchanged(scope, checkpoint)
+        session.require_participants(scope)
+        if _message_source_owner_key(journal, sources, validator) != key:
+            raise ContextBudgetError("context source owner changed during classification")
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_TOOL_SOURCE_BRANE
+
+        if any(
+            brane.brane_type not in {CORE_MESSAGE_BRANE_TYPE, CONTEXT_TOOL_SOURCE_BRANE}
+            for brane in messages
+        ):
             return False
-        messages.append(brane)
-    _validate_message_source_graphs(owner, session, sources, tuple(messages))
+        groups = groupby(
+            zip(sources, messages, strict=True),
+            key=lambda pair: pair[1].brane_type == CORE_MESSAGE_BRANE_TYPE,
+        )
+        for is_message, group in groups:
+            selected = tuple(source for source, _ in group)
+            if not is_message or not try_validate_message_sources(
+                journal, session, scope, selected, validator
+            ):
+                for source in selected:
+                    validator(session, scope, source)
+            transactions.require_phase_unchanged(scope, checkpoint)
+            if _message_source_owner_key(journal, sources, validator) != key:
+                raise ContextBudgetError("context source owner changed during validation")
+        return True
+    _validate_message_source_graphs(
+        owner, session, sources, tuple(messages), graph_facts=graph_facts
+    )
     after = session.observe_core_writer_reads(scope=scope)
     transactions.require_phase_unchanged(scope, checkpoint)
     session.require_participants(scope)

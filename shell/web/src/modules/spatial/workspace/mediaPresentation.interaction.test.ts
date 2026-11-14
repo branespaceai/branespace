@@ -1,10 +1,12 @@
 import "./spatialSurfaceFixtures";
 import {
   describe,
+  beforeEach,
   expect,
   test,
   vi,
 } from "vitest";
+import * as spatialDom from "../presentation/dom";
 import { type AgenticSpatialSurfaceV3, type SpatialSemanticMessagePresentation } from "../../../contracts/relevance/spatial";
 import {
   emptyNeighborhood,
@@ -23,8 +25,15 @@ import {
 
 describe("Spatial semantic surface interaction", () => {
   setupSpatialSurfaceFixtures();
+  beforeEach(() => {
+    // Exercise the controller's layout admission even when GPU frames are frozen.
+    vi.spyOn(spatialDom, "requestFrame").mockImplementation(callback => {
+      queueMicrotask(() => callback(performance.now()));
+      return 1;
+    });
+  });
 
-  test("shows bounded related-message media in the reader particle and releases it when stale", async () => {
+  test("previews related images and files separately from text navigation and releases stale media", async () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -88,13 +97,15 @@ describe("Spatial semantic surface interaction", () => {
         contentSizeBytes: content.size,
         content,
       }] }));
-      const { container, navigateToTarget, setFreshness } =
+      const { container, navigateToTarget, setFreshness, surface } =
         await mountNeighborhoodSurface(
           validNeighborhood(),
           "brane-current",
           undefined,
           resolveMessagePresentation,
         );
+      const previewArtifact = vi.fn(async () => true);
+      surface.previewArtifact = previewArtifact;
       await vi.waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1));
       // A same-evidence surface refresh during decode must neither stale the
       // result nor strand the target without a queued replacement.
@@ -147,9 +158,35 @@ describe("Spatial semantic surface interaction", () => {
             },
           ],
         }));
-      card?.click();
+      const imageButton = image!.closest<HTMLButtonElement>("button")!;
+      expect(imageButton.getAttribute("aria-label")).toBe("Preview generated-map.png");
+      expect(imageButton.closest(".spatial-reader-semantic-card__open")).toBeNull();
+      imageButton.click();
       await flushMicrotasks();
-      expect(navigateToTarget).toHaveBeenCalledOnce();
+      expect(previewArtifact).toHaveBeenCalledExactlyOnceWith({
+        target: { sessionId: "session-related", turnId: "turn-related", messageBraneId: "brane-related" },
+        sourceWatermark: 42, versionId: "version-image", trigger: imageButton, signal: expect.any(AbortSignal),
+      });
+      expect(navigateToTarget).not.toHaveBeenCalled();
+      setFreshness("current");
+      expect(imageButton.isConnected).toBe(true);
+      expect(card?.querySelector(".spatial-reader-semantic-card__thumbnail")?.closest("button")).toBe(imageButton);
+      const pdfButton = card!.querySelector<HTMLButtonElement>('[data-version-id="version-report"]')!;
+      expect(pdfButton.textContent).toBe("generated-report.pdf");
+      pdfButton.click();
+      await flushMicrotasks();
+      expect(previewArtifact).toHaveBeenLastCalledWith(expect.objectContaining({
+        versionId: "version-report", trigger: pdfButton, sourceWatermark: 42,
+      }));
+      expect(navigateToTarget).not.toHaveBeenCalled();
+      expect(resolveMessagePresentation).toHaveBeenCalledOnce();
+      card?.click();
+      expect(navigateToTarget).not.toHaveBeenCalled();
+      card?.querySelector<HTMLElement>(".spatial-reader-semantic-card__title")?.click();
+      await flushMicrotasks();
+      expect(navigateToTarget).toHaveBeenCalledExactlyOnceWith({
+        sessionId: "session-related", turnId: "turn-related", messageBraneId: "brane-related",
+      });
 
       setFreshness("degraded");
       expect(
@@ -165,6 +202,10 @@ describe("Spatial semantic surface interaction", () => {
       expect(rendererTransitionState.projections.at(-1)?.satellites).toEqual(
         [],
       );
+      // Retired controls cannot preview an artifact using an old projection.
+      imageButton.click();
+      pdfButton.click();
+      expect(previewArtifact).toHaveBeenCalledTimes(2);
     } finally {
       naturalWidth.mockRestore();
       naturalHeight.mockRestore();
@@ -178,6 +219,43 @@ describe("Spatial semantic surface interaction", () => {
         );
       }
     }
+  });
+
+  test("previews descriptor-only files without loading thumbnails or navigating", async () => {
+    const files = [
+      { versionId: "notes", displayName: "<img src=x>.txt", mediaType: "text/plain" },
+      { versionId: "data", displayName: "results.json", mediaType: "application/json" },
+      { versionId: "vector", displayName: "drawing.svg", mediaType: "image/svg+xml" },
+    ];
+    const readPresentation = vi.fn(async () => ({ files, media: [] }));
+    const createObjectUrl = vi.spyOn(URL, "createObjectURL");
+    const { container, surface, navigateToTarget, setFreshness } = await mountNeighborhoodSurface(
+      validNeighborhood(), "brane-current", undefined, readPresentation,
+    );
+    const previewArtifact = vi.fn(async () => true);
+    surface.previewArtifact = previewArtifact;
+    const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    await vi.waitFor(() => expect(card.querySelectorAll(".spatial-reader-semantic-card__artifact")).toHaveLength(3));
+    const buttons = [...card.querySelectorAll<HTMLButtonElement>(".spatial-reader-semantic-card__artifact")];
+    expect(card.querySelectorAll("img")).toHaveLength(0);
+    for (const [index, trigger] of buttons.entries()) {
+      expect(trigger.type).toBe("button");
+      expect(trigger.textContent).toBe(files[index]!.displayName);
+      expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+      trigger.click();
+      await flushMicrotasks();
+      expect(previewArtifact).toHaveBeenLastCalledWith(expect.objectContaining({
+        versionId: files[index]!.versionId, trigger, sourceWatermark: 42,
+        target: { sessionId: "session-related", turnId: "turn-related", messageBraneId: "brane-related" },
+      }));
+    }
+    expect(readPresentation).toHaveBeenCalledOnce();
+    expect(createObjectUrl).not.toHaveBeenCalled();
+    expect(navigateToTarget).not.toHaveBeenCalled();
+    setFreshness("refreshing");
+    expect(card.querySelectorAll(".spatial-reader-semantic-card__artifact")).toHaveLength(0);
+    buttons.forEach(button => button.click());
+    expect(previewArtifact).toHaveBeenCalledTimes(3);
   });
 
   test("bounds six-preview decoding to two pipelines and revokes every URL when stale", async () => {

@@ -54,6 +54,7 @@ def active_candidates(connection, *, conversation_id=None):
         return iter_rows(
             connection,
             conversation_candidate_query(
+                dialect="mysql",
                 turn_key=_TURN_KEY,
                 conversation_key=(
                     "JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.conversation_id')) "

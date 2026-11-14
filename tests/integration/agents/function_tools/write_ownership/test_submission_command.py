@@ -163,7 +163,7 @@ class SubmissionCommandContract(owner_tests.SubmissionOwnerContract):
         self.require_exact_graph(before, claimed)
 
     def test_replaced_registry_instance_uses_a_fresh_ordinary_owner(self):
-        from branespace.data_layer.agent_custody.turns.submission_facts import (
+        from branespace.app.runtime.storage.selection import (
             selected_submission_writer,
         )
 

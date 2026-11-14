@@ -163,6 +163,8 @@ def _resolve_presenter_session(
     mounted_runtime: MountedPluginRuntime,
     challenge_expires: datetime,
     delegation_lifetime_seconds: int,
+    preliminary=False,
+    storage_session=None,
 ) -> WebShellPresenterSessionBinding | None:
     if surface.remote is not None:
         _surface_authority_scope(surface, app_home=surface.remote.home)
@@ -183,6 +185,8 @@ def _resolve_presenter_session(
         raise ValueError("Web presenter session context is unavailable.")
     minimum_expiry = computer_delegation_deadline(challenge_expires, delegation_lifetime_seconds)
     binding = registry.resolve_active_successor(
+        preliminary=preliminary,
+        storage_session=storage_session,
         presenter_session_id=surface.presenter_session_id,
         shell_origin=surface.shell_origin,
         actor_id=SEQUENTIAL_RUN_ACTOR_ID,

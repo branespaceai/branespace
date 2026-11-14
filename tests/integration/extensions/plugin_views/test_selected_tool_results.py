@@ -69,6 +69,17 @@ class SQLiteToolResultTests(SelectedToolResultContract, unittest.TestCase):
     setUp = SelectedViewFixture.sqlite_setup
     reopen = native.SQLiteConversationStorageTests.reopen
 
+    def test_empty_poll_does_not_validate_unrelated_renderer_bundles(self):
+        conversation = self.create_result_conversation()
+        service = self.endpoint._tool_results
+        with (
+            patch.object(service, "_views", side_effect=AssertionError("No captured renderer")),
+            patch.object(service, "_require_current", wraps=service._require_current) as current,
+        ):
+            self.assertEqual(service.list(conversation_id=conversation),
+                {"schema_version": 1, "items": []})
+        self.assertEqual(current.call_count, 2)
+
     def test_result_polling_finishes_while_an_unrelated_writer_waits_to_commit(self):
         conversation = self.create_result_conversation()
         service = self.endpoint._tool_results
@@ -77,7 +88,9 @@ class SQLiteToolResultTests(SelectedToolResultContract, unittest.TestCase):
 
         def writer():
             try:
-                with self.provider.session() as session:
+                # The unrelated native writer owns this test-only trace hook;
+                # selected runtime leases deliberately reject exposed callbacks.
+                with self.reopen().session() as session:
                     session._connection.set_trace_callback(
                         lambda sql: pending.set() if sql == "COMMIT" else None
                     )

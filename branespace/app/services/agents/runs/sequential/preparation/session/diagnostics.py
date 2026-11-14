@@ -44,6 +44,7 @@ def report_run_failure(
     phase_seconds=None,
     provider_call_inclusive_seconds=None,
     provider_returned=False,
+    tool_response_code=None,
     memory_failure_reason=None,
     worker_operation=None,
 ):
@@ -105,6 +106,11 @@ def report_run_failure(
                 )
                 timing += f" {name}={safe}"
             timing += f" provider_returned={'true' if provider_returned is True else 'false'}"
+            if type(tool_response_code) is str and tool_response_code in {
+                "succeeded", "provider_unavailable", "tool_rejected", "tool_failed",
+                "response_invalid", "authorization_required", "credential_reflection_blocked",
+            }:
+                timing += f" tool_response_code={tool_response_code}"
         _LOGGER.warning(
             "agent_run_failure turn=%s challenge=%s stage=%s run=%s "
             "host_sites=%s database_errors=%s%s",

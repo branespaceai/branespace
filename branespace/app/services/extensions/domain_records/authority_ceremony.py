@@ -608,6 +608,7 @@ class DomainRecordAuthorityCeremony:
                 plugin_id=anchor.declaring_plugin_id,
                 mode_id=mode.id,
                 settings_revision=(resolved.settings_revision if selected else None),
+                storage_session=storage_session,
             )
             if selected and route.scope is not None:
                 scope_digest = route.scope.digest
@@ -655,10 +656,19 @@ class DomainRecordAuthorityCeremony:
         storage_session,
     ) -> dict[str, tuple[ActivatedDomainRecordType, ...]]:
         try:
+            publication = None
+            if type(self._mounted_runtime) is MountedPluginRuntime:
+                publication = self._mounted_runtime.loading_result_for_host(
+                    app_home=self._app_home, source_roots=self._plugin_source_roots,
+                )._publication_metadata
+                if (publication is not None
+                        and publication.storage_provider is not self._storage().provider):
+                    raise DomainRecordCatalogUnavailable("Record storage owner changed.")
             catalog = list_activated_domain_record_types(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 storage_session=storage_session,
+                publication=publication,
             )
         except DomainRecordCatalogUnavailable as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -752,8 +762,17 @@ class DomainRecordAuthorityCeremony:
         plugin_id: str,
         mode_id: str,
         settings_revision: str | None,
+        storage_session=None,
     ) -> ExternalDomainRecordRouteInspection:
         try:
+            from .external_authority import inspect_external_domain_record_route
+
+            selected = (
+                {"storage_session": storage_session, "_record_storage": self._storage()}
+                if (storage_session is not None
+                    and self._route_inspector is inspect_external_domain_record_route)
+                else {}
+            )
             return self._route_inspector(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
@@ -762,6 +781,7 @@ class DomainRecordAuthorityCeremony:
                 authority_mode_id=mode_id,
                 settings_revision=settings_revision,
                 vault=self._vault,
+                **selected,
             )
         except Exception as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(

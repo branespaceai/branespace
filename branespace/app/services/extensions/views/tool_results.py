@@ -220,10 +220,13 @@ class ToolViewResultService:
         items = []
         with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
             principal = self._require_current(session)
-            views = self._views(session)
-            for event in session.plugin_view_results.read(
+            events = session.plugin_view_results.read(
                 principal_scope=principal, conversation_id=conversation_id
-            ):
+            )
+            # An empty canonical capture inventory has no renderer to resolve.
+            # Do not hold scarce storage while validating unrelated UI bundles.
+            views = self._views(session) if events else ()
+            for event in events:
                 try:
                     items.append(self._eligible(session, event, views))
                 except ValueError, RuntimeError:

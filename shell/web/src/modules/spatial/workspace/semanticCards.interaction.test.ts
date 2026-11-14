@@ -420,7 +420,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(cards.every((card) => card.dataset.spatialClusterExpanded === "false")).toBe(true);
     expect(cards.every((card) => card.dataset.spatialPreviewed === "false")).toBe(true);
     expect(document.activeElement).toBe(cards[1]);
-    cards[0]?.click();
+    cards[0]?.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")?.click();
     await flushMicrotasks();
     expect(navigateToTarget).toHaveBeenCalledOnce();
     expect(navigateToTarget).toHaveBeenCalledWith({
@@ -694,19 +694,21 @@ describe("Spatial semantic surface interaction", () => {
     expect(count?.getAttribute("role")).toBe("status");
     expect(count?.getAttribute("aria-live")).toBe("polite");
     expect(count?.textContent).toBe(
-      `Showing ${initiallyVisible.length} of 20 loaded related objects`,
+      `${initiallyVisible.length} shown · 20 loaded`,
     );
-    expect(more.textContent).toBe("Show more related objects");
+    expect(count?.getAttribute("aria-label")).toBe(`Showing ${initiallyVisible.length} of 20 loaded related objects`);
+    expect(more.getAttribute("aria-label")).toBe("Show more related objects");
+    expect(more.querySelector("svg")).not.toBeNull();
     expect(more.getAttribute("aria-controls")).toBe(
       container.querySelector(".spatial-reader-semantic-layer")?.id,
     );
     more.focus();
     await new Promise((resolve) => window.setTimeout(resolve, 0));
-    expect(more.hasAttribute("data-ui-tooltip")).toBe(false);
+    expect(more.getAttribute("data-ui-tooltip")).toBe("Show more related objects");
     expect(
       document.querySelector<HTMLElement>(`#${tooltipBinding.descriptionId}`)
         ?.getAttribute("aria-hidden"),
-    ).toBe("true");
+    ).toBe("false");
     more.click();
     await flushMicrotasks();
 
@@ -736,10 +738,10 @@ describe("Spatial semantic surface interaction", () => {
       more.click();
       await flushMicrotasks();
     }
-    expect(more.hidden).toBe(false);
+    expect(more.hidden).toBe(true);
     expect(more.getAttribute("aria-disabled")).toBe("true");
-    expect(more.textContent).toBe("All loaded related objects shown");
-    expect(document.activeElement).toBe(more);
+    expect(count?.textContent).toBe("20 related items");
+    expect(document.activeElement).toBe(count);
   });
 
   test("loads a continuation only after every currently loaded card is revealed", async () => {
@@ -753,7 +755,8 @@ describe("Spatial semantic surface interaction", () => {
       return id;
     });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
-    const loadMore = vi.fn(async () => true);
+    let finishLoad: (loaded: boolean) => void = () => {};
+    const loadMore = vi.fn(() => new Promise<boolean>(resolve => { finishLoad = resolve; }));
     const { container, readerRoot, composerRoot, message } =
       await mountNeighborhoodSurface(
         pagedNeighborhoodWithRelatedTargets(
@@ -791,9 +794,10 @@ describe("Spatial semantic surface interaction", () => {
     ).length;
     expect(initiallyVisible).toBeLessThan(8);
     expect(count?.textContent).toBe(
-      `Showing ${initiallyVisible} of 8 loaded related objects; more available`,
+      `${initiallyVisible} shown · 8 loaded`,
     );
-    expect(more.textContent).toBe("Show more related objects");
+    expect(count?.getAttribute("aria-label")).toBe(`Showing ${initiallyVisible} of 8 loaded related objects; more available`);
+    expect(more.getAttribute("aria-label")).toBe("Show more related objects");
     expect(more.dataset.action).toBe("reveal");
     expect(more.getAttribute("aria-disabled")).toBe("false");
 
@@ -808,13 +812,20 @@ describe("Spatial semantic surface interaction", () => {
       more.click();
       await flushMicrotasks();
     }
-    expect(more.textContent).toBe("Load more related objects");
+    expect(more.getAttribute("aria-label")).toBe("Load more related objects");
     expect(more.dataset.action).toBe("load");
 
     more.click();
     await flushMicrotasks();
     expect(loadMore).toHaveBeenCalledTimes(1);
-    expect(more.textContent).toBe("Load more related objects");
+    expect(more.hidden).toBe(false);
+    expect(more.getAttribute("aria-label")).toBe("Loading more related objects…");
+    expect(more.getAttribute("aria-busy")).toBe("true");
+    more.click();
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    finishLoad(true);
+    await flushMicrotasks();
+    expect(more.getAttribute("aria-label")).toBe("Load more related objects");
   });
 
   test("leaves an empty split field blank without fabricating semantic cards", async () => {

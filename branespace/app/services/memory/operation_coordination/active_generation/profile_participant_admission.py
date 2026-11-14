@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -465,7 +465,7 @@ def _admit_memory_recall_profile_participant(
         resolver_callable = (
             None if resolver is None else object.__getattribute__(resolver, "resolver")
         )
-        fence.revalidate()
+        fence.revalidate_host()
         if resolver is not None:
             lane, embedding_currentness = _materialize_memory_recall_profile_participant(
                 fence=fence,
@@ -487,7 +487,7 @@ def _admit_memory_recall_profile_participant(
                 evidence=evidence,
             )
             embedding_currentness = ()
-        _current_memory_profile_runtime_evidence(fence, provider_currentness)
+        _current_memory_profile_runtime_evidence(fence, provider_currentness, host_observations=fence.host_observations)
         return _MemoryProfileLaneAdmission(
             lane=lane,
             selection=selection,
@@ -539,12 +539,12 @@ def _admit_memory_observe_profile_participant(
         persistence_denied = selection.policy.policy_id == _NO_PERSISTENCE_POLICY_ID
         resolver: MemoryActiveGenerationPinResolverReference | None = None
         if not persistence_denied:
-            fence.revalidate()
+            fence.revalidate_host()
             resolver = _exact_memory_profile_pin_resolver_or_none(fence.runtime, evidence)
             resolver_callable = (
                 None if resolver is None else object.__getattribute__(resolver, "resolver")
             )
-            fence.revalidate()
+            fence.revalidate_host()
             if resolver is not None:
                 lane, embedding_currentness = _materialize_memory_observe_profile_participant(
                     fence=fence,
@@ -579,7 +579,7 @@ def _admit_memory_observe_profile_participant(
                 require_resolver_absent=False,
             )
             embedding_currentness = ()
-        _current_memory_profile_runtime_evidence(fence, provider_currentness)
+        _current_memory_profile_runtime_evidence(fence, provider_currentness, host_observations=fence.host_observations)
         return _MemoryProfileLaneAdmission(
             lane=lane,
             selection=selection,
@@ -616,7 +616,7 @@ def _resolve_memory_profile_lane_currentness(
     _MemoryRuntimeEvidence,
     _MemoryRetentionInferenceCurrentness | None,
 ]:
-    fence.revalidate()
+    fence.revalidate_host()
     source = _profile_memory_route_source_evidence(
         home=fence.app_home,
         source_roots=fence.plugin_source_roots,
@@ -640,22 +640,28 @@ def _resolve_memory_profile_lane_currentness(
         runtime_snapshot=fence.runtime,
         source=source,
         evidence=provider_evidence,
+        host_observations=fence.host_observations,
     )
     evidence = _current_memory_profile_runtime_evidence(
         fence,
         provider_currentness,
+        host_observations=fence.host_observations,
     )
-    retention_currentness = (
-        None
-        if retention_inference is None
-        else _capture_memory_retention_inference_currentness(
-            runtime_snapshot=fence.runtime,
-            provider_currentness=provider_currentness,
-            owner_activation=evidence.provider_activation,
-            dependency=retention_inference,
+    published = provider_currentness._published
+    with (nullcontext(None) if fence.host_observations is None
+          else fence.host_observations.host_runtime((None if published is None else published[0],))) as observed:
+        retention_currentness = (
+            None
+            if retention_inference is None
+            else _capture_memory_retention_inference_currentness(
+                runtime_snapshot=fence.runtime,
+                provider_currentness=provider_currentness,
+                owner_activation=evidence.provider_activation,
+                dependency=retention_inference,
+                runtime_observation=observed,
+            )
         )
-    )
-    fence.revalidate()
+    fence.revalidate_host()
     return provider_currentness, evidence, retention_currentness
 
 
@@ -668,6 +674,21 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
 
     if type(admissions) is not tuple:
         raise _pin_unavailable()
+    publications = list(fence.admission_lease._runtime_publications())
+    for admission in admissions:
+        _require_memory_profile_lane_matches_sealed_selection(admission)
+        published = admission.provider_currentness._published
+        publications.append(None if published is None else published[0])
+        publications.extend(seal._route._publication for seal in admission.embedding_currentness)
+    # This sweep invokes no provider: all lanes and their model routes consume
+    # one fresh committed observation. Nothing survives into a later callback.
+    with fence.host_read(publications) as (session, observation):
+        _validate_memory_profile_admitted_lanes(
+            fence=fence, admissions=admissions, runtime_observation=observation, storage_session=session,
+        )
+
+
+def _validate_memory_profile_admitted_lanes(*, fence, admissions, runtime_observation, storage_session=None):
     discovery = discover_source_plugins(fence.plugin_source_roots) if admissions else None
     for admission in admissions:
         participant = _require_memory_profile_lane_matches_sealed_selection(admission)
@@ -684,24 +705,28 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
             participant=participant,
             sealed_embedding_binding=(None if embedding_seal is None else embedding_seal.binding),
             _source_discovery=discovery,
+            runtime_observation=runtime_observation,
+            storage_session=storage_session,
         )
         if embedding_seal is not None:
             _revalidate_profile_scoped_model_embedding_operation_binding(
                 plugin_source_roots=fence.plugin_source_roots,
                 runtime_snapshot=fence.runtime,
                 seal=embedding_seal,
+                runtime_observation=runtime_observation,
             )
         current = _current_memory_profile_runtime_evidence(
             fence,
             admission.provider_currentness,
             _source_discovery=discovery,
+            runtime_observation=runtime_observation,
         )
         _require_memory_profile_resolver_current(
             runtime=fence.runtime,
             evidence=current,
             admission=admission,
         )
-        fence.revalidate()
+        fence.revalidate(runtime_observation=runtime_observation)
 
 
 def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=None, transaction_scope=None):

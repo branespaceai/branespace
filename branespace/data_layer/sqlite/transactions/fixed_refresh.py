@@ -40,11 +40,12 @@ class _FixedRefreshUnitOfWork(SQLiteUnitOfWork):
         finally:
             self._timeout_permit = None
 
-    def _writer_queue(self):
+    def _writer_queue(self, *, defer_unstarted=False):
         if self._timeout_current != self._fixed_timeout:
             raise TransactionScopeError("Fixed writer timeout did not settle.")
         return _queued_fixed_writer(self._connection, filename=self._fixed_filename,
-            timeout_ms=self._fixed_timeout, set_timeout=self._set_queue_timeout)
+            timeout_ms=self._fixed_timeout, set_timeout=self._set_queue_timeout,
+            defer_unstarted=defer_unstarted)
 
     def retire(self):
         return super().retire() and self._timeout_current == self._fixed_timeout

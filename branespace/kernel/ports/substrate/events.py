@@ -42,6 +42,11 @@ class EventReadWindow:
     parent_operation_id: str | None = None
     capability_name: str | None = None
     after_sequence: int | None = None
+    agent_run_invocation_id: str | None = None
+    child_model_invocation_id: str | None = None
+    relation_type: str | None = None
+    turn_id: str | None = None
+    source_id: str | None = None
 
     def __post_init__(self):
         if type(self.event_types) is not tuple or len(self.event_types) > 32:
@@ -55,6 +60,8 @@ class EventReadWindow:
         for field in (
             "move_id", "invocation_id", "job_id", "run_id", "operation_id",
             "parent_operation_id", "capability_name",
+            "agent_run_invocation_id", "child_model_invocation_id", "relation_type", "turn_id",
+            "source_id",
         ):
             value = getattr(self, field)
             if value is not None:

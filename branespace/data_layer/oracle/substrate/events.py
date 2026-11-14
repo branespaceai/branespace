@@ -58,6 +58,12 @@ class OracleEventStore(ObservedEventCommands):
         self._connection = connection
         self._transactions = transactions
 
+    def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
+        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+
+        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
+                                  before_sequence=before_sequence, dialect="oracle", decode=_decode_event_record)
+
     def head_sequence(self) -> int:
         return int(
             row(self._connection, "SELECT COALESCE(MAX(sequence), 0) AS head FROM events")["head"]
@@ -145,6 +151,11 @@ class OracleEventStore(ObservedEventCommands):
             event_type, source, payload, reservation_payloads=reservations
         )
 
+    def read_agent_relation_events(self, targets):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+
+        return read_agent_relation_events(self._connection, targets, dialect="oracle", decode=_decode_event_record)
+
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
@@ -152,7 +163,7 @@ class OracleEventStore(ObservedEventCommands):
             return ()
         self._transactions.require_readable(self._connection)
         return read_event_windows(
-            self._connection, windows, dialect='oracle', decode=_event
+            self._connection, windows, dialect='oracle', decode=_decode_event_record
         )
 
     @retain_event_read
@@ -161,7 +172,7 @@ class OracleEventStore(ObservedEventCommands):
 
         self._transactions.require_readable(self._connection)
         return read_exact_events(
-            self._connection, event_ids, dialect='oracle', decode=_event
+            self._connection, event_ids, dialect='oracle', decode=_decode_event_record
         )
 
     @retain_event_read
@@ -245,7 +256,7 @@ class OracleEventStore(ObservedEventCommands):
         ):
             if value is not None:
                 parameters[field] = require_non_empty(field, value)
-                predicates.append(_correlation(field))
+                predicates.append(_correlation(field, value))
         if after_sequence is not None:
             _boundary(after_sequence)
             parameters["after_sequence"] = after_sequence
@@ -254,7 +265,7 @@ class OracleEventStore(ObservedEventCommands):
 
     def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
         return self._select(
-            "(" + _correlation("job_id") + ") OR (" + _correlation("run_id") + ")",
+            "(" + _correlation("job_id", job_id) + ") OR (" + _correlation("run_id", run_id) + ")",
             {
                 "job_id": require_non_empty("job_id", job_id),
                 "run_id": require_non_empty("run_id", run_id),
@@ -270,10 +281,10 @@ class OracleEventStore(ObservedEventCommands):
             "run_id": require_non_empty("run_id", run_id),
             "event_type": require_non_empty("event_type", event_type),
         }
-        predicate = "event_type = :event_type AND " + _correlation("run_id")
+        predicate = "event_type = :event_type AND " + _correlation("run_id", run_id)
         if operation_id is not None:
             parameters["operation_id"] = require_non_empty("operation_id", operation_id)
-            predicate += " AND " + _correlation("operation_id")
+            predicate += " AND " + _correlation("operation_id", operation_id)
         return self._select(predicate, parameters, limit)
 
     def _select(
@@ -284,7 +295,7 @@ class OracleEventStore(ObservedEventCommands):
             parameters = {**parameters, "page_limit": limit}
             tail = " FETCH FIRST :page_limit ROWS ONLY"
         return tuple(
-            _event(record)
+            _decode_event_record(record)
             for record in rows(
                 self._connection,
                 "SELECT * FROM events WHERE " + predicate + " ORDER BY sequence" + tail,
@@ -293,9 +304,18 @@ class OracleEventStore(ObservedEventCommands):
         )
 
 
-def _correlation(field: str) -> str:
+def _correlation(field: str, value: str | None = None) -> str:
     # Field names come only from the closed call sites above, never stored data.
     # The type check prevents JSON numbers/arrays from becoming string identities.
+    from branespace.data_layer.oracle.database.event_queries import (
+        EXECUTION_LOOKUPS,
+        execution_identity_match,
+    )
+
+    # Shared graph readers may supply a column expression instead of a known
+    # bound value. Keep their original complete predicate in that case.
+    if field in EXECUTION_LOOKUPS and type(value) is str and len(value.encode("utf-8")) <= 512:
+        return execution_identity_match(field, field)
     return (
         f'JSON_EXISTS(payload_json, \'$?(@.{field}.type() == "string" '
         f'&& @.{field} == $value)\' PASSING :{field} AS "value")'
@@ -308,6 +328,11 @@ def _boundary(sequence: int) -> None:
 
 
 def _event(record: dict) -> Event:
+    # Generic event payloads can contain prompt text; retain them only inside
+    # the caller-owned phase, never in a process-wide decoder memo.
+    return _decode_event_record(record)
+
+def _decode_event_record(record) -> Event:
     try:
         payload = json.loads(
             record["payload_json"], object_pairs_hook=json_object_without_duplicate_keys

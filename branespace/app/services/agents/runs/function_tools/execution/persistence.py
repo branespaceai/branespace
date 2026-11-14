@@ -144,7 +144,7 @@ class RunStorage:
             raise TransactionScopeError("Run storage callback is unavailable or already active.")
 
     def public_catalog_composition_supported(self):
-        from branespace.data_layer.agent_custody.currentness.read import (
+        from branespace.app.runtime.storage.selection import (
             public_catalog_composition_supported,
         )
 

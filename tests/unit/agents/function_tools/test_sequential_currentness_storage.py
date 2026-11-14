@@ -1,5 +1,6 @@
 """Classic sequential currentness joins exact phases and releases each native lease."""
 
+import importlib.util
 import unittest
 from contextlib import contextmanager
 from threading import Thread
@@ -27,6 +28,46 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope, Tra
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
 )
+
+
+class InvocationQueryShapeTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
+    def test_oracle_move_prefix_bounds_reuse_one_complete_query_shape(self):
+        from branespace.data_layer.agent_custody.currentness.invocation_parts import (
+            MAXIMUM_ROWS,
+            invocation_parts,
+        )
+        from branespace.data_layer.oracle.governance.identity.current import (
+            current_identity_query_parts,
+        )
+        from branespace.data_layer.oracle.governance.identity.ownership import _FACT_COLUMNS
+        from branespace.data_layer.oracle.sequential.challenge_records import CHALLENGE_COLUMNS
+        from branespace.data_layer.transactions.query_parts import statement
+
+        request = SimpleNamespace(
+            job_id="11111111-1111-4111-8111-111111111111",
+            run_id="22222222-2222-4222-8222-222222222222",
+            delegation_id="33333333-3333-4333-8333-333333333333",
+            turn_id="44444444-4444-4444-8444-444444444444",
+            conversation_id="55555555-5555-4555-8555-555555555555",
+            accepted_event_sequence=10,
+        )
+        shapes = set()
+        bounds = set()
+        for limit in (1, 2, 3, 10, 100):
+            request.prefix_read_limit = limit
+            parts = invocation_parts(
+                request, dialect="oracle", identity_parts=current_identity_query_parts,
+                challenge_fields=CHALLENGE_COLUMNS, ownership_columns=_FACT_COLUMNS,
+                parents_request=request,
+            )
+            sql, parameters = statement(
+                parts, dialect="oracle", maximum_rows=MAXIMUM_ROWS + limit + 1,
+            )
+            shapes.add(sql)
+            bounds.add((parameters["currentness_move_limit"], parameters["closed_maximum_rows"]))
+        self.assertEqual(len(shapes), 1)
+        self.assertEqual(bounds, {(n, MAXIMUM_ROWS + n + 2) for n in (1, 2, 3, 10, 100)})
 
 
 class SequentialCurrentnessStorageTests(unittest.TestCase):

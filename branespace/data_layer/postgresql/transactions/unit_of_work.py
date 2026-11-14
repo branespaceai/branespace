@@ -11,6 +11,7 @@ from psycopg import Connection, sql
 from psycopg.errors import LockNotAvailable
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -164,6 +165,7 @@ class PostgreSQLUnitOfWork:
             self._retire_observation()
             raise
 
+    @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._observation_retired:

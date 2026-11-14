@@ -409,6 +409,7 @@ def create_server_app(
                         store=browser_binding_store,
                         installation_id=installed_runtime_installation_id,
                         shell_origin=trusted_shell_origin,
+                        expected_history=mounted_runtime.loading_result._publication_metadata.history,
                     )
                     if browser_binding_store is not None
                     else None
@@ -420,6 +421,12 @@ def create_server_app(
                     authority_scope=authority_scope,
                     handoff_code=presenter_handoff_code,
                     create_initial_handoff=issue_initial_trusted_shell_launch,
+                    binding_observation_validator=(
+                        None if browser_binding_gate is None else browser_binding_gate.allows_preliminary
+                    ),
+                    binding_snapshot_validator=(
+                        None if browser_binding_gate is None else browser_binding_gate.allows_in_storage
+                    ),
                     binding_authority_validator=(
                         None if browser_binding_gate is None else browser_binding_gate.allows
                     ),
@@ -556,6 +563,7 @@ def create_server_app(
             presenter_registry=web_shell_presenter_registry,
             shell_origin=trusted_shell_origin,
             storage_provider=conversation_storage,
+            relevance_maintenance=None if production_relevance is None else production_relevance.maintenance_runtime,
         )
 
         def reconcile_runtime_ready_profiles() -> None:

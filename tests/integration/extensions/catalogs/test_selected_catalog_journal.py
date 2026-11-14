@@ -690,6 +690,12 @@ class SQLiteCatalogJournalTests(SelectedCatalogJournalContract, unittest.TestCas
     setUp = grants.SQLiteCatalogGrantTests.setUp
     reopen = grants.SQLiteCatalogGrantTests.reopen
 
+    @staticmethod
+    def commit_fixture(storage):
+        # Inject actual acknowledgement loss through the transaction owner's
+        # native seam. Direct COMMIT is now correctly denied by its authorizer.
+        storage.transactions._execute_owned_transaction("COMMIT")
+
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"

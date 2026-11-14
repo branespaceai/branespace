@@ -84,6 +84,11 @@ export class ArtifactPresentationController implements Disposable {
   #artifactPdfAbort: AbortController | undefined;
   #artifactPdfPage = 1;
   #artifactPdfRenderSequence = 0;
+  #artifactPdfScale: number | undefined;
+  #artifactPdfRenderedScale = 1;
+  #artifactPdfMaxScale = 4;
+  #artifactPdfResize: ResizeObserver | undefined;
+  #artifactPdfViewportWidth = 0;
 
   constructor(private readonly bindings: ArtifactPresentationBindings) {
     this.#elements = bindings.elements;
@@ -174,6 +179,12 @@ export class ArtifactPresentationController implements Disposable {
       () => void this.changeArtifactPdfPage(1),
       { signal: this.#lifecycle.signal },
     );
+    elements.artifactDialogPdfZoomOut.addEventListener("click", () => this.zoomArtifactPdf(-1), { signal: this.#lifecycle.signal });
+    elements.artifactDialogPdfZoomIn.addEventListener("click", () => this.zoomArtifactPdf(1), { signal: this.#lifecycle.signal });
+    elements.artifactDialogPdfFit.addEventListener("click", () => {
+      this.#artifactPdfScale = undefined;
+      void this.renderArtifactPdfPage(this.#artifactDialogSequence);
+    }, { signal: this.#lifecycle.signal });
   }
 
   refreshThumbnails(): void {
@@ -443,6 +454,15 @@ export class ArtifactPresentationController implements Disposable {
         elements.artifactDialogPdf.hidden = false;
         elements.artifactDialogPdfControls.hidden = false;
         await this.renderArtifactPdfPage(sequence);
+        if (sequence === this.#artifactDialogSequence && this.#artifactPdfPreview === preview && typeof ResizeObserver !== "undefined") {
+          this.#artifactPdfResize = new ResizeObserver(() => {
+            const width = elements.artifactDialogPdfViewport.clientWidth;
+            if (width > 0 && width !== this.#artifactPdfViewportWidth && this.#artifactPdfScale === undefined) {
+              void this.renderArtifactPdfPage(sequence);
+            }
+          });
+          this.#artifactPdfResize.observe(elements.artifactDialogPdfViewport);
+        }
       } else if (previewKind === "text") {
         elements.artifactDialogStatus.textContent = "Preparing text preview…";
         const preview = await readTextArtifactPreview(cached.content);
@@ -615,7 +635,18 @@ export class ArtifactPresentationController implements Disposable {
     );
     if (nextPage === this.#artifactPdfPage) return;
     this.#artifactPdfPage = nextPage;
+    if (this.#elements !== undefined) this.#elements.artifactDialogPdfViewport.scrollTop = 0;
     await this.renderArtifactPdfPage(this.#artifactDialogSequence);
+  }
+
+  private zoomArtifactPdf(direction: -1 | 1): void {
+    if (this.#artifactPdfPreview === undefined) return;
+    const steps = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, this.#artifactPdfMaxScale];
+    const current = this.#artifactPdfRenderedScale;
+    this.#artifactPdfScale = direction > 0
+      ? steps.find(value => value > current + 0.001) ?? this.#artifactPdfMaxScale
+      : steps.reverse().find(value => value < current - 0.001) ?? Math.min(0.25, current);
+    void this.renderArtifactPdfPage(this.#artifactDialogSequence);
   }
 
   private async renderArtifactPdfPage(dialogSequence: number): Promise<void> {
@@ -633,20 +664,22 @@ export class ArtifactPresentationController implements Disposable {
     const renderSequence = ++this.#artifactPdfRenderSequence;
     elements.artifactDialogPdfPrevious.disabled = true;
     elements.artifactDialogPdfNext.disabled = true;
+    elements.artifactDialogPdfZoomOut.disabled = true;
+    elements.artifactDialogPdfZoomIn.disabled = true;
+    elements.artifactDialogPdfFit.disabled = true;
     elements.artifactDialogStatus.hidden = false;
     elements.artifactDialogStatus.textContent =
       `Rendering PDF page ${pageNumber} of ${preview.pageCount}…`;
     elements.artifactDialogBody.setAttribute("aria-busy", "true");
     try {
       const viewportWidth = elements.artifactDialogPdfViewport.clientWidth;
-      await preview.renderPage({
+      this.#artifactPdfViewportWidth = viewportWidth;
+      const previousScale = this.#artifactPdfRenderedScale;
+      const result = await preview.renderPage({
         pageNumber,
         canvas: elements.artifactDialogPdfCanvas,
-        maxCssWidth: Math.max(240, viewportWidth > 0 ? viewportWidth - 24 : 960),
-        maxCssHeight: Math.max(
-          320,
-          Math.min(window.innerHeight * 0.64, 720),
-        ),
+        maxCssWidth: Math.max(1, viewportWidth > 0 ? viewportWidth - 24 : 960),
+        scale: this.#artifactPdfScale,
         devicePixelRatio: window.devicePixelRatio,
         signal: controller.signal,
       });
@@ -668,6 +701,15 @@ export class ArtifactPresentationController implements Disposable {
       );
       elements.artifactDialogPdfPrevious.disabled = pageNumber <= 1;
       elements.artifactDialogPdfNext.disabled = pageNumber >= preview.pageCount;
+      this.#artifactPdfRenderedScale = result.scale;
+      this.#artifactPdfMaxScale = result.maxScale;
+      elements.artifactDialogPdfZoom.textContent = `${Math.round(result.scale * 100)}%`;
+      elements.artifactDialogPdfZoomOut.disabled = result.scale <= 0.25;
+      elements.artifactDialogPdfZoomIn.disabled = result.scale >= result.maxScale - 0.001;
+      elements.artifactDialogPdfFit.disabled = false;
+      elements.artifactDialogPdfFit.setAttribute("aria-pressed", String(this.#artifactPdfScale === undefined));
+      elements.artifactDialogPdfViewport.scrollTop *= result.scale / previousScale;
+      elements.artifactDialogPdfViewport.scrollLeft *= result.scale / previousScale;
       elements.artifactDialogStatus.hidden = true;
     } catch {
       if (
@@ -693,10 +735,16 @@ export class ArtifactPresentationController implements Disposable {
   }
 
   private releaseArtifactPdfPreview(): void {
+    this.#artifactPdfResize?.disconnect();
+    this.#artifactPdfResize = undefined;
     this.#artifactPdfAbort?.abort();
     this.#artifactPdfAbort = undefined;
     this.#artifactPdfRenderSequence += 1;
     this.#artifactPdfPage = 1;
+    this.#artifactPdfScale = undefined;
+    this.#artifactPdfRenderedScale = 1;
+    this.#artifactPdfMaxScale = 4;
+    this.#artifactPdfViewportWidth = 0;
     const preview = this.#artifactPdfPreview;
     this.#artifactPdfPreview = undefined;
     if (preview !== undefined) {
@@ -728,6 +776,11 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogPdfPage.textContent = "Page 1 / 1";
     elements.artifactDialogPdfPrevious.disabled = true;
     elements.artifactDialogPdfNext.disabled = true;
+    elements.artifactDialogPdfZoomOut.disabled = true;
+    elements.artifactDialogPdfZoomIn.disabled = true;
+    elements.artifactDialogPdfFit.disabled = true;
+    elements.artifactDialogPdfFit.setAttribute("aria-pressed", "true");
+    elements.artifactDialogPdfZoom.textContent = "";
     elements.artifactDialogTextFrame.hidden = true;
     delete elements.artifactDialogTextFrame.dataset.syntaxHighlighted;
     delete elements.artifactDialogTextFrame.dataset.syntaxLanguage;

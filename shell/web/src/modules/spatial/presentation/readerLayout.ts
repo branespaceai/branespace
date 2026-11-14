@@ -18,6 +18,7 @@ import {
 } from "../records/neighborhoodPages";
 import { SpatialCards } from "./cards";
 import { SpatialChrome } from "./chrome";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { hasCompleteCosineScores, meetsCosineThreshold } from "../filtering/predicate";
 import { DEFAULT_COSINE_THRESHOLD, mountCosineThreshold } from "../filtering/threshold";
 import { combinedSemanticFreshness, readerSemanticFallbackVisible, type SpatialViewProjection } from "./projection";
@@ -33,7 +34,7 @@ const READER_MASONRY_ROW_PX = 4;
 const READER_MASONRY_ROW_GAP_PX = 8;
 const READER_MASONRY_PADDING_PX = 12;
 const READER_MASONRY_CARD_MIN_HEIGHT_PX = 80;
-const READER_MASONRY_FOOTER_MIN_HEIGHT_PX = 44;
+const READER_MASONRY_FOOTER_MIN_HEIGHT_PX = 32;
 const READER_INTERACTIVE_SELECTOR = "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 interface ReaderSemanticCandidate {
   readonly anchorId: string;
@@ -524,9 +525,9 @@ export class SpatialReaderLayout {
       ? `Showing ${visibleCount} of ${loadedCount} loaded related objects`
       : `Showing ${visibleCount} of ${candidates.length} matching related objects (${loadedCount} loaded)`) +
       (hasContinuation ? "; more available" : "");
-    if (this.chrome.readerSemanticCount.textContent !== countText) {
-      this.chrome.readerSemanticCount.textContent = countText;
-    }
+    this.chrome.setReaderCount(visibleCount === loadedCount
+      ? `${visibleCount} related ${visibleCount === 1 ? "item" : "items"}`
+      : `${visibleCount} shown · ${loadedCount} loaded`, countText);
     this.chrome.readerSemanticUnscored.hidden = unscoredCount === 0;
     this.chrome.readerSemanticUnscored.textContent = unscoredCount === 0 ? "" :
       `Cosine scores unavailable for ${unscoredCount} ${unscoredCount === 1 ? "item" : "items"}; kept visible.`;
@@ -536,15 +537,20 @@ export class SpatialReaderLayout {
       : hasContinuation
         ? "load"
         : "none";
-    this.chrome.readerSemanticMore.hidden = false;
+    const hideMore = action === "none" && !this.#readerLoadingMore;
+    if (hideMore && document.activeElement === this.chrome.readerSemanticMore)
+      this.chrome.readerSemanticCount.focus({ preventScroll: true });
+    this.chrome.readerSemanticMore.hidden = hideMore;
     this.chrome.readerSemanticMore.dataset.action = action;
-    this.chrome.readerSemanticMore.textContent = this.#readerLoadingMore
+    const moreLabel = this.#readerLoadingMore
       ? "Loading more related objects…"
       : action === "reveal"
         ? "Show more related objects"
-        : action === "load"
-          ? "Load more related objects"
-          : candidates.length < loadedCount ? "All matching related objects shown" : "All loaded related objects shown";
+        : "Load more related objects";
+    if (this.chrome.readerSemanticMore.getAttribute("aria-label") !== moreLabel) {
+      this.chrome.readerSemanticMore.setAttribute("aria-label", moreLabel);
+      setUiTooltip(this.chrome.readerSemanticMore, moreLabel);
+    }
     this.chrome.readerSemanticMore.setAttribute(
       "aria-disabled",
       action === "none" || this.#readerLoadingMore ? "true" : "false"

@@ -238,6 +238,7 @@ class PreparedRemoteFunctionTool:
     _route: _ExactProviderRuntimeRouteSeal = field(compare=False)
     _cutoff_ns: int = field(compare=False)
     _expires_at_epoch_ms: int = field(compare=False)
+    _review_destination: str = field(compare=False)
 
     def _require_lifetime_current(self) -> None:
         """Check retained custody/deadlines only; never substitute for authority joins."""
@@ -369,6 +370,8 @@ class PreparedRemoteFunctionTool:
             item.journal.record.payload["operation_id"] != self._operation_id
             or item.readiness_revision != self._readiness_revision
             or item.generation is not self._route._runtime_snapshot
+            or type(self._review_destination) is not str
+            or self._review_destination != item.selection.endpoint_projection.payload["endpoint"]
         ):
             raise ValueError
 
@@ -453,10 +456,12 @@ def prepare_remote_function_tools(
     roots,
     mounted,
     _retained: tuple[PreparedRemoteFunctionTool, ...] | None = None,
+    _storage_session=None,
 ) -> tuple[PreparedRemoteFunctionTool, ...]:
     """Validate selections in catalog groups; retain existing witness/cutoff on recheck."""
     try:
-        return _prepare_remote_tools(catalog, bindings, home, roots, mounted, _retained)
+        return _prepare_remote_tools(catalog, bindings, home, roots, mounted, _retained,
+                                     _storage_session)
     except RemoteCatalogObservationChanged:
         raise RemoteFunctionToolCatalogChanged("profile_tools_changed") from None
     except RemoteCatalogReadinessExpired, RemoteFunctionToolPreparationExpired:
@@ -465,7 +470,7 @@ def prepare_remote_function_tools(
         raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
 
-def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained):
+def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, storage_session=None):
     if type(bindings) is not SavedToolBindingSet:
         raise ValueError
     selected = tuple(
@@ -504,6 +509,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained):
         if key not in observations:
             observations[key] = catalog._saved_binding_observation_at(
                 revision, key[1], maintenance=True, readiness_revision=key[2],
+                _storage_session=storage_session,
                 **saved_source_locator(catalog, value),
             )
         observation = observations[key]
@@ -538,6 +544,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained):
                 observation.expires_at_epoch_ms
                 if previous is None
                 else min(observation.expires_at_epoch_ms, previous._expires_at_epoch_ms),
+                observation.selection.endpoint_projection.payload["endpoint"],
             )
         )
     return tuple(prepared)

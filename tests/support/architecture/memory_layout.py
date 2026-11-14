@@ -40,7 +40,7 @@ MEMORY_SERVICE_MODULES = {
         "profile_database_admission.py",
         "profile_database_cleanup.py",
         "profile_participant_admission.py",
-        "profile_selected_cleanup.py",
+        "profile_currentness.py",
         "profile_validation.py",
     },
     Path("operation_coordination/plans"): {

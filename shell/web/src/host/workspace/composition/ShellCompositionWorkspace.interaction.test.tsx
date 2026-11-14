@@ -26,6 +26,7 @@ import {
   deferred,
   emptyDomainRecordOperations,
   installedViewDescriptor,
+  numberedAgentSession,
   openSessionOptions,
   activateMenuItem,
   openViewMenu,
@@ -197,6 +198,52 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
+  });
+
+  test("restores tab summaries without mounting unvisited sessions and retains visited drafts", async () => {
+    const sessions = Array.from({ length: 66 }, (_, index) => numberedAgentSession(index + 1));
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({ sessions: sessions.map(session => session.summary) }));
+    bindAgenticView.mockImplementation(() => agenticViewOperationsForSessions(sessions));
+    const selected = sessions[32]!;
+    window.history.replaceState({}, "", `/?session=${selected.summary.sessionId}`);
+    const { host } = renderWorkspace(agenticHost());
+
+    await vi.waitFor(() => expect(host.querySelectorAll(".agentic-workspace").length).toBeGreaterThan(0), { timeout: 10_000 });
+    expect(host.querySelectorAll("[role='tab']")).toHaveLength(66);
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+    const originalTab = host.querySelector<HTMLButtonElement>("[role='tab'][aria-selected='true']")!;
+    expect(originalTab.textContent).toContain(selected.summary.title);
+    const draft = await waitForElement<HTMLTextAreaElement>(host, "[role='tabpanel']:not([hidden]) textarea");
+    draft.value = "Keep this unfinished draft";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const nextTab = Array.from(host.querySelectorAll<HTMLButtonElement>("[role='tab']"))
+      .find(tab => tab.textContent?.includes(sessions[65]!.summary.title))!;
+    nextTab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 2);
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+    originalTab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => originalTab.getAttribute("aria-selected") === "true");
+    expect(host.querySelector("[role='tabpanel']:not([hidden]) textarea")).toBe(draft);
+    expect(draft.value).toBe("Keep this unfinished draft");
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+  });
+
+  test("restores from the catalog watermark before starting its revision wait", async () => {
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: [spatialAgentSession().summary], corpusRevision: 17,
+    }));
+    const waiting = deferred<{ revision: number; changed: boolean }>();
+    sessionWorkspace.waitForAgentSessionCorpusRevision = vi.fn(() => waiting.promise);
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    await waitFor(() => vi.mocked(sessionWorkspace.waitForAgentSessionCorpusRevision).mock.calls.length > 0);
+    expect(sessionWorkspace.listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(sessionWorkspace.waitForAgentSessionCorpusRevision).toHaveBeenCalledWith(
+      expect.objectContaining({ afterRevision: 17, waitMilliseconds: 15_000 }),
+    );
+    waiting.resolve({ revision: 17, changed: false });
   });
 
   test("mounts lazy independent Agentic views with keyboard tabs and close handoff", async () => {

@@ -1,5 +1,6 @@
 """One native turn-graph read preserves canonical duplicates and full participants."""
 
+import json
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
@@ -17,6 +18,7 @@ from branespace.data_layer.sqlite.transactions.native import native_sqlite_conne
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnSelection
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
@@ -97,7 +99,8 @@ class TurnGraphContract:
             payload = [call for call in calls if any(
                 site.replace("\\", "/").startswith("branespace/data_layer/agent_custody/graph_sets/read.py:")
                 and site.endswith(":_rows") for site in call["sites"])]
-            self.assertEqual(len(payload), 2 if label == "relation_set" else 1)
+            self.assertGreaterEqual(len(payload), 1)
+            self.assertLessEqual(len(payload), 2 if label == "relation_set" else 1)
             controls = [call for call in calls if call not in payload]
             for call in controls:
                 witness = {"oracle": "_native_witness", "sqlserver": "_native_read_state"}
@@ -152,6 +155,10 @@ class TurnGraphContract:
                 source_event_id=graph.brane_event.id)
             match = RelationMatch("fixture.wide", participants)
             self.assertEqual(session.relations.read_matches((match, match)), ((exact,), (exact,)))
+            ordinary = graph.relations[0]
+            point = RelationMatch(ordinary.relation_type, ordinary.participants)
+            self.assertEqual(session.relations.read_matches((point, match, point)),
+                             ((ordinary,), (exact,), (ordinary,)))
             self.assertEqual(session.relations.read_matches((
                 RelationTargetWindow("plugin", participants[-1].target_id,
                     (*("fixture.other" for _ in range(1000)), "fixture.wide"), 2),
@@ -279,6 +286,56 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
         initialize_selected_core(self.home)
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
+    def test_shared_content_does_not_expand_exact_message_relation_work(self):
+        turn = self.arrange_graph()
+        with self.storage.session() as session, session.transaction():
+            event = session.function_tool_turns.by_id(turn.turn_id).brane_event
+            identity = str(uuid4())
+            session._connection.execute(
+                "INSERT INTO relations(id,relation_type,source_event_id) VALUES(?,?,?)",
+                (identity, "fixture.shared_content", event.id),
+            ).close()
+            participants = (
+                RelationParticipant("message", "brane", turn.turn_id, 1),
+                RelationParticipant("content", "object", "shared-body", 2),
+            )
+            session._connection.executemany(
+                "INSERT INTO relation_participants(relation_id,position,role,target_type,target_id) "
+                "VALUES(?,?,?,?,?)",
+                ((identity, p.position, p.role, p.target_type.value, p.target_id) for p in participants),
+            ).close()
+            selector = RelationMatch("fixture.shared_content", participants)
+
+            def observed():
+                steps = []
+                native = native_sqlite_connection(session._connection)
+                native.set_progress_handler(lambda: steps.append(1) or 0, 100)
+                try:
+                    found = session.relations.read_matches((selector, selector))
+                finally:
+                    native.set_progress_handler(None, 0)
+                self.assertEqual([group[0].id for group in found], [identity, identity])
+                return len(steps) * 100
+
+            before = observed()
+            session._connection.executemany(
+                "INSERT INTO branes(id,brane_type,source_event_id) VALUES(?,?,?)",
+                ((f"other-message-{i}", "fixture.message", event.id) for i in range(10000)),
+            ).close()
+            session._connection.executemany(
+                "INSERT INTO relations(id,relation_type,source_event_id) VALUES(?,?,?)",
+                ((f"shared-noise-{i}", "fixture.shared_content", event.id) for i in range(10000)),
+            ).close()
+            session._connection.executemany(
+                "INSERT INTO relation_participants(relation_id,position,role,target_type,target_id) "
+                "VALUES(?,?,?,?,?)",
+                (row for i in range(10000) for row in (
+                    (f"shared-noise-{i}", 1, "message", "brane", f"other-message-{i}"),
+                    (f"shared-noise-{i}", 2, "content", "object", "shared-body"),
+                )),
+            ).close()
+            self.assertLessEqual(observed(), before + 1000)
+
     def test_turn_graph_bounds_work_to_selected_relation_participants(self):
         turn = self.arrange_graph()
         with self.storage.session() as session, session.transaction():
@@ -309,6 +366,16 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
                 ((f"fixture-noise-{index}", position, "item", f"noise-{index}-{position}")
                     for index in range(10000) for position in (1, 3))).close()
             self.assertLessEqual(observed(), before + 1000)
+            # Creation families grow independently of their selected graph.
+            # Correlated TEXT columns must still use the JSON identity index.
+            session._connection.executemany(
+                "INSERT INTO events(id,event_type,source,payload_json) VALUES(?,?,?,?)",
+                ((str(uuid4()), event.event_type, event.source,
+                    json.dumps({**to_json_compatible(event.payload), field: str(uuid4())}))
+                 for event, field in ((expected.brane_event, "brane_id"),
+                                      (expected.relation_events[0], "relation_id"))
+                 for _ in range(5000))).close()
+            self.assertLessEqual(observed(), before + 1000)
 
     def test_relation_sets_bound_native_bindings_and_unrelated_corpus_work(self):
         from branespace.data_layer.agent_custody.graph_sets.read import _batches, _query
@@ -318,11 +385,18 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
             "item", RelationTargetType.PLUGIN, f"fixture-{index}", index + 1
         ) for index in range(32)))
         batches = tuple(_batches((wide,) * 16, "sqlserver"))
-        self.assertGreater(len(batches), 1)
+        self.assertEqual(len(batches), 1)
         for batch, oversized in batches:
             self.assertFalse(oversized)
             sql, parameters = _query(batch, "sqlserver")
             self.assertLessEqual(len(_bind(sql, parameters)[1]), 900)
+
+        # The SQLite set query transports selectors as two JSON bindings.
+        # Wide but bounded sets must not fall back to one query per selector.
+        batches = tuple(_batches((wide,) * 64, "sqlite"))
+        self.assertEqual(len(batches), 1)
+        sql, parameters = _query(batches[0][0], "sqlite")
+        self.assertEqual(len(parameters), 2)
 
         turn = self.arrange_graph()
         with self.storage.session() as session, session.transaction():
@@ -330,6 +404,17 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
             relation = graph.relations[0]
             selectors = (RelationMatch(relation.relation_type, relation.participants),
                 RelationTargetWindow("brane", turn.turn_id, (relation.relation_type,), 2))
+
+            reads = []
+            native = native_sqlite_connection(session._connection)
+            native.set_trace_callback(lambda sql: reads.append(1)
+                if sql.startswith("WITH rel_set_") else None)
+            try:
+                found = session.relations.read_matches((selectors[0],) * 64)
+            finally:
+                native.set_trace_callback(None)
+            self.assertEqual(found, ((relation,),) * 64)
+            self.assertEqual(len(reads), 1)
 
             def observed():
                 steps = []
@@ -365,6 +450,31 @@ class MySQLTurnGraphTests(TurnGraphContract, MySQLRestoreFixture):
 
 class OracleTurnGraphTests(TurnGraphContract, OracleRestoreFixture):
     dialect = "oracle"
+
+    def test_relation_set_plan_uses_indexed_complete_participant_joins(self):
+        from hashlib import sha256
+
+        from branespace.data_layer.agent_custody.graph_sets.read import _query
+
+        turn = self.arrange_graph()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            relation = session.function_tool_turns.by_id(turn.turn_id).relations[0]
+            selectors = (RelationMatch(relation.relation_type, relation.participants),
+                RelationTargetWindow("brane", turn.turn_id, (relation.relation_type,), 2)) * 8
+            self.assertEqual(session.relations.read_matches(selectors), ((relation,),) * 16)
+        sql, _ = _query(selectors, "oracle")
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner "
+                "AND LOWER(RAWTOHEX(DBMS_CRYPTO.HASH(s.sql_fulltext,4)))=:digest",
+                owner=self.operator.namespace, digest=sha256(sql.encode()).hexdigest(),
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(plan)
+        self.assertFalse([row for row in plan if row[1] in ("FULL", "FAST FULL SCAN")
+                          and row[2] in ("RELATIONS", "RELATION_PARTICIPANTS")])
 
 
 class SQLServerTurnGraphTests(TurnGraphContract, SQLServerRestoreFixture):

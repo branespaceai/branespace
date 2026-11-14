@@ -47,7 +47,7 @@ def apply_oauth_proof(registry, *, proof, approval, shell_origin, approval_cas):
             # Root session timestamps have whole-second precision. OAuth's
             # exact approval/proof window uses the same wall clock in milliseconds.
             now_ms = time.time_ns() // 1_000_000
-            item = registry._active_record(v["presenter_session_id"], now=now)
+            item = registry._live_record(v["presenter_session_id"], now=now)
             nonce = OAUTH_WEB_PROOF_SCHEMA_ID + ":" + v["nonce"]
             if (
                 item is None

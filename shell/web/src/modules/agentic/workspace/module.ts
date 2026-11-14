@@ -102,7 +102,9 @@ export function createAgenticModule(
     apiVersion: 1,
     activate(): FrontendModuleRuntime {
       let disposed = false;
-      const spatialCandidateGeneration = new SpatialCandidateGeneration();
+      const spatialCandidateGeneration = new SpatialCandidateGeneration({
+        corpusMonitored: typeof bindings.subscribeSpatialCandidateCorpusInvalidation === "function",
+      });
       const spatialNeighborhoodQueryLane = new SpatialNeighborhoodQueryLane();
       const corpusSubscription =
         bindings.subscribeSpatialCandidateCorpusInvalidation?.((observation) =>
@@ -251,7 +253,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       sessionId: this.#sessionId, query: this.#operations?.querySpatialSemanticNeighborhood,
       candidateGeneration: spatialCandidateGeneration, queryLane: spatialNeighborhoodQueryLane,
       abortSignal: context.abortSignal, isActive, isDisposed,
-      isProfileLoading: () => this.#profiles.loading, getSession, request,
+      getSession, request,
       onChange: () => {
         this.#recoveryNotice?.relatedReads.update("conversations", this.#neighborhood.problem === "unavailable" ? {
           message: "Related conversations could not be checked.",

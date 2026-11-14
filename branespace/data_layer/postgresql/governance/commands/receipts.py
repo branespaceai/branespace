@@ -9,6 +9,7 @@ from typing import Any
 from psycopg import Connection
 
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -29,6 +30,15 @@ class PostgreSQLCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: PostgreSQLUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
+
+    def _write(self, statement, parameters):
+        scope = None if self._transactions is None else self._transactions._scope
+        with repository_write(self, scope):
+            cursor = self._connection.execute(statement, parameters)
+            try:
+                return cursor.fetchone() if cursor.description is not None else None
+            finally:
+                cursor.close()
 
     def reserve(
         self,
@@ -63,10 +73,10 @@ class PostgreSQLCommandIdempotencyRegistry:
             updated_at=normalized_now,
             expires_at=normalized_expires_at,
         )
-        self._connection.execute(
+        self._write(
             "DELETE FROM command_idempotency WHERE expires_at <= %s", (normalized_now,)
         )
-        row = self._connection.execute(
+        row = self._write(
             """
             INSERT INTO command_idempotency (
                 command_name, command_origin, authority_scope, profile_namespace,
@@ -97,7 +107,7 @@ class PostgreSQLCommandIdempotencyRegistry:
                 record.updated_at,
                 record.expires_at,
             ),
-        ).fetchone()
+        )
         if row is not None:
             return CommandIdempotencyReservationResult(
                 state=CommandIdempotencyReservationState.RESERVED,
@@ -198,7 +208,7 @@ class PostgreSQLCommandIdempotencyRegistry:
         normalized_trace_event_id, normalized_trace_event_sequence = _trace_pair_values(
             trace_event_id=trace_event_id, trace_event_sequence=trace_event_sequence
         )
-        row = self._connection.execute(
+        row = self._write(
             """
             UPDATE command_idempotency
             SET state = %s,
@@ -253,7 +263,7 @@ class PostgreSQLCommandIdempotencyRegistry:
                 expected.updated_at,
                 expected.expires_at,
             ),
-        ).fetchone()
+        )
         if row is None:
             raise CommandIdempotencyValidationError(
                 "command idempotency reservation is no longer current."

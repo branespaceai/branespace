@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,8 +24,11 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
-from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionOutcomeUnknownError,
+)
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as fixture,
 )
@@ -124,8 +127,8 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
             self.assertNotIn("storage was busy", fail.call_args.kwargs["reason"])
 
     def test_context_writer_checks_the_full_profile_once_through_its_web_roles(self):
-        append = context.SQLiteEventStore.append
-        check_profile = PreparedFunctionToolProfile.require_current
+        append = SQLiteEventStore.append
+        check_profile = PreparedFunctionToolProfile._current_in_storage
         check_roles = PreparedFunctionToolRunRoles.require_current
         pending, count, observed = False, 0, []
 
@@ -136,23 +139,27 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
                 pending = True
             return result
 
-        def profile_current(profile):
+        @contextmanager
+        def profile_current(profile, session, **kwargs):
             nonlocal count
             if pending:
+                self.assertIsNotNone(kwargs.get("scope"))
+                session.require_participants(kwargs["scope"])
                 count += 1
-            return check_profile(profile)
+            with check_profile(profile, session, **kwargs):
+                yield
 
-        def roles_current(roles):
+        def roles_current(roles, **kwargs):
             nonlocal pending
-            result = check_roles(roles)
+            result = check_roles(roles, **kwargs)
             if pending:
                 observed.append(count)
                 pending = False
             return result
 
         with (
-            patch.object(context.SQLiteEventStore, "append", record),
-            patch.object(PreparedFunctionToolProfile, "require_current", profile_current),
+            patch.object(SQLiteEventStore, "append", record),
+            patch.object(PreparedFunctionToolProfile, "_current_in_storage", profile_current),
             patch.object(PreparedFunctionToolRunRoles, "require_current", roles_current),
         ):
             prepared = self.prepare()
@@ -167,7 +174,7 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         self.assertFalse(self.h.computer_calls.exists())
 
     def test_presenter_loss_after_context_selection_rolls_back_publication(self):
-        append = context.SQLiteEventStore.append
+        append = SQLiteEventStore.append
         before = self.h.events.list_events()
         reached = []
 
@@ -179,7 +186,7 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
             return result
 
         with (
-            patch.object(context.SQLiteEventStore, "append", retire_presenter),
+            patch.object(SQLiteEventStore, "append", retire_presenter),
             self.assertRaises(context.FunctionToolTurnContextUnavailable),
         ):
             self.prepare()
@@ -260,7 +267,7 @@ class FunctionToolContextFailureClassificationTests(unittest.TestCase):
         self.fail("preparation unexpectedly succeeded")
 
     def test_exact_host_writer_timeout_survives_wrapper_without_exception_prose(self):
-        timeout = SQLiteWriterAdmissionTimeout("private database path")
+        timeout = TransactionAdmissionBusy("private database path")
         wrapper = RuntimeError("private context")
         wrapper.__context__ = timeout
         for error in (timeout, wrapper):
@@ -271,13 +278,13 @@ class FunctionToolContextFailureClassificationTests(unittest.TestCase):
 
     def test_unknown_transaction_wins_over_writer_timeout_inside_wrapper(self):
         unknown = TransactionOutcomeUnknownError("private rollback")
-        unknown.__cause__ = SQLiteWriterAdmissionTimeout("private queue")
+        unknown.__cause__ = TransactionAdmissionBusy("private queue")
         wrapper = RuntimeError("private context")
         wrapper.__context__ = unknown
         self.assertIs(type(self.classify(wrapper)), context.FunctionToolTurnContextOutcomeUnknown)
 
     def test_lookalike_subclass_generic_and_cyclic_errors_are_not_known_contention(self):
-        class ForeignTimeout(SQLiteWriterAdmissionTimeout):
+        class ForeignTimeout(TransactionAdmissionBusy):
             pass
 
         lookalike = type("SQLiteWriterAdmissionTimeout", (RuntimeError,), {})

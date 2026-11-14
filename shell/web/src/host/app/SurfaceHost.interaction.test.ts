@@ -127,7 +127,7 @@ describe("Shell application surface composition", () => {
     document.body.append(host);
     const read = vi.fn().mockResolvedValue({ mode: "normal", unresolvedCount: 0, failures: [], observedAt: "2026-09-24T12:00:00Z", nextCursor: null });
     activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, operationalFailures: {
-      readOperationalStatus: read, readOperationalFailureHistory: vi.fn(), requestOperationalRecovery: vi.fn(),
+      acknowledgeReportingGap: vi.fn(), readOperationalStatus: read, readOperationalFailureHistory: vi.fn(), requestOperationalRecovery: vi.fn(),
     } }), host));
     await waitFor(() => captured.systemProps?.operationalStatusUnavailable === false);
     const workspace = host.querySelector('[data-workspace-surface]');
@@ -167,7 +167,7 @@ describe("Shell application surface composition", () => {
     activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
     const product = host.querySelector<HTMLElement>("[data-shell-surface-host]")!;
     expect(product.querySelector<HTMLImageElement>(".product-brand__mark")?.src).toContain("/branespace-mark.png");
-    expect(product.textContent).toContain("modular intelligence");
+    expect(product.querySelector('.product-brand[role="img"][aria-label="Branespace"]')?.textContent).toBe("");
     expect(product.querySelector(".product-toolbar-tabs")).not.toBeNull();
     expect(product.querySelector('[aria-label="Choose workspace"]')).toBeNull();
     expect(product.querySelector('[data-workspace-surface]')).not.toBeNull();
@@ -294,12 +294,13 @@ describe("Shell application surface composition", () => {
     expect(document.getElementById(about.getAttribute("aria-labelledby")!)?.textContent).toBe("About branespace.ai");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
-    expect(about.querySelector<HTMLImageElement>("img")?.getAttribute("src")).toBe("/branespace-logo.png");
-    const displayedVersion = about.querySelector("dd")?.textContent;
+    expect([...about.querySelectorAll<HTMLImageElement>(".about-dialog__logo img")].map(img => [img.getAttribute("src"), img.alt]))
+      .toEqual([["/branespace-unified-gradient-on-dark.svg", "branespace.ai"], ["/branespace-unified-gradient-on-light.svg", ""]]);
+    const displayedVersion = about.querySelector("td")?.textContent;
     const releaseIdentity = readFileSync(resolve(process.cwd(), "../../branespace/release_identity/__init__.py"), "utf8");
     expect(displayedVersion).toBeTruthy();
     expect(releaseIdentity).toContain(`__version__ = "${displayedVersion}"`);
-    expect(about.textContent).toContain("Websites · Coming soon");
+    expect(about.textContent).not.toContain("Coming soon");
     for (const [label, href] of [
       ["AGPL-3.0-only", "https://github.com/branespaceai/branespace/blob/main/LICENSE"],
       ["GitHub organization", "https://github.com/branespaceai"],
@@ -327,7 +328,7 @@ describe("Shell application surface composition", () => {
     const normal: OperationalStatusSnapshot = { mode: "normal", unresolvedCount: 0, failures: [],
       observedAt: "2026-09-21T09:00:00Z", nextCursor: null };
     const operations: OperationalFailureOperations = {
-      readOperationalStatus: vi.fn().mockResolvedValue(normal),
+      acknowledgeReportingGap: vi.fn(), readOperationalStatus: vi.fn().mockResolvedValue(normal),
       readOperationalFailureHistory: vi.fn(),
       requestOperationalRecovery: vi.fn(),
     };
@@ -355,7 +356,7 @@ describe("Shell application surface composition", () => {
     await waitFor(() => trigger.querySelector(".system-menu__issue-count")?.textContent === "51");
     const badge = trigger.querySelector<HTMLElement>(".system-menu__issue-count")!;
     expect(captured.systemProps?.operationalIssueCount).toBe(51);
-    expect(badge.getAttribute("aria-label")).toBe("51 unresolved operational issues");
+    expect(badge.getAttribute("aria-label")).toBe("51 operational issues need attention");
     expect(trigger.getAttribute("aria-describedby")).toBe(badge.id);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
@@ -376,7 +377,7 @@ describe("Shell application surface composition", () => {
     read.mockResolvedValue({ ...normal, mode: "alternate", unresolvedCount: 1 });
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => badge.textContent === "1");
-    expect(badge.getAttribute("aria-label")).toBe("1 unresolved operational issue");
+    expect(badge.getAttribute("aria-label")).toBe("1 operational issue needs attention");
     expect(menuItem("Operational status")).toBe(statusItem);
     expect(statusItem.closest("[role='menu']")).toBe(menu);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
@@ -414,7 +415,7 @@ describe("Shell application surface composition", () => {
 
   test("opens operational status from Health and restores focus after closing it", async () => {
     const operations: OperationalFailureOperations = {
-      readOperationalStatus: vi.fn().mockResolvedValue({ mode: "normal", unresolvedCount: 0,
+      acknowledgeReportingGap: vi.fn(), readOperationalStatus: vi.fn().mockResolvedValue({ mode: "normal", unresolvedCount: 0,
         observedAt: "2026-09-21T09:00:00Z", failures: [], nextCursor: null }),
       readOperationalFailureHistory: vi.fn(), requestOperationalRecovery: vi.fn(),
     };

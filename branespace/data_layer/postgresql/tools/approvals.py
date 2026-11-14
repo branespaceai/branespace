@@ -447,7 +447,7 @@ class PostgreSQLToolOperationApprovalStore:
 
 class PostgreSQLRememberedToolApprovalStore:
     def __init__(self, connection, *, transactions):
-        self._db, self._tx = connection, transactions
+        self._db, self._transactions = connection, transactions
         self._events, self._branes = (
             PostgreSQLEventStore(connection, transactions),
             PostgreSQLBraneStore(connection, transactions),
@@ -566,35 +566,43 @@ class PostgreSQLRememberedToolApprovalStore:
         )
 
     def publish(self, *, scope, record):
-        self._tx.require_active_for_connection(scope, connection=self._db)
-        if (
-            type(record) is not RememberedToolApproval
-            or record.payload["state"] != "active"
-            or self.get(record.payload["consent_id"]) is not None
-        ):
-            raise RememberedToolApprovalUnavailable("remembered_consent_publication_invalid")
-        self._require_source(record)
-        event = self._append(record)
-        self._branes.create_brane(
-            brane_id=record.payload["consent_id"],
-            brane_type=record.payload["schema_id"],
-            source_event_id=event.id,
-        )
-        if self.get(record.payload["consent_id"]) != record:
-            raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
-        return record
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        from branespace.data_layer.transactions.phase import repository_write
+
+        with repository_write(self, scope):
+            if (
+                type(record) is not RememberedToolApproval
+                or record.payload["state"] != "active"
+                or self.get(record.payload["consent_id"]) is not None
+            ):
+                raise RememberedToolApprovalUnavailable("remembered_consent_publication_invalid")
+            self._require_source(record)
+            event = self._append(record)
+            self._branes.create_brane(
+                brane_id=record.payload["consent_id"],
+                brane_type=record.payload["schema_id"],
+                source_event_id=event.id,
+            )
+            if self.get(record.payload["consent_id"]) != record:
+                raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
+            return record
 
     def revoke(self, *, scope, expected, now):
-        self._tx.require_active_for_connection(scope, connection=self._db)
-        if self.get(expected.payload["consent_id"]) != expected:
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        from branespace.data_layer.transactions.phase import repository_write
+
+        if type(expected) is not RememberedToolApproval or type(now) is not str:
             raise RememberedToolApprovalUnavailable("remembered_consent_changed")
-        if expected.payload["state"] == "revoked":
-            return expected
-        replacement = expected.revoke(now=now)
-        self._append(replacement)
-        if self.get(expected.payload["consent_id"]) != replacement:
-            raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
-        return replacement
+        with repository_write(self, scope):
+            if self.get(expected.payload["consent_id"]) != expected:
+                raise RememberedToolApprovalUnavailable("remembered_consent_changed")
+            if expected.payload["state"] == "revoked":
+                return expected
+            replacement = expected.revoke(now=now)
+            self._append(replacement)
+            if self.get(expected.payload["consent_id"]) != replacement:
+                raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
+            return replacement
 
     def require_operation(self, approval, *, current=False):
         record = self.get(

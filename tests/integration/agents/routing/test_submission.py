@@ -235,8 +235,10 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_quick_accept_duplicate_and_poll_dispatch_one_exact_target(self):
-        accepted = self.owner.submit(**self.command)
+        with patch.object(self.owner, "_projection", side_effect=AssertionError("racing read")):
+            accepted = self.owner.submit(**self.command)
         self.assertEqual(accepted["state"], "reserved")
+        self.assertIsNone(accepted["context_compaction"])
         self.assertTrue(self.started.wait(5))
         duplicate = self.owner.submit(**self.command)
         self.assertEqual(duplicate["attempt_id"], accepted["attempt_id"])
@@ -266,6 +268,27 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.wait()
         self.assertEqual(len(self.calls), 1)
 
+    def test_presenter_revocation_is_checked_in_the_dispatch_writer(self):
+        joined = []
+
+        def require_surface(*, _storage_session=None, **surface):
+            if _storage_session is not None:
+                _storage_session.require_coherent_read()
+                joined.append(_storage_session)
+                if len(joined) == 2:
+                    raise ValueError("presenter revoked before dispatch")
+            return surface
+
+        self.tools.require_surface = require_surface
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        final = self.wait()
+        self.assertEqual(len(joined), 2)
+        self.assertIsNot(joined[0], joined[1])
+        self.assertEqual(final["state"], "failed")
+        self.assertIsNone(final["submission"])
+        self.assertEqual(self.service.get_session(session_id=self.session).summary.turn_count, 0)
+
     def test_cancel_during_classification_never_submits_target(self):
         receipt = self.owner.submit(**self.command)
         self.assertTrue(self.started.wait(5))
@@ -278,6 +301,18 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(cancelled["state"], "classifying")
         final = self.wait()
         self.assertEqual(final["state"], "cancelled")
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_stored_cancellation_without_local_signal_blocks_target_handoff(self):
+        receipt = self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        # Another process can commit cancellation without this owner's Event.
+        self.owner._transaction(lambda store, _: store.advance(
+            store.get(receipt["attempt_id"]), cancellation_requested=True,
+        ))
+        with self.owner._lock:
+            self.assertFalse(self.owner._owners[receipt["attempt_id"]][0].is_set())
+        self.assertEqual(self.wait()["state"], "cancelled")
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
     def test_unknown_classifier_never_falls_back_or_replays(self):
@@ -580,7 +615,10 @@ class RoutingSubmissionTests(unittest.TestCase):
                     require_current()
 
                 with (
-                    patch.object(self.owner, "_read", return_value=record),
+                    patch(
+                        "branespace.app.services.agents.routing.storage.PrivateRoutingAttempts.get",
+                        return_value=record,
+                    ),
                     patch.object(
                         self.owner, "require_surface", return_value=self.surface
                     ) as surface_check,

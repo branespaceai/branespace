@@ -15,6 +15,7 @@ from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_public_saved_binding_facts,
     saved_binding_implementations,
 )
+from branespace.data_layer.oracle.database.event_queries import CATALOG_OPERATION_LOOKUP
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -310,10 +311,9 @@ class OracleCatalogOperationStore:
             if readiness_revision is None:
                 row = native_row(
                     self._connection,
-                    "SELECT later.sequence FROM events later JOIN events reserved ON reserved.event_type = "
-                    "'kernel.agent_tool.catalog.reserved' AND (JSON_VALUE(reserved.payload_json, "
-                    "'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = (JSON_VALUE(later.payload_json, "
-                    "'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) WHERE later.event_type = "
+                    "SELECT /*+ LEADING(later catalog_keys reserved) USE_NL(reserved) "
+                    "INDEX(later events_event_type_idx) INDEX(reserved events_catalog_operation_identity) */ "
+                    "later.sequence FROM events later " + _reserved_catalog_join() + " WHERE later.event_type = "
                     "'kernel.agent_tool.catalog.observed' AND later.sequence >= :1 AND "
                     "(JSON_VALUE(later.payload_json, '$.source_binding_digest.stringOnly()' RETURNING "
                     "VARCHAR2(4000))) = :2 AND (JSON_VALUE(later.payload_json, "
@@ -695,21 +695,35 @@ def _brane(row):
     return Brane(**row)
 
 
+def _reserved_catalog_join():
+    """Seek normal and malformed operation candidates; keep complete equality."""
+    locator = CATALOG_OPERATION_LOOKUP.replace("payload_json", "reserved.payload_json").replace(
+        "event_type", "reserved.event_type",
+    )
+    return (
+        "CROSS APPLY (SELECT JSON_VALUE(later.payload_json,'$.operation_id.stringOnly()' "
+        "RETURNING VARCHAR2(36) NULL ON ERROR) AS operation_key FROM dual "
+        "UNION SELECT '?' FROM dual) catalog_keys JOIN events reserved ON (" + locator
+        + ")=catalog_keys.operation_key AND reserved.event_type='kernel.agent_tool.catalog.reserved' "
+        "AND JSON_VALUE(reserved.payload_json,'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))="
+        "JSON_VALUE(later.payload_json,'$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))"
+    )
+
+
 def _currentness_parts(expected):
     """The ordinary complete observed-sequence/permanent-conflict query."""
     value = expected.record.payload
     return (
         (
-            'selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( '
+            'selected_observation AS (SELECT /*+ INDEX(events events_catalog_operation_identity) */ '
+            'sequence FROM events WHERE (' + CATALOG_OPERATION_LOOKUP + ") IN (:sc_operation,'?') AND event_type IN ( "
             "'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started', "
             "'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected') AND "
             "(JSON_VALUE(payload_json, '$.operation_id.stringOnly()' RETURNING VARCHAR2(4000))) = "
             ":sc_operation AND event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS "
-            '(SELECT later.payload_json FROM events later JOIN events reserved ON '
-            "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND "
-            "(JSON_VALUE(reserved.payload_json, '$.operation_id.stringOnly()' RETURNING "
-            "VARCHAR2(4000))) = (JSON_VALUE(later.payload_json, '$.operation_id.stringOnly()' "
-            'RETURNING VARCHAR2(4000))) WHERE later.event_type = '
+            '(SELECT /*+ LEADING(later catalog_keys reserved) USE_NL(reserved) '
+            'INDEX(later events_event_type_idx) INDEX(reserved events_catalog_operation_identity) */ '
+            'later.payload_json FROM events later ' + _reserved_catalog_join() + ' WHERE later.event_type = '
             "'kernel.agent_tool.catalog.observed' AND later.sequence > (SELECT sequence FROM "
             'selected_observation) AND (JSON_VALUE(later.payload_json, '
             "'$.source_binding_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :sc_source AND "

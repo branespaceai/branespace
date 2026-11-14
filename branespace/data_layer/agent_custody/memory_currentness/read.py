@@ -3,6 +3,7 @@
 from dataclasses import replace
 from threading import get_ident
 
+from branespace.data_layer.transactions.admission import read_history_pin
 from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
     FactComponents,
@@ -17,7 +18,6 @@ from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import (
     DeferredStorageSession,
     StorageObservationPhase,
-    read_history_pin,
     require_observation,
 )
 from branespace.data_layer.transactions.query_parts import (
@@ -42,7 +42,7 @@ from .parts import (
 
 def acquire_memory_pair_authority(provider, request, *, dialect):
     if (type(request) is not RuntimeAuthorityRequest or len(request.runtime_cursors) != 1
-            or request.settings_plugin_ids or request.permission_request is not None
+            or len(request.settings_plugin_ids) > 64 or request.permission_request is not None
             or request.include_identity or not request.scoped_grants
             or any(grant.capability_name not in {"memory.recall", "memory.observe", "model.infer", "model.embed"}
                    for grant in request.scoped_grants)):

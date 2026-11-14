@@ -54,9 +54,7 @@ from branespace.app.services.memory.operation_authority.caller_evidence import (
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
-)
-from branespace.app.services.memory.operation_authority.caller_execution_identity import (
-    _mint_sequential_memory_profile_caller_execution_identity as _mint_execution_identity,
+    _mint_sequential_memory_profile_caller_execution_identity,  # noqa: F401 — existing private import seam
 )
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _CONSTRUCTION_GUARD,
@@ -173,6 +171,8 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
     def _runtime_publications(self):
         with self.__lock:
             source = self.__live_evidence().source_preparation
+            if source is None:
+                return (None,)
             if type(source) is not _PreparedMemoryOuterSource:
                 raise _unavailable()
             return (source.publication,)
@@ -204,6 +204,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
         mounted_runtime: MountedPluginRuntime,
         app_home: Path,
         source_roots: tuple[Path, ...],
+        runtime_observation=None,
     ) -> ActivatedPluginManifestDigest:
         try:
             with self.__lock:
@@ -221,7 +222,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     is not evidence.loading_result
                 ):
                     raise _unavailable()
-            self._revalidate_currentness()
+            self._revalidate_currentness(runtime_observation=runtime_observation)
             with self.__lock:
                 return self.__live_evidence().agent.activation
         except _AgentRunSequentialMemoryOuterPrebindingUnavailable:
@@ -232,8 +233,9 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
     def _revalidate_memory_plan_caller_activation(
         self,
         caller_activation: ActivatedPluginManifestDigest,
+        *, runtime_observation=None,
     ) -> None:
-        self._revalidate_currentness()
+        self._revalidate_currentness(runtime_observation=runtime_observation)
         with self.__lock:
             if caller_activation is not self.__live_evidence().agent.activation:
                 raise _unavailable()
@@ -259,21 +261,22 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
 
     def _revalidate_construction_pair_custody(
         self,
-        custody: _SequentialMemoryProfileCallerConstructionPairCustody,
+        custody: _SequentialMemoryProfileCallerConstructionPairCustody, *, runtime_observation=None,
     ) -> None:
         with self.__lock:
             if self.__state != "live" or self.__construction_pair_custody is not custody:
                 raise _unavailable()
-        self._revalidate_currentness()
+        self._revalidate_currentness(runtime_observation=runtime_observation)
 
     def _revalidate_selection_pair(
         self,
         *,
         recall_selections: tuple[_MemoryRecallPrebindingSelection, ...],
         observe_selections: tuple[_MemoryObservePrebindingSelection, ...],
+        runtime_observation=None,
     ) -> None:
         try:
-            self._revalidate_currentness()
+            self._revalidate_currentness(runtime_observation=runtime_observation)
             with self.__lock:
                 evidence = self.__live_evidence()
                 if (
@@ -297,7 +300,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                 self.__memory_activation = fenced.activation
                 self.__memory_activation_snapshot = fenced.activation_snapshot
                 self.__memory_active_generation_fence = fenced.custody
-            self._revalidate_currentness()
+            self._revalidate_currentness(runtime_observation=runtime_observation)
             with self.__lock:
                 if self.__memory_active_generation_fence is not fenced.custody:
                     raise _unavailable()
@@ -505,7 +508,7 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
         self.__lock = RLock()
         outer_prebinding._claim_construction_pair_custody(self)
 
-    def _register_caller_evidence(self, evidence: _ProfileScopedCallerEvidence) -> None:
+    def _register_caller_evidence(self, evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None) -> None:
         with self.__lock:
             if (
                 self.__state != "assembling"
@@ -525,22 +528,24 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
                 self.__observe_evidence = evidence
             else:
                 raise _unavailable()
-        self.__outer_prebinding._revalidate_construction_pair_custody(self)
+        self.__outer_prebinding._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
 
-    def _revalidate_caller_evidence(self, evidence: _ProfileScopedCallerEvidence) -> None:
+    def _revalidate_caller_evidence(self, evidence: _ProfileScopedCallerEvidence,
+                                    *, runtime_observation=None) -> None:
         with self.__lock:
             if self.__state not in ("assembling", "ready", "transferred"):
                 raise _unavailable()
             if evidence is not self.__recall_evidence and evidence is not self.__observe_evidence:
                 raise _unavailable()
             outer = self.__outer_prebinding
-        outer._revalidate_construction_pair_custody(self)
+        outer._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
 
     def _complete_assembly(
         self,
         *,
         recall_evidence: _ProfileScopedCallerEvidence,
         observe_evidence: _ProfileScopedCallerEvidence,
+        runtime_observation=None,
     ) -> None:
         with self.__lock:
             if (
@@ -550,7 +555,7 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
             ):
                 raise _unavailable()
             self.__state = "ready"
-        self.__outer_prebinding._revalidate_construction_pair_custody(self)
+        self.__outer_prebinding._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
 
     def _transfer_to_execution_identity(
         self,
@@ -558,6 +563,7 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
         recall_evidence: _ProfileScopedCallerEvidence,
         observe_evidence: _ProfileScopedCallerEvidence,
         execution_identity: _MemoryProfileCallerExecutionIdentity,
+        runtime_observation=None,
     ) -> None:
         try:
             with self.__lock:
@@ -573,8 +579,9 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
             execution_identity._revalidate_caller_evidence(
                 outer_prebinding=outer,
                 profile="sequential",
+                runtime_observation=runtime_observation,
             )
-            outer._revalidate_construction_pair_custody(self)
+            outer._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
             with self.__lock:
                 if self.__state != "ready" or self.__execution_identity is not None:
                     raise _unavailable()
@@ -617,6 +624,7 @@ def _prepare_agent_run_sequential_memory_outer_prebinding(
     model_provider_id: str,
     model_id: str,
     _response_construction_handoff: object | None = None,
+    host_observations=None,
 ) -> _AgentRunSequentialMemoryOuterPrebinding:
     try:
         app_home = resolve_home(home)
@@ -628,6 +636,7 @@ def _prepare_agent_run_sequential_memory_outer_prebinding(
             worker_facet=worker_facet,
             model_provider_id=model_provider_id,
             model_id=_required_model_id(model_id),
+            host_observations=host_observations,
         )
         return _AgentRunSequentialMemoryOuterPrebinding(
             _guard=_PREBINDING_GUARD,
@@ -645,6 +654,7 @@ def _begin_sequential_memory_profile_caller_construction_pair(
     outer_prebinding: _AgentRunSequentialMemoryOuterPrebinding,
     recall_selections: tuple[_MemoryRecallPrebindingSelection, ...],
     observe_selections: tuple[_MemoryObservePrebindingSelection, ...],
+    runtime_observation=None,
 ) -> tuple[
     _MemoryRecallProfileCallerConstructionClaim,
     _MemoryObserveProfileCallerConstructionClaim,
@@ -656,6 +666,7 @@ def _begin_sequential_memory_profile_caller_construction_pair(
         outer_prebinding._revalidate_selection_pair(
             recall_selections=recall_selections,
             observe_selections=observe_selections,
+            runtime_observation=runtime_observation,
         )
         custody = _SequentialMemoryProfileCallerConstructionPairCustody(
             _guard=_PAIR_CUSTODY_GUARD,
@@ -667,6 +678,7 @@ def _begin_sequential_memory_profile_caller_construction_pair(
             role="agent.run.memory_recall_provider",
             capability_name="memory.recall",
             construction_pair_custody=custody,
+            runtime_observation=runtime_observation,
         )
         observe_evidence = _build_sequential_caller_evidence(
             outer_prebinding=outer_prebinding,
@@ -674,10 +686,12 @@ def _begin_sequential_memory_profile_caller_construction_pair(
             role="agent.run.memory_observe_provider",
             capability_name="memory.observe",
             construction_pair_custody=custody,
+            runtime_observation=runtime_observation,
         )
         custody._complete_assembly(
             recall_evidence=recall_evidence,
             observe_evidence=observe_evidence,
+            runtime_observation=runtime_observation,
         )
         return (
             _MemoryRecallProfileCallerConstructionClaim(
@@ -697,23 +711,6 @@ def _begin_sequential_memory_profile_caller_construction_pair(
         raise
 
 
-def _mint_sequential_memory_profile_caller_execution_identity(
-    *,
-    outer_prebinding: _AgentRunSequentialMemoryOuterPrebinding,
-    binding: SequentialAgentRunBinding,
-    authority_scope: SequentialAgentRunAuthorityScope,
-    recall_plan: PreparedMemoryRecallPlan,
-    observe_plan: PreparedMemoryObservePlan,
-) -> _MemoryProfileCallerExecutionIdentity:
-    return _mint_execution_identity(
-        outer_prebinding=outer_prebinding,
-        binding=binding,
-        authority_scope=authority_scope,
-        recall_plan=recall_plan,
-        observe_plan=observe_plan,
-    )
-
-
 def _resolve_sequential_outer_evidence(
     *,
     app_home: Path,
@@ -724,6 +721,7 @@ def _resolve_sequential_outer_evidence(
     model_id: str,
     source_preparation: _PreparedMemoryOuterSource | None = None,
     runtime_observation=None,
+    host_observations=None,
 ) -> _SequentialOuterEvidence:
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise _unavailable()
@@ -765,6 +763,7 @@ def _resolve_sequential_outer_evidence(
         ),
         prepared=source_preparation,
         runtime_observation=runtime_observation,
+        host_observations=host_observations,
         source_plugin_ids=(
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
             MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
@@ -785,6 +784,7 @@ def _resolve_sequential_outer_evidence(
         source=source,
         provider=agent_provider,
         worker_facet=worker_facet,
+        source_preparation=source_preparation,
     )
     model = _resolve_model_role(
         runtime=runtime,
@@ -793,6 +793,7 @@ def _resolve_sequential_outer_evidence(
         model_id=model_id,
         model_contract_id=model_contract_id,
         model_contract_digest=model_contract_digest,
+        _source_preparation=source_preparation,
     )
     return _SequentialOuterEvidence(
         app_home=app_home,
@@ -811,6 +812,7 @@ def _resolve_sequential_agent_role(
     source: object,
     provider: object,
     worker_facet: AgentRunSequentialWorkerRuntimeFacet,
+    source_preparation: _PreparedMemoryOuterSource | None = None,
 ) -> _SequentialAgentRoleEvidence:
     plugin_id = provider.provider_plugin_id
     if (
@@ -843,7 +845,9 @@ def _resolve_sequential_agent_role(
     if len(facets) != 1 or facets[0] is not worker_facet:
         raise _unavailable()
     activation = _exact_activation(runtime, plugin_id=plugin_id, require_artifact=True)
-    source_record = _require_source_activation(source=source, activation=activation)
+    source_record = _require_source_activation(
+        source=source, activation=activation, prepared=source_preparation,
+    )
     requirement = worker_facet.runtime_requirement
     exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
         provider_id=provider.provider_id,

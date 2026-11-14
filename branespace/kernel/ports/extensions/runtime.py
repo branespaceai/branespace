@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import NotImplementedType
 from typing import Any, Protocol
 
 from branespace.kernel.domain.extensions.runtime import (
@@ -73,6 +74,17 @@ class RuntimeStore(Protocol):
         self, *, job_type: str, invocation_id: str, limit: int
     ) -> tuple[Job, ...]:
         """Bounded exact-string correlation, ordered by creation time then ID."""
+        ...
+
+    def read_jobs_for_agent_invocation(
+        self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
+    ) -> tuple[Job, ...] | NotImplementedType:
+        """Optional complete agent_run_invocation_id candidates in one snapshot.
+
+        Keep ambiguous duplicate-key candidates; malformed rows fail the page.
+        Order by creation time then ID. Readers that decline or lack this operation use the
+        complete Job inventory, never the ordinary invocation_id selector.
+        """
         ...
 
     def read_runs_for_job(self, *, job_id: str, limit: int) -> tuple[Run, ...]: ...

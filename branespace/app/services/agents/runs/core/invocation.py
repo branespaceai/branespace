@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -340,6 +340,7 @@ def revalidate_agent_run_child_authority(
     prepared: PreparedAgentRunBinding,
     runtime_loading_result: PluginRuntimeLoadingResult,
     storage_provider=None,
+    storage_session=None,
 ) -> tuple[str, PreparedAgentRunBinding | None]:
     try:
         current = revalidate_prepared_agent_run_binding(
@@ -354,6 +355,7 @@ def revalidate_agent_run_child_authority(
             prepared=current,
             runtime_loading_result=runtime_loading_result,
             storage_provider=storage_provider,
+            storage_session=storage_session,
         )
     except AgentRunAuthorityUnavailable:
         return "authority_denied", None
@@ -366,11 +368,14 @@ def require_exact_agent_run_grants(
     runtime_loading_result: PluginRuntimeLoadingResult,
     prepared: PreparedAgentRunBinding,
     storage_provider=None,
+    storage_session=None,
 ) -> None:
     try:
-        with permission_read_session(
+        # A supplied session belongs to the enclosing fresh boundary. Never
+        # retain it or carry its grant result into another operation.
+        with (permission_read_session(
             app_home, storage_provider, runtime_loading_result=runtime_loading_result,
-        ) as session:
+        ) if storage_session is None else nullcontext(storage_session)) as session:
             _require_exact_agent_run_grants_in_session(session, prepared)
     except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
         raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc

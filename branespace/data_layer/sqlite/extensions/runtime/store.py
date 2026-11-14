@@ -66,6 +66,17 @@ class SQLiteRuntimeStore:
         ).fetchall()
         return _materialize_runtime_rows(label="jobs", rows=rows, mapper=job_from_row)
 
+    def read_jobs_for_agent_invocation(
+        self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
+    ):
+        from branespace.data_layer.agent_custody.graph_sets.jobs import read_agent_jobs
+
+        records = read_agent_jobs(self._connection, job_type=job_type, invocation_id=invocation_id,
+                                  limit=limit, offset=offset, dialect="sqlite")
+        if records is NotImplemented:
+            return NotImplemented
+        return _materialize_runtime_rows(label="jobs", rows=records, mapper=job_from_row)
+
     def read_moves_for_run(
         self, *, run_id: str, limit: int, after_sequence: int = 0
     ) -> tuple[Move, ...]:

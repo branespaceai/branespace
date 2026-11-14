@@ -13,6 +13,7 @@ from branespace.data_layer.oracle.governance.permissions.projection import (
     coordinate_key,
 )
 from branespace.data_layer.oracle.governance.permissions.queries import (
+    _event_coordinate_match,
     _field,
     current_scoped_fact,
     latest_fact,
@@ -328,6 +329,7 @@ def current_grant_query_parts(grant, *, known_head=None):
     ctes.append(
         "operation_grant_event AS (SELECT sequence,event_type,source,payload_json FROM events "
         "WHERE event_type IN (:operation_granted,:operation_revoked) AND "
+        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_") + " AND "
         + " AND ".join(
             "DBMS_LOB.COMPARE(" + _field(name) + ",:operation_grant_" + name + ")=0"
             for name in GRANT_KEY

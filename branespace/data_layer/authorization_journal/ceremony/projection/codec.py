@@ -29,6 +29,7 @@ from branespace.data_layer.authorization_journal.ceremony.projection.reducer imp
     CeremonyFoldState,
     CeremonyReducer,
 )
+from branespace.data_layer.transactions.observations import ContentDecodeMemo
 from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationLease,
 )
@@ -44,6 +45,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     record,
     value_digest,
 )
+
+_decodes = ContentDecodeMemo(maximum_entries=8)
 
 
 def _id(event):
@@ -231,7 +234,8 @@ def encode_state(state, *, complete=True):
 def decode_state(rows, events, *, authorization_id):
     """Decode one bounded current fact closure; never acquire missing witnesses."""
     try:
-        return _decode_state(rows, events, authorization_id)
+        return _decodes.read((authorization_id, rows, events),
+                             lambda: _decode_state(rows, events, authorization_id))
     except AuthorizationCeremonyUnavailable:
         raise
     except KeyError, TypeError, ValueError, AttributeError, StopIteration:
@@ -239,7 +243,7 @@ def decode_state(rows, events, *, authorization_id):
 
 
 def _decode_state(rows, events, auth):
-    from branespace.data_layer.authorization_journal.ceremony.projection.decode import (
+    from branespace.data_layer.authorization_journal.ceremony.projection.entity_records import (
         decode_entities,
     )
 

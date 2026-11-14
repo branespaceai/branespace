@@ -43,9 +43,9 @@ def observation(source, *, writer=False):
         session=session,
         scope=object() if writer else None,
         observation=None,
-        observe=lambda: witness,
+        observe=lambda: getattr(transactions, "witness_revision", witness),
         active=lambda: True,
-        _acquired_witness=witness,
+        _acquired_witness=getattr(transactions, "witness_revision", witness),
     )
     transactions._storage_phase = phase
     try:
@@ -72,12 +72,15 @@ class MessageSourceObservationTests(unittest.TestCase):
         self.db.executescript(migration.read_text())
         self.counts = Counter()
         self.db.set_trace_callback(self.record)
-        self.transactions = SimpleNamespace(_connection=self.db, _storage_phase=None)
+        self.transactions = SimpleNamespace(_connection=self.db, _storage_phase=None, witness_revision=0)
         self.source = SQLiteMessageRelevanceSource(self.db, transactions=self.transactions)
 
     def record(self, statement):
         if statement.startswith("SELECT"):
             self.counts["facts"] += 1
+        elif statement.startswith(("INSERT", "UPDATE", "DELETE", "ROLLBACK", "SAVEPOINT", "RELEASE")):
+            # Model the native mutation witness, including reverted writes.
+            self.transactions.witness_revision += 1
 
     def test_real_sqlite_executes_one_facts_query_per_immutable_phase(self):
         self.db.execute("BEGIN")
@@ -175,4 +178,91 @@ class MessageSourceObservationTests(unittest.TestCase):
                         source.current_revision()
                         source.count()
                         source.count()
-                    self.assertEqual(reader.call_count, 5)
+                    # A writer with an unchanged witness shares its raw facts.
+                    self.assertEqual(reader.call_count, 2)
+
+
+class WriterStageFactsTests(unittest.TestCase):
+    def stage(self, *, closed=False):
+
+        connection, scope = object(), object()
+        current = {"revision": 0, "reads": 0}
+        transactions = SimpleNamespace(_connection=connection)
+        reader = SimpleNamespace(_connection=connection, _transactions=transactions)
+        session = SimpleNamespace(
+            _connection=connection, transactions=transactions, local_identity=reader
+        )
+        phase = StorageObservationPhase(
+            session=session,
+            scope=scope,
+            observation=None,
+            observe=lambda: current["revision"],
+            active=lambda: True,
+        )
+        transactions._storage_phase = phase
+        transactions.accept_phase_owned_writes = phase.accept_owned_writes
+        transactions._closed_writer_lifetime = None
+
+        def acquire():
+            current["reads"] += 1
+            return {"revision": current["revision"]}
+
+        if closed:
+            from threading import get_ident
+
+            from branespace.data_layer.transactions.phase import _ClosedWriterExit
+
+            scope = SimpleNamespace(
+                manager=transactions, connection=connection, thread_id=get_ident(), outcome="active"
+            )
+            phase.scope = scope
+            transactions._scope, transactions._uncertain = scope, False
+            _ClosedWriterExit(transactions, scope, command_phase=phase)
+        return phase, reader, scope, current, acquire
+
+    def test_own_writes_and_callback_boundaries_retire_raw_facts(self):
+        from branespace.data_layer.transactions.phase import read_observed_record, repository_write
+
+        phase, reader, scope, current, acquire = self.stage(closed=True)
+
+        def read():
+            return read_observed_record(
+                reader, participant="local_identity", key="current", read=acquire
+            )
+
+        first = read()
+        first["revision"] = 99
+        self.assertEqual(read(), {"revision": 0})
+        self.assertEqual(current["reads"], 1)
+        with repository_write(reader, scope):
+            current["revision"] += 1
+            self.assertEqual(read(), {"revision": 1})
+            current["revision"] += 1
+            self.assertEqual(read(), {"revision": 2})
+        self.assertEqual(read(), {"revision": 2})
+        self.assertEqual(read(), {"revision": 2})
+        self.assertEqual(current["reads"], 4)
+        checkpoint = phase.checkpoint(scope)
+        self.assertEqual(read(), {"revision": 2})
+        phase.require_unchanged(scope, checkpoint)
+        self.assertEqual(read(), {"revision": 2})
+        self.assertEqual(current["reads"], 6)
+        phase.close()
+        with self.assertRaises(TransactionScopeError):
+            read()
+
+    def test_unregistered_write_never_releases_a_cached_fact(self):
+        from branespace.data_layer.transactions.phase import read_observed_record
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        phase, reader, _scope, current, acquire = self.stage()
+        def read():
+            return read_observed_record(reader, participant="local_identity", key="current", read=acquire)
+
+        self.assertEqual(read(), read())
+        self.assertEqual(current["reads"], 1)
+        current["revision"] += 1
+        self.assertEqual(read(), {"revision": 1})
+        self.assertEqual(current["reads"], 2)
+        with self.assertRaises(TransactionScopeError):
+            phase.finish()

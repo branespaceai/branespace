@@ -109,6 +109,35 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
                     )
                     self.assertEqual(grant.status.value, "revoked")
 
+    def test_implicit_approval_revalidates_without_borrowing_another_connection(self):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        owner = self.prepare_web_owner(per_operation=True)
+        apply = owners.apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt
+        reached = []
+
+        def apply_with_occupied_read_capacity(**arguments):
+            validate = arguments["storage_authority_revalidator"]
+
+            def revalidate(storage, scope):
+                reached.append(scope)
+                with patch.object(ConnectionOwner, "lease", side_effect=AssertionError(
+                    "Implicit approval borrowed storage while holding its writer"
+                )):
+                    validate(storage, scope)
+
+            return apply(**(arguments | {"storage_authority_revalidator": revalidate}))
+
+        with patch.object(owners,
+                "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt",
+                apply_with_occupied_read_capacity):
+            result = owner.consume_web_without_effect_delegation()
+        self.assertTrue(reached)
+        self.assertEqual(result.state.value, "initialized")
+        self.addCleanup(result.custody.close)
+        self.assertEqual(self.source.requests(), [])
+        self.assertFalse(self.source.computer_calls.exists())
+
     def test_revocation_between_approval_and_consumption_prevents_run_creation(self):
         owner = self.prepare_web_owner(per_operation=True)
         apply = owners.apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt

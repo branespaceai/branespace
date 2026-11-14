@@ -48,7 +48,9 @@ def _query(run_id, dialect):
             # Drop the column's TEXT affinity, not its value. JSON extraction
             # indexes have no affinity; coercing them would prevent an index seek.
             identity = "+" + identity
-        correlation = _correlation(role + "_id", identity, dialect)
+        # Both roots are UUID-width native identities. Supply the caller's
+        # bound key so Oracle can choose its typed sparse candidate index.
+        correlation = _correlation(role + "_id", identity, dialect, run_id)
         source = (
             "events WHERE " + correlation + " AND "
             if dialect == "postgresql"

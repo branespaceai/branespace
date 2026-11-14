@@ -42,6 +42,11 @@ test("known tool change reveals exact tools edit without refresh or losing unrel
   expect(controls.root.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
   expect(controls.canPrepareForRun).toBe(false);
   expect(visibleActions(controls)).toEqual(["Review profile tools"]);
+  operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"));
+  await controls.refresh(false);
+  expect(elements.runDetailsSummary.textContent).toBe("Profile needs review");
+  expect(controls.canPrepareForRun).toBe(false);
+  expect(visibleActions(controls)).toEqual(["Review profile tools"]);
   (controls.root.querySelector(".agentic-function-profile__review") as HTMLButtonElement).click();
   await Promise.resolve();
   expect(open).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
@@ -50,7 +55,7 @@ test("known tool change reveals exact tools edit without refresh or losing unrel
   await controls.prepareForRun();
   expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
   expect(operations.submit).not.toHaveBeenCalled();
-  expect(operations.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+  expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(2);
 
   operations.inspectFunctionToolGrants.mockResolvedValue(ACTIVE_GRANT_REVIEW);
   await controls.select({ ...CONVERSATION_TOOL_PROFILE, revision: "rev_" + "b".repeat(32) });
@@ -261,7 +266,7 @@ test.each(["profile", "same defaults"])("fresh missing grants remain actionable 
   expect(controls.requiresAttention).toBe(true);
 });
 
-test.each(["unavailable", "outcome_unknown"] as const)("an explicit %s failure survives failed and expired passive checks", async (state) => {
+test.each(["unavailable", "outcome_unknown", "authorization_required", "oauth_recovery_required"] as const)("an explicit %s failure survives failed and expired checks", async (state) => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("explicit-failure");
   const controls = createProfileControls(operations, elements, vi.fn(), {
@@ -278,6 +283,12 @@ test.each(["unavailable", "outcome_unknown"] as const)("an explicit %s failure s
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Fixture read unavailable"));
   await controls.refresh(false);
   expect(controls.root.querySelector("[role=status]")!.textContent).toBe(error.message);
+  for (const revealDetails of [false, true]) {
+    operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"));
+    await controls.refresh(revealDetails);
+    expect(controls.root.querySelector("[role=status]")!.textContent).toBe(error.message);
+    expect(visibleActions(controls)).toEqual(expectedActions);
+  }
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
   const refreshing = controls.refresh(false);
@@ -511,7 +522,7 @@ test("Send refreshes an expired catalog without a duplicate grant review or fabr
   let clock = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
   const operations = functionToolOperations();
-  operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
+  operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"));
   const elements = buildWorkspace("preflight");
   const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
@@ -546,6 +557,7 @@ test("Send reuses current active permissions without renewing their original exp
   clock = 30_000;
   await expect(controls.prepareForRun()).resolves.toMatchObject({ presetId: CONVERSATION_TOOL_PROFILE.presetId });
   expect(operations.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+  expect(operations.refreshFunctionToolCatalogs).toHaveBeenLastCalledWith(expect.objectContaining({ reuseRecentReadiness: true }));
   expect(operations.inspectFunctionToolGrants).toHaveBeenCalledOnce();
   expect(controls.ready).toBe(true);
   clock = 60_000;
@@ -577,6 +589,7 @@ test("explicit permission refresh always reads current grants even with a recent
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   await controls.refreshTools();
   expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(2);
+  expect(operations.refreshFunctionToolCatalogs.mock.lastCall![0].reuseRecentReadiness).toBeUndefined();
   expect(controls.ready).toBe(false);
   expect(controls.requiresAttention).toBe(true);
 });

@@ -172,7 +172,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
         finally:
             object.__setattr__(owner, name, original)
 
-    def test_four_reservation_fences_share_one_independent_load_then_release_it(self):
+    def test_published_reservation_fences_use_current_mounted_release_without_reloading(self):
         expected = self.f.authority._derive_authority(
             self.requirement.selection, self.requirement.generation
         )
@@ -223,15 +223,13 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
             result = self.discover()
             self.assertTrue(before_network)
             tokens, reserved_facts, retained_loads, ordinary_loads, closed = before_network[0]
-            self.assertEqual(retained_loads + ordinary_loads, 1)
-            self.assertEqual(retained_loads, 1)
+            self.assertEqual(retained_loads + ordinary_loads, 0)
+            self.assertEqual(retained_loads, 0)
             self.assertEqual(caller_load.call_count, 0)
             self.assertEqual(len(tokens), 4)
             self.assertTrue(all(token is tokens[0] for token in tokens))
             self.assertEqual(reserved_facts, (expected,) * 4)
-            self.assertTrue(closed)
-            with self.assertRaises(ValueError):
-                tokens[0].require_current()
+            self.assertEqual(tokens, (None,) * 4)
             self.assertEqual(result.status, "observed", result)
             self.assertEqual(len(seen), 1)
         self.assertEqual(last_event_sequence(self.f.home), before + 3)
@@ -507,7 +505,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
 
         def revoke_after_first_read(requirement, **values):
             result = require(requirement, **values)
-            if values.get("_runtime_observation") is not None and not calls:
+            if not calls:
                 calls.append("revoked")
                 catalog_grant_command(
                     self.f.authority,

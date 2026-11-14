@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, NoReturn
 
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
@@ -135,6 +139,7 @@ def _build_sequential_caller_evidence(
     role: str,
     capability_name: str,
     construction_pair_custody: _SequentialMemoryProfileCallerConstructionPairCustody,
+    runtime_observation=None,
 ) -> _ProfileScopedCallerEvidence:
     try:
         from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
@@ -143,7 +148,7 @@ def _build_sequential_caller_evidence(
 
         if type(outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding:
             raise ValueError
-        outer_prebinding._revalidate_currentness()
+        outer_prebinding._revalidate_currentness(runtime_observation=runtime_observation)
         snapshots = _selection_snapshots(
             selections=selections,
             capability_name=capability_name,
@@ -157,8 +162,8 @@ def _build_sequential_caller_evidence(
             profile="sequential",
             construction_pair_custody=construction_pair_custody,
         )
-        construction_pair_custody._register_caller_evidence(evidence)
-        _revalidate_stored_caller_evidence(evidence)
+        construction_pair_custody._register_caller_evidence(evidence, runtime_observation=runtime_observation)
+        _revalidate_stored_caller_evidence(evidence, runtime_observation=runtime_observation)
         return evidence
     except _MemoryProfileScopedCallerUnavailable:
         raise
@@ -173,6 +178,7 @@ def _revalidate_caller_evidence(
     | _AgentRunSequentialMemoryOuterPrebinding,
     selections: tuple[_MemoryRecallPrebindingSelection, ...]
     | tuple[_MemoryObservePrebindingSelection, ...],
+    runtime_observation=None,
 ) -> None:
     try:
         if (
@@ -182,7 +188,7 @@ def _revalidate_caller_evidence(
             or not _outer_type_matches_profile(evidence)
         ):
             raise ValueError
-        _revalidate_stored_caller_evidence(evidence)
+        _revalidate_stored_caller_evidence(evidence, runtime_observation=runtime_observation)
         if (
             _require_evidence_outer(evidence) is not outer_prebinding
             or evidence.selections is not selections
@@ -194,18 +200,26 @@ def _revalidate_caller_evidence(
         raise _unavailable() from None
 
 
-def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence) -> None:
+def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None) -> None:
     try:
-        if type(evidence) is not _ProfileScopedCallerEvidence:
-            raise ValueError
-        _revalidate_evidence_outer(evidence)
-        _revalidate_construction_pair_for_evidence(evidence)
-        current_snapshots = _selection_snapshots(
-            selections=evidence.selections,
-            capability_name=evidence.capability_name,
-        )
-        if current_snapshots != evidence.selection_snapshots:
-            raise ValueError
+        outer = _require_evidence_outer(evidence)
+        publications = outer._runtime_publications() if evidence.profile == "sequential" else ()
+        # Reuse is explicit and limited to host preparation. Boundary callers
+        # hand nothing and acquire a new observation here.
+        with (observe_runtime_publications(publications) if runtime_observation is None
+              else nullcontext(runtime_observation)) as observed:
+            if observed is None:
+                _revalidate_evidence_outer(evidence)
+            else:
+                outer._revalidate_currentness(runtime_observation=observed)
+            _revalidate_construction_pair_for_evidence(evidence, runtime_observation=observed)
+            current_snapshots = _selection_snapshots(
+                selections=evidence.selections,
+                capability_name=evidence.capability_name,
+            )
+            if (current_snapshots != evidence.selection_snapshots
+                    or _require_evidence_outer(evidence) is not outer):
+                raise ValueError
     except _MemoryProfileScopedCallerUnavailable:
         raise
     except Exception:
@@ -300,7 +314,7 @@ def _outer_type_matches_profile(evidence: _ProfileScopedCallerEvidence) -> bool:
 
 
 def _revalidate_construction_pair_for_evidence(
-    evidence: _ProfileScopedCallerEvidence,
+    evidence: _ProfileScopedCallerEvidence, *, runtime_observation=None,
 ) -> None:
     if evidence.profile == "memory_aware":
         if evidence.construction_pair_custody is not None:
@@ -315,7 +329,7 @@ def _revalidate_construction_pair_for_evidence(
     custody = evidence.construction_pair_custody
     if type(custody) is not _SequentialMemoryProfileCallerConstructionPairCustody:
         raise _unavailable()
-    custody._revalidate_caller_evidence(evidence)
+    custody._revalidate_caller_evidence(evidence, runtime_observation=runtime_observation)
 
 
 def _revoke_construction_pair_for_evidence(evidence: _ProfileScopedCallerEvidence) -> None:
@@ -337,6 +351,7 @@ def _transfer_construction_pair_for_finalization(
     recall_evidence: _ProfileScopedCallerEvidence,
     observe_evidence: _ProfileScopedCallerEvidence,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
+    runtime_observation=None,
 ) -> None:
     if (
         type(recall_evidence) is not _ProfileScopedCallerEvidence
@@ -366,6 +381,7 @@ def _transfer_construction_pair_for_finalization(
         recall_evidence=recall_evidence,
         observe_evidence=observe_evidence,
         execution_identity=execution_identity,
+        runtime_observation=runtime_observation,
     )
 
 
@@ -373,11 +389,15 @@ def _revalidate_plan_caller_activation(
     *,
     evidence: _ProfileScopedCallerEvidence,
     caller_activation: object,
+    runtime_observation=None,
 ) -> None:
     # Both admitted owner implementations refresh their own source/runtime
     # evidence before checking the exact retained activation object.
     outer = _require_evidence_outer(evidence)
-    outer._revalidate_memory_plan_caller_activation(caller_activation)
+    if runtime_observation is None:
+        outer._revalidate_memory_plan_caller_activation(caller_activation)
+    else:
+        outer._revalidate_memory_plan_caller_activation(caller_activation, runtime_observation=runtime_observation)
     if _require_evidence_outer(evidence) is not outer:
         raise _unavailable()
 
@@ -423,6 +443,7 @@ def _validate_admission_plan(
     evidence: _ProfileScopedCallerEvidence,
     caller_activation: ActivatedPluginManifestDigest,
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    runtime_observation=None,
 ) -> None:
     from branespace.app.services.memory.operation_coordination.plans.models import (
         PreparedMemoryObserveParticipant,
@@ -448,6 +469,7 @@ def _validate_admission_plan(
         _revalidate_plan_caller_activation(
             evidence=evidence,
             caller_activation=caller_activation,
+            runtime_observation=runtime_observation,
         )
         current_snapshots = _selection_snapshots(
             selections=evidence.selections,

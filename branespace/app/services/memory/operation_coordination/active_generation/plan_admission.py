@@ -327,6 +327,7 @@ def _admit_memory_recall_profile_plan(
     prebinding_plan: _MemoryRecallPrebindingPlan,
     admission_lease: _MemoryRecallProfilePlanAdmissionLease,
     _retain_for_response_construction: bool = False,
+    host_observations=None,
 ) -> _AdmittedMemoryRecallProfilePlan:
     """Admit one exact Memory-aware Recall plan without generic caller authority."""
 
@@ -345,16 +346,19 @@ def _admit_memory_recall_profile_plan(
             mounted_runtime=mounted_runtime,
             admission_lease=lease,
             caller_plugin_id=prebinding_plan.caller_plugin_id,
+            host_observations=host_observations,
         )
-        lease._revalidate_exact_selections(selections=prebinding_plan.selections)
-        fence.revalidate()
+        with fence.host_runtime() as observed:
+            lease._revalidate_exact_selections(selections=prebinding_plan.selections, runtime_observation=observed)
+        fence.revalidate_host()
         operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
         for selection, operation_nonce in zip(
             prebinding_plan.selections,
             operation_nonces,
             strict=True,
         ):
-            sealed_selection = lease._claim_selection_once(selection=selection)
+            with fence.host_runtime() as observed:
+                sealed_selection = lease._claim_selection_once(selection=selection, runtime_observation=observed)
             lane_admission = _admit_memory_recall_profile_participant(
                 fence=fence,
                 selection=sealed_selection,
@@ -388,7 +392,8 @@ def _admit_memory_recall_profile_plan(
             ),
             response_construction_role="recall",
         )
-        lease._complete(plan=plan)
+        with fence.host_runtime() as observed:
+            lease._complete(plan=plan, runtime_observation=observed)
         return _AdmittedMemoryRecallProfilePlan(
             plan=plan,
             lanes=tuple(admitted),
@@ -413,6 +418,7 @@ def _admit_memory_observe_profile_plan(
     prebinding_plan: _MemoryObservePrebindingPlan,
     admission_lease: _MemoryObserveProfilePlanAdmissionLease,
     _retain_for_response_construction: bool = False,
+    host_observations=None,
 ) -> _AdmittedMemoryObserveProfilePlan:
     """Admit one exact Memory-aware Observe plan without generic caller authority."""
 
@@ -433,16 +439,19 @@ def _admit_memory_observe_profile_plan(
             mounted_runtime=mounted_runtime,
             admission_lease=lease,
             caller_plugin_id=prebinding_plan.caller_plugin_id,
+            host_observations=host_observations,
         )
-        lease._revalidate_exact_selections(selections=prebinding_plan.selections)
-        fence.revalidate()
+        with fence.host_runtime() as observed:
+            lease._revalidate_exact_selections(selections=prebinding_plan.selections, runtime_observation=observed)
+        fence.revalidate_host()
         operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
         for selection, operation_nonce in zip(
             prebinding_plan.selections,
             operation_nonces,
             strict=True,
         ):
-            sealed_selection = lease._claim_selection_once(selection=selection)
+            with fence.host_runtime() as observed:
+                sealed_selection = lease._claim_selection_once(selection=selection, runtime_observation=observed)
             lane_admission = _admit_memory_observe_profile_participant(
                 fence=fence,
                 selection=sealed_selection,
@@ -481,7 +490,8 @@ def _admit_memory_observe_profile_plan(
             ),
             response_construction_role="observe",
         )
-        lease._complete(plan=plan)
+        with fence.host_runtime() as observed:
+            lease._complete(plan=plan, runtime_observation=observed)
         return _AdmittedMemoryObserveProfilePlan(
             plan=plan,
             lanes=tuple(admitted),
@@ -506,6 +516,7 @@ def _open_memory_profile_admission_fence(
     admission_lease: _MemoryRecallProfilePlanAdmissionLease
     | _MemoryObserveProfilePlanAdmissionLease,
     caller_plugin_id: str,
+    host_observations=None,
 ) -> _MemoryProfileAdmissionFence:
     if type(mounted_runtime) is not MountedPluginRuntime or type(admission_lease) not in (
         _MemoryRecallProfilePlanAdmissionLease,
@@ -521,11 +532,14 @@ def _open_memory_profile_admission_fence(
     ):
         raise _pin_unavailable()
     app_home = resolve_home(home)
-    caller_activation = admission_lease._bind_exact_mounted_runtime(
-        mounted_runtime=mounted_runtime,
-        app_home=app_home,
-        source_roots=roots,
-    )
+    from contextlib import nullcontext
+
+    with (nullcontext(None) if host_observations is None else
+          host_observations.host_runtime(admission_lease._runtime_publications())) as observed:
+        caller_activation = admission_lease._bind_exact_mounted_runtime(
+            mounted_runtime=mounted_runtime, app_home=app_home, source_roots=roots,
+            runtime_observation=observed,
+        )
     runtime = mounted_runtime.loading_result
     if (
         caller_activation.plugin_id != caller_plugin_id
@@ -539,8 +553,9 @@ def _open_memory_profile_admission_fence(
         runtime=runtime,
         caller_activation=caller_activation,
         admission_lease=admission_lease,
+        host_observations=host_observations,
     )
-    fence.revalidate()
+    fence.revalidate_host()
     return fence
 
 

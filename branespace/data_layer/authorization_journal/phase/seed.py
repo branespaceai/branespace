@@ -30,7 +30,16 @@ def query_parts(*, dialect):
         + "id FROM events WHERE oauth_selection_id=seed_root.selection_id ORDER BY sequence"
         + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else "" if dialect == "sqlserver" else " LIMIT 2")
     )
-    if dialect == "mysql":
+    if dialect == "oracle":
+        # A correlated IN/FETCH against literal approval roots crashes the
+        # native optimizer. Keep the same two-row ambiguity witness in one
+        # ordered outer apply, including a missing publication's NULL row.
+        hits = (
+            "SELECT seed_root.selection_id,seed_event.sequence FROM seed_selection_roots seed_root "
+            "OUTER APPLY (" + probe + ") seed_hit "
+            "LEFT JOIN events seed_event ON seed_event.id=seed_hit.id"
+        )
+    elif dialect == "mysql":
         hits = (
             "SELECT seed_root.selection_id,seed_event.sequence FROM seed_selection_roots seed_root "
             "LEFT JOIN LATERAL (" + probe + ") seed_hit ON TRUE "

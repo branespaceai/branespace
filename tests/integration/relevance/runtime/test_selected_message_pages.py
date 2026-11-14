@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
@@ -25,6 +26,7 @@ from tests.integration.relevance.custody import test_selected_sources as sources
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.relevance.runtime import test_selected_retrieval as retrieval
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 API = "/api/v1/spatial-semantic-neighborhoods/paged-query"
 
@@ -73,15 +75,41 @@ class SelectedMessagePagesContract:
         )
         self.client = self.enterContext(TestClient(create_asgi_app(services=services)))
 
-    def page(self, cursor=None):
+    def page(self, cursor=None, *, page_size=1):
         return self.client.post(
             API,
             headers=AUTHORIZATION,
             json={
                 "focus_session_id": self.focus,
-                **({"page_size": 1} if cursor is None else {"cursor": cursor}),
+                **({"page_size": page_size} if cursor is None else {"cursor": cursor}),
             },
         )
+
+    def test_warm_page_coordinates_join_source_promotion_and_plan(self):
+        self.prepare_pages()
+        self.assertEqual(self.page().status_code, 200)
+        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
+            focus, provider, revision, watermark, presentation = self.endpoint._coordinates(self.focus, None)
+        self.assertEqual(phases.call_count, 1)
+        self.assertEqual(focus.focus_session_id, self.focus)
+        self.assertTrue(provider.provider_id and presentation and watermark)
+        self.assertGreater(revision, 0)
+
+    def test_warm_query_preparation_joins_focus_source_and_projection(self):
+        self.prepare_pages()
+        self.assertEqual(self.page().status_code, 200)
+        service = self.composition.query_service
+        with patch.object(type(self.storage), "phase_session", wraps=self.storage.phase_session) as phases:
+            focus, routes, projections = service._read_query_preparation(
+                focus_session_id=self.focus, focus_turn_id=None,
+                source_plugin_ids=(MESSAGE_SOURCE_PLUGIN_ID,),
+            )
+        self.assertEqual(phases.call_count, 1)
+        self.assertEqual(focus.focus_session_id, self.focus)
+        self.assertEqual(tuple(route.source.source_plugin_id for route in routes),
+                         (MESSAGE_SOURCE_PLUGIN_ID,))
+        self.assertEqual(tuple(projections), (MESSAGE_SOURCE_PLUGIN_ID,))
+        self.assertIsNotNone(projections[MESSAGE_SOURCE_PLUGIN_ID].local_execution_binding)
 
     def test_actual_http_pages_preserve_scores_without_query_or_embedding_replay(self):
         self.prepare_pages()
@@ -127,6 +155,68 @@ class SelectedMessagePagesContract:
         self.assertEqual(len({page["conversation_watermark"] for page in pages}), 1)
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
+    def test_page_reuses_bounded_content_reads_with_identical_scalar_results(self):
+        self.prepare_pages()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            store_type = type(session.structured_content)
+        original, calls = store_type.read_batch, []
+
+        def batch(store, requests, *, max_bytes):
+            calls.append((len(requests), max_bytes))
+            return original(store, requests, max_bytes=max_bytes)
+
+        with patch.object(store_type, "read_batch", batch):
+            response = self.page(page_size=24)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn((4, 65_536), calls)
+        with patch.object(store_type, "read_batch", None):
+            scalar = self.page(page_size=24)
+        self.assertEqual(scalar.status_code, 200, scalar.text)
+        for key in ("nodes", "edges", "state", "candidate_snapshot_truncated"):
+            self.assertEqual(response.json()[key], scalar.json()[key])
+
+    def test_page_reuses_exact_pure_ranking_but_rechecks_current_permissions(self):
+        self.prepare_pages()
+        resolver = self.composition.query_service._resolve_host_local_execution_binding.__self__
+        invoke, calls = resolver._invoke_planner, []
+
+        def observe(facet, request):
+            calls.append(request)
+            return invoke(facet, request)
+
+        with patch.object(resolver, "_invoke_planner", observe):
+            first = self.page()
+            self.assertEqual(first.status_code, 200, first.text)
+            ranked = [request for request in calls if request.phase.value == "revalidate_ranking"]
+            self.assertEqual(len(ranked), 1)
+            calls.clear()
+            second = self.page(first.json()["next_cursor"])
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertEqual(calls, [])
+            self.revoke(self.maintenance_authorization)
+            denied = self.page()
+        self.assertEqual(denied.status_code, 503, denied.text)
+        self.assertNotIn("nodes", denied.json())
+        self.assertEqual(len(self.query_facts()), 4)
+
+    def test_page_authorizes_all_content_selectors_before_batch_read(self):
+        self.prepare_pages()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            store_type = type(session.structured_content)
+        read = self.endpoint._message_facts
+
+        def missing_ownership(*args):
+            return replace(read(*args), conversations=())
+
+        with (
+            patch.object(self.endpoint, "_message_facts", missing_ownership),
+            patch.object(store_type, "read_batch", side_effect=AssertionError("Unowned body probe")) as batch,
+        ):
+            response = self.page(page_size=24)
+        self.assertEqual(response.status_code, 409, response.text)
+        batch.assert_not_called()
+        self.assertNotIn("nodes", response.json())
+
     def cursor(self):
         response = self.page()
         self.assertEqual(response.status_code, 200, response.text)
@@ -165,6 +255,20 @@ class SelectedMessagePagesContract:
                 actor_id="synthetic.operator",
             )
         self.assert_withheld(cursor, 403)
+
+    def test_coordinate_cleanup_failure_withholds_cached_page(self):
+        self.prepare_pages()
+        cursor = self.cursor()
+        read = self.endpoint._storage.read
+
+        @contextmanager
+        def unsettled():
+            with read() as storage:
+                yield storage
+            raise CoreStorageUnavailable("synthetic coordinate cleanup failure")
+
+        with patch.object(self.endpoint._storage, "read", unsettled):
+            self.assert_withheld(cursor, 503)
 
     def test_maintenance_grant_revocation_closes_continuation(self):
         self.prepare_pages()
@@ -292,3 +396,8 @@ class PostgreSQLSelectedMessagePagesTests(SelectedMessagePagesContract, PostgreS
             self.history = session.history.current()
         self.storage = self.provider(self.history)
         self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleSelectedMessagePagesTests(SelectedMessagePagesContract, unittest.TestCase):
+    setUp = retrieval.OracleSelectedRetrievalTests.setUp

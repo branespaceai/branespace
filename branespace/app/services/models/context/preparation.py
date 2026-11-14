@@ -35,8 +35,10 @@ class NativeRequestBudget:
 
     def __init__(self, measurement, initial_payload):
         self.measurement = measurement
-        first = measurement.prepare(initial_payload)
-        self.target, self.facts = measurement.target, first.facts
+        discovery = getattr(measurement, "discover_facts", None)
+        self.facts = (measurement.prepare(initial_payload).facts if discovery is None
+                      else discovery(initial_payload))
+        self.target = measurement.target
         self.policy = self.budget = None
         self._last_key = self._last_plan = None
 
@@ -76,14 +78,19 @@ class NativeRequestBudget:
             # substantive constraints rather than accepting any revised facts.
             expected = replace(expected, runtime_context_tokens=allocation)
         if replace(plan.facts, revision=expected.revision) != expected:
+            invalidate = getattr(self.measurement, "invalidate_discovery", None)
+            if invalidate is not None:
+                invalidate()
             raise ContextBudgetError("model limits changed during context preparation")
         if self.measurement.target != self.target:
             raise ContextBudgetError("model target changed during context preparation")
         self._last_key, self._last_plan = key, plan
         return payload, plan, budget
 
-    def require_current(self, plan):
-        self.measurement.require_dispatch(plan)
+    def require_current(self, plan, *, model_guard=None):
+        self.measurement.require_dispatch(
+            plan, **({} if model_guard is None else {"model_guard": model_guard}),
+        )
         self._require_target()
 
     def require_release(self, plan):
@@ -109,8 +116,10 @@ class PreparedContextRequest:
     generation_id: str
     _budget_session: object
 
-    def require_dispatch(self):
-        self._budget_session.require_current(self.native_request)
+    def require_dispatch(self, *, model_guard=None):
+        self._budget_session.require_current(
+            self.native_request, **({} if model_guard is None else {"model_guard": model_guard}),
+        )
         return self._require_payload_and_budget()
 
     def require_release(self):
@@ -120,6 +129,27 @@ class PreparedContextRequest:
     def require_identity(self):
         self._budget_session.require_identity(self.native_request)
         return self._require_payload_and_budget()
+
+    def connection_validator(self, authority_guard, *, fallback):
+        """Join this request's exact record check to its disclosure authority.
+
+        Only the original measurement owner transfers its guard. Other supplied
+        validators retain their independent checks and conservative path.
+        """
+        from branespace.app.services.governance.connection_context.queries import (
+            _ConnectionValidationAuthority,
+            _same_authority_guard,
+        )
+
+        from .measurement import ModelMeasurementSession
+
+        budget = self._budget_session
+        if (type(budget) is not NativeRequestBudget
+                or type(budget.measurement) is not ModelMeasurementSession
+                or not _same_authority_guard(fallback, budget.measurement.validate_connection)):
+            return fallback
+        self.require_identity()
+        return _ConnectionValidationAuthority(authority_guard, budget.measurement._connection_record)
 
     def _require_payload_and_budget(self):
         self.native_request.require_core_request(self.payload)
@@ -160,6 +190,15 @@ def prepare_context_request(
     Those protected inputs participate in every complete request measurement.
     """
     publication = None
+    rendered_selection, rendered_payload = None, None
+
+    def render_selection(selected):
+        nonlocal rendered_selection, rendered_payload
+        selection = tuple(selected)
+        if selection != rendered_selection:
+            rendered_payload = render(selection)
+            rendered_selection = selection
+        return rendered_payload
 
     def configure(policy, budget):
         model_budget.configure(policy, budget)
@@ -184,7 +223,7 @@ def prepare_context_request(
         source_bytes = sum(unit.text_bytes for unit in selected)
         if source_bytes > model_budget.policy.preparation_source_bytes:
             return DeferredContextMeasurement(source_bytes)
-        return model_budget.prepare(render(selected))[1].measurement
+        return model_budget.prepare(render_selection(selected))[1].measurement
 
     def summary_plan(selected, instructions, output):
         # This runs only inside the operation's guarded summary callback.
@@ -260,7 +299,7 @@ def prepare_context_request(
         recent_token_limit=recent_token_limit,
     )
     selected = operation.run(invoke_compactor)
-    payload, plan, budget = model_budget.prepare(render(selected))
+    payload, plan, budget = model_budget.prepare(render_selection(selected))
     result = PreparedContextRequest(
         payload,
         plan,

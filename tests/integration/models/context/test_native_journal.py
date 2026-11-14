@@ -190,6 +190,7 @@ class NativeContextWorkContract:
                                 )
                                 _append(
                                     session,
+                                    scope,
                                     CONTEXT_OPERATION_STARTED,
                                     "fixture",
                                     dict(initial.payload)
@@ -236,6 +237,15 @@ class NativeContextWorkContract:
 
 
 class NativeCatalogContract(NativeContextWorkContract):
+    def test_writer_history_observation_recognizes_the_complete_installed_guard_inventory(self):
+        from branespace.app.services.models.context.journal import _journal_transaction
+        from branespace.kernel.ports.substrate.transactions import CoreWriterReadObservation
+
+        with _journal_transaction(self.provider, admitted=True) as (session, scope):
+            first = session.observe_core_writer_reads(scope=scope)
+            self.assertIsInstance(first, CoreWriterReadObservation)
+            self.assertEqual(first, session.observe_core_writer_reads(scope=scope))
+
     def test_compaction_schema_matches_the_native_recovery_fingerprint(self):
         provider = self.fixture_type.provider(self, operator=True)
         catalog = import_module(f"branespace.data_layer.{self.engine}.database.catalog")

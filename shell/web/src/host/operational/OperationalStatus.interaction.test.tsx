@@ -3,6 +3,8 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { OperationalActionResult, OperationalFailure, OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { OperationalStatus } from "./OperationalStatus";
+import { ApiClientError } from "../../bridge/transport/apiClient";
+import { dismissalKey } from "./attention";
 
 const disposers: Array<() => void> = [];
 const failure: OperationalFailure = {
@@ -22,7 +24,7 @@ function snapshot(failures: readonly OperationalFailure[] = [failure], count = f
 
 function operations(initial = snapshot()) {
   return {
-    readOperationalStatus: vi.fn().mockResolvedValue(initial),
+    acknowledgeReportingGap: vi.fn(), readOperationalStatus: vi.fn().mockResolvedValue(initial),
     readOperationalFailureHistory: vi.fn().mockResolvedValue({ items: [{ id: "event-1",
       timestamp: "2026-09-17T08:00:00Z", kind: "observed", detail: "Indexing could not start." }], nextCursor: null }),
     requestOperationalRecovery: vi.fn().mockResolvedValue({ failure, resolved: false, resolutionEventId: null, detail: "Indexing remains unavailable." }),
@@ -35,7 +37,8 @@ function mount(current = operations()) {
   const navigate = vi.fn();
   const [authority, setAuthority] = createSignal<OperationalFailureOperations | undefined>(current);
   disposers.push(render(() => <OperationalStatus operations={authority()} onOpenPlugin={navigate}>
-    {(status) => <button aria-label={`Operational status: ${status.label}`} onClick={status.open}>Open status</button>}
+    {(status) => <button aria-label={`Operational status: ${status.label}`} data-attention-count={status.attentionCount}
+      data-unresolved-count={status.issueCount} onClick={status.open}>Open status</button>}
   </OperationalStatus>, host));
   return { host: document.body, current, navigate, setAuthority };
 }
@@ -58,9 +61,82 @@ async function ready(host: ParentNode, label = "Operational status: Alternate ·
 }
 
 describe("global operational status", () => {
+  test("a reporting gap requires explicit review and never resolves current issues", async () => {
+    const coverage = { gapId: "a".repeat(64), historyDigest: "b".repeat(64), acknowledged: false,
+      acknowledgedAt: null, acknowledgementEventId: null, stage: "unknown" as const, reportDigest: null,
+      diagnostics: ["unavailable", "unavailable", "unavailable"] };
+    const initial = { ...snapshot(), mode: "incomplete" as const, reportingCoverage: coverage };
+    const current = operations(initial);
+    const { host } = mount(current);
+    await ready(host, "Operational status: Report incomplete");
+    expect(host.textContent).toContain("Related items unavailable");
+    expect(current.acknowledgeReportingGap).not.toHaveBeenCalled();
+    button(host, "Reporting details").click();
+    expect(button(host, "Reporting details").getAttribute("aria-expanded")).toBe("true");
+    button(host, "Review reporting gap").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Acknowledge historical reporting gap?"));
+    expect(current.acknowledgeReportingGap).not.toHaveBeenCalled();
+    // The normal background status poll must not close this exact-gap review.
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(current.readOperationalStatus).toHaveBeenCalledTimes(3));
+    expect(host.textContent).toContain("Acknowledge historical reporting gap?");
+    const confirmed = { ...snapshot(), reportingCoverage: { ...coverage, acknowledged: true,
+      acknowledgedAt: "2026-11-10T05:00:00Z", acknowledgementEventId: "audit-event" } };
+    current.acknowledgeReportingGap.mockResolvedValue(confirmed);
+    current.readOperationalStatus.mockResolvedValue(confirmed);
+    button(host, "Acknowledge historical reporting gap").click();
+    await vi.waitFor(() => expect(button(host, "Reporting history").getAttribute("aria-expanded")).toBe("false"));
+    expect(host.querySelector(".ui-alert")).toBeNull();
+    expect(current.acknowledgeReportingGap).toHaveBeenCalledExactlyOnceWith(coverage.gapId, coverage.historyDigest);
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Related items unavailable");
+  });
+
+  test("acknowledged reporting history stays quiet after reload and never hides a new gap", async () => {
+    const coverage = { gapId: "a".repeat(64), historyDigest: "b".repeat(64), acknowledged: true,
+      acknowledgedAt: "2026-11-10T05:00:00Z", acknowledgementEventId: "acknowledgement-event",
+      stage: "unknown" as const, reportDigest: null, diagnostics: ["unavailable", "unavailable", "unavailable"] };
+    const page = { ...snapshot([]), reportingCoverage: coverage };
+    const original = mount(operations(page));
+    await ready(original.host, "Operational status: Normal");
+    expect(button(original.host, "Reporting history").getAttribute("aria-expanded")).toBe("false");
+    expect(original.host.querySelector(".ui-alert")).toBeNull();
+    disposers.pop()?.(); document.body.replaceChildren();
+    const { host, current } = mount(operations(page));
+    await ready(host, "Operational status: Normal");
+    await vi.waitFor(() => expect(button(host, "Refresh status").disabled).toBe(false));
+    expect(button(host, "Reporting history").getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".ui-alert")).toBeNull();
+    const reads = current.readOperationalStatus.mock.calls.length;
+    button(host, "Reporting history").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("No further action is needed for this notice."));
+    expect(host.textContent).toContain(coverage.acknowledgementEventId);
+    expect(button(host, "Copy diagnostic details")).toBeDefined();
+    expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads);
+    expect(current.acknowledgeReportingGap).not.toHaveBeenCalled();
+    current.readOperationalStatus.mockResolvedValue({ ...snapshot([]), mode: "incomplete",
+      reportingCoverage: { ...coverage, gapId: "c".repeat(64), acknowledged: false,
+        acknowledgedAt: null, acknowledgementEventId: null } });
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Review reporting gap")).toBeDefined());
+    expect(host.textContent).toContain("An earlier error report may be missing");
+    expect(button(host, "Reporting details").getAttribute("aria-expanded")).toBe("false");
+    expect(button(host, "Operational status: Report incomplete")).toBeDefined();
+    button(host, "Review reporting gap").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Acknowledge historical reporting gap?"));
+    // An acknowledgement observed from another tab closes this now-obsolete review.
+    current.readOperationalStatus.mockResolvedValue({ ...page,
+      reportingCoverage: { ...coverage, gapId: "c".repeat(64), acknowledgementEventId: "new-acknowledgement" } });
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Reporting history").getAttribute("aria-expanded")).toBe("false"));
+    expect(host.textContent).not.toContain("Acknowledge historical reporting gap?");
+    expect(current.acknowledgeReportingGap).not.toHaveBeenCalled();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
   afterEach(() => {
     disposers.splice(0).forEach((dispose) => dispose());
     document.body.replaceChildren();
+    localStorage.clear();
     vi.useRealTimers();
   });
 
@@ -236,7 +312,7 @@ describe("global operational status", () => {
     button(host, "Dismiss all").click();
     await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
     expect(current.readOperationalStatus).toHaveBeenLastCalledWith("second", expect.any(AbortSignal));
-    expect(host.textContent).toContain("Hide 2 warnings in this tab until it is reloaded");
+    expect(host.textContent).toContain("Dismiss 2 warnings in this window");
     expect(host.textContent).toContain("No operation will be retried");
     expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
     button(host, "Cancel").click();
@@ -251,6 +327,7 @@ describe("global operational status", () => {
     button(host, "Show dismissed").click();
     expect(host.querySelector('[data-operational-failure="failure-2"]')).not.toBeNull();
     expect(button(host, "Operational status: Alternate · 2")).toBeDefined();
+    expect(host.querySelector('[data-attention-count="0"]')).not.toBeNull();
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
   });
 
@@ -324,6 +401,68 @@ describe("global operational status", () => {
     await ready(host, "Operational status: Status unavailable");
     expect(host.querySelector(".br-dialog-window__description")?.textContent)
       .toBe("Current status could not be confirmed.");
+    expect(button(host, "Dismiss all").disabled).toBe(true);
+    expect(button(host, "Try again").disabled).toBe(false);
+    expect(host.textContent).not.toContain("No warnings on this page");
+  });
+
+  test.each([
+    [new ApiClientError("private-sentinel", "network"), "Could not reach Core", "Check that Core is running"],
+    [new ApiClientError("private-sentinel", "http", 503), "Core could not load operational status", "check the Core log"],
+    [new ApiClientError("private-sentinel", "http", 503, "operational_reporting_incomplete"), "The operational report is incomplete", "Core could not save an earlier operational report"],
+    [new ApiClientError("private-sentinel", "http", 503, "operational_startup_check_failed"), "Core could not verify its operational history", "Core startup log"],
+    [new ApiClientError("private-sentinel", "http", 503, "operational_reporting_pending"), "Some operation results are not yet confirmed", "Try again shortly"],
+    [new ApiClientError("private-sentinel", "http", 401), "Reconnect to Core to check status", "Reconnect this window"],
+    [new ApiClientError("private-sentinel", "invalid_json", 200), "Core returned a status report this window could not read", "matching versions"],
+  ])("explains a failed status read and provides a read-only retry: %s", async (error, title, nextStep) => {
+    const current = operations();
+    current.readOperationalStatus.mockRejectedValue(error);
+    const { host } = mount(current);
+    await ready(host, "Operational status: Status unavailable");
+    await vi.waitFor(() => expect(host.textContent).toContain(title));
+    expect(host.textContent).toContain(nextStep);
+    expect(host.textContent).not.toContain("private-sentinel");
+    expect(button(host, "Dismiss all").disabled).toBe(true);
+    current.readOperationalStatus.mockResolvedValue(snapshot([]));
+    button(host, "Try again").click();
+    await vi.waitFor(() => expect(button(host, "Operational status: Normal")).toBeDefined());
+    expect(current.readOperationalStatus).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal));
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain(title);
+  });
+
+  test("copies bounded status diagnostics without raw error content or credentials", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const current = operations();
+    current.readOperationalStatus.mockRejectedValue(new ApiClientError("secret-token", "http", 503, "private-body"));
+    const { host } = mount(current);
+    await ready(host, "Operational status: Status unavailable");
+    await vi.waitFor(() => expect(button(host, "Copy diagnostic details")).toBeDefined());
+    button(host, "Copy diagnostic details").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Details copied."));
+    expect(writeText).toHaveBeenCalledOnce();
+    const details = writeText.mock.calls[0]![0];
+    expect(details).toContain("GET /api/v1/operational-status");
+    expect(details).toContain("HTTP status: 503");
+    expect(details).toContain("Code: status_request_failed");
+    expect(details).not.toMatch(/secret-token|private-body/);
+    writeText.mockRejectedValue(new Error("private-clipboard-error"));
+    button(host, "Copy diagnostic details").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("copy them manually"));
+    button(host, "Diagnostic details").click();
+    expect(host.querySelector('[aria-label="Status check details"]')?.textContent).toContain("status_request_failed");
+    expect(host.textContent).not.toContain("private-clipboard-error");
+  });
+
+  test("a pending first read shows checking without a failure warning", async () => {
+    const current = operations();
+    current.readOperationalStatus.mockImplementation(() => new Promise(() => {}));
+    const { host } = mount(current);
+    await ready(host, "Operational status: Checking status");
+    expect(host.textContent).toContain("Checking operational status…");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button(host, "Dismiss all").disabled).toBe(true);
   });
 
   test("duplicate clicks dispatch once and only proved resolution produces one toast", async () => {
@@ -486,5 +625,102 @@ describe("global operational status", () => {
     expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads + 2);
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
     visibility.mockRestore();
+  });
+
+  test("dismissal clears attention, survives reload and keeps recovery truth separate", async () => {
+    const page = { ...snapshot(), projection: { historyId: "a".repeat(64), revision: 1 } };
+    const { host, current } = mount(operations(page));
+    await ready(host);
+    const reads = current.readOperationalStatus.mock.calls.length;
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    expect(host.querySelector('[data-attention-count="0"][data-unresolved-count="1"]')).not.toBeNull();
+    expect(host.textContent).toContain("0 need attention · 1 dismissed");
+    expect(host.textContent).toContain("Some operations have unresolved issues.");
+    expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads);
+    expect(JSON.parse(localStorage.getItem(dismissalKey(page.projection.historyId))!)).toEqual([[failure.id, 1]]);
+    disposers.pop()?.(); document.body.replaceChildren();
+    const reloaded = mount(operations(page));
+    await ready(reloaded.host);
+    expect(reloaded.host.querySelector('[data-attention-count="0"][data-unresolved-count="1"]')).not.toBeNull();
+    expect(reloaded.host.querySelector("[data-operational-failure]")).toBeNull();
+    button(reloaded.host, "Show dismissed").click();
+    button(reloaded.host, `Restore warning: ${failure.title}`).click();
+    expect(reloaded.host.querySelector('[data-attention-count="1"]')).not.toBeNull();
+    expect(localStorage.getItem(dismissalKey(page.projection.historyId))).toBeNull();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(reloaded.current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("updated and replacement issues reappear, and another Core cannot borrow dismissal", async () => {
+    const projection = { historyId: "b".repeat(64), revision: 1 };
+    const { host, current } = mount(operations({ ...snapshot(), projection }));
+    await ready(host);
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    current.readOperationalStatus.mockResolvedValue({ ...snapshot([{ ...failure, revision: 2 }]),
+      projection: { ...projection, revision: 2 } });
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector('[data-attention-count="1"]')).not.toBeNull());
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    current.readOperationalStatus.mockResolvedValue({ ...snapshot([{ ...failure, id: "replacement" }]),
+      projection: { ...projection, revision: 3 } });
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector('[data-attention-count="1"]')).not.toBeNull());
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    current.readOperationalStatus.mockResolvedValue({ ...snapshot([{ ...failure, id: "replacement" }]),
+      projection: { historyId: "c".repeat(64), revision: 3 } });
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector('[data-attention-count="1"]')).not.toBeNull());
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("a paged refresh preserves dismissals made while its later page is loading", async () => {
+    const second = { ...failure, id: "second", title: "Second warning" };
+    const third = { ...failure, id: "third" };
+    const projection = { historyId: "e".repeat(64), revision: 1 };
+    const firstPage = { ...snapshot([failure, second], 3), projection, nextCursor: "last" };
+    const current = operations(firstPage);
+    const { host } = mount(current);
+    await ready(host, "Operational status: Alternate · 3");
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    let complete!: (page: OperationalStatusSnapshot) => void;
+    current.readOperationalStatus.mockImplementation(after => after
+      ? new Promise(resolve => { complete = resolve; }) : Promise.resolve(firstPage));
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(complete).toBeDefined());
+    button(host, `Dismiss warning: ${second.title}`).click();
+    complete({ ...snapshot([third], 3), projection });
+    await vi.waitFor(() => expect(button(host, "Refresh status").disabled).toBe(false));
+    expect(host.querySelector('[data-attention-count="1"]')).not.toBeNull();
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("unchanged paged status reuses attention counts, including when an off-page warning changes", async () => {
+    let revision = 1;
+    const second = { ...failure, id: "failure-2" };
+    const page = (after?: string): OperationalStatusSnapshot => ({
+      ...snapshot(after ? [{ ...second, revision }] : [failure], 2),
+      nextCursor: after ? null : "second", projection: { historyId: "d".repeat(64), revision },
+    });
+    const current = operations(); current.readOperationalStatus.mockImplementation(async after => page(after));
+    const { host } = mount(current);
+    await ready(host, "Operational status: Alternate · 2");
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
+    button(host, "Dismiss warnings").click();
+    expect(host.querySelector('[data-attention-count="0"]')).not.toBeNull();
+    const reads = current.readOperationalStatus.mock.calls.length;
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Refresh status").disabled).toBe(false));
+    expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads + 1);
+    expect(host.querySelector('[data-attention-count="0"]')).not.toBeNull();
+    revision = 2;
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector('[data-attention-count="1"]')).not.toBeNull());
+    expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads + 3);
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Refresh status").disabled).toBe(false));
+    expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads + 4);
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
   });
 });

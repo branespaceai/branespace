@@ -1,0 +1,174 @@
+"""One native source-graph set for model rendering and publication validation."""
+
+from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.graph_sets.read import relation_selection_parts
+from branespace.data_layer.agent_custody.graph_sets.rowsets import (
+    event_decoder,
+    packed_rows,
+    selector_table,
+    unpack,
+)
+from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
+from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
+from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
+from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+_BRANE = ("id", "brane_type", "source_event_id", "created_at")
+_EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_RELATION = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
+_PARTICIPANT = ("role", "target_type", "target_id", "position")
+
+
+def read_source_graphs(session, sources, *, conversation_id, adapter):
+    session.require_coherent_read()
+    owners = (session.branes, session.events, session.relations)
+    if not adapter.source_readers or not native_readers_match(
+        owners, adapter.source_readers, session._connection
+    ):
+        return NotImplemented
+    if type(sources) is not tuple or any(
+        type(source) is not ContextSourceSpan for source in sources
+    ):
+        raise ValueError("Context sources require an exact set of spans.")
+    if not sources:
+        return ()
+    if any(
+        len(value.encode("utf-8")) > 4000
+        for source in sources
+        for value in (source.source_id, source.source_revision, conversation_id)
+    ):
+        return NotImplemented
+    dialect = adapter.dialect
+    selectors = []
+    for source in sources:
+        selectors.extend(
+            (
+                RelationTargetWindow(
+                    "brane", source.source_id, ("core.conversation.has_message",), 2
+                ),
+                RelationMatch(
+                    "core.message.has_content_object",
+                    (
+                        RelationParticipant("message", "brane", source.source_id, 1),
+                        RelationParticipant("content", "object", source.source_revision, 2),
+                    ),
+                ),
+            )
+        )
+    ctes, parameters = relation_selection_parts(tuple(selectors), dialect)
+    if dialect == "sqlite":
+        # The per-source packing must consume the set once; flattening its
+        # window into each correlated aggregate repeats the entire graph join.
+        ctes = [
+            sql.replace("rel_set_selected AS (", "rel_set_selected AS MATERIALIZED (")
+            for sql in ctes
+        ]
+    # Group the two selectors by source once. An equality join on this keyed
+    # rowset avoids rescanning all selected relations for every message.
+    materialized = "MATERIALIZED " if dialect == "sqlite" else ""
+    ctes.append(
+        "source_links AS " + materialized + "(SELECT s.*,"
+        "FLOOR(s.selector_index/2.0) AS source_index FROM rel_set_selected s)"
+    )
+    source_cte, source_parameters = selector_table(
+        "sources",
+        [(i, source.source_id) for i, source in enumerate(sources)],
+        ("selector_index", "source_id"),
+        dialect=dialect,
+    )
+    ctes.append(source_cte)
+    parameters.update(source_parameters)
+    members = packed_rows(
+        tuple((name, "p." + name) for name in _PARTICIPANT),
+        "relation_participants p",
+        "p.relation_id=r.id",
+        dialect=dialect,
+    )
+    graph_fields = (
+        [(name, "r." + name) for name in _RELATION]
+        + [("event_" + name, "e." + name) for name in _EVENT]
+        + [
+            ("selector_index", "s.selector_index"),
+            ("ordinal", "s.ordinal"),
+            ("participant_rows", members),
+        ]
+    )
+    graphs = packed_rows(
+        tuple(graph_fields),
+        (
+            "source_links s "
+            + ("CROSS JOIN" if dialect == "sqlite" else "JOIN")
+            + " relations r ON r.id=s.id LEFT JOIN events e ON e.id=r.source_event_id"
+        ),
+        "b.brane_type='core.message' AND s.source_index=i.selector_index",
+        dialect=dialect,
+    )
+    query = (
+        "WITH "
+        + ",".join(ctes)
+        + " SELECT i.selector_index,"
+        + ",".join("b." + name + " AS message_" + name for name in _BRANE)
+        + ","
+        + ",".join("e." + name + " AS creation_" + name for name in _EVENT)
+        + ","
+        + graphs
+        + " AS source_relations FROM rel_set_sources i "
+        "LEFT JOIN branes b ON b.id=i.source_id "
+        "LEFT JOIN events e ON e.id=b.source_event_id AND b.brane_type='core.message' "
+        "ORDER BY i.selector_index"
+    )
+    records = _read(session._connection, query, parameters, dialect=dialect, bound=len(sources))
+    if len(records) != len(sources):
+        raise TransactionScopeError("Context source set differs from its selectors.")
+    result, events, relations = [], {}, {}
+
+    def event(row, prefix):
+        if row[prefix + "id"] is None:
+            return None
+        values = tuple(row[prefix + name] for name in _EVENT)
+        if values not in events:
+            events[values] = event_decoder(dialect)(dict(zip(_EVENT, values, strict=True)))
+        return events[values]
+
+    for index, row in enumerate(records):
+        if row["selector_index"] != index:
+            raise TransactionScopeError("Context source set order is invalid.")
+        message = (
+            None
+            if row["message_id"] is None
+            else Brane(**{name: row["message_" + name] for name in _BRANE})
+        )
+        groups = ({}, {})
+        for graph in unpack(row["source_relations"]):
+            selector, ordinal = graph["selector_index"] - 2 * index, graph["ordinal"]
+            if (
+                type(selector) is not int
+                or selector not in (0, 1)
+                or type(ordinal) is not int
+                or ordinal < 1
+                or ordinal in groups[selector]
+            ):
+                raise TransactionScopeError("Context source relation order is invalid.")
+            members = sorted(unpack(graph["participant_rows"]), key=lambda item: item["position"])
+            key = tuple(graph[name] for name in _RELATION) + tuple(
+                tuple(item[name] for name in _PARTICIPANT) for item in members
+            )
+            if key not in relations:
+                relations[key] = Relation(
+                    **{name: graph[name] for name in _RELATION},
+                    participants=tuple(RelationParticipant(**item) for item in members),
+                )
+            groups[selector][ordinal] = relations[key], event(graph, "event_")
+        for group in groups:
+            if sorted(group) != list(range(1, len(group) + 1)):
+                raise TransactionScopeError("Context source relation window is incomplete.")
+        result.append(
+            ContextMessageGraphFacts(
+                message,
+                event(row, "creation_"),
+                *(tuple(group[key] for key in sorted(group)) for group in groups),
+            )
+        )
+    return tuple(result)

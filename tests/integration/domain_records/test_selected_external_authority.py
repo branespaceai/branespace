@@ -454,6 +454,31 @@ class SelectedExternalAuthorityContract:
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_authority_inventory_borrows_one_read_and_mounted_declarations(self):
+        from branespace.app.services.extensions.domain_records import catalog
+
+        self.prepare_external()
+        ceremony = self.authority._ceremony
+        ceremony._storage()
+        phase = type(self.storage).phase_session
+        phases = []
+
+        def acquire(owner, *args, **kwargs):
+            phases.append(owner)
+            return phase(owner, *args, **kwargs)
+
+        with (
+            patch.object(type(self.storage), "phase_session", acquire),
+            patch.object(catalog, "discover_source_plugins", side_effect=AssertionError("rediscovery")),
+            patch.object(authority, "select_core_storage", side_effect=AssertionError("reselection")),
+        ):
+            result = ceremony.list()
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0].modes[0].ready)
+        self.assertEqual(phases, [self.storage])
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.vault.reads, [])
+
     def test_public_inspection_and_provider_dispatch_release_selected_native_leases(self):
         from branespace.data_layer.transactions.connections import ConnectionOwner
 

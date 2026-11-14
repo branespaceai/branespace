@@ -102,7 +102,7 @@ class FunctionToolPresenterLockOrderTests(unittest.TestCase):
                 lambda: self.f.owner.decide(self.f.proof(current))
             )
         self.assertEqual(approved.payload["state"], "approved")
-        self.assertEqual(self.f.owner._store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assertEqual(self.f.owner._read_approval(approved.payload["approval_id"]), approved)
         self.f.assert_no_tool_move()
 
     def test_launch_registration_waits_for_runtime_without_holding_presenter(self):

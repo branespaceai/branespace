@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolAuthorityCatalogExpired,
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityToolsChanged,
@@ -15,6 +16,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_grant_revie
     FunctionToolGrantReviews,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
+    SequentialAgentRunCompositionPresetEndpointCatalogExpired,
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointToolsChanged,
@@ -98,6 +100,10 @@ def _errors():
     except FunctionToolAuthorityToolsChanged:
         raise SequentialAgentRunCompositionPresetEndpointToolsChanged(
             "profile_tools_changed"
+        ) from None
+    except FunctionToolAuthorityCatalogExpired:
+        raise SequentialAgentRunCompositionPresetEndpointCatalogExpired(
+            "profile_catalog_expired"
         ) from None
     except FunctionToolAuthorityConflict:
         raise SequentialAgentRunCompositionPresetEndpointConflict(

@@ -8,6 +8,7 @@ import {
 } from "../../pluginViews/PluginWorkspaceView";
 import { UiTooltip } from "../../ui/UiPrimitives";
 import type { WorkspaceTabScrollState } from "../navigation/workspaceNavigation";
+import { archiveShortcutAriaKeys, archiveShortcutLabel } from "../navigation/archiveShortcut";
 import {
   sessionIdForView,
   sessionSummaryForView,
@@ -248,7 +249,10 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
                   onSelect={() => { pendingAction = () => void options.renameSessionView(props.viewId); }}>Rename</DropdownMenu.Item>
                 <DropdownMenu.Item class="br-menu-item"
                   aria-label={`Archive ${props.title} and preserve its history`} disabled={options.sessionChanging()}
-                  onSelect={() => { pendingAction = () => void options.archiveSessionView(props.viewId); }}>Archive</DropdownMenu.Item>
+                  aria-keyshortcuts={props.active ? archiveShortcutAriaKeys() : undefined}
+                  onSelect={() => { pendingAction = () => void options.archiveSessionView(props.viewId); }}>
+                  <span>Archive</span><Show when={props.active}><kbd aria-hidden="true">{archiveShortcutLabel()}</kbd></Show>
+                </DropdownMenu.Item>
               </>}>
                 <DropdownMenu.Item class="br-menu-item"
                   onSelect={() => options.closePluginView(props.viewId)}>Close view</DropdownMenu.Item>

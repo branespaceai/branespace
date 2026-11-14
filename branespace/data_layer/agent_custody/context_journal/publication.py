@@ -13,17 +13,20 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_BRANE,
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_INPUT_RECORDED,
+    CONTEXT_OPERATION_STARTED,
     CONTEXT_OPERATION_STATUS,
     CONTEXT_SUMMARY_BRANE,
     CONTEXT_TERMINAL_PHASES,
-    CONTEXT_UNIT_RECORDED,
-    GENERATION_UNIT,
     OPERATION_CONTEXT_GENERATION,
     SUMMARY_CONTENT,
     SUMMARY_CONTENT_SCHEMA,
     SUMMARY_COVERAGE,
     SUMMARY_INPUT,
     context_operation_status,
+)
+from branespace.kernel.domain.model_context.record_deltas import (
+    generation_namespace,
+    generation_rows,
 )
 from branespace.kernel.ports.models.context_journal import (
     ContextPublicationCommand,
@@ -33,6 +36,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from .progress import _require_operation
 from .publication_graph import PublicationGraph
+from .publication_units import publication_record
 
 
 @dataclass(frozen=True)
@@ -41,12 +45,20 @@ class _Acquisition:
     request: ContextPublicationRequest
     progress: CompactionProgress
     checkpoint: object
+    namespace: str
+    ancestors: tuple
+    units: tuple
 
 
 def _phase(session, scope):
     phase = session.transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase or phase.session is not session
-            or scope is None or phase.scope is not scope or session.transactions._scope is not scope):
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session is not session
+        or scope is None
+        or phase.scope is not scope
+        or session.transactions._scope is not scope
+    ):
         raise TransactionScopeError("Context publication requires its original admitted writer.")
     return phase
 
@@ -62,13 +74,35 @@ def prepare_publication(session, request, *, scope):
         if hasattr(phase, "_context_publication"):
             raise TransactionScopeError("Context publication acquisition was already used.")
         _require_operation(session, request, operation_id=request.operation_id)
-        previous = context_operation_status(session.events.list_events_by_type(
-            event_types=(CONTEXT_OPERATION_STATUS,), operation_id=request.operation_id,
-        ), request.operation_id)
+        previous = context_operation_status(
+            session.events.list_events_by_type(
+                event_types=(CONTEXT_OPERATION_STATUS,),
+                operation_id=request.operation_id,
+            ),
+            request.operation_id,
+        )
         if previous is None or previous.phase.value in CONTEXT_TERMINAL_PHASES:
             raise ContextBudgetError("context operation cannot publish")
+        starts = session.events.list_events_by_type(
+            event_types=(CONTEXT_OPERATION_STARTED,),
+            operation_id=request.operation_id,
+        )
+        if (
+            len(starts) != 1
+            or starts[0].source != CONTEXT_EVENT_SOURCE
+            or starts[0].payload.get("conversation_id") != request.conversation_id
+        ):
+            raise ContextBudgetError("Context publication start is invalid.")
+        namespace = generation_namespace(starts[0].payload)
+        ancestors = session.events.read_context_record_window(
+            namespace=namespace,
+            event_type=CONTEXT_GENERATION_PUBLISHED,
+        )
+        units = () if not ancestors else tuple(generation_rows(ancestors[0], window=ancestors))
         phase.require_unchanged(scope, phase._initial)
-        phase._context_publication = _Acquisition(phase, request, previous, phase._initial)
+        phase._context_publication = _Acquisition(
+            phase, request, previous, phase._initial, namespace, ancestors, units
+        )
     except BaseException:
         phase.close()
         raise
@@ -93,7 +127,7 @@ def apply_publication(session, command, *, scope, dialect):
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
-        result = _write(fixed, command, acquisition.progress, dialect=dialect)
+        result = _write(fixed, command, acquisition, dialect=dialect)
         session._require_read_participants()
         witness = fixed.witness()
         fixed.close()
@@ -110,7 +144,8 @@ def apply_publication(session, command, *, scope, dialect):
         session.transactions._storage_phase = admitted
 
 
-def _write(phase, command, previous, *, dialect):
+def _write(phase, command, acquisition, *, dialect):
+    previous = acquisition.progress
     graph = PublicationGraph(phase, command, dialect)
     operation_id = command.request.operation_id
     summaries = dict(command.existing_summaries)
@@ -121,49 +156,102 @@ def _write(phase, command, previous, *, dialect):
     for derived in command.summaries:
         summary = derived.unit
         summary_id = graph.owned_brane(CONTEXT_SUMMARY_BRANE)
-        stored = phase.session.structured_content.publish(brane_id=summary_id, schema_id=SUMMARY_CONTENT_SCHEMA,
-            content=native_request_bytes({"text": derived.text}), scope=phase.scope)
-        graph.link(SUMMARY_CONTENT, ("summary", "brane", summary_id), ("content", "object", str(stored.object_id)))
+        stored = phase.session.structured_content.publish(
+            brane_id=summary_id,
+            schema_id=SUMMARY_CONTENT_SCHEMA,
+            content=native_request_bytes({"text": derived.text}),
+            scope=phase.scope,
+        )
+        graph.link(
+            SUMMARY_CONTENT,
+            ("summary", "brane", summary_id),
+            ("content", "object", str(stored.object_id)),
+        )
         for index, item in enumerate(derived.inputs):
             parent = summaries.get(item.handle) if item.role == "summary" else None
             if item.role == "summary" and parent is None:
                 raise ContextBudgetError("summary parent unavailable")
-            for source_position, source in enumerate((None,) if parent is not None else item.sources):
-                event = append(CONTEXT_INPUT_RECORDED, {"summary_id": summary_id, "position": index,
-                    "source_position": source_position, "role": item.role, "content_digest": item.content_digest,
-                    "parent_summary_id": parent, "source": None if source is None else asdict(source)})
-                graph.link(SUMMARY_INPUT, ("summary", "brane", summary_id),
-                    ("input", "brane", parent or source.source_id), ("position", "event", event.id))
+            for source_position, source in enumerate(
+                (None,) if parent is not None else item.sources
+            ):
+                event = append(
+                    CONTEXT_INPUT_RECORDED,
+                    {
+                        "summary_id": summary_id,
+                        "position": index,
+                        "source_position": source_position,
+                        "role": item.role,
+                        "content_digest": item.content_digest,
+                        "parent_summary_id": parent,
+                        "source": None if source is None else asdict(source),
+                    },
+                )
+                graph.link(
+                    SUMMARY_INPUT,
+                    ("summary", "brane", summary_id),
+                    ("input", "brane", parent or source.source_id),
+                    ("position", "event", event.id),
+                )
         for index, source in enumerate(summary.sources):
-            event = append(CONTEXT_COVERAGE_RECORDED, {"summary_id": summary_id, "position": index, **asdict(source)})
-            graph.link(SUMMARY_COVERAGE, ("summary", "brane", summary_id),
-                ("source", "brane", source.source_id), ("coverage", "event", event.id))
+            event = append(
+                CONTEXT_COVERAGE_RECORDED,
+                {"summary_id": summary_id, "position": index, **asdict(source)},
+            )
+            graph.link(
+                SUMMARY_COVERAGE,
+                ("summary", "brane", summary_id),
+                ("source", "brane", source.source_id),
+                ("coverage", "event", event.id),
+            )
         summaries[summary.handle] = summary_id
     generation_id = graph.owned_brane(CONTEXT_GENERATION_BRANE)
     for index, source in enumerate(command.omitted_sources):
-        append("kernel.context.source.omitted", {"generation_id": generation_id, "position": index,
-            "reason": "recent_history_strategy", **asdict(source)})
-    for index, item in enumerate(command.units):
-        parent = summaries.get(item.handle) if item.role == "summary" else None
-        if item.role == "summary" and parent is None:
-            raise ContextBudgetError("generation summary unavailable")
-        for source_index, source in enumerate(item.sources):
-            event = append(CONTEXT_UNIT_RECORDED, {"generation_id": generation_id, "position": index,
-                "source_position": source_index, "handle": item.handle, "role": item.role,
-                "compactable": item.compactable, "splittable": item.splittable,
-                "content_digest": item.content_digest, "summary_id": parent, **asdict(source)})
-            graph.link(GENERATION_UNIT, ("generation", "brane", generation_id),
-                ("unit", "brane", parent or source.source_id), ("position", "event", event.id))
-    graph.link(OPERATION_CONTEXT_GENERATION, ("operation", "brane", operation_id),
-               ("generation", "brane", generation_id))
+        append(
+            "kernel.context.source.omitted",
+            {
+                "generation_id": generation_id,
+                "position": index,
+                "reason": "recent_history_strategy",
+                **asdict(source),
+            },
+        )
+    record = publication_record(command, summaries, acquisition)
+    graph.link(
+        OPERATION_CONTEXT_GENERATION,
+        ("operation", "brane", operation_id),
+        ("generation", "brane", generation_id),
+    )
     graph.flush()
     measurement = command.measurement
-    append(CONTEXT_GENERATION_PUBLISHED, {"generation_id": generation_id,
-        "request_digest": measurement.request_digest, "input_tokens": measurement.input_tokens,
-        "count_kind": measurement.kind.value, "budget_commitment": command.budget_commitment,
-        "unit_count": len(command.units), "summary_count": len(command.summaries)})
-    completion = CompactionProgress(operation_id, CompactionPhase.COMPLETED,
-        input_tokens=previous.input_tokens, prepared_tokens=measurement.input_tokens, count_kind=measurement.kind)
-    event = append(CONTEXT_OPERATION_STATUS, {key: value for key, value in asdict(completion).items()
-                                            if key != "revision" and value is not None})
+    append(
+        CONTEXT_GENERATION_PUBLISHED,
+        {
+            "generation_id": generation_id,
+            "request_digest": measurement.request_digest,
+            "input_tokens": measurement.input_tokens,
+            "count_kind": measurement.kind.value,
+            "budget_commitment": command.budget_commitment,
+            "unit_count": len(command.units),
+            "summary_count": len(command.summaries),
+            "conversation_id": command.request.conversation_id,
+            "parent_operation_id": acquisition.namespace,
+            "record": record,
+            "has_summary_units": any(unit.role == "summary" for unit in command.units),
+        },
+    )
+    completion = CompactionProgress(
+        operation_id,
+        CompactionPhase.COMPLETED,
+        input_tokens=previous.input_tokens,
+        prepared_tokens=measurement.input_tokens,
+        count_kind=measurement.kind,
+    )
+    event = append(
+        CONTEXT_OPERATION_STATUS,
+        {
+            key: value
+            for key, value in asdict(completion).items()
+            if key != "revision" and value is not None
+        },
+    )
     return generation_id, summaries, replace(completion, revision=event.sequence)

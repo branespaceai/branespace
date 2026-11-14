@@ -12,6 +12,7 @@ from branespace.data_layer.sqlserver.governance.permissions.projection import (
     coordinate_key,
 )
 from branespace.data_layer.sqlserver.governance.permissions.queries import (
+    _event_coordinate_match,
     _field,
     current_scoped_fact,
     latest_fact,
@@ -330,6 +331,7 @@ def current_grant_query_parts(grant, *, known_head=None):
     event_query = (
         "SELECT sequence,event_type,source,payload_json FROM events "
         "WHERE event_type IN (%(operation_granted)s,%(operation_revoked)s) AND "
+        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_") + " AND "
         + " AND ".join(
             "CONVERT(varbinary(max),"
             + _field(name)

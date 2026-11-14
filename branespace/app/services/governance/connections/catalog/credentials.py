@@ -6,6 +6,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_observed_runtime_sources,
     _borrow_published_runtime_sources,
 )
 from branespace.app.services.governance.connections.catalog.authority import (
@@ -125,6 +126,9 @@ def require_catalog_bearer_current(context):
 
 
 def _require_oauth_bearer_current(context):
+    current = _coherent_oauth_bearer_current(context)
+    if current is not NotImplemented:
+        return current
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         _resolve_catalog_dispatch_snapshot,
     )
@@ -189,8 +193,71 @@ def _require_oauth_bearer_current(context):
     return current
 
 
+def _coherent_oauth_bearer_current(context):
+    """Join one callback's unchanged host validators in one fresh native cut.
+
+    Every credential/response callback still reacquires its own facts. Nothing
+    is retained across vault, provider or transport entry, and native cleanup
+    finishes before pure participant comparison or credential release.
+    """
+    from branespace.app.services.governance.authorizations.lifecycle.readiness import (
+        _resolve_catalog_dispatch_snapshot,
+    )
+
+    from .saved_observations import _original_source_pipeline, public_materializers_original
+
+    owner, requirement = context._owner, context._requirement
+    authority, selection = owner._authority, requirement.selection
+    if (requirement.generation._publication_metadata is None
+            or not _original_source_pipeline(owner) or not public_materializers_original()):
+        return NotImplemented
+    with (
+        authority._lock, authority._options._lock,
+        _borrow_observed_runtime_sources(
+            home=authority._home, plugin_source_roots=authority._roots,
+            mounted_runtime=authority._mounted, runtime=requirement.generation,
+        ) as observed
+    ):
+        if observed.source_inputs is None:
+            return NotImplemented
+        with owner._provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.require_observed_history(observed.history)
+            changes = storage.preparation_changes.read(cursor=observed.cursor, runtime_only=True)
+            authority._options._revalidate_selection(
+                selection, requirement.generation, _storage_session=storage,
+                _source_inputs=observed.source_inputs,
+            )
+            current = storage.catalog_operations.get(context._record.payload["operation_id"])
+            if current is None or current.record != context._record:
+                raise ValueError("catalog_bearer_unavailable")
+            current, oauth = _resolve_catalog_dispatch_snapshot(
+                storage=storage, home=authority._home, roots=authority._roots,
+                mounted=authority._mounted, selection=selection, expected=current,
+                source_inputs=observed.source_inputs,
+            )
+            saved = authority._options._require_saved_selection(selection, _storage_session=storage)
+        with observed.namespace_observation(changes) as namespace:
+            participants = authority._prepare_catalog_participants(
+                selection, requirement.generation, _source_inputs=observed.source_inputs,
+                _namespace_observation=namespace,
+            )
+        scope, grant, _ = authority._catalog_scope_from_participants(
+            selection, requirement.generation, participants, oauth=oauth, recipient=None
+        )
+        if (scope != requirement.authority or grant != requirement.grant
+                or saved != requirement.saved_selection):
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+        observed.require_current()
+    _revalidate_exact_provider_runtime_route(
+        runtime_snapshot=requirement.generation, seal=context._route
+    )
+    context._require_live()
+    return current
+
+
 def _read_bearer(context):
-    require_catalog_bearer_current(context)
+    # McpBearerResponseCustody admits this fixed callback immediately before
+    # entry. The OAuth vault still checks freshly before and after its read.
     selected = context._requirement.selection
     if context._record.payload["credential_fences"]["credential_revision"] is not None:
         from branespace.app.services.governance.authorizations.custody.credentials import (

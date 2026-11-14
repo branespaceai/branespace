@@ -85,6 +85,16 @@ should use the shared adapters and clean up their bindings on disposal.
 
 ## Dialogs and wizards
 
+Conversation approvals use the shared compact `UiApprovalPanel`: the current
+request and its one-time Allow/Deny actions lead, with complete arguments and
+destination available in a bounded scroll area. Computer commands and working
+directories stay visible. The Kobalte **Approval details** disclosure holds
+fingerprints, expiry, and optional remembered-consent choices with their scope
+explanation. Opening it grants nothing. Status-read failures identify the affected
+check and offer read-only recovery; they are not additional approval requests.
+Retire setup observation after verified handoff to operation observers, and keep
+independent pending reviews and uncertain decisions truthful.
+
 All Shell dialogs share the Kobalte dialog frame, spacing, modal behavior,
 keyboard handling, and circular close control. About and All Settings differ
 in size and content, not in their basic interaction language.
@@ -94,6 +104,11 @@ its refresh icon there, with a tooltip. Do not create another toolbar row for
 one utility. Keep header height modest and give the content the available space.
 Long content scrolls without clipping actions or overlays. Preserve correct
 focus return when a menu opens a dialog and when nested dialogs close.
+
+PDF previews open fitted to the available width, with the page scrolling inside
+the dialog. Keep zoom out, the current percentage, zoom in and Fit to width in
+the header using shared icon buttons and tooltips. Manual zoom survives page
+navigation; reopening starts at fit to width, which follows window resizing.
 
 Profile access review keeps Review, Allow permissions, and return actions in the
 shared dialog footer, outside the scrolling permission list. Show the current
@@ -174,6 +189,10 @@ Ongoing work tabs. Notifications are a durable local inbox, not transient toasts
 or an event log. Opening the dialog does not mark notices read. Read and dismiss
 are explicit actions; dismissed notices remain available in history. These
 actions never approve an operation or resolve an operational failure.
+Routine index updates are internal maintenance and do not publish inbox notices.
+Their progress and completion remain in existing owner records and inspection;
+failures needing attention still use operational reporting. Avoid success messages
+that ask users to attend to ordinary upkeep of the semantic world.
 
 Unread notices use the standard neutral Kobalte `Badge` on both the System
 button and its Notification Center item; hide the badge when the known count is
@@ -204,9 +223,23 @@ unavailable or stale information from an empty result. Notification counts do
 not contribute to the operational-failure badge or change Normal/Alternate law.
 
 Operational status belongs in System. Show a green check for a complete healthy
-status and a red error indication for reported issues. A prominent red count
-badge inside the System button draws attention to unresolved issues; it is
-absent in normal law. An unavailable status must not imply a healthy result.
+status and a red error indication for reported issues. The count badge inside
+the System button counts undismissed issues needing attention. Dismissal removes
+that issue from the badge and default list; dismissing all removes the badge.
+Remember exact dismissed revisions in this browser for the connected Core
+history, including after reload. Show dismissed keeps them inspectable and
+restorable. New or updated issues need attention again. The dialog distinguishes
+attention and dismissed counts; the underlying unresolved total and Normal/Alternate
+status still describe recovery, independently of dismissal. Reuse the existing
+status check and projection revision; unchanged checks do not rescan all pages.
+An unavailable status must not imply a healthy result.
+An unacknowledged reporting gap remains an actionable notice with explicit review.
+Once Core confirms its acknowledgement, replace the banner with collapsed Reporting
+history. Keep the historical limitation, audit details and diagnostic copy action
+available there, and explain that no further action is needed for that notice.
+Derive this presentation from the existing durable acknowledgement so it survives
+reload without a second dismissal preference or extra requests. New gaps still
+require review; acknowledging old coverage never resolves current operational issues.
 The status window's info tooltip can briefly explain its purpose and Airbus
 fly-by-wire inspiration. Avoid generic warnings that every installed plugin
 has not been tested. Normal law concerns the defined operational projection;
@@ -225,6 +258,11 @@ Main session tabs are an intentional exception to standard Tabs styling:
   dynamic width effect. Respect reduced motion on every device.
 - Use `DropdownMenu` for its menu. Do not show a “Session options” tooltip on
   this particular control; retain its accessible name.
+- Show the active conversation's archive shortcut beside Archive: **⇧⌘A** on
+  macOS, **Ctrl+Shift+A** on Windows/Linux. The shortcut archives immediately
+  through the ordinary session command and selects the next view; history stays
+  restorable. Ignore key repeats, composition input, open dialogs/menus, and
+  unavailable command authority. Menu-driven archiving retains confirmation.
 
 Other Tabs retain the standard UIKit treatment.
 
@@ -375,6 +413,12 @@ preserves failure history and explains that a new attempt may repeat model work.
 - Put contextual warnings immediately above the relevant composer, centered
   horizontally. Include the primary recovery action inside the warning and
   navigate to the correct settings sub-tab. A plain error label is insufficient.
+- Routine tool-catalog expiry stays quiet. Send uses its existing tool check,
+  with compact “Checking tools…” feedback while preparing. Show the attention
+  panel for required permissions, changed tools, required inputs or failed
+  preparation; an expired read must not erase an unresolved problem. Loading,
+  typing and idle time add no discovery or polling, and Send reuses any pending
+  permission read instead of starting a duplicate.
 - Profile authorization uses one collapsible “Authorization required” panel
   containing the explanation and a primary filled authorization action. Avoid
   a second nested panel. Authorizing must not imply submitting a conversation.
@@ -420,10 +464,11 @@ preserves failure history and explains that a new attempt may repeat model work.
   immediately actionable warnings. Presentation never authorizes another request.
 - Distinguish incomplete coverage from a failed check. Exact owner-reported
   query contention, indexing in progress, or proved source refresh pending
-  belongs in the existing Related disclosure or reader coverage controls with
-  an explicit refresh action, including when no related items are available.
-  Keep successful sources visible; do not turn pending sources into a composer
-  warning or silently claim complete coverage. A mixed response does not permit
+  belongs in the spatial Related disclosure or related-card footer, with an
+  explicit refresh action. Routine updates never add a status strip or an empty
+  result count at or above the composer, including with no results or collapsed
+  particles. Keep successful sources visible and preserve incomplete coverage
+  without claiming it is complete. A mixed response does not permit
   automatic repetition of its already dispatched queries. Generic query failures
   use the quiet details control and explicit refresh; offer Review indexing
   only when an owner-defined indexing problem actually requires attention.
@@ -670,12 +715,18 @@ one) is the inspector's one explicit action, never a side effect of a click.
 The Related list is a horizontal dock of compact items linked to their
 particles, so hovering on either side previews the same thing.
 
-The non-spatial related cards use theme surfaces, compact type headers, and a
-28-pixel UIKit/Kobalte ellipsis menu in the top-right corner. Keep the content
+The non-spatial related cards use one continuous theme surface, compact type
+headers, and a 28-pixel UIKit/Kobalte ellipsis menu in the top-right corner.
+Message text, thumbnails and file tiles sit directly on that surface without
+inset background panels, in both light and dark skins. Keep the content
 preview readable without repeating its lead, with quick usefulness feedback
-below. Message menus open the source conversation and exact attached-image
-previews. Safe-raster thumbnails lead image-bearing cards and preserve the whole
-image. Related user attachments require Core-proved first appearance; inherited
+below. Clicking a message's text opens its source conversation at that exact
+message. Thumbnails and file tiles are separate keyboard-accessible buttons:
+they open the existing file preview dialog in place, without navigating, and
+return focus when closed. Message menus offer the same actions. Safe-raster
+thumbnails lead image-bearing cards and preserve the whole image; other files
+use compact named tiles, with content loaded only on explicit preview. Related
+user attachments require Core-proved first appearance; inherited
 or unproved context images are omitted. Menus close when a card is hidden,
 removed, stale, or its workspace becomes inactive. Interactive app cards use the
 same menu for expansion, closing and access revocation, retain their frames,
@@ -689,28 +740,43 @@ the width toggle is available only in the inline non-spatial presentation.
 
 The reader's related-card grid uses a compact left rail for entering spatial
 mode, creating records, revealing feedback-hidden items, and adjusting relevance.
+Its New record action uses the shared UIKit/Kobalte dropdown: a plus-icon trigger
+and one compact top-level item per plugin with current create declarations.
+Each plugin opens a submenu containing its own create actions. Group by plugin
+identity and display the installed plugin name; reuse the Shell's loaded inventory.
+Both menu levels use portalled popups bounded to the viewport and standard hover,
+keyboard and focus behavior. Selecting an action opens the existing create form;
+closing it returns focus to the New record trigger.
 The rail remains visible in empty, loading, and manually collapsed states.
 Its top Show/Hide particles toggle returns the card area's space to the conversation
 without discarding loaded cards, mini-app state, or the local relevance threshold.
 Showing particles restores automatic presentation; hiding them stays local to the
 view through background refreshes and spatial-mode round trips. Before the first
 real results, the toggle explains that particles will appear automatically.
-Pending-source and recovery controls remain reachable above the composer while
-the particle field is collapsed.
+Only actionable recovery controls belong above the composer while the particle
+field is collapsed. Routine indexing and source updates remain in the related-items
+presentation and never add a composer strip.
 The related-items info button stays in the left rail directly below the relevance
 slider, including while the particle field is collapsed. Its tooltip and details
 dialog remain available without adding a row above the composer.
 A compact circular indicator reports active relevance work, with a status tooltip
 available on hover and keyboard focus. Use indeterminate progress while the owner
 does not supply numeric completion; do not invent a percentage.
-Controls have accessible names and tooltips; the count and load-more action stay
-at the bottom of the cards. The UIKit/Kobalte **Minimum relevance** slider is
+Controls have accessible names and tooltips. At the bottom of the cards, keep one
+compact, left-aligned footer: a short result count, a details control, and small
+refresh/load-more icon buttons only when those actions apply. Hide exhausted
+pagination instead of showing a disabled “all shown” button; return focus to the
+count when the final load-more control disappears. Keep an inline “Incomplete”
+label while source checks remain pending. The details control opens a UIKit dialog
+with the full loaded/matching counts, unscored-item explanation and pending-source
+coverage. Opening details does not initiate reads or refreshes.
+The UIKit/Kobalte **Minimum relevance** slider is
 vertical, increases upward, and exposes its current value in a tooltip on hover
 or keyboard focus. It starts at **0.64**, is local to that view, and
 filters loaded cards immediately without querying, reloading, or changing Agent
 context. Only explicitly declared cosine evidence qualifies; ordinal ranks and
 feedback-adjusted priorities are not cosine values. Retain cards with missing or
-unqualified contributions and state their count in the footer. With several
+unqualified contributions and state their count in the footer's details. With several
 qualified contributions, retain a card if any reaches the cutoff; never average
 scores or reorder results. Preserve the slider and explicit loading of more
 results when no loaded card matches. This filter does not alter the full spatial

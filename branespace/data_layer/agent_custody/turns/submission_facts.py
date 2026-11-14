@@ -137,20 +137,6 @@ class _Writer:
         return apply_personal_submission(self.session, command, scope=scope, adapter=self.adapter)
 
 
-def selected_submission_writer(provider, session):
-    """Use only the already loaded original provider's explicit adapter pin."""
-    for dialect, suffix in (("sqlite", ".agents.conversation_turns.provider"),
-            *((kind, ".agents.composition.provider") for kind in
-              ("postgresql", "mysql", "oracle", "sqlserver"))):
-        module = modules.get("branespace.data_layer." + dialect + suffix)
-        adapter = None if module is None else vars(module).get("_PERSONAL_SUBMISSION")
-        provider_pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
-        if (type(adapter) is SubmissionAdapter and provider_pin is not None
-                and type(provider) is provider_pin[0]):
-            return adapter.bind(session)
-    return None
-
-
 def require_phase(session, scope):
     phase = session.transactions._storage_phase
     if (type(phase) is not StorageObservationPhase or phase.session is not session

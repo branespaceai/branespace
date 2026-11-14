@@ -684,8 +684,14 @@ def application_work_observer(apps, *, window):
             rows = original_read(*args, **kwargs)
             if window() is not None:
                 counts["fact_acquisitions"] += 1
+                # Fresh preparation-feed rows are currentness metadata, not
+                # repeated identity/grant payload materialization. Report both.
+                counts["preparation_rows"] += sum(
+                    row["record_role"].startswith("confirmed_preparation_") for row in rows
+                )
                 counts["fact_payload_rows"] += sum(
-                    not row["record_role"].startswith(("retention_", "storage_")) for row in rows
+                    not row["record_role"].startswith(
+                        ("retention_", "storage_", "confirmed_preparation_")) for row in rows
                 )
             return rows
 

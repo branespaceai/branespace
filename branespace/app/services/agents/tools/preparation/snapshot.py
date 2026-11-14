@@ -584,6 +584,94 @@ def _same_tree(left, left_nodes, right, right_nodes):
     return True
 
 
+class _Matcher(_Encoder):
+    """Compare one live graph without allocating another encoded snapshot.
+
+    The witness supplies the closed vocabulary. Each call still traverses the
+    caller's values, checks exact types and operational identities, and accounts
+    for the same unique-object, byte and depth budgets as the encoder. Nothing
+    is retained between comparisons.
+    """
+
+    def __init__(self, leaves, nodes, *, limits):
+        super().__init__(leaves, limits=limits)
+        self.witness_nodes = nodes
+
+    def matches(self, tree, value, depth=0):
+        self.nodes += 1
+        self.depth = max(self.depth, depth)
+        if depth > self.limits[2] or self.nodes > self.limits[0]:
+            raise _ProfileMetadataUnavailable()
+        if tree[0] != "node":
+            return self._matches_value(tree, value, depth)
+        key = id(value)
+        if key in self.active:
+            raise _ProfileMetadataUnavailable()
+        prior = self.memo.get(key)
+        if prior is not None:
+            return prior[0] is value and _same_tree(
+                tree, self.witness_nodes, prior[1], self.witness_nodes,
+            )
+        self.memo[key] = (value, tree)
+        self.active.add(key)
+        try:
+            return self._matches_value(self.witness_nodes[tree[1]], value, depth)
+        finally:
+            self.active.remove(key)
+
+    def _matches_value(self, tree, value, depth):
+        kind, cls = tree[0], type(value)
+        if kind == "scalar":
+            return cls is tree[1] and (
+                value is None or self._scalar(value, cls) == tree
+            )
+        if kind == "identity":
+            return value is self.leaves[tree[1]][0]
+        if kind == "enum":
+            return cls is tree[1] and self.matches(tree[2], value.value, depth + 1)
+        if kind == "path":
+            return cls is PosixPath and self.matches(tree[1], str(value), depth + 1)
+        if kind == "array":
+            if cls is not FrozenJsonArray:
+                return False
+            values = object.__getattribute__(value, "_values")
+            return type(values) is tuple and self.matches(tree[1], values, depth + 1)
+        if cls is not tree[1]:
+            return False
+        if kind == "dto":
+            for name, expected in tree[2]:
+                if name == "__recipe_identity__":
+                    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_values import (
+                        _worker_recipe_identity,
+                    )
+
+                    actual = _worker_recipe_identity(value)
+                else:
+                    actual = object.__getattribute__(value, name)
+                if not self.matches(expected, actual, depth + 1):
+                    return False
+            return True
+        if cls is MappingProxyType:
+            backing = gc.get_referents(value)
+            if len(backing) != 1 or type(backing[0]) is not dict:
+                return False
+        if len(value) != len(tree[2]) or len(value) > self.limits[0] - self.nodes:
+            return False
+        if kind == "mapping":
+            if any(type(key) is not str for key in value):
+                return False
+            return all(
+                self.matches(expected_key, key, depth + 1)
+                and self.matches(expected_value, item, depth + 1)
+                for (expected_key, expected_value), (key, item)
+                in zip(tree[2], value.items(), strict=True)
+            )
+        return all(
+            self.matches(expected, item, depth + 1)
+            for expected, item in zip(tree[2], value, strict=True)
+        )
+
+
 def _require_roots(values):
     if len(values) != 8:
         raise _ProfileMetadataUnavailable()
@@ -624,17 +712,13 @@ class _ProfileMetadataSnapshot(tuple):
 
     def require_integrity(self):
         try:
-            encoder = _Encoder(self._leaves, limits=self[3])
+            matcher = _Matcher(self._leaves, self._nodes, limits=self[3])
             for value, witness in self._leaves:
-                current = encoder.descriptor(value, 0)
-                if witness is None and current is None:
+                if witness is None:
                     continue
-                if not _same_tree(
-                    ("dto", type(value), witness),
-                    self._nodes,
-                    ("dto", type(value), current),
-                    encoder.table,
-                ):
+                # Descriptor fields were encoded at depth zero. Compare the
+                # live leaves directly instead of allocating a second graph.
+                if not matcher._matches_value(("dto", type(value), witness), value, -1):
                     raise _ProfileMetadataUnavailable()
         except AttributeError, KeyError, TypeError, ValueError, RecursionError:
             raise _ProfileMetadataUnavailable() from None
@@ -667,9 +751,8 @@ class _ProfileMetadataSnapshot(tuple):
         try:
             self.require_integrity()
             _require_roots(values)
-            encoder = _Encoder(self._leaves, limits=self[3])
-            current = encoder.encode(values)
-            if not _same_tree(self._tree, self._nodes, current, encoder.table):
+            matcher = _Matcher(self._leaves, self._nodes, limits=self[3])
+            if not matcher.matches(self._tree, values):
                 raise _ProfileMetadataUnavailable()
         except AttributeError, KeyError, TypeError, ValueError, RecursionError:
             raise _ProfileMetadataUnavailable() from None

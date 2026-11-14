@@ -99,6 +99,35 @@ class PreparedSequentialMemoryChildAuthority:
     requirements: tuple[PreparedSequentialMemoryChildAuthorityRequirement, ...]
 
 
+def _captured_memory_child_requirements(*, memory_plugin_id, recall, observe):
+    """Copy complete admitted child targets for initial capture, never authority.
+
+    Legacy plans without both targets retain ordinary configured derivation.
+    The capture owner still validates the live pair and its exact canonical
+    child grants. Grant review must construct its independent currentness owner.
+    """
+    from branespace.app.services.memory.operation_coordination.plans.models import (
+        PreparedMemoryObservePlan,
+        PreparedMemoryRecallPlan,
+    )
+
+    if type(recall) is not PreparedMemoryRecallPlan or type(observe) is not PreparedMemoryObservePlan:
+        raise SequentialMemoryChildAuthorityUnavailable("Memory child plans are unavailable.")
+    recall.__post_init__()
+    observe.__post_init__()
+    if len(recall.participants) != 1 or len(observe.participants) != 1:
+        raise SequentialMemoryChildAuthorityUnavailable("Memory child plans are unavailable.")
+    dependency = observe.participants[0].selection.dependency
+    retention = dependency.retention_inference
+    embedding = dependency.document_embedding or recall.participants[0].selection.dependency.query_embedding
+    if retention is None or embedding is None:
+        return None
+    requirements = (_retention_requirement(retention), _embedding_requirement(embedding))
+    if any(child.caller_plugin_id != memory_plugin_id for child in requirements):
+        raise SequentialMemoryChildAuthorityUnavailable("Memory child caller changed.")
+    return PreparedSequentialMemoryChildAuthority(memory_plugin_id, requirements)
+
+
 def prepare_sequential_memory_child_authority(
     *,
     app_home: Path,

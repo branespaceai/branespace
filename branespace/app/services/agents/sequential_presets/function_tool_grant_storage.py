@@ -34,6 +34,7 @@ def original_initial_authority_dispatch(authority=None):
 
 def initialize_requirements(
     owner, profile, computer, memory, monotonic, binding, *, storage_session=None, readiness=None,
+    initial_capture=False,
 ):
     """Initialize one grant owner from the exact binding, preserving ordinary derivation."""
     from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
@@ -61,10 +62,25 @@ def initialize_requirements(
     owner._profile, owner._computer, owner._memory = profile, computer, memory
     owner._binding = binding
     try:
-        owner._memory_child_currentness = owner._prepare_memory_children()
-        owner._memory_children = (
-            None if owner._memory_child_currentness is None else owner._memory_child_currentness.authority
-        )
+        if initial_capture and memory is not None:
+            from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
+                _captured_memory_child_requirements,
+            )
+
+            owner._memory_children = _captured_memory_child_requirements(
+                memory_plugin_id=binding.payload["memory_plugin_id"],
+                recall=memory._recall_admitted.plan, observe=memory._observe_admitted.plan,
+            )
+        if owner._memory_children is None:
+            owner._memory_child_currentness = owner._prepare_memory_children()
+            owner._memory_children = (
+                None if owner._memory_child_currentness is None
+                else owner._memory_child_currentness.authority
+            )
+        # Captured requirements grant no review/mutation authority: without a
+        # child-currentness owner, _require_current refuses those operations.
+        # Initial capture separately admits the exact Memory child grants and
+        # complete live consent before releasing its facts.
         owner._requirements = owner._derive(
             **({} if storage_session is None else {"storage_session": storage_session}),
             **({} if readiness is None else {"_readiness": readiness}),

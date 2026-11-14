@@ -2,6 +2,7 @@
 
 import hashlib
 from contextlib import contextmanager
+from dataclasses import replace
 from uuid import UUID
 
 from branespace.app.services.agents.sessions.personal.storage import (
@@ -10,6 +11,7 @@ from branespace.app.services.agents.sessions.personal.storage import (
 )
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    ACTIVE_INPUT_STATES,
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
     PendingInput,
@@ -55,16 +57,17 @@ class PendingInputs:
             self.execution.close()
 
     @contextmanager
-    def transaction(self, *, readonly=False):
-        with self.content_transaction(readonly=readonly) as (_context, store):
+    def transaction(self, *, readonly=False, wait_for_locks=True):
+        with self.content_transaction(readonly=readonly, wait_for_locks=wait_for_locks) as (_context, store):
             yield store
 
     @contextmanager
-    def content_transaction(self, *, readonly=False):
+    def content_transaction(self, *, readonly=False, wait_for_locks=True):
         """Bind private records and their content to one selected snapshot/writer."""
         if self._closed:
             raise PendingInputConflict("Pending input service is closed.")
-        with personal_turn_session(self.execution, readonly=readonly) as context:
+        with personal_turn_session(self.execution, readonly=readonly, wait_for_locks=wait_for_locks,
+                                   admitted_writer=True) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
                     yield context, reader
@@ -97,8 +100,10 @@ class PendingInputs:
             raise PendingInputConflict("Pending input exceeds its size limit.")
         return raw
 
-    def snapshot(self, session_id):
+    def snapshot(self, session_id, *, require_surface=None):
         with self.content_transaction(readonly=True) as (context, store):
+            if require_surface is not None:
+                require_surface(context.session)
             facts = store.snapshot_facts(session_id)
             _, changes, pause = self._reconciliation(facts)
             if not changes and pause is None:
@@ -106,6 +111,8 @@ class PendingInputs:
         # The observed need to reconcile is not permission to apply stale facts.
         # Reopen the writer and derive every transition from its current snapshot.
         with self.content_transaction() as (context, store):
+            if require_surface is not None:
+                require_surface(context.session)
             facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
             return self._snapshot(context, store, facts)
 
@@ -131,7 +138,8 @@ class PendingInputs:
             ],
         )
 
-    def enqueue(self, *, session_id, input_id, mode, command, target_turn_id=None):
+    def enqueue(self, *, session_id, input_id, mode, command, target_turn_id=None,
+                _return_snapshot=False):
         if str(UUID(input_id)) != input_id or mode not in {"queue", "steer"}:
             raise PendingInputConflict("Invalid pending input identity or mode.")
         submission = command["submission"]
@@ -168,13 +176,15 @@ class PendingInputs:
         ).hexdigest()
         raw = self._content(command)
         with self.content_transaction() as (context, store):
-            session = store.latest_turn(session_id)
+            facts = store.snapshot_facts(session_id)
+            session = facts.session
             previous = store.get(input_id)
             if previous is not None:
                 if previous.session_id != session_id or previous.request_digest != digest:
                     raise PendingInputConflict("This request identity was already used.")
-                return previous
-            records = self._reconcile(store, session)
+                return self._enqueue_result(context, store, previous, _return_snapshot, facts=facts)
+            facts = self._reconcile_facts(store, facts)
+            records = facts.inputs
             if len(records) >= MAX_PENDING_INPUTS:
                 raise PendingInputConflict("The queue is full (16 inputs).")
             if mode == "steer":
@@ -195,7 +205,16 @@ class PendingInputs:
                 ),
                 content=raw,
             )
+            facts = replace(facts, inputs=(*facts.inputs, record))
+            return self._enqueue_result(context, store, record, _return_snapshot, facts=facts)
+
+    def _enqueue_result(self, context, store, record, return_snapshot, *, facts):
+        if not return_snapshot:
             return record
+        # The HTTP response describes this acknowledged write. It does not
+        # need a second acquisition racing the independent handoff worker.
+        facts = self._reconcile_facts(store, facts)
+        return self._snapshot(context, store, facts)
 
     def _require_steering(self, store, session, target_turn_id, command):
         turn = None if target_turn_id is None else store.get_turn(target_turn_id)
@@ -342,8 +361,17 @@ class PendingInputs:
         return store.list(session.conversation_id) if changed else records
 
     def _reconcile_facts(self, store, facts):
-        changed, paused = self._apply_reconciliation(store, facts)
-        return store.snapshot_facts(facts.session.conversation_id) if changed or paused else facts
+        _, changes, pause = self._reconciliation(facts)
+        if not changes and pause is None:
+            return facts
+        replacements = {item.input_id: store.advance(item, **change) for item, change in changes}
+        inputs = tuple(replacements.get(item.input_id, item) for item in facts.inputs)
+        control = facts.control if pause is None else PersonalQueueControl(**store.set_control(
+            facts.session.conversation_id, expected_revision=pause["revision"], paused=True))
+        # These writes change inputs/control only. Turn and ownership facts stay
+        # inside this writer; each returned replacement is its canonical receipt.
+        return replace(facts, inputs=tuple(item for item in inputs if item.state in ACTIVE_INPUT_STATES),
+                       control=control)
 
     def _apply_reconciliation(self, store, facts):
         _, changes, pause = self._reconciliation(facts)
@@ -355,19 +383,39 @@ class PendingInputs:
             )
         return bool(changes), pause is not None
 
-    def claim(self, session_id):
-        with self.transaction() as store:
-            session = store.latest_turn(session_id)
-            items = self._reconcile(store, session)
-            if (
-                session.active_turn_id
-                or store.control(session_id)["paused"]
-                or store.active_route(session_id)
-                or any(r.state in {"dispatching", "running"} for r in items)
-            ):
-                return None
-            item = next((r for r in items if r.mode == "queue" and r.state == "pending"), None)
-            return None if item is None else store.advance(item, state="dispatching")
+    def claim(self, session_id, *, wait_for_locks=True, store=None):
+        if store is None:
+            with self.transaction(wait_for_locks=wait_for_locks) as current:
+                return self.claim(session_id, store=current)
+        # A routing settlement may already own this principal-bound writer.
+        # The store enforces its scope; no claim escapes before its owner commits.
+        facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
+        session, items = facts.session, facts.inputs
+        if (
+            session.active_turn_id
+            or facts.control.paused
+            or store.active_route(session_id)
+            or any(r.state in {"dispatching", "running"} for r in items)
+        ):
+            return None
+        item = next((r for r in items if r.mode == "queue" and r.state == "pending"), None)
+        return None if item is None else store.advance(item, state="dispatching")
+
+    def claim_work_available(self, session_id, *, store):
+        """Read-only scheduling hint; a later writer still reconciles and claims.
+
+        Active or paused conversations need no writer until a relevant fact
+        changes. Reconciliation and pause transitions themselves count as work.
+        """
+        facts = store.snapshot_facts(session_id)
+        items, changes, pause = self._reconciliation(facts)
+        if changes or pause is not None:
+            return True
+        if (facts.session.active_turn_id or facts.control.paused
+                or any(item.state in {"dispatching", "running"} for item in items)):
+            return False
+        return (any(item.mode == "queue" and item.state == "pending" for item in items)
+                and store.active_route(session_id) is None)
 
     def hold(self, item, reason):
         with self.transaction() as store:
@@ -386,11 +434,11 @@ class PendingInputs:
             if current.state == "dispatching":
                 store.advance(current, state="running", turn_id=turn_id)
 
-    def sessions(self):
-        with self.transaction(readonly=True) as store:
-            if store.ledger_is_empty():
-                return ()
-        with self.transaction() as store:
+    def sessions(self, *, wait_for_locks=True):
+        # Inventory's managed-origin validation requires the current writer.
+        # Do it once; a preliminary inventory read duplicates the same facts.
+        # The later claim still revalidates before accepting any work.
+        with self.transaction(wait_for_locks=wait_for_locks) as store:
             return store.sessions()
 
     def poll_sessions(self):
@@ -399,7 +447,7 @@ class PendingInputs:
             raise PendingInputConflict("Pending input service is closed.")
         if self.execution.provider.pending_input_work_available() is False:
             return ()
-        return self.sessions()
+        return self.sessions(wait_for_locks=False)
 
     def recover(self):
         # An unacknowledged handoff is not permission to execute again.

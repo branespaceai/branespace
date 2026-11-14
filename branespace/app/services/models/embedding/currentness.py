@@ -141,11 +141,14 @@ class _PublishedEmbeddingCurrentness:
                 yield
 
     def require_in_session(self, session):
+        from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
+            _MemoryProfileCallbackCurrentness,
+        )
         from branespace.app.services.models.provider_options.storage import (
             _PublishedModelCurrentness,
         )
 
-        if type(self.host_revalidate) is _PublishedModelCurrentness:
+        if type(self.host_revalidate) in (_PublishedModelCurrentness, _MemoryProfileCallbackCurrentness):
             if self.host_revalidate.runtime is not self.runtime:
                 raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
             self.host_revalidate.require_in_session(session)
@@ -161,11 +164,14 @@ class _PublishedEmbeddingCurrentness:
             self.route._metadata_observation.require_current(session, self.route)
 
     def after_read(self):
+        from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
+            _MemoryProfileCallbackCurrentness,
+        )
         from branespace.app.services.models.provider_options.storage import (
             _PublishedModelCurrentness,
         )
 
-        if type(self.host_revalidate) is _PublishedModelCurrentness:
+        if type(self.host_revalidate) in (_PublishedModelCurrentness, _MemoryProfileCallbackCurrentness):
             return
         if self.host_revalidate() is not None:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)

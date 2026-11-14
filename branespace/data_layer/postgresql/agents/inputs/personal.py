@@ -1,15 +1,25 @@
 """Local queue facts on one selected PostgreSQL snapshot or caller-owned writer."""
 
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from copy import copy
-from functools import wraps
+from functools import partial
 from itertools import groupby
 from threading import get_ident
 from uuid import UUID, uuid4, uuid5
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.inputs.inventory import (
+    candidate_inputs as worker_candidates,
+)
+from branespace.data_layer.agent_custody.inputs.personal_reads import (
+    PersonalInputReadAdapter,
+)
+from branespace.data_layer.agent_custody.inputs.personal_reads import (
+    native_operation as _native_operation,
+)
+from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
 from branespace.data_layer.postgresql.agents.inputs.personal_queries import _candidate_inputs, _rows
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
@@ -72,25 +82,6 @@ _PROFILES = tuple(
 )
 
 
-def _native_operation(method):
-    """Reuse immutable custody only inside one native call; never across calls."""
-
-    @wraps(method)
-    def invoke(self, *args, **kwargs):
-        outer = self._operation_admission
-        if outer is None:
-            current = self._require()
-            self._operation_admission = (current, set(), {})
-        try:
-            self._require()
-            return method(self, *args, **kwargs)
-        finally:
-            if outer is None:
-                self._operation_admission = None
-
-    return invoke
-
-
 class PostgreSQLPersonalPendingInputStore:
     def __init__(
         self,
@@ -112,6 +103,7 @@ class PostgreSQLPersonalPendingInputStore:
         models,
         require_readable,
         expected_history=None,
+        input_prefix=None,
     ):
         self._connection, self._transactions = connection, transactions
         self._personal_turns, self._conversations = personal_turns, conversations
@@ -136,6 +128,7 @@ class PostgreSQLPersonalPendingInputStore:
         self._steering = PostgreSQLSteeringInputContentStore(
             connection, transactions, content=content, require_readable=require_readable
         )
+        self._input_prefix = input_prefix
         self._expected_history = expected_history
         self._principal_scope = self._scope = None
         self._operation_admission = None
@@ -265,16 +258,11 @@ class PostgreSQLPersonalPendingInputStore:
         self._transactions.require_active_for_connection(self._scope, connection=self._connection)
 
     def _history_pair(self, event_type, key, identity):
-        if key not in {"input_id", "session_id"}:
-            raise PendingInputConflict("Invalid personal queue lookup.")
-        query = f"SELECT * FROM events WHERE event_type = %s AND payload_json::jsonb->>'{key}' COLLATE \"C\" = %s"
-        first = self._connection.execute(
-            query + " ORDER BY sequence LIMIT 1", (event_type, identity)
-        ).fetchone()
-        last = self._connection.execute(
-            query + " ORDER BY sequence DESC LIMIT 1", (event_type, identity)
-        ).fetchone()
-        return tuple(None if row is None else event_from_row(row) for row in (first, last))
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_history_pair
+
+        return read_history_pair(
+            self._connection, event_type, key, identity, dialect="postgresql", decode=event_from_row
+        )
 
     def _no_capture(self, input_id):
         capture = self._connection.execute(
@@ -318,6 +306,12 @@ class PostgreSQLPersonalPendingInputStore:
 
     @_native_operation
     def get(self, input_id):
+        if _INPUT_READS.eligible(self):
+            return _INPUT_READS.read(self, (input_id,))[0][0]
+        return self._get_scalar(input_id)
+
+    @_native_operation
+    def _get_scalar(self, input_id):
         self._require()
         validate_uuid("input_id", input_id)
         self._no_capture(input_id)
@@ -399,24 +393,9 @@ class PostgreSQLPersonalPendingInputStore:
 
     @_native_operation
     def list(self, session_id, *, active=True):
-        if self._deleted(session_id):
-            return ()
-        self._owner(session_id)
-        if type(active) is not bool:
-            raise PendingInputConflict("Invalid personal input inventory.")
-        records = []
-        for input_id in self._input_ids(session_id, active):
-            record = self.get(input_id)
-            if (
-                record is None
-                or record.session_id != session_id
-                or (active and record.state not in ACTIVE_INPUT_STATES)
-            ):
-                raise PendingInputConflict("Personal input inventory contradicts canonical facts.")
-            records.append(record)
-            if active and len(records) > MAX_PENDING_INPUTS:
-                raise PendingInputConflict("Personal queue exceeds its active input bound.")
-        return tuple(sorted(records, key=lambda record: (record.position, record.input_id)))
+        from branespace.data_layer.agent_custody.inputs.personal_reads import read_personal_list
+
+        return read_personal_list(self, session_id, active=active, adapter=_INPUT_READS)
 
     @_native_operation
     def snapshot_facts(self, session_id):
@@ -434,10 +413,36 @@ class PostgreSQLPersonalPendingInputStore:
         return record["ledger_empty"] is True
 
     @_native_operation
+    def has_work_candidates(self):
+        # Omission uses the same canonical lineage proof as the writer inventory.
+        with closing(
+            worker_candidates(
+                self,
+                partial(_candidate_inputs, self._connection, work_only=True),
+                dialect="postgresql",
+            )
+        ) as candidates:
+            for _ in candidates:
+                return True
+        return False
+
+    @_native_operation
     def sessions(self):
+        # Held intent has no automatic transition. Validate its entire lineage
+        # before omission; ordinary queue reads keep it visible for review.
         self._require()
         selected = set()
-        for input_id in _candidate_inputs(self._connection):
+        candidates = tuple(
+            worker_candidates(
+                self,
+                partial(_candidate_inputs, self._connection, work_only=True),
+                dialect="postgresql",
+            )
+        )
+        selected_set = _INPUT_READS.recovery_sessions(self, candidates)
+        if selected_set is not NotImplemented:
+            return selected_set
+        for input_id in candidates:
             validate_uuid("input_id", input_id)
             first, _ = self._history_pair(INPUT_EVENT, "input_id", input_id)
             if first is None:
@@ -451,7 +456,11 @@ class PostgreSQLPersonalPendingInputStore:
                 raise PendingInputConflict("Recovery ownership projection is unavailable.")
             if owner != self._principal_scope:
                 continue
-            capture = self._managed.get_capture(session_id, input_id, scope=self._scope)
+            if self._readonly:
+                self._no_capture(input_id)
+                capture = None
+            else:
+                capture = self._managed.get_capture(session_id, input_id, scope=self._scope)
             if capture is None:
                 record = self.get(input_id)
                 if record is None or record.state not in ACTIVE_INPUT_STATES:
@@ -463,9 +472,11 @@ class PostgreSQLPersonalPendingInputStore:
         """Classify canonical custody before consulting its mutable owner index."""
         validate_uuid("session_id", session_id)
         rows = self._connection.execute(
-            "SELECT * FROM events WHERE event_type = %s AND payload_json::jsonb->>'relation_type' "
+            "SELECT * FROM events WHERE " + recovery_locator("postgresql") + " IN (%s, '?') AND "
+            "event_type = %s AND payload_json::jsonb->>'relation_type' "
             "= %s AND payload_json::jsonb->'participants' @> %s::jsonb ORDER BY sequence LIMIT 2",
             (
+                session_id,
                 RELATION_CREATED_EVENT_TYPE,
                 RESOURCE_OWNERSHIP_RELATION_TYPE,
                 json.dumps([dict(role="resource", target_id=session_id)]),
@@ -568,28 +579,29 @@ class PostgreSQLPersonalPendingInputStore:
             reviewed_turn_id=reviewed_turn_id,
         )
         with self._atomic():
-            event = self._events.append(
-                event_type=CONTROL_EVENT,
-                source=INPUT_SOURCE,
-                actor_id="local.node.operator",
-                payload={**value, "history_id": self._require().history_id},
-            )
-            self._connection.execute(
-                "INSERT INTO conversation_input_controls "
-                "(session_id,revision,paused,reviewed_turn_id,latest_event_id,history_id) "
-                "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(history_id,session_id) DO UPDATE SET "
-                "revision=excluded.revision, "
-                "paused=excluded.paused, reviewed_turn_id=excluded.reviewed_turn_id, "
-                "latest_event_id=excluded.latest_event_id",
-                (
-                    session_id,
-                    value["revision"],
-                    paused,
-                    reviewed_turn_id,
-                    event.id,
-                    self._require().history_id,
-                ),
-            )
+            with repository_write(self, self._scope):
+                event = self._events.append(
+                    event_type=CONTROL_EVENT,
+                    source=INPUT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload={**value, "history_id": self._require().history_id},
+                )
+                self._connection.execute(
+                    "INSERT INTO conversation_input_controls "
+                    "(session_id,revision,paused,reviewed_turn_id,latest_event_id,history_id) "
+                    "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(history_id,session_id) DO UPDATE SET "
+                    "revision=excluded.revision, "
+                    "paused=excluded.paused, reviewed_turn_id=excluded.reviewed_turn_id, "
+                    "latest_event_id=excluded.latest_event_id",
+                    (
+                        session_id,
+                        value["revision"],
+                        paused,
+                        reviewed_turn_id,
+                        event.id,
+                        self._require().history_id,
+                    ),
+                )
             return self.control(session_id)
 
     @_native_operation
@@ -648,7 +660,9 @@ class PostgreSQLPersonalPendingInputStore:
                     self._branes.create_brane(
                         brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
                     )
-                    self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+                    self._create_relation(
+                        record.input_id, "conversation", record.session_id, event.id
+                    )
             if content is not None:
                 if record.mode == "steer":
                     self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
@@ -863,22 +877,19 @@ class PostgreSQLPersonalPendingInputStore:
             "latest_event_id",
             "payload_json",
         )
-        # Materialize each decoded identity once. Re-evaluating JSON identity
-        # for every joined receipt made retained-history polling quadratic.
+        # Select every session membership, then seek each complete lifecycle.
         query = (
-            "WITH facts AS MATERIALIZED (SELECT events.*, payload_json::jsonb->>'attempt_id' "
-            'COLLATE "C" AS candidate_attempt_id '
-            "FROM events WHERE event_type = %s), candidates AS ("
-            "SELECT candidate_attempt_id AS attempt_id FROM facts WHERE "
-            "payload_json::jsonb->>'session_id' COLLATE \"C\" = %s "
+            "WITH candidates AS (SELECT payload_json::jsonb->>'attempt_id' COLLATE \"C\" AS attempt_id FROM events "
+            "WHERE event_type = %s AND payload_json::jsonb->>'session_id' COLLATE \"C\" = %s "
             "UNION SELECT attempt_id FROM conversation_routing_attempts WHERE conversation_id = %s) "
             "SELECT c.attempt_id AS candidate_id, e.*, "
             + ", ".join("p." + field + " AS projected_" + field for field in fields)
-            + " FROM candidates c LEFT JOIN facts e ON e.candidate_attempt_id = c.attempt_id "
+            + " FROM candidates c LEFT JOIN events e ON e.event_type = %s "
+            "AND e.payload_json::jsonb->>'attempt_id' COLLATE \"C\" = c.attempt_id "
             "LEFT JOIN conversation_routing_attempts p ON p.attempt_id = c.attempt_id "
             "ORDER BY c.attempt_id NULLS FIRST, e.sequence"
         )
-        arguments = (ROUTING_ATTEMPT_EVENT, session_id, session_id)
+        arguments = (ROUTING_ATTEMPT_EVENT, session_id, session_id, ROUTING_ATTEMPT_EVENT)
         active = []
         with self._connection.cursor(name="personal_routes_" + uuid4().hex) as cursor:
             cursor.execute(query, arguments)
@@ -968,3 +979,8 @@ def _route_facts(events):
         return require_routing_attempt_facts(events)
     except TypeError, ValueError, RoutingAttemptConflict:
         raise PendingInputConflict("Personal route lineage is unavailable.") from None
+
+
+_INPUT_READS = PersonalInputReadAdapter(
+    PostgreSQLPersonalPendingInputStore, "postgresql", event_from_row
+)

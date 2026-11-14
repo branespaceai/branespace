@@ -1,7 +1,7 @@
-import { requireExactRecord, requireString } from "../agents/agenticProjectionValidation";
+import { requireExactRecord, requireRecord, requireString } from "../agents/agenticProjectionValidation";
 import type {
   OperationalAction, OperationalActionResult, OperationalFailure,
-  OperationalHistoryPage, OperationalStatusSnapshot,
+  OperationalHistoryPage, OperationalStatusSnapshot, ReportingCoverage,
 } from "./types";
 
 function integer(value: unknown, minimum = 0): number {
@@ -80,18 +80,53 @@ export function parseOperationalFailure(value: unknown): OperationalFailure {
 }
 
 export function parseOperationalStatus(value: unknown): OperationalStatusSnapshot {
-  const item = requireExactRecord(value, ["mode", "unresolved_count", "observed_at", "failures", "next_cursor"]);
+  const record = requireRecord(value, "Operational status");
+  const hasCoverage = Object.hasOwn(record, "reporting_coverage");
+  const hasProjection = Object.hasOwn(record, "projection");
+  const item = requireExactRecord(value, ["mode", "unresolved_count", "observed_at", "failures", "next_cursor",
+    ...(hasCoverage ? ["reporting_coverage"] : []), ...(hasProjection ? ["projection"] : [])]);
+  let projection: OperationalStatusSnapshot["projection"];
+  if (hasProjection) {
+    const current = requireExactRecord(item.projection, ["history_id", "revision"]);
+    const historyId = text(current.history_id, 64);
+    if (!/^[0-9a-f]{64}$/.test(historyId)) throw new TypeError("Operational history is invalid.");
+    projection = { historyId, revision: integer(current.revision) };
+  }
+  const reportingCoverage = hasCoverage ? parseReportingCoverage(item.reporting_coverage) : undefined;
   const count = integer(item.unresolved_count);
   const failures = array(item.failures, 50).map(parseOperationalFailure);
-  if ((item.mode !== "normal" && item.mode !== "alternate") ||
-      (item.mode === "normal") !== (count === 0) || count < failures.length ||
+  if ((item.mode !== "normal" && item.mode !== "alternate" && item.mode !== "incomplete") ||
+      (item.mode === "incomplete") !== (reportingCoverage?.acknowledged === false) ||
+      (item.mode !== "incomplete" && (item.mode === "normal") !== (count === 0)) || count < failures.length ||
       failures.some((entry) => entry.status === "resolved") ||
       new Set(failures.map((entry) => entry.id)).size !== failures.length) {
     throw new TypeError("Operational status is inconsistent.");
   }
   const nextCursor = cursor(item.next_cursor);
   if (count === 0 && nextCursor !== null) throw new TypeError("Operational status is incomplete.");
-  return { mode: item.mode, unresolvedCount: count, observedAt: timestamp(item.observed_at), failures, nextCursor };
+  return { mode: item.mode, unresolvedCount: count, observedAt: timestamp(item.observed_at), failures, nextCursor,
+    ...(reportingCoverage ? { reportingCoverage } : {}), ...(projection ? { projection } : {}) };
+}
+
+function parseReportingCoverage(value: unknown): ReportingCoverage {
+  const hasReference = Object.hasOwn(requireRecord(value, "Reporting coverage"), "report_reference");
+  const item = requireExactRecord(value, ["gap_id", "history_digest", "acknowledged", "acknowledged_at",
+    "acknowledgement_event_id", "stage", "report_digest", "diagnostics", ...(hasReference ? ["report_reference"] : [])]);
+  const digest = (value: unknown) => { const result = text(value, 64);
+    if (!/^[0-9a-f]{64}$/.test(result)) throw new TypeError("Reporting identity is invalid."); return result; };
+  if (typeof item.acknowledged !== "boolean" ||
+      item.acknowledged !== (item.acknowledged_at !== null) ||
+      item.acknowledged !== (item.acknowledgement_event_id !== null) ||
+      !["unknown", "capture", "observation", "resolution"].includes(item.stage as string)) {
+    throw new TypeError("Reporting coverage is inconsistent.");
+  }
+  const diagnostics = array(item.diagnostics, 3).map(item => text(item, 4096));
+  if (diagnostics.length !== 3) throw new TypeError("Reporting diagnostics are incomplete.");
+  return { gapId: digest(item.gap_id), historyDigest: digest(item.history_digest),
+    acknowledged: item.acknowledged, acknowledgedAt: item.acknowledged_at === null ? null : timestamp(item.acknowledged_at),
+    acknowledgementEventId: item.acknowledgement_event_id === null ? null : text(item.acknowledgement_event_id, 255),
+    stage: item.stage as ReportingCoverage["stage"], reportDigest: item.report_digest === null ? null : digest(item.report_digest),
+    reportReference: !hasReference || item.report_reference === null ? null : text(item.report_reference, 128), diagnostics };
 }
 
 export function parseOperationalHistory(value: unknown): OperationalHistoryPage {

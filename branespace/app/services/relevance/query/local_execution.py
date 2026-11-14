@@ -56,6 +56,7 @@ from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
 from .coordinator import RelevanceLanePreparationState
 from .preparation_values import _LaneUnavailable
+from .response_validation import RelevanceQueryOperationAuthority
 
 
 class RelevanceHostLocalExecutionUnavailable(RuntimeError):
@@ -115,7 +116,9 @@ def resolve_host_local_query_projection(
     resolver: RelevanceHostLocalExecutionBindingResolver | None,
     maintenance_pending: RelevanceHostLocalMaintenancePendingResolver | None = None,
     storage,
-) -> RelevanceHostLocalQueryProjection:
+    selected_resolver=None,
+    selected_storage=None,
+) -> RelevanceHostLocalQueryProjection | None:
     """Resolve one coherent host-local readiness view before binding execution."""
     facts = discovered.scope_facts
     coordinate = None if facts is None else facts.host_source_coordinate
@@ -125,7 +128,9 @@ def resolve_host_local_query_projection(
     # Promotion can retire the build between these reads. Observe quarantine,
     # promoted generation and build from one snapshot; later binding checks
     # still fence current authority and generation before releasing results.
-    with projection_storage_snapshot(storage=storage) as current:
+    binding = None
+    with (projection_storage_snapshot(storage=storage) if selected_storage is None
+          else nullcontext(selected_storage)) as current:
         store = current.projections
         if (
             store.get_outcome_unknown_for_source(
@@ -138,6 +143,17 @@ def resolve_host_local_query_projection(
             raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
         promoted = store.get_promoted_for_route(maintenance_route)
         building = store.get_build_for_route(maintenance_route)
+        if (selected_resolver is not None and promoted is not None
+                and promoted.checkpoint.indexed_through_revision == coordinate.corpus_revision):
+            candidate = coordinate.with_maintenance_authority_scope_digest(
+                promoted.authorization.payload["maintenance_authority_scope_digest"])
+            if promoted_record_matches_route(promoted, sealed_route=sealed_route, coordinate=candidate):
+                binding = selected_resolver(
+                    sealed_route=sealed_route, source_coordinate=candidate,
+                    promoted_record=promoted, selected_storage=current,
+                )
+    if selected_storage is not None and binding is None:
+        return None
     lagging = promoted is not None and (
         promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
     )
@@ -166,11 +182,12 @@ def resolve_host_local_query_projection(
         ),
     ):
         raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
-    binding = resolver(
-        sealed_route=sealed_route,
-        source_coordinate=coordinate,
-        promoted_record=promoted,
-    )
+    if binding is None:
+        binding = resolver(
+            sealed_route=sealed_route,
+            source_coordinate=coordinate,
+            promoted_record=promoted,
+        )
     if type(binding) is not RelevanceQueryLocalExecutionBinding:
         raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
     if lagging:
@@ -251,6 +268,8 @@ def prepare_relevance_host_local_query_execution_binding(
     selected_storage_snapshot,
     revalidate_selected_storage_authority,
     revalidate_release_currentness: Callable[[], None],
+    revalidate_selected_currentness=None,
+    revalidate_combined_authority=None,
     semantic_facets: tuple = (),
     revalidate_recovery_currentness: Callable[[], None] | None = None,
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
@@ -281,21 +300,31 @@ def prepare_relevance_host_local_query_execution_binding(
             operation: RelevanceQueryOperationBindingContext,
             operation_authority_guard: Callable[[], bool],
         ) -> None:
-            _require_operation_authority(operation_authority_guard)
             _require_query_operation(
                 operation,
                 sealed_route=sealed_route,
                 source_coordinate=source_coordinate,
                 promoted_projection=promoted_projection,
             )
-            revalidate_operation_authority()
-            _require_operation_authority(operation_authority_guard)
+            # This host-owned metadata read invokes no provider or data
+            # callback. Check query authority after its possible wait, directly
+            # before use, rather than acquiring it twice around the same read.
+            if (type(operation_authority_guard) is RelevanceQueryOperationAuthority
+                    and revalidate_combined_authority is not None):
+                revalidate_combined_authority(operation_authority_guard.in_snapshot)
+                _require_operation_authority(operation_authority_guard.local)
+            else:
+                revalidate_operation_authority()
+                _require_operation_authority(operation_authority_guard)
 
         def open_database(
             operation: RelevanceQueryOperationBindingContext,
             operation_authority_guard: Callable[[], bool],
         ):
-            require_current(operation, operation_authority_guard)
+            _require_query_operation(
+                operation, sealed_route=sealed_route, source_coordinate=source_coordinate,
+                promoted_projection=promoted_projection,
+            )
             return SelectedProjectionQueryController(
                 operation=operation,
                 record=promoted_projection,
@@ -304,8 +333,28 @@ def prepare_relevance_host_local_query_execution_binding(
                 history=selected_storage_history,
                 open_snapshot=selected_storage_snapshot,
                 require_authority=lambda: require_current(operation, operation_authority_guard),
-                require_selected_authority=revalidate_selected_storage_authority,
+                # The selected snapshot checks maintenance authority before
+                # lending any view. Do not open a second maintenance snapshot
+                # immediately before it; retain the fresh post-cleanup fence.
+                require_entry_authority=lambda: require_query_authority(operation, operation_authority_guard),
+                require_selected_authority=lambda storage: require_selected_authority(
+                    storage, operation_authority_guard),
             )
+
+        def require_selected_authority(storage, guard):
+            revalidate_selected_storage_authority(storage)
+            if type(guard) is RelevanceQueryOperationAuthority:
+                _require_operation_authority(lambda: guard.in_snapshot(storage))
+
+        def require_query_authority(operation, operation_authority_guard):
+            _require_query_operation(
+                operation, sealed_route=sealed_route, source_coordinate=source_coordinate,
+                promoted_projection=promoted_projection,
+            )
+            _require_operation_authority(
+                operation_authority_guard.local
+                if type(operation_authority_guard) is RelevanceQueryOperationAuthority
+                else operation_authority_guard)
 
         def embed_query(
             operation: RelevanceQueryOperationBindingContext,
@@ -342,6 +391,7 @@ def prepare_relevance_host_local_query_execution_binding(
             open_projection_storage=open_database,
             embed_query=embed_query,
             revalidate_currentness=revalidate_release_currentness,
+            revalidate_selected_currentness=revalidate_selected_currentness,
             revalidate_recovery_currentness=revalidate_recovery_currentness,
             invocation_read_scope=invocation_read_scope,
         )

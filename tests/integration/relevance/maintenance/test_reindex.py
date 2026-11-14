@@ -72,12 +72,14 @@ class ReindexTests(unittest.TestCase):
         self.current_revision = 1
         self.compatible_promoted_generation = None
         self.service._planner = SimpleNamespace(
-            source_catalogs=lambda: ((self.source,), {}),
+            source_catalogs=lambda **_: ((self.source,), {}),
             source_is_fully_promoted=lambda **_: False,
+            prepare_reconciliation_inputs=lambda **values: self.prepare(storage=values["storage"]),
+            _authorization_from_inputs=lambda **values: values["inputs"],
             prepare_authorization_route=self.prepare,
             complete_authorization_route=lambda authorization, require_maintenance_authorization: (
-                require_maintenance_authorization(self.scope) or authorization
-            ),
+                require_maintenance_authorization(self.scope), authorization
+            )[1],
         )
         self.runtime = SimpleNamespace(service=self.service, wake=MagicMock())
         self.client = TestClient(
@@ -103,11 +105,14 @@ class ReindexTests(unittest.TestCase):
                 actor_id="synthetic.operator",
             )
 
-    def prepare(self, **_):
-        with self.service._database_sessions.readonly() as connection:
-            previous = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection
-            ).get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
+    def prepare(self, *, storage=None, **_):
+        if storage is not None:
+            previous = storage.projections.get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
+        else:
+            with self.service._database_sessions.readonly() as connection:
+                previous = SQLiteRelevanceHostProjectionCoordinationStore(
+                    connection
+                ).get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
         generation = (
             1 if previous is None else previous.authorization.target_generation.generation + 1
         )

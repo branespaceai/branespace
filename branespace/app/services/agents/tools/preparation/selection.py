@@ -6,6 +6,7 @@ are never accepted as save selectors, grants, or invocation authority.
 """
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import Any
 
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
@@ -48,7 +49,7 @@ def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def saved_tool_connection_ids(*, home, bindings, storage_provider) -> dict[str, str]:
+def saved_tool_connection_ids(*, home, bindings, storage_provider, storage_session=None) -> dict[str, str]:
     """Project exact historical targets without making saved intent depend on readiness.
 
     A changed/expired catalog must not hide the Profile that needs repair. An
@@ -59,7 +60,10 @@ def saved_tool_connection_ids(*, home, bindings, storage_provider) -> dict[str, 
     if not selected:
         return {}
     provider = connection_storage(storage_provider)
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (provider.session(readonly=True) if storage_session is None else nullcontext(storage_session)) as session, (
+        session.read_snapshot() if storage_session is None else nullcontext()
+    ):
+        session.require_coherent_read()
         return _historical_connections(session.catalog_operations, selected)
 
 

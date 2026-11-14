@@ -1,10 +1,12 @@
 import "./spatialSurfaceFixtures";
 import {
   describe,
+  beforeEach,
   expect,
   test,
   vi,
 } from "vitest";
+import * as spatialDom from "../presentation/dom";
 import { type AgenticSpatialSurfaceV3, type SpatialSemanticNeighborhood } from "../../../contracts/relevance/spatial";
 import {
   fakeCanvasContext,
@@ -21,6 +23,13 @@ import {
 
 describe("Spatial semantic surface interaction", () => {
   setupSpatialSurfaceFixtures();
+  beforeEach(() => {
+    // Preview admission follows layout; decoding retains its own fake timers.
+    vi.spyOn(spatialDom, "requestFrame").mockImplementation(callback => {
+      queueMicrotask(() => callback(performance.now()));
+      return 1;
+    });
+  });
 
   test("keeps higher-priority thumbnails when a lower-priority target reaches the live bound", async () => {
     vi.stubGlobal(

@@ -5,6 +5,14 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175/160: a preparation owner may
+explicitly supply bounded successful host-only Profile, roles, consent, saved-binding, catalog and
+resource-input observations under ADR-175's ten-second/dependency/deadline rule. This replaces repeated
+host-only revalidation to remove repeated storage acquisitions; effect authority is unchanged. Shared
+validators default to a fresh read; transaction-scoped checks and the fresh boundary list in ADR-175 are
+excluded. User wait and the model-request claim end reuse. Immutable publication metadata and
+content-addressed decoding may be retained without a permission decision.
+
 Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
 The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.
 
@@ -29,7 +37,7 @@ Current amendment metadata (owner-approved unless identified as a clarification)
 | 2026-09-26, clarification | Acknowledged result disclosure neither renews nor requires invocation readiness. Current source/model authority and pinned lineage remain mandatory. |
 | 2026-09-26, ADR-122/123/136 | Exact-material acquisition during contextual-tools v2 Runs preserves existing packages, initial-input grants and uncertain outcomes. |
 | 2026-09-24, ADR-138 | Current text selection includes failed/cancelled requests under fresh exact context authority. Historical scopes/events, unfinished-output exclusion and uncertain-effect recovery stay exact. |
-| 2026-09-22, ADR-123/147 | Prepared/current `agent.run` policy replaces the fixed 33-round limit, preserving plugin strategy, historical 33, packages and turn schemas. Computer allowance and delegation lifetime use policy ceilings without fixed 16/3600 maxima; positive exact values, deadlines, predicates, construction and consent/currentness remain mandatory. |
+| 2026-09-22, ADR-123/147 | The model-round policy amendment: prepared/current `agent.run` policy replaces the fixed 33-round limit, preserving plugin strategy, historical 33, packages and turn schemas. Computer allowance and delegation lifetime use policy ceilings without fixed 16/3600 maxima; positive exact values, deadlines, predicates, construction and consent/currentness remain mandatory. |
 | 2026-09-21, ADR-123/147/149/153 | Plugin declarations own Engine defaults/configuration; the compiled-settings exception and app-wide request template retire. Computer limits are policy ceilings; response construction retains separate generic custody. |
 
 Amended by ADR-153 on 2026-09-28: V4 result views optionally retain bounded presentation snapshots of successful secretless local typed tools. Raw results, transcripts, settlement and model-release authority are unchanged.
@@ -59,8 +67,8 @@ Amended 2026-09-16 on the owner's explicit instruction: attachments are optional
 
 Clarified 2026-09-16 for MCP result interoperability: bounded finite decimal results may be rendered losslessly as untrusted text; canonical values, public packages and effect authority retain their existing meaning.
 
-Amended by ADR-172 on 2026-10-04 only for plugin-owned calendar calculation, canonical occurrence
-admission and finite deferred local presentation. Execution, browser and per-effect authority remain exact.
+Amended by ADR-172 on 2026-10-04 only for plugin-owned calendar calculation, canonical occurrence admission
+and finite deferred local presentation. Execution, browser and per-effect authority remain exact.
 
 ## Context
 
@@ -84,55 +92,51 @@ This supersedes the instruction amendment's tool-unification exclusion only for 
 
 ### Explicit operator updates at model boundaries (2026-10-04)
 
-The host-owned function-tool model boundary may append bounded local operator
-updates for its exact conversation turn and Run as labelled user context after
-Engine-selected context, separate from instructions and proposal/result exchange.
-Original layout references stay exact. Content-free delivery events identify input
-branes and each consuming invocation; updates persist in operator order for later
-model calls. Delivery proves request inclusion, never model compliance or success.
+The host-owned function-tool model boundary may append bounded local operator updates for its exact
+conversation turn and Run as labelled user context after Engine-selected context, separate from instructions
+and proposal/result exchange. Original layout references stay exact. Content-free delivery events identify
+input branes and each consuming invocation; updates persist in operator order for later model calls. Delivery
+proves request inclusion, never model compliance or success.
 
-Support follows the execution contract, never an Engine/provider name; ordinary
-inference and unsupported harnesses offer queueing only. Updates cannot change
-Profile, model, grants, budget, tools, approvals or native transcript. Delivery at
-the next model boundary does not interrupt tools. Terminal reconciliation holds
-late unconsumed inputs for review. Existing bounded text context supports this
-without fake tool observations or changed worker callbacks. Instruction separation
-and effect discipline remain; the exact companion fixes overlay and lineage.
+Support follows the execution contract, never an Engine/provider name; ordinary inference and unsupported
+harnesses offer queueing only. Updates cannot change Profile, model, grants, budget, tools, approvals or
+native transcript. Delivery at the next model boundary does not interrupt tools. Terminal reconciliation holds
+late unconsumed inputs for review. Existing bounded text context supports this without fake tool observations
+or changed worker callbacks. Instruction separation and effect discipline remain; the exact companion fixes
+overlay and lineage.
 
 ### Explicit temporary debugger capture
 
-The local operator may enable bounded process-memory capture for one exact Profile revision.
-Future model callbacks, including a matching active Run, may passively copy validated portable requests
-independently of execution custody. Payloads never persist; content-free audit, package bytes, worker
-protocols, permissions, currentness, dispatch, settlement and replay stay unchanged. Copies expire, clear
-or vanish on shutdown/restart; capture failure cannot affect execution. Copies prove preparation only.
-Credentials, native wire data and artifact bytes are excluded; ordinary captured text may be private.
-Owner-validated facts support generic graph inspection: layers are not causal edges; unknown origins
-stay unknown. Temporary disclosure and memory cost buy inspection; implicit and durable tracing are excluded.
+The local operator may enable bounded process-memory capture for one exact Profile revision. Future model
+callbacks, including a matching active Run, may passively copy validated portable requests independently of
+execution custody. Payloads never persist; content-free audit, package bytes, worker protocols, permissions,
+currentness, dispatch, settlement and replay stay unchanged. Copies expire, clear or vanish on
+shutdown/restart; capture failure cannot affect execution. Copies prove preparation only. Credentials, native
+wire data and artifact bytes are excluded; ordinary captured text may be private. Owner-validated facts
+support generic graph inspection: layers are not causal edges; unknown origins stay unknown. Temporary
+disclosure and memory cost buy inspection; implicit and durable tracing are excluded.
 
 ### Exact material acquired during a Run
 
-The optional contextual-tools v2 SDK acquires one file from the selected computer.
-Its plugin owns native paths and bounded immutable snapshots, linked to a distinct
-same-release critical acquisition provider. Core validates that link, contract/release
-and policy; old profiles, undeclared sources, registry order and output confer no authority.
-Two separate trusted one-use reviews authorize exact path/resource/acquisition release,
-then canonical version/content and model destination. Read, execute and initial grants
-cannot replace disclosure; current leaf-model and Run grants remain conjunctive.
-Expiry, cancellation, presenter loss or drift blocks admission; reconnect cannot recreate
-approval. Raw paths and bytes remain outside durable approval records. The Move records
-a known read or preserves uncertainty; exact receipt readback precedes independent
-artifact-owner publication regardless of Run success. Only separately approved versions
-enter model Moves under current graph/digest/authority and unchanged encoding. Initial
-and acquired inputs share eight versions/16 MiB per Run. Engines get references and
-metadata, never storage access. Unknown dispatch or settlement stops without replay.
-Later reuse needs exact selection/current disclosure; historical selection digests and grants remain immutable.
+The optional contextual-tools v2 SDK acquires one file from the selected computer. Its plugin owns native
+paths and bounded immutable snapshots, linked to a distinct same-release critical acquisition provider. Core
+validates that link, contract/release and policy; old profiles, undeclared sources, registry order and output
+confer no authority. Two separate trusted one-use reviews authorize exact path/resource/acquisition release,
+then canonical version/content and model destination. Read, execute and initial grants cannot replace
+disclosure; current leaf-model and Run grants remain conjunctive. Expiry, cancellation, presenter loss or
+drift blocks admission; reconnect cannot recreate approval. Raw paths and bytes remain outside durable
+approval records. The Move records a known read or preserves uncertainty; exact receipt readback precedes
+independent artifact-owner publication regardless of Run success. Only separately approved versions enter
+model Moves under current graph/digest/authority and unchanged encoding. Initial and acquired inputs share
+eight versions/16 MiB per Run. Engines get references and metadata, never storage access. Unknown dispatch or
+settlement stops without replay. Later reuse needs exact selection/current disclosure; historical selection
+digests and grants remain immutable.
 
 Acquisition uses the existing computer, artifact, model and Run owners. Workspace scans, stdout
-reinterpretation, model-provider filesystem access and a general content-source registry are rejected;
-other sources need independently admitted contracts. Two reviews and custody replace coupling or
-implicit egress. The 2026-09-26/27 review retains this owner and companion, confines mechanics there,
-and sets the amended ADR review ceiling at 450 lines.
+reinterpretation, model-provider filesystem access and a general content-source registry are rejected; other
+sources need independently admitted contracts. Two reviews and custody replace coupling or implicit egress.
+The 2026-09-26/27 review retains this owner and companion, confines mechanics there, and sets the amended ADR
+review ceiling at 450 lines.
 
 ### Prepared configuration and change-driven validity
 
@@ -146,47 +150,40 @@ Reusable facts are detached immutable values. Memory owners, computer resources,
 
 ### Optional attachments without mode switching
 
-Contextual-tools v2 model and Agent contracts admit text-only turns and zero to
-eight accepted artifacts through one exact saved model contract. The host cannot
-fabricate context, switch providers/contracts, select a text fallback or borrow
-grants. Contextual v1's required-artifact semantics and bytes stay unchanged.
-Explicit replacement at the same Profile id requires fresh compatibility and the
-existing revision/nonterminal-turn fence. Provider/model/tool intent is preserved;
-new bindings/scopes need current grants. No consent or accepted Run migrates.
-Callbacks, Memory provenance, artifact custody and effects retain their fences.
-New declarations and exact permission admission avoid two implicit model modes;
-the existing companion fixes identities, bounds and replacement rules.
+Contextual-tools v2 model and Agent contracts admit text-only turns and zero to eight accepted artifacts
+through one exact saved model contract. The host cannot fabricate context, switch providers/contracts, select
+a text fallback or borrow grants. Contextual v1's required-artifact semantics and bytes stay unchanged.
+Explicit replacement at the same Profile id requires fresh compatibility and the existing
+revision/nonterminal-turn fence. Provider/model/tool intent is preserved; new bindings/scopes need current
+grants. No consent or accepted Run migrates. Callbacks, Memory provenance, artifact custody and effects retain
+their fences. New declarations and exact permission admission avoid two implicit model modes; the existing
+companion fixes identities, bounds and replacement rules.
 
 ### Capability policy, plugin settings and response-construction selection
 
-The combined request-default template and compiled Engine manager are retired.
-ADR-123 owns computer policy; Capability contracts renders owner schemas. Plugin
-declarations own defaults/overrides, rendered generically in System Modules.
-Editable guidance uses plugin settings, never Core field names or a prompt registry;
+The combined request-default template and compiled Engine manager are retired. ADR-123 owns computer policy;
+Capability contracts renders owner schemas. Plugin declarations own defaults/overrides, rendered generically
+in System Modules. Editable guidance uses plugin settings, never Core field names or a prompt registry;
 defaults/reset and current settings fences remain, without next-Runs-only exemptions or new authority.
-Response construction instead has separate generic run controls and event-backed
-custody, preserving order, repetitions, null/empty selection and independent
-review/permission. Atomic conversion preserves valid values and historical facts.
+Response construction instead has separate generic run controls and event-backed custody, preserving order,
+repetitions, null/empty selection and independent review/permission. Atomic conversion preserves valid values
+and historical facts.
 
-Send captures displayed values. Revision changes invalidate unsubmitted Shell
-review, not explicit caller requests, accepted turns or retained preparations.
-Current policy gates new admission; edits never rewrite grants or confer access.
-The companion fixes conversion, typed CAS, unknown writes and change-back rules.
+Send captures displayed values. Revision changes invalidate unsubmitted Shell review, not explicit caller
+requests, accepted turns or retained preparations. Current policy gates new admission; edits never rewrite
+grants or confer access. The companion fixes conversion, typed CAS, unknown writes and change-back rules.
 
 ### Model-round safety policy and plugin stopping preferences
 
-For function-tool profiles, `agent.run` policy owns maximum model rounds;
-Engine stopping strategy is separate. Initial/historical 33 remains; any positive
-exactly representable integer is admissible without an arbitrary operational cap.
-Other profiles and published 32 definition/proposal/invocation and 64 exchange
-capacities stay unchanged; policy never widens packages or truncates transcripts.
-Preparation signs the displayed policy. Admission atomically persists its exact
-snapshot in canonical `Job.created` with Job/Run creation before effects;
-historical absence means 33. Every model admission compares the next ordinal to
-captured and current ceilings under the transaction fence. Raising cannot enlarge
-a sealed Run; tightening preserves settlement. Accepted-turn variants stay exact.
-Plugin declarations own stopping preferences; the read-only captured-budget
-projection grants nothing. Core neither interprets Engine keys nor decides
+For function-tool profiles, `agent.run` policy owns maximum model rounds; Engine stopping strategy is
+separate. Initial/historical 33 remains; any positive exactly representable integer is admissible without an
+arbitrary operational cap. Other profiles and published 32 definition/proposal/invocation and 64 exchange
+capacities stay unchanged; policy never widens packages or truncates transcripts. Preparation signs the
+displayed policy. Admission atomically persists its exact snapshot in canonical `Job.created` with Job/Run
+creation before effects; historical absence means 33. Every model admission compares the next ordinal to
+captured and current ceilings under the transaction fence. Raising cannot enlarge a sealed Run; tightening
+preserves settlement. Accepted-turn variants stay exact. Plugin declarations own stopping preferences; the
+read-only captured-budget projection grants nothing. Core neither interprets Engine keys nor decides
 continuation. The companion fixes custody and prepared/current Setting/Job checks.
 
 ### A finite broker selected by a saved Profile
@@ -203,11 +200,11 @@ tool/model snapshot, exact predecessor revision, current stable computer selecti
 using that revision. Existing events, grants, accepted turns and execution packages are never rewritten or
 widened. Startup does not upgrade presets; customized onboarding profiles cease automatic reconciliation.
 Clarification on 2026-09-12: expiring editor snapshots do not erase the user's selected intent. The host may
-project non-authorizing comparison digests for exact tool/account identity and reviewed binding content.
-An editor may carry an already selected, unchanged binding into a fresh snapshot; changed or unavailable
-bindings require explicit review or removal. Only current snapshot binding IDs enter the existing save
-command. Comparison metadata never restores catalog custody, performs discovery, grants access, or substitutes
-for save/Run currentness. The companion fixes the excluded freshness and ordering fields.
+project non-authorizing comparison digests for exact tool/account identity and reviewed binding content. An
+editor may carry an already selected, unchanged binding into a fresh snapshot; changed or unavailable bindings
+require explicit review or removal. Only current snapshot binding IDs enter the existing save command.
+Comparison metadata never restores catalog custody, performs discovery, grants access, or substitutes for
+save/Run currentness. The companion fixes the excluded freshness and ordering fields.
 
 Empty tool selection is valid. Planning, execution and verification remain Engine-owned; this amendment
 changes no child-agent execution boundary and authorizes no multi-agent claim. ADR-162 presenter rules and
@@ -273,35 +270,32 @@ snapshot-fenced. A connection owner contributes an inert source facet; custom so
 with exact connection relations and revision CAS. Source, registration, then selection are acyclic
 commitments.
 
-Remote registration and source replay remain exact inert, release-bound commitments.
-Publication creates no selection or operation context, connection or credential
-access. OAuth selectors alone cannot establish registration eligibility. Source
-and gateway selections preserve event-backed revision CAS, exact endpoints,
-existing connection identity and no ambient writer. Only the fixed source-only
-catalog caller gets its narrow exception. The one-operation remote connection
-context exposes only its sealed protocol methods, never a general resolver,
-vault, transport or cross-plugin import. The existing companion retains the
-2026-09-07/08 registration, replay, recipient and dispatch-marker mechanics.
+Remote registration and source replay remain exact inert, release-bound commitments. Publication creates no
+selection or operation context, connection or credential access. OAuth selectors alone cannot establish
+registration eligibility. Source and gateway selections preserve event-backed revision CAS, exact endpoints,
+existing connection identity and no ambient writer. Only the fixed source-only catalog caller gets its narrow
+exception. The one-operation remote connection context exposes only its sealed protocol methods, never a
+general resolver, vault, transport or cross-plugin import. The existing companion retains the 2026-09-07/08
+registration, replay, recipient and dispatch-marker mechanics.
 
 ### Generic typed execution contexts
 
-Optional `execution_context` admits arbitrary plugin-defined schemas under exact
-packages and policy. Its host-created context supplies typed completion and finite
-prepared host services; zero services are valid. Business behavior remains in plugins.
-The Engine remains caller and grant holder. Before Run creation, preparation commits
-the descriptor and each service's authority fingerprint into the saved binding/leaf scope.
-Services own their schemas/authority; Core composes without an ambient name/payload
-invoker. Registered risk/effect/egress floors, current grants and argument approval remain
-conjunctive. Actual selected authority, not optional connections, determines access/egress.
+Optional `execution_context` admits arbitrary plugin-defined schemas under exact packages and policy. Its
+host-created context supplies typed completion and finite prepared host services; zero services are valid.
+Business behavior remains in plugins. The Engine remains caller and grant holder. Before Run creation,
+preparation commits the descriptor and each service's authority fingerprint into the saved binding/leaf scope.
+Services own their schemas/authority; Core composes without an ambient name/payload invoker. Registered
+risk/effect/egress floors, current grants and argument approval remain conjunctive. Actual selected authority,
+not optional connections, determines access/egress.
 
 For core-local records, settings revision is not source identity. The owner may retain a legacy fingerprint only by reconstructing it from canonical settings history with identical mode, release, declarations and finite operation scope. Original bindings and approvals stay unchanged; current grants and dispatch guards remain mandatory. This admits no external-source compatibility, changed scopes or arbitrary stale fingerprints.
 
-`context.complete` acknowledges one invocation, without early settlement, independent
-effect proof or containment. Host service evidence takes precedence: uncertainty cannot
-become known or a confirmed effect become `no_effect`. Missing/malformed receipts and
-post-dispatch exceptions preserve uncertainty; invalid results erase no effect or replay fence.
-The bounded, thread-affine, nonserializable context is revoked before settlement. Closing
-neither cancels dispatch nor restores custody on restart; the companion fixes monotone rules.
+`context.complete` acknowledges one invocation, without early settlement, independent effect proof or
+containment. Host service evidence takes precedence: uncertainty cannot become known or a confirmed effect
+become `no_effect`. Missing/malformed receipts and post-dispatch exceptions preserve uncertainty; invalid
+results erase no effect or replay fence. The bounded, thread-affine, nonserializable context is revoked before
+settlement. Closing neither cancels dispatch nor restores custody on restart; the companion fixes monotone
+rules.
 
 The optional same-plugin record service retains ADR-150/154 schema, revision, authority and effects without exposing a database, writer, secret or locator. Read-only/OAuth paths and historical bytes remain unchanged.
 Neither a Core adapter for every business tool nor result prose as effect proof is admitted; explicit acknowledgements and bounded preparation replace implicit success or authority.
@@ -311,8 +305,8 @@ Neither a Core adapter for every business tool nor result prose as effect proof 
 `model.infer.tools.v1` and `model.infer.contextual_tools.v1` carry closed bounded ordered definition and
 exchange arrays in ordinary request fields. Dynamic schemas and arguments cross only as validated canonical
 JSON strings. Results use canonical JSON strings or the bounded untrusted text normalization described below;
-no open JSON object or new scalar type crosses the package boundary. Exact provider/model compatibility
-facets and package sidecars are required; model listings and name heuristics prove nothing.
+no open JSON object or new scalar type crosses the package boundary. Exact provider/model compatibility facets
+and package sidecars are required; model listings and name heuristics prove nothing.
 
 One response is assistant output, exactly one proposal, or sanitized malformed- proposal evidence. Mixed or
 multiple proposals dispatch no prefix. Core independently reparses aliases, JSON, schema, and bounds. The new
@@ -324,10 +318,10 @@ live turn; intermediate candidates remain transient. Only the gated output and c
 durable. Failure withholds output, preserves Run truth, and grants no replay or fallback. Old contracts,
 scopes, and ABI remain byte-exact, with no inference fallback.
 
-The 2026-09-16 optional ordered-text SDK follows ADR-165: plugins choose composition;
-Core preserves original handle order, completed Recall and artifacts in selection v2.
-The companion fixes this alternative to ADR-123's unchanged flat callback: no dropping,
-re-sealing, widening, replay or new bounds. Segmentation may change; provider-byte equivalence is not promised.
+The 2026-09-16 optional ordered-text SDK follows ADR-165: plugins choose composition; Core preserves original
+handle order, completed Recall and artifacts in selection v2. The companion fixes this alternative to
+ADR-123's unchanged flat callback: no dropping, re-sealing, widening, replay or new bounds. Segmentation may
+change; provider-byte equivalence is not promised.
 
 ### Authority and informed approval
 
@@ -397,28 +391,28 @@ Neither `isError`, 401/403, timeout, cancellation, nor plugin prose proves absen
 dispatch marker defeats a claimed `proven_no_bytes_sent`. OAuth mutation uncertainty before tool dispatch
 separately disables that exact tool with no tool effect, permitting unrelated work.
 
-ADR-160's 2026-09-16 recovery records proved OAuth MCP credential-use closure, permitting
-later independently authorized refresh/invocation without settlement or rewriting unknown
-Job/Run/Move facts. Active callbacks remain fenced; historical recovery requires actual owner
-quiescence/exclusion, never a deadline, restart or new generation.
+ADR-160's 2026-09-16 recovery records proved OAuth MCP credential-use closure, permitting later independently
+authorized refresh/invocation without settlement or rewriting unknown Job/Run/Move facts. Active callbacks
+remain fenced; historical recovery requires actual owner quiescence/exclusion, never a deadline, restart or
+new generation.
 
-Raw results remain in private Run custody; the Engine receives safe observations and opaque handles.
-Each model call requires a fresh result-release seal and correlated untrusted framing. Known failures disclose
+Raw results remain in private Run custody; the Engine receives safe observations and opaque handles. Each
+model call requires a fresh result-release seal and correlated untrusted framing. Known failures disclose
 metadata only. The 2026-10-25 compaction amendment permits an explicitly reviewed ADR-095 role to retain
 complete host-validated settled exchanges as private source branes in the selected database. Pending or
 uncertain fragments, credentials, provider reasoning and raw diagnostics remain excluded. Context and its
 summaries never prove success, grant approval or authorize replay. Conversation ownership, exact source
-revisions and transactional deletion govern retained sources, summaries and lineage. Other private material
-is erased on terminalization, cancellation, worker loss or exhausted budget. Restart allows authorized
-inspection and reuse of committed context, never effect resumption or restoration of worker custody.
-Metadata-only receipts replay from events; `completed_with_tool_limitations` adds no lifecycle state.
-Transient activity stays content-free. The existing companion fixes the mechanical retention boundary.
+revisions and transactional deletion govern retained sources, summaries and lineage. Other private material is
+erased on terminalization, cancellation, worker loss or exhausted budget. Restart allows authorized inspection
+and reuse of committed context, never effect resumption or restoration of worker custody. Metadata-only
+receipts replay from events; `completed_with_tool_limitations` adds no lifecycle state. Transient activity
+stays content-free. The existing companion fixes the mechanical retention boundary.
 
-The 2026-09-16 correction renders bounded MCP finite decimals losslessly as untrusted JSON text,
-preserving lexemes without binary rounding; canonical-compatible representations stay exact.
-Neither that text nor an advisory server schema satisfies a sealed canonical result schema. Existing combined
-byte, structural, credential-admission and settlement limits apply; no shared value-domain widening,
-discarded remote fields or new public contract is introduced.
+The 2026-09-16 correction renders bounded MCP finite decimals losslessly as untrusted JSON text, preserving
+lexemes without binary rounding; canonical-compatible representations stay exact. Neither that text nor an
+advisory server schema satisfies a sealed canonical result schema. Existing combined byte, structural,
+credential-admission and settlement limits apply; no shared value-domain widening, discarded remote fields or
+new public contract is introduced.
 
 ### Network and public boundaries
 
@@ -429,10 +423,10 @@ and duplicate-free identities. Incomplete pagination is unsealable. Catalog chan
 never hot-adds tools or proves remote schema immutability. Arguments are approved against the exact observed
 definition.
 
-Plugin API leaves/extensions have closed exports, with no ambient Core service, storage, registry or
-transport access. ADR-117's outer schema language is unchanged. V1 excludes stdio/private-network MCP,
-arbitrary execution, parallel calls, server-initiated callbacks, resources/prompts/sampling/elicitation,
-inferred idempotency and same-Run OAuth pause/resume. Test-only loopback grants no production eligibility.
+Plugin API leaves/extensions have closed exports, with no ambient Core service, storage, registry or transport
+access. ADR-117's outer schema language is unchanged. V1 excludes stdio/private-network MCP, arbitrary
+execution, parallel calls, server-initiated callbacks, resources/prompts/sampling/elicitation, inferred
+idempotency and same-Run OAuth pause/resume. Test-only loopback grants no production eligibility.
 
 ## Alternatives Considered
 
@@ -444,6 +438,6 @@ inferred idempotency and same-Run OAuth pause/resume. Test-only loopback grants 
 
 ## Consequences
 
-The finite broker preserves old profiles, known-failure evidence and conservative uncertainty.
-Additive contracts, worker ABI, exact approvals, custody and compatibility checks are its cost.
-The companion fixes mechanical detail, not server honesty, sandboxing or release qualification.
+The finite broker preserves old profiles, known-failure evidence and conservative uncertainty. Additive
+contracts, worker ABI, exact approvals, custody and compatibility checks are its cost. The companion fixes
+mechanical detail, not server honesty, sandboxing or release qualification.

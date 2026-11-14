@@ -34,6 +34,7 @@ def active_candidates(connection, *, conversation_id=None):
         return iter_rows(
             connection,
             conversation_candidate_query(
+                dialect="oracle",
                 turn_key=_TURN_KEY,
                 conversation_key="JSON_VALUE(payload_json, '$.conversation_id' RETURNING VARCHAR2(36) NULL ON ERROR)",
                 conversation_bind=":conversation_id",

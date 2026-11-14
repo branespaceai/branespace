@@ -167,7 +167,7 @@ class SpatialFallbackController implements Disposable {
       onLayoutChanged: () => this.scheduleLayout(),
       isFullSpatial: () => this.#perspective.fullSpatial,
       isAccelerated: () => this.#perspective.accelerated,
-      createFeedbackControls: (id) => this.createFeedbackControls(id),
+      createFeedbackControls: (id, defer) => this.createFeedbackControls(id, defer),
       previewSatellite: (id) => this.previewSatellite(id),
       selectSatellite: (id) => this.selectSatellite(id),
       openSatellite: (id) => this.openSatellite(id),
@@ -342,6 +342,8 @@ class SpatialFallbackController implements Disposable {
   private ensureDomainRecordCatalog(): void {
     this.#records.sync({
       active: this.surface.isActive(),
+      turnActive: this.#turnFacts.some(fact =>
+        fact.state === "queued" || fact.state === "running" || fact.state === "cancellation_requested"),
       focus: this.surface.getSemanticFocus?.(),
       neighborhood: this.#neighborhood,
       neighborhoodFreshness: this.#neighborhoodFreshness,
@@ -354,6 +356,13 @@ class SpatialFallbackController implements Disposable {
     return target !== undefined && (this.#records.neighborhood?.edges.some(edge =>
       edge.targetRecordTypeId === target.recordTypeId && edge.targetRecordId === target.recordId &&
       edge.targetRevision === target.revision && this.#reader.allowsContextualOffer(edge, this.#perspective.fullSpatial)) ?? false);
+  }
+
+  private allowsPresentationRead(identity: string): boolean {
+    if (this.#selectedSatelliteId === identity || this.#hoveredSatelliteId === identity) return true;
+    const edges = this.#neighborhood?.edges.filter(item => item.targetBraneId === identity);
+    return !edges?.length ? this.allowsContextualPresentation(identity) :
+      edges.some(edge => this.#reader.allowsContextualOffer(edge, this.#perspective.fullSpatial));
   }
 
   private recordProjectionChanged(change: RecordNeighborhoodChange): void {
@@ -416,6 +425,10 @@ class SpatialFallbackController implements Disposable {
       this.#layoutFrame = undefined;
       this.#perspective.layout();
       this.#reader.layout(this.snapshot(), this.#perspective.fullSpatial);
+      if (this.surface.isActive()) {
+        this.#cards.refreshVisibleFeedback(this.#perspective.fullSpatial);
+        this.syncMessageMedia();
+      }
     });
   }
 
@@ -485,7 +498,6 @@ class SpatialFallbackController implements Disposable {
       this.#hoveredId = undefined;
     }
     this.rebuildSatelliteIndex();
-    this.syncMessageMedia();
     this.#records.rebuildDomainRecordIndex();
     if (this.#selectedSatelliteId !== undefined &&
       !this.satelliteIsCurrent(this.#selectedSatelliteId)) {
@@ -500,6 +512,9 @@ class SpatialFallbackController implements Disposable {
     this.syncRendererProjection();
     this.syncRendererInteraction();
     this.updateStatus();
+    // Fresh previews wait for layout to apply the reader filter. Stale media
+    // loses custody immediately, without waiting for the next animation frame.
+    if (this.#neighborhoodFreshness !== "current") this.syncMessageMedia();
     this.announceNeighborhoodFreshness(previousFreshness);
     this.scheduleLayout();
     this.ensureDomainRecordCatalog();
@@ -542,6 +557,7 @@ class SpatialFallbackController implements Disposable {
     if (this.#neighborhoodFreshness === "current" &&
       this.#neighborhood !== null) {
       for (const node of this.#satelliteById.values()) {
+        if (!this.allowsPresentationRead(node.braneId)) continue;
         const mediaTarget = {
           target: {
             sessionId: node.sessionId,
@@ -827,12 +843,13 @@ class SpatialFallbackController implements Disposable {
     };
   }
 
-  private createFeedbackControls(identity: string): HTMLElement {
+  private createFeedbackControls(identity: string, deferInspection = false): HTMLElement {
     return feedbackControls({
       operations: () => this.options.feedback?.(),
       subject: () => this.feedbackSubject(identity),
       signal: this.#abort.signal,
       visibility: this.#feedbackVisibility,
+      deferInspection,
     });
   }
 

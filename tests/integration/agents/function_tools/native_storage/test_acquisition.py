@@ -63,6 +63,10 @@ from tests.integration.agents.function_tools.native_storage.test_computer_public
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 
 
 class SelectedAcquisitionContract(SelectedWorkerFixture):
@@ -83,7 +87,7 @@ class SelectedAcquisitionContract(SelectedWorkerFixture):
         self.path.write_bytes(self.content)
         provider_root = Path(os.environ[hosted.PLUGIN_ROOT_ENV]).resolve(strict=True)
         provider_id = json.loads((provider_root / "plugin.json").read_text())["id"]
-        harness = test_preparation.FunctionToolProfilePreparationTests.harness
+        harness = with_context_profile(test_preparation.FunctionToolProfilePreparationTests.harness)
 
         def contextual(owner, **values):
             return harness(owner, **(values | {"profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE}))
@@ -93,14 +97,23 @@ def handle(request, context):
     if not context.computer_artifact_acquisition_available:
         raise RuntimeError('acquisition role unavailable')
     base = context.seal_base_blocks(tuple(request['goal']))
-    first = context.invoke_bound_tool_model_inference(layout=base, generation={{}})
+    layout = (*context.conversation_history_handles, *base)
+    first = context.invoke_bound_tool_model_inference(layout=layout, generation={{}})
     result = context.acquire_computer_artifact({{'schema_version': 1, 'path': {str(self.path)!r}}})
     if set(result) - {{'schema_version', 'state', 'artifact'}}:
         raise RuntimeError('unexpected worker material')
-    final = context.invoke_bound_tool_model_inference(layout=base, generation={{}}, transcript=first.transcript)
+    final = context.invoke_bound_tool_model_inference(layout=layout, generation={{}}, transcript=first.transcript)
     return {{'schema_version': 1, 'output': [{{'type': 'text', 'text': final.result.text}}]}}
 """
         with (
+            patch.object(
+                test_preparation.options_fixture,
+                "_install",
+                with_context_install(
+                    test_preparation.options_fixture._install,
+                    expand_tool_result=False, context_limit=32768,
+                ),
+            ),
             patch.object(
                 test_preparation.FunctionToolProfilePreparationTests, "harness", contextual
             ),

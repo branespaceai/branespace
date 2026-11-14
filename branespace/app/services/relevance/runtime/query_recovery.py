@@ -17,22 +17,22 @@ from .planner_facts import planner_configuration
 
 
 def prepare_query_recovery_revalidation(
-    *, resolver, sealed_route, selected, maintenance_scope
-) -> Callable[[], None] | None:
+    *, resolver, sealed_route, selected, maintenance_scope, configuration=None,
+) -> Callable[..., object] | None:
     """Capture local dependencies without planning or invoking a provider.
 
     Missing dependency evidence returns no guard. Callers must not treat that
     absence as proof of current query authority or incident recovery.
     """
     try:
-        captured = _embedding_provider_state(resolver, selected.binding)
+        captured = _embedding_provider_state(resolver, selected.binding, configuration=configuration)
     except Exception:
         return None
 
-    def require_current() -> None:
+    def require_current(*, prepare=None, selected_storage=None):
         # This existing facts reader examines inert source/runtime and settings
         # evidence. It does not select a target or resolve model metadata.
-        with planner_configuration(resolver) as configuration:
+        with planner_configuration(resolver, selected_storage=selected_storage) as configuration:
             if (
                 resolver._current_planner_facts(sealed_route, configuration=configuration)
                 != selected.facts
@@ -53,6 +53,8 @@ def prepare_query_recovery_revalidation(
                 storage=resolver._storage,
                 selected=configuration.storage,
             )
+            prepared = None if prepare is None else prepare(configuration.storage)
+        return prepared
 
     return require_current
 
@@ -65,11 +67,25 @@ def _embedding_provider_state(resolver, binding, *, configuration=None):
         settings = configuration.read_settings(binding.provider_plugin_id)
         connection = None
         if binding.connection_type_id is not None:
+            runtime = resolver._mounted_runtime.loading_result_for_host(
+                app_home=resolver._app_home, source_roots=resolver._plugin_source_roots
+            )
+            publication = None if runtime is None else runtime._publication_metadata
+            if publication is None:
+                raise ValueError("query recovery provider publication unavailable")
+            candidates = publication.materialize_activation_candidates(
+                connection_type_id=binding.connection_type_id,
+            )
+            discovery = publication.source_discovery(
+                plugin_ids=tuple(item.plugin_id for item in candidates),
+            )
             connection = resolve_global_default_connection_in_session(
                 home=resolver._app_home,
                 plugin_source_roots=resolver._plugin_source_roots,
                 connection_type_id=binding.connection_type_id,
                 storage_session=configuration.session,
+                _source_discovery=discovery,
+                _activation_candidates=candidates,
             )
             if not connection.available or connection.connection is None:
                 raise ValueError("query recovery connection unavailable")

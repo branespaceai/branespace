@@ -19,6 +19,53 @@ from branespace.app.services.relevance.maintenance.worker import (
 
 
 class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
+    def test_unknown_build_does_not_restart_provider_planning_during_reconciliation(self):
+        from unittest.mock import Mock
+
+        from branespace.app.services.relevance.maintenance.contracts import (
+            RelevanceHostProjectionMaintenanceUnavailable,
+        )
+        from branespace.app.services.relevance.maintenance.planning import (
+            RelevanceHostProjectionPlanner,
+        )
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            RelevanceHostProjectionLifecycleState,
+        )
+
+        planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner._prepare_route_identity_in_snapshot = Mock(return_value=(None, None,
+            SimpleNamespace(source_authority_id="authority", source_corpus_id="corpus")))
+        planner._authorization_inputs = Mock(side_effect=AssertionError("Uncertain build was replanned"))
+        storage = Mock()
+        storage.projections.get_build_for_source.return_value = SimpleNamespace(
+            lifecycle_state=RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+        )
+        with self.assertRaisesRegex(RelevanceHostProjectionMaintenanceUnavailable, "exact recovery"):
+            planner.prepare_reconciliation_inputs(source=SimpleNamespace(source_plugin_id="fixture.source"),
+                records=(), active_scopes=(), storage=storage)
+        planner._authorization_inputs.assert_not_called()
+
+    def test_shared_work_subscription_replaces_raw_commit_wakes_and_retries_only_on_reconciliation(self):
+        from branespace.data_layer.transactions.connections import LocalStorageChanges
+
+        changes, callbacks = LocalStorageChanges(), []
+        worker = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: None, run_once=lambda: False, local_changes=changes
+        )
+        worker.bind_work_observations(lambda callback: (callbacks.append(callback), lambda: callbacks.clear())[1])
+        changes.settle(changes.begin(), outcome="committed")
+        self.assertFalse(worker._wake.is_set())
+        callbacks[0](True)
+        self.assertTrue(worker._wake.is_set())
+        worker._wake.clear()
+        worker._retry_on_reconciliation = True
+        callbacks[0](False)
+        self.assertFalse(worker._wake.is_set())
+        callbacks[0](False, reconcile=True)
+        self.assertTrue(worker._wake.is_set())
+        worker.stop()
+        self.assertFalse(callbacks)
+
     def test_shutdown_drains_only_the_admitted_callback(self) -> None:
         for phase in ("reconcile", "run_once"):
             with self.subTest(phase=phase):

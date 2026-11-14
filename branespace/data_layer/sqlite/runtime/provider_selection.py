@@ -250,70 +250,73 @@ def maintain_personal_selection(
     commits. Managed namespaces deliberately require their independent drain and
     barrier composition; this personal operation never bypasses it.
     """
-    if (
-        before.identity != after.identity
-        or after.revision != before.revision + 1
-        or migration_digest != migration_manifest_digest()
-    ):
-        raise CoreStorageUnavailable("Core maintenance target does not match its admitted intent.")
-    _require_target_file(path)
-    _require_maintenance_write_access(path)
-    with closing(connect_existing_database(path)) as connection:
-        mode = connection.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()
-        if mode is None or mode[0].lower() != "exclusive":
-            raise CoreStorageUnavailable("Core maintenance native exclusion is unavailable.")
-        connection.execute("BEGIN EXCLUSIVE")
-        require_core_store_identity(connection, before.identity)
-        _require_personal_namespace(connection, expected_history=expected_history)
-        _require_forward_history(connection)
-        latest = _latest_admission(connection)
-        if latest is not None and latest.payload.get("binding_digest") == after.binding_digest:
-            require_selected_revision(
-                connection,
-                after,
-                migration_digest=migration_digest,
-                expected_history=expected_history,
-            )
-            if latest.payload["previous_binding_digest"] != before.binding_digest:
-                raise CoreStorageUnavailable(
-                    "Core maintenance predecessor differs from its intent."
-                )
-            if migration_compatibility_problem(
-                applied=applied_migrations(connection), expected=load_migrations()
-            ):
-                raise CoreStorageUnavailable("Core maintenance receipt has incompatible schema.")
-            connection.execute("COMMIT")
-            return 0
-        require_selected_revision(connection, before, expected_history=expected_history)
-        connection.execute("COMMIT")
-        applied_count = run_migrations(connection, load_migrations())
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            require_selected_revision(connection, before, expected_history=expected_history)
-            event = SQLiteEventStore(connection).append(
-                event_type=CORE_PROVIDER_ADMITTED_EVENT,
-                source=CORE_STORE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload={
-                    **after.to_payload(),
-                    "previous_binding_digest": before.binding_digest,
-                    "migration_digest": migration_digest,
-                },
-            )
-            from branespace.data_layer.transactions.schema_maintenance import complete
+    from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-            complete(
-                connection,
-                dialect="sqlite",
-                identity=after.identity,
-                source_event_id=event.id,
-                transactions=transactions,
-                scope=scope,
-            )
-            require_selected_revision(
-                connection,
-                after,
-                migration_digest=migration_digest,
-                expected_history=expected_history,
-            )
-        return applied_count
+    with fence_local_storage_mutation(before.identity):
+        if (
+            before.identity != after.identity
+            or after.revision != before.revision + 1
+            or migration_digest != migration_manifest_digest()
+        ):
+            raise CoreStorageUnavailable("Core maintenance target does not match its admitted intent.")
+        _require_target_file(path)
+        _require_maintenance_write_access(path)
+        with closing(connect_existing_database(path)) as connection:
+            mode = connection.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()
+            if mode is None or mode[0].lower() != "exclusive":
+                raise CoreStorageUnavailable("Core maintenance native exclusion is unavailable.")
+            connection.execute("BEGIN EXCLUSIVE")
+            require_core_store_identity(connection, before.identity)
+            _require_personal_namespace(connection, expected_history=expected_history)
+            _require_forward_history(connection)
+            latest = _latest_admission(connection)
+            if latest is not None and latest.payload.get("binding_digest") == after.binding_digest:
+                require_selected_revision(
+                    connection,
+                    after,
+                    migration_digest=migration_digest,
+                    expected_history=expected_history,
+                )
+                if latest.payload["previous_binding_digest"] != before.binding_digest:
+                    raise CoreStorageUnavailable(
+                        "Core maintenance predecessor differs from its intent."
+                    )
+                if migration_compatibility_problem(
+                    applied=applied_migrations(connection), expected=load_migrations()
+                ):
+                    raise CoreStorageUnavailable("Core maintenance receipt has incompatible schema.")
+                connection.execute("COMMIT")
+                return 0
+            require_selected_revision(connection, before, expected_history=expected_history)
+            connection.execute("COMMIT")
+            applied_count = run_migrations(connection, load_migrations())
+            transactions = SQLiteUnitOfWork(connection)
+            with transactions.transaction() as scope:
+                require_selected_revision(connection, before, expected_history=expected_history)
+                event = SQLiteEventStore(connection).append(
+                    event_type=CORE_PROVIDER_ADMITTED_EVENT,
+                    source=CORE_STORE_EVENT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload={
+                        **after.to_payload(),
+                        "previous_binding_digest": before.binding_digest,
+                        "migration_digest": migration_digest,
+                    },
+                )
+                from branespace.data_layer.transactions.schema_maintenance import complete
+
+                complete(
+                    connection,
+                    dialect="sqlite",
+                    identity=after.identity,
+                    source_event_id=event.id,
+                    transactions=transactions,
+                    scope=scope,
+                )
+                require_selected_revision(
+                    connection,
+                    after,
+                    migration_digest=migration_digest,
+                    expected_history=expected_history,
+                )
+            return applied_count

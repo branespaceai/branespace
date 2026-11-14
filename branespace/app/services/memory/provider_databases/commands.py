@@ -10,6 +10,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeUnavailable,
 )
+from branespace.kernel.domain.memory.memory_active_generation_pins import (
+    revalidate_memory_active_generation_pin_database_binding,
+)
 from branespace.kernel.domain.memory.memory_operations import (
     revalidate_memory_provider_database_binding,
 )
@@ -25,6 +28,7 @@ from .manager_binding import MemoryManagerOperationBinding
 from .queries import (
     MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON,
     MemoryProviderDatabaseFacetUnavailable,
+    _PreparedMemoryProfileActiveGenerationPinDatabase,
     _PreparedMemoryProfileProviderDatabase,
     _PreparedMemoryProviderDatabase,
     _require_memory_profile_database_binding,
@@ -45,8 +49,11 @@ class _MemoryProviderSessionAuthority:
         )
 
         if (
-            type(prepared) not in (_PreparedMemoryProviderDatabase, _PreparedMemoryProfileProviderDatabase)
+            type(prepared) not in (_PreparedMemoryProviderDatabase, _PreparedMemoryProfileProviderDatabase,
+                                   _PreparedMemoryProfileActiveGenerationPinDatabase)
             or type(scope) is not PluginRuntimeOperationScope
+            or type(prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase
+            and not callable(lane_authority)
         ):
             raise unavailable()
         self._prepared, self._scope = prepared, scope
@@ -57,7 +64,10 @@ class _MemoryProviderSessionAuthority:
 
     def require_selected_provider(self, provider):
         self._scope.ensure_active()
-        revalidate_memory_provider_database_binding(self._prepared.binding)
+        if type(self._prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase:
+            revalidate_memory_active_generation_pin_database_binding(self._prepared.binding)
+        else:
+            revalidate_memory_provider_database_binding(self._prepared.binding)
         if type(self._prepared) is _PreparedMemoryProfileProviderDatabase:
             _require_memory_profile_database_binding(self._prepared)
         if (provider is not self._provider

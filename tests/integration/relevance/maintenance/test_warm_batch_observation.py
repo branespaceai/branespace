@@ -11,6 +11,34 @@ from tests.integration.relevance.runtime import test_selected_worker as workers
 
 
 class WarmBatchObservationTests(unittest.TestCase):
+    def test_warm_index_status_joins_one_snapshot_and_sees_revocation(self):
+        from branespace.app.services.relevance.maintenance.operator import inspect_indexes
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        case, service = self.fixture()
+        before = inspect_indexes(service)
+        counter = StorageVisitCounter()
+        with counter.capture(), patch.object(
+            case.resolver, "_invoke_planner", side_effect=AssertionError("warm provider callback")
+        ):
+            self.assertEqual(inspect_indexes(service), before)
+        self.assertEqual(counter.snapshot()["visits"], 1, counter.snapshot())
+        grant = self.authorization.maintenance_authority_scope.grant
+        with case.storage.session() as writer:
+            ScopedPermissionGrantService(
+                grants=writer.scoped_permissions, events=writer.events, transactions=writer
+            ).revoke(
+                caller_plugin_id=grant.caller_plugin_id, capability_name=grant.capability_name,
+                risk_class=grant.risk_class, authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest, actor_id="fixture.operator",
+            )
+        counter = StorageVisitCounter()
+        with counter.capture():
+            (current,) = inspect_indexes(service)
+        self.assertEqual(current.state, "permission_needed")
+        self.assertFalse(current.can_reindex)
+        self.assertEqual(counter.snapshot()["visits"], 1, counter.snapshot())
+
     def fixture(self, *, texts=()):
         case = workers.SQLiteSelectedWorkerTests()
         self.addCleanup(case.doCleanups)

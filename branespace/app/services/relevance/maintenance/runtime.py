@@ -192,6 +192,7 @@ def create_relevance_host_projection_maintenance_runtime(
     max_attempts_per_cycle: int = 4,
     provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
     projection_storage=None,
+    inspection_configuration=None,
 ) -> RelevanceHostProjectionMaintenanceRuntime:
     """Compose the stable server-owned maintenance service and worker shell."""
 
@@ -203,6 +204,7 @@ def create_relevance_host_projection_maintenance_runtime(
         complete_provider_plan=complete_provider_plan,
         revalidate_provider_plan=revalidate_provider_plan,
         projection_storage=projection_storage,
+        inspection_configuration=inspection_configuration,
         vault=vault,
         native_vector_layouts=native_vector_layouts,
         provider_planning_scope=provider_planning_scope,
@@ -216,6 +218,8 @@ def create_relevance_host_projection_maintenance_runtime(
         run_once=service.run_once_more_work,
         poll_interval_seconds=poll_interval_seconds,
         max_attempts_per_cycle=max_attempts_per_cycle,
+        local_changes=(service._storage.provider.local_changes
+            if hasattr(type(service._storage.provider), "local_changes") else None),
     )
     return RelevanceHostProjectionMaintenanceRuntime(service=service, worker=worker)
 
@@ -346,9 +350,6 @@ def _run_maintenance_attempt(
     *,
     target: RelevanceExactRecoveryTarget | None,
 ) -> RelevanceHostProjectionMaintenanceAttempt:
-    from branespace.app.services.governance.notifications.completions import (
-        publish_index_completion,
-    )
     from branespace.app.services.operational_failures.relevance import (
         capture_active_failure,
         report_maintenance_attempt,
@@ -417,12 +418,8 @@ def _run_maintenance_attempt(
         authority_scope=authority_scope,
         permission_unavailable=permission_unavailable,
     )
-    if attempt.state is RelevanceHostProjectionMaintenanceState.PROMOTED:
-        publish_index_completion(
-            record.job_id,
-            storage_provider=owner._storage.provider,
-            expected_history=owner._storage.history,
-        )
+    # Routine index completion stays in owner facts; only actionable failures
+    # and proved recovery belong in operational reporting.
     report_maintenance_attempt(owner, attempt, captured=captured)
     return attempt
 

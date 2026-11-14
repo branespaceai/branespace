@@ -56,7 +56,7 @@ describe("Spatial presentation-media lifetime", () => {
       sessionId: session.summary.sessionId, query,
       candidateGeneration: candidates, queryLane: new SpatialNeighborhoodQueryLane(),
       abortSignal: new AbortController().signal, isActive: () => active,
-      isDisposed: () => false, isProfileLoading: () => false,
+      isDisposed: () => false,
       getSession: () => session, request: requestFixture,
       onChange: () => media.sync(messages.freshness === "current" ? [mediaTarget] : []),
     });

@@ -8,7 +8,7 @@ from branespace.data_layer.transactions.observations import (
     native_readers_match,
 )
 
-_FIELDS = ("lifecycle", "settings", "scoped_permissions", "relevance_projections")
+_FIELDS = ("lifecycle", "settings", "scoped_permissions", "relevance_projections", "connections")
 
 
 def planning_reader_implementations(dialect):
@@ -22,6 +22,7 @@ def planning_reader_implementations(dialect):
     classes = tuple(namespace[prefix + suffix] for suffix in (
         "PluginLifecycleStore", "PluginSettingsStore", "ScopedPermissionGrantStore",
         "RelevanceHostProjectionCoordinationStore",
+        "ConnectionStore",
     ))
     session_type = namespace[prefix + "ConversationSession"]
     return (session_type, graph_reader_implementations(*classes),
@@ -70,8 +71,7 @@ def acquire_owned_planning_fixed(session, request, *, dialect, implementations, 
 
     if not original_planning_readers(session, implementations):
         return NotImplemented
-    if (type(request) is not ProjectionPlanningCurrentRequest or request.messages is not None
-            or request.connection_type_id is not None):
+    if type(request) is not ProjectionPlanningCurrentRequest or request.messages is not None:
         raise ValueError("Owned planning requires its exact fixed selectors.")
     request.__post_init__()
     phase = owned_storage_phase(session.transactions, scope)

@@ -54,9 +54,11 @@ from ..sources.routes import (
 )
 from .diagnostics import _RelevanceQueryTimings, report_query_deadline
 from .response_validation import (
+    RelevanceQueryOperationAuthority,
     RelevanceQueryResponseRevalidator,
     RelevanceQueryResponseValidation,
-    _response_validation,
+    RelevanceQueryValidation,
+    validate_invocation_release,
 )
 
 _RELEVANCE_QUERY_INVOCATION_COMMAND = "kernel.relevance.query.invoke"
@@ -249,6 +251,7 @@ def invoke_relevance_query(
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None = None,
     now_unix_ms: Callable[[], int] | None = None,
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
+    validation: RelevanceQueryValidation | None = None,
 ) -> RelevanceQueryInvocationResult:
     """Invoke one sealed relevance route once through its mounted runtime membrane."""
 
@@ -320,6 +323,7 @@ def invoke_relevance_query(
             clock=clock,
             timings=timings,
             invocation_read_scope=invocation_read_scope,
+            validation=validation,
         ),
         deadline_seconds=remaining_seconds,
     )
@@ -368,6 +372,7 @@ def _invoke_in_mounted_scope(
     clock: Callable[[], int],
     timings: _RelevanceQueryTimings,
     invocation_read_scope: Callable[[], AbstractContextManager],
+    validation: RelevanceQueryValidation | None,
 ) -> RelevanceQueryInvocationResult:
     try:
         operation_scope = mounted_runtime.open_operation_scope()
@@ -398,6 +403,7 @@ def _invoke_in_mounted_scope(
                     local_execution_binding=local_execution_binding,
                     clock=clock,
                     timings=timings,
+                    validation=validation,
                 )
             )
         if type(invocation) is not RelevanceQueryInvocationResult:
@@ -428,6 +434,7 @@ def _invoke_while_mounted(
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     clock: Callable[[], int],
     timings: _RelevanceQueryTimings,
+    validation: RelevanceQueryValidation | None,
 ) -> RelevanceQueryInvocationResult:
     completion = _RelevanceQueryCompletionEvidence()
     pre_dispatch_failure: list[RelevanceQueryInvocationReason] = []
@@ -455,31 +462,34 @@ def _invoke_while_mounted(
         )
         connection = request.payload["route"]["connection"]
 
-        def check_operation_authority() -> bool:
-            # This guard runs at every provider-mediated effect.  Full source,
-            # route, and focus currentness is fenced before dispatch and again
-            # before response release below; repeating that discovery work for
-            # every database/model callback makes latency scale with a
-            # provider's internal operation count.  Immediate effect cutoff
-            # remains bound to the deadline, mounted handler, and exact query
-            # grant (plus the host-local maintenance grant in its binding).
+        def check_local_authority() -> bool:
             if _deadline_expired(request, clock=clock):
                 return unavailable(RelevanceQueryInvocationReason.DEADLINE_EXCEEDED)
             try:
                 current_handler = _relevance_provider_handler_for_invocation(
-                    sealed_route,
-                    mounted_runtime=mounted_runtime,
+                    sealed_route, mounted_runtime=mounted_runtime,
                 )
+                if current_handler is not handler:
+                    raise RelevanceRouteNoLongerCurrent
             except BaseException:
                 return unavailable(RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
-            if current_handler is not handler:
-                return unavailable(RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
-            if not _callback_succeeds(revalidate_grant, request, sealed_route):
+            return True
+
+        def check_operation_authority(storage=None) -> bool:
+            if not check_local_authority():
+                return False
+            current = (validation.grant(request, sealed_route, storage)
+                       if storage is not None and validation is not None else
+                       _callback_succeeds(revalidate_grant, request, sealed_route))
+            if not current:
                 return unavailable(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
             return not _deadline_expired(request, clock=clock)
 
-        def operation_authority_guard() -> bool:
-            return timings.invoke("query_authority", check_operation_authority)
+        def timed_authority(storage=None):
+            return timings.invoke("query_authority", check_operation_authority, storage)
+
+        operation_authority_guard = (timed_authority if validation is None else
+            RelevanceQueryOperationAuthority(timed_authority, check_local_authority))
 
         storage_provider, validate_connection = bind_relevance_connection(
             mounted_runtime,
@@ -538,12 +548,21 @@ def _invoke_while_mounted(
         except BaseException:
             pre_dispatch_failure.append(RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
             return "unavailable"
-        if not _callback_succeeds(revalidate_currentness, request, sealed_route):
-            pre_dispatch_failure.append(RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
-            return "unavailable"
-        if not _callback_succeeds(revalidate_grant, request, sealed_route):
-            pre_dispatch_failure.append(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
-            return "unavailable"
+        if validation is not None:
+            checked = validation.check(request, sealed_route)
+            if checked is not RelevanceQueryResponseValidation.CURRENT:
+                pre_dispatch_failure.append(
+                    RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT
+                    if checked is RelevanceQueryResponseValidation.GRANT_UNAVAILABLE else
+                    RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
+                return "unavailable"
+        else:
+            if not _callback_succeeds(revalidate_currentness, request, sealed_route):
+                pre_dispatch_failure.append(RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
+                return "unavailable"
+            if not _callback_succeeds(revalidate_grant, request, sealed_route):
+                pre_dispatch_failure.append(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
+                return "unavailable"
         if nonce_consumed or not _callback_succeeds(
             consume_operation_nonce,
             request.operation_seal.operation_nonce,
@@ -609,83 +628,22 @@ def _invoke_while_mounted(
     # The closed local context proves child settlement independently of whether
     # final release still meets its deadline. Late output remains withheld.
     completion_proven = completion._proven
-    if _deadline_expired(request, clock=clock):
-        return _result(
-            RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
-            RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
-            completion_proven=completion_proven,
-        )
-    try:
-        current_handler = _relevance_provider_handler_for_invocation(
-            sealed_route,
-            mounted_runtime=mounted_runtime,
-        )
-        if current_handler is not handler:
-            raise RelevanceRouteNoLongerCurrent
-    except BaseException:
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
-            completion_proven=completion_proven,
-        )
-    if not _callback_succeeds(revalidate_currentness, request, sealed_route):
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT,
-            completion_proven=completion_proven,
-        )
-    if not _callback_succeeds(revalidate_grant, request, sealed_route):
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT,
-            completion_proven=completion_proven,
-        )
-    validation = _response_validation(
-        revalidate_response,
-        request,
-        response,
-        sealed_route,
+    reason = validate_invocation_release(
+        request, response, sealed_route,
+        deadline_expired=lambda: _deadline_expired(request, clock=clock),
+        handler_is_current=(operation_authority_guard.local
+                            if type(operation_authority_guard) is RelevanceQueryOperationAuthority
+                            else check_local_authority),
+        revalidate_currentness=revalidate_currentness,
+        revalidate_grant=revalidate_grant,
+        revalidate_response=revalidate_response,
+        validation=validation,
     )
-    if _deadline_expired(request, clock=clock):
+    if reason is not None:
         return _result(
-            RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
-            RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
-            completion_proven=completion_proven,
-        )
-    if validation is not RelevanceQueryResponseValidation.CURRENT:
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            (
-                RelevanceQueryInvocationReason.RESPONSE_REVALIDATION_UNAVAILABLE
-                if validation is RelevanceQueryResponseValidation.UNAVAILABLE
-                else RelevanceQueryInvocationReason(f"response_{validation.value}")
-            ),
-            completion_proven=completion_proven,
-        )
-    try:
-        current_handler = _relevance_provider_handler_for_invocation(
-            sealed_route,
-            mounted_runtime=mounted_runtime,
-        )
-        if current_handler is not handler:
-            raise RelevanceRouteNoLongerCurrent
-    except BaseException:
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
-            completion_proven=completion_proven,
-        )
-    if not _callback_succeeds(revalidate_grant, request, sealed_route):
-        return _result(
-            RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT,
-            completion_proven=completion_proven,
-        )
-    if _deadline_expired(request, clock=clock):
-        return _result(
-            RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
-            RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
-            completion_proven=completion_proven,
+            (RelevanceQueryInvocationState.DEADLINE_EXCEEDED if reason == "deadline_exceeded"
+             else RelevanceQueryInvocationState.UNAVAILABLE),
+            RelevanceQueryInvocationReason(reason), completion_proven=completion_proven,
         )
     return _result(
         RelevanceQueryInvocationState.RESPONSE_ACCEPTED,

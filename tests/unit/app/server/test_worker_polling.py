@@ -1,6 +1,7 @@
 """Shared polling carries advisory facts, never a work claim or permission."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Event, RLock
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import Mock
@@ -23,6 +24,99 @@ class WorkerPollingTests(TestCase):
         self.provider.agent_work_availability.return_value = facts()
         self.polling = AgentWorkPolling(self.provider)
         self.addCleanup(self.polling.stop)
+
+    def test_unrelated_commit_does_not_repeat_pending_or_relevance_work(self):
+        value = replace(facts(), pending_inputs=True, pending_revision=4,
+                        relevance_revision=(3, 2, 1), change_clock=(10,))
+        subscriber = self.polling.subscribe("pending")
+        callback = Mock()
+        self.polling.subscribe_relevance(callback)
+        self.provider.agent_work_availability.return_value = value
+        self.polling._observe()
+        self.assertIs(subscriber.read(), value)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            waiting = executor.submit(subscriber.read)
+            self.provider.agent_work_availability.return_value = replace(value, change_clock=(11,))
+            self.polling._observe()
+            self.assertFalse(waiting.done())
+            callback.assert_called_with(False, reconcile=False)
+            self.provider.agent_work_availability.return_value = replace(value, pending_revision=5)
+            self.polling._observe()
+            self.assertEqual(waiting.result(timeout=1).pending_revision, 5)
+        self.provider.agent_work_availability.return_value = replace(value, relevance_revision=(3, 3, 1))
+        self.polling._observe()
+        callback.assert_called_with(True, reconcile=False)
+        self.polling._observe(reconcile=True)
+        self.assertTrue(subscriber.read().pending_inputs)
+        callback.assert_called_with(True, reconcile=True)
+
+    def test_commit_during_shared_observation_remains_pending(self):
+        def observe(**_kwargs):
+            self.polling._wake.set()
+            return facts()
+        self.provider.agent_work_availability.side_effect = observe
+        self.polling._observe()
+        self.assertTrue(self.polling._wake.is_set())
+
+    def test_failed_work_read_wakes_filtered_consumers_without_an_old_marker(self):
+        value = replace(facts(), pending_revision=1, relevance_revision=(1, 1, 1))
+        self.provider.agent_work_availability.return_value = value
+        subscriber, callback = self.polling.subscribe("pending"), Mock()
+        self.polling.subscribe_relevance(callback)
+        self.polling._observe()
+        subscriber.read()
+        self.provider.agent_work_availability.side_effect = RuntimeError("unavailable")
+        self.polling._observe()
+        with self.assertRaises(CoreStorageUnavailable):
+            subscriber.read()
+        callback.assert_called_with(True, reconcile=False)
+
+    def test_transient_read_failure_retries_consumed_wake_once(self):
+        recovered = Event()
+        def observe(**_kwargs):
+            if self.provider.agent_work_availability.call_count == 1:
+                raise CoreStorageUnavailable("temporary contention")
+            recovered.set()
+            return facts(queued=True)
+        self.provider.agent_work_availability.side_effect = observe
+        self.polling.start()
+        self.assertTrue(recovered.wait(1))
+        self.polling.stop()
+        self.assertEqual(self.provider.agent_work_availability.call_count, 2)
+
+    def test_signal_wakes_without_polling_and_deadline_shortens_shared_reconciliation(self):
+        from datetime import UTC, datetime, timedelta
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from branespace.data_layer.transactions.connections import LocalStorageChanges
+        from branespace.kernel.domain.agents.scheduling.contract import timestamp
+
+        changes, observed = LocalStorageChanges(), Event()
+        class Provider:
+            local_changes = changes
+            calls = 0
+            def agent_work_availability(self, **_kwargs):
+                self.calls += 1
+                observed.set()
+                return facts()
+        provider = Provider()
+        polling = AgentWorkPolling(provider)
+        self.addCleanup(polling.stop)
+        polling.start()
+        self.assertTrue(observed.wait(1))
+        observed.clear()
+        self.assertFalse(observed.wait(0.1))
+        self.assertEqual(provider.calls, 1)
+        changes.settle(changes.begin(), outcome="committed")
+        self.assertTrue(observed.wait(1))
+        self.assertEqual(provider.calls, 2)
+        polling.stop()
+        with patch("branespace.app.server.features.agents.agent_sessions.polling.monotonic",
+                   return_value=100.0):
+            polling._value = SimpleNamespace(next_due_at=timestamp(datetime.now(UTC) + timedelta(seconds=2)))
+            self.assertLessEqual(polling._delay(110.0), 2.0)
+            self.assertGreater(polling._delay(110.0), 1.0)
 
     def test_three_consumers_share_one_observation_and_never_reuse_their_cycle(self):
         first, second, third = (self.polling.subscribe() for _ in range(3))
@@ -109,6 +203,10 @@ class WorkerPollingTests(TestCase):
         worker._service.claim_next_turn.side_effect = CoreStorageUnavailable("revoked")
         with self.assertRaises(CoreStorageUnavailable):
             worker._poll_next_turn(notified=True)
+        self.assertTrue(worker._queue_may_have_work)
+        worker._work_poll.read.side_effect = AssertionError("Lost positive wake")
+        worker._service.claim_next_turn.side_effect = [second]
+        self.assertIs(worker._poll_next_turn(), second)
 
     def test_clock_jump_and_owned_executions_cannot_be_skipped_by_an_earlier_idle_hint(self):
         scheduler = object.__new__(AppSchedulerEndpoint)

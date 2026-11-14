@@ -238,24 +238,6 @@ def require_observation(observation, *, identity, revision, history):
         raise CoreStorageUnavailable("The observation does not match this storage admission.")
 
 
-def read_history_pin(configured, requested):
-    """Add an owner's prior observation without relaxing configured admission.
-
-    An unpinned provider still requires its original, unenrolled history. The
-    supplied value is only an expectation; the new phase must prove it afresh.
-    """
-    if requested is None:
-        return configured
-    if type(requested) is not CoreHistoryAdmission or (
-        configured is not None
-        and requested != configured
-        or configured is None
-        and requested != CoreHistoryAdmission(requested.identity, requested.identity.history_id)
-    ):
-        raise CoreStorageUnavailable("The read owner cannot replace configured history.")
-    return requested
-
-
 def observed_current_history(reader, *, scope=None):
     """Use the exact reader owner's admitted history only within its live phase.
 
@@ -356,12 +338,12 @@ def observed_preparation_cursor(reader):
 
 
 def read_observed_record(reader, *, participant, key, read):
-    """Share pure records within one admitted immutable read, never a writer.
+    """Share raw facts within one unchanged segment of an admitted stage.
 
     Native mutation checks remain at the phase's acquisition, participant and
     release boundaries. Calling them again for every getter would turn a cache
-    hit into another database round trip. Writers use the ordinary reader so
-    their own changes are always visible; subsequent phases start empty.
+    hit into another database round trip. Writer fragments and callback
+    checkpoints invalidate the segment; subsequent phases start empty.
     """
     transactions = reader._transactions
     phase = getattr(transactions, "_storage_phase", None)
@@ -380,7 +362,7 @@ def read_observed_record(reader, *, participant, key, read):
     ):
         raise TransactionScopeError("Record observation belongs to another storage owner.")
     phase.require_scope(phase.scope)
-    if phase.scope is not None:
+    if phase._repository_write_depth:
         return read()
     return phase._read_records.read((participant, key), read)
 
@@ -411,7 +393,15 @@ def repository_write(store, scope):
     if phase is not None:
         phase.require_scope(scope)
         phase.finish()
-    yield
+        if type(phase) is StorageObservationPhase:
+            phase._read_records.clear()
+            phase._repository_write_depth += 1
+    try:
+        yield
+    finally:
+        if type(phase) is StorageObservationPhase:
+            phase._repository_write_depth -= 1
+            phase._read_records.clear()
     if phase is not None:
         transactions.accept_phase_owned_writes(scope)
 
@@ -766,6 +756,7 @@ class StorageObservationPhase:
         self._observe, self._active = observe, active
         self._thread = get_ident()
         self._closed = False
+        self._repository_write_depth = 0
         self._read_records = TransactionObservations(self._read_record_witness)
         if _acquired_witness is None:
             self._accepted = self.checkpoint(scope)
@@ -785,7 +776,18 @@ class StorageObservationPhase:
             raise TransactionScopeError("Storage observation changed its captured admission.")
 
     def _read_record_witness(self):
-        self.require_scope(None)
+        self.require_scope(self.scope)
+        if self.scope is not None and _active_command_owner(self) is None:
+            # An ordinary writer may run arbitrary host participants. Compare
+            # its native mutation witness on each access; do not lend the fixed
+            # command's exemption. Any mutation changes the cache segment,
+            # including savepoint-rolled-back writes. Reading current facts
+            # never acknowledges those writes; command/exit checks still reject
+            # changes that the fixed writer has not explicitly acknowledged.
+            witness = self._observe()
+            if witness is None:
+                raise TransactionScopeError("Writer facts have no native mutation witness.")
+            return self, witness
         return self
 
     def require_scope(self, scope):
@@ -795,6 +797,8 @@ class StorageObservationPhase:
 
     def checkpoint(self, scope):
         self._require_lifetime(scope)
+        if scope is not None:
+            self._read_records.clear()
         value = self._observe()
         if value is None:
             raise TransactionScopeError("The storage phase has no trustworthy write witness.")
@@ -802,6 +806,8 @@ class StorageObservationPhase:
 
     def require_unchanged(self, scope, checkpoint):
         self._require_lifetime(scope)
+        if scope is not None:
+            self._read_records.clear()
         if (
             type(checkpoint) is not tuple
             or len(checkpoint) != 2
@@ -815,6 +821,7 @@ class StorageObservationPhase:
         if scope is None:
             raise TransactionScopeError("A read observation cannot acknowledge writes.")
         self._require_lifetime(scope)
+        self._read_records.clear()
         if (owner := _active_command_owner(self)) is not None:
             owner._pending_writes = True
             return

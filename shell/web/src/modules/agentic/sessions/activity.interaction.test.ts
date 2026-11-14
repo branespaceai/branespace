@@ -7,6 +7,50 @@ import { waitForAbort, waitFor, flushMicrotasks } from "../interactionFixtures/b
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("bounded live snapshots preserve the loaded transcript and settle the latest turn", async () => {
+    const history = Array.from({ length: 20 }, (_, index): AgentSessionTurn => ({
+      ...completedSessionTurn([`Earlier message ${index}.`], completedSubmission()),
+      turnId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      acceptedEventSequence: index * 10 + 1, latestEventSequence: index * 10 + 3,
+    }));
+    const latest: AgentSessionTurn = {
+      ...completedSessionTurn(["Latest prompt."], completedSubmission()),
+      state: "running", revision: 2, outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+      acceptedEventSequence: 201, latestEventSequence: 202,
+    };
+    const initial = sessionWithTurn(emptySession(), latest);
+    const summary = { ...initial.summary, turnCount: history.length + 1 };
+    let publish!: (view: AgentSessionView) => void;
+    const stream = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
+    );
+    const durableSession = { ...initial, summary, turns: [...history, latest] };
+    const readSession = vi.fn(async () => durableSession);
+    const { host } = await renderAgentic({
+      durableSession, getAgentSession: readSession, streamAgentSession: stream,
+    });
+    await waitFor(() => publish !== undefined);
+    const reads = readSession.mock.calls.length;
+    publish({ summary, turns: [history[0]!, latest], hasMore: true, nextCursor: 1 });
+    await flushMicrotasks();
+    const completed: AgentSessionTurn = {
+      ...latest, state: "completed", revision: 3, latestEventSequence: 203,
+      outputMessageId: "latest-output", outputTextBlocks: ["Latest result."],
+      terminalAt: "2026-08-22T10:02:00.000Z",
+    };
+    publish({
+      summary: { ...summary, revision: summary.revision + 1, activeTurnId: null,
+        activeTurnState: null, latestTurnState: "completed" },
+      turns: [history[0]!, completed], hasMore: true, nextCursor: 1,
+    });
+    await waitFor(() => host.textContent?.includes("Latest result.") === true);
+    for (let index = 0; index < history.length; index += 1) {
+      expect(host.textContent).toContain(`Earlier message ${index}.`);
+    }
+    expect(host.textContent).not.toContain("Reconnecting…");
+    expect(readSession.mock.calls.length).toBe(reads);
+  });
+
   test("shows typed context compaction progress without exposing summary content", async () => {
     const running: AgentSessionTurn = {
       ...completedSessionTurn(["Continue the conversation."], completedSubmission()),

@@ -457,13 +457,15 @@ def reconcile_live_computer_challenge_owner(
         physical_resource_lock_id=physical_resource_lock_id,
     )
     with _transition_gate(key):
-        durable_identity = _durable_active_identity(
-            key, storage_provider=storage_provider, expected_history=expected_history
-        )
         with _REGISTRY_LOCK:
             current = _REGISTRY.get(key)
         if current is None:
             return
+        # No durable read is needed to revoke an absent process-local owner.
+        # Registration still reads the active tuple freshly under this gate.
+        durable_identity = _durable_active_identity(
+            key, storage_provider=storage_provider, expected_history=expected_history
+        )
         if current.identity == durable_identity and current.is_ready():
             return
         try:

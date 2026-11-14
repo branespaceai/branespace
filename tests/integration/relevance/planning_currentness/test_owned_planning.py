@@ -170,6 +170,40 @@ class OwnedPlanningContract:
                 with self.assertRaises(TransactionScopeError):
                     owner.source.session.projection_planning_fixed_facts(request)
 
+    def test_owned_connection_facts_are_fresh_and_decline_replaced_connection_reader(self):
+        from branespace.kernel.domain.substrate.connections import new_connection_id
+
+        service, _ = self.start()
+        with self.observed_preoperation() as observed:
+            self.assertEqual(str(service.run_once().state), "applied")
+        request = replace(observed[0][1], connection_type_id="ai.test.embedding.connection")
+        connections = []
+        for index in range(2):
+            with self.case.storage.session() as session, session.transaction():
+                connection = session.connections.create(
+                    connection_id=new_connection_id(), display_name=f"Synthetic embedding {index}",
+                    connection_type_id=request.connection_type_id, declaring_plugin_id="ai.test.embedding",
+                    connection_type_digest="sha256:" + "a" * 64, settings={"endpoint": "http://127.0.0.1:11434"},
+                    secret_refs={},
+                )
+                default = session.connections.set_global_default(
+                    connection_type_id=request.connection_type_id, connection_id=connection.connection_id,
+                )
+            with service._storage.read() as storage:
+                fixed = storage.acquire_planning_fixed(request)
+                if self.optimized:
+                    self.assertEqual(fixed.connection, connection)
+                    self.assertEqual(fixed.connection_default, default)
+                    connections.append(fixed.connection.connection_id)
+                else:
+                    self.assertIs(fixed, NotImplemented)
+        if self.optimized:
+            self.assertEqual(len(set(connections)), 2)
+            with service._storage.read() as storage:
+                connection_type = type(storage.source.session.connections)
+                with patch.object(connection_type, "get", side_effect=AssertionError("Replaced reader entered")):
+                    self.assertIs(storage.acquire_planning_fixed(request), NotImplemented)
+
     def test_history_only_planning_preserves_admission_pins_and_lifetime(self):
         from branespace.data_layer.relevance.planning import read as planning_read
 

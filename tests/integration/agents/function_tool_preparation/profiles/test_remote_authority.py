@@ -545,12 +545,46 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.assertEqual(self.harness.requests(), [])
         self.assertFalse(self.harness.computer_calls.exists())
 
+    def test_changed_captured_destination_cannot_publish_review_or_grants(self):
+        before = self.harness.events.list_events()
+        tool = self.profile.remote_tools[0]
+        original = tool._review_destination
+        object.__setattr__(tool, "_review_destination", "https://changed.invalid/")
+        try:
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                self.grants.inspect()
+            self.assertEqual(self.grants._snapshots, {})
+        finally:
+            object.__setattr__(tool, "_review_destination", original)
+        captured = self.grants._requirements
+        self.grants._requirements = tuple(
+            replace(item, view=replace(item.view, destination="https://changed.invalid/"))
+            if item.view.tool_binding_id == tool.binding.payload["binding_id"] else item
+            for item in captured
+        )
+        with self.assertRaises(FunctionToolAuthorityUnavailable):
+            self.grants.inspect()
+        self.grants._requirements = captured
+        inspection = self.grants.inspect()
+        object.__setattr__(tool, "_review_destination", "https://changed.invalid/")
+        try:
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                self.authorize(inspection)
+        finally:
+            object.__setattr__(tool, "_review_destination", original)
+        self.assertEqual(self.harness.events.list_events(), before)
+
     def test_captured_role_review_rechecks_remote_recipient_before_publication(self):
         with (
             prepare_function_tool_cli_roles(**self.role_selectors()) as roles,
             patch("socket.getaddrinfo", side_effect=AssertionError("Review attempted DNS")),
         ):
-            authority = FunctionToolProfileAuthority.from_prepared_roles(roles)
+            with patch.object(
+                self.catalog, "_saved_binding_observation_at",
+                wraps=self.catalog._saved_binding_observation_at,
+            ) as reads:
+                authority = FunctionToolProfileAuthority.from_prepared_roles(roles)
+                self.assertEqual(reads.call_count, 0)
             self.addCleanup(authority.close)
             before = self.harness.events.list_events()
             with (

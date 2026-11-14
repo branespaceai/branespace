@@ -59,6 +59,21 @@ class RelevanceQueryStorageReads:
             )
         )
 
+    def grant_record(self, storage, grant):
+        """Read exact raw authority with closed native custody, inside this worker."""
+        provider, history, principal = storage.provider, storage.history, storage.principal
+
+        @contextmanager
+        def acquire():
+            facts = query_authority_facts(provider, history, principal, grant)
+            if (storage.provider is not provider or storage.history != history
+                    or storage.principal != principal):
+                raise CoreStorageUnavailable("Query authority changed its selected owner.")
+            yield facts
+
+        with self._observe(acquire) as facts:
+            return facts.grant_record
+
     @contextmanager
     def _ordinary_snapshot(self):
         with self._open_storage() as storage, storage.snapshot():
@@ -108,19 +123,24 @@ class RelevanceQueryGrantReads(RelevanceQueryStorageReads):
                 or self._owner._storage_history != self._history
                 or self._owner._storage_principal != self._principal):
             raise CoreStorageUnavailable("Query authority changed its selected owner.")
-        request = RelevanceQueryAuthorityRequest(self._history, self._principal, grant)
-        facts = self._provider.relevance_query_authority_facts(request)
-        if type(facts) is not RelevanceQueryAuthorityFacts or facts.request != request:
-            raise CoreStorageUnavailable("Query authority returned foreign facts.")
-        facts.__post_init__()
-        if (facts.identity is None or PrincipalScope(
-                facts.identity.principal_id, facts.identity.private_space_id) != self._principal):
-            raise CoreStorageUnavailable("Query private authority changed.")
+        facts = query_authority_facts(self._provider, self._history, self._principal, grant)
         if (self._owner._storage_provider is not self._provider
                 or self._owner._storage_history != self._history
                 or self._owner._storage_principal != self._principal):
             raise CoreStorageUnavailable("Query authority changed its selected owner.")
         yield facts
+
+
+def query_authority_facts(provider, history, principal, grant):
+    request = RelevanceQueryAuthorityRequest(history, principal, grant)
+    facts = provider.relevance_query_authority_facts(request)
+    if type(facts) is not RelevanceQueryAuthorityFacts or facts.request != request:
+        raise CoreStorageUnavailable("Query authority returned foreign facts.")
+    facts.__post_init__()
+    if (facts.identity is None or PrincipalScope(
+            facts.identity.principal_id, facts.identity.private_space_id) != principal):
+        raise CoreStorageUnavailable("Query private authority changed.")
+    return facts
 
 
 def query_message_facts(source, *, focus_conversation_id, message_ids):

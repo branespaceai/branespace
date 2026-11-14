@@ -238,6 +238,12 @@ _SUBSTRATE_TABLES = (
         "core_schema_current",
         "conversation_relevance_state",
         "scheduled_current_events",
+        "conversation_turn_heads",
+        "worker_wake_state",
+        "event_type_heads",
+        "turn_projection_changes",
+        "input_projection_changes",
+        "job_event_heads", "agent_relation_targets", "agent_job_invocations",
         "conversation_intake_heads",
     }
 )

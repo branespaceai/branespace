@@ -216,6 +216,8 @@ def _run(args, *, selected_storage):
             )
             if claimed is None:
                 return _print_turn(submitted.turn, duplicate=True)
+            if roles._observations is not None:
+                roles._observations.close()
             _review_missing_grants(resources, roles)
             prepared = prepare_function_tool_cli_turn(
                 profile=roles.profile,

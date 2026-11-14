@@ -262,6 +262,7 @@ def _invoke_presealed_structured_model_inference(
     invocation_id: str | None = None,
     prepare_context=None,
     on_provider_entry=None,
+    pre_provider_read_revalidation=None,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke an exact structured child and release only a complete validated result."""
 
@@ -279,6 +280,7 @@ def _invoke_presealed_structured_model_inference(
         invocation_id=invocation_id,
         prepare_context=prepare_context,
         on_provider_entry=on_provider_entry,
+        pre_provider_read_revalidation=pre_provider_read_revalidation,
     )
 
 
@@ -297,6 +299,7 @@ def _invoke_presealed_child(
     invocation_id: str | None = None,
     prepare_context=None,
     on_provider_entry=None,
+    pre_provider_read_revalidation=None,
 ) -> _BoundModelInferenceInvocationResult:
     result = None
     with ExitStack() as owners:
@@ -324,6 +327,7 @@ def _invoke_presealed_child(
             invocation_id=invocation_id,
             prepare_context=prepare_context,
             on_provider_entry=on_provider_entry,
+            pre_provider_read_revalidation=pre_provider_read_revalidation,
             _own_runtime=own,
         )
         return result
@@ -344,6 +348,7 @@ def _invoke_current_model_inference(
     invocation_id: str | None = None,
     prepare_context=None,
     on_provider_entry=None,
+    pre_provider_read_revalidation=None,
     _own_runtime,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke one exact child without accepting route or model overrides."""
@@ -360,6 +365,8 @@ def _invoke_current_model_inference(
             or not command_origin
             or command_origin != command_origin.strip()
             or not callable(pre_provider_revalidation)
+            or (pre_provider_read_revalidation is not None
+                and not callable(pre_provider_read_revalidation))
         ):
             raise ValueError
         _validate_child(child)
@@ -416,6 +423,9 @@ def _invoke_current_model_inference(
             with permission_read_session(
                 resolved_home, provider, runtime_loading_result=runtime,
             ) as session:
+                if (pre_provider_read_revalidation is not None
+                        and pre_provider_read_revalidation(session) is not None):
+                    raise _BoundInferenceRejected("unavailable")
                 admit(session)
                 request, prepared, event_context = prepare()
             native, journal, validate_connection = prepare_context(prepared)
@@ -451,21 +461,35 @@ def _invoke_current_model_inference(
     except Exception:
         return _bound_result("unavailable")
 
-    outer_state = _inspect_outer_revalidation(pre_provider_revalidation)
-    if outer_state is not _CurrentInferenceChildState.READY:
-        return _bound_result(
-            "authority_denied"
-            if outer_state is _CurrentInferenceChildState.DENIED
-            else "unavailable"
+    if pre_provider_read_revalidation is not None:
+        try:
+            # This new read belongs to provider entry, after the model claim.
+            # Parent and exact child checks share it; no preparation observation
+            # or claim snapshot is carried across that boundary.
+            with permission_read_session(
+                resolved_home, provider, runtime_loading_result=runtime,
+            ) as session:
+                if pre_provider_read_revalidation(session) is not None:
+                    raise _BoundInferenceRejected("unavailable")
+                current = admit(session)
+        except _BoundInferenceRejected as exc:
+            return _bound_result(exc.state)
+        except Exception:
+            return _bound_result("unavailable")
+    else:
+        outer_state = _inspect_outer_revalidation(pre_provider_revalidation)
+        if outer_state is not _CurrentInferenceChildState.READY:
+            return _bound_result(
+                "authority_denied" if outer_state is _CurrentInferenceChildState.DENIED
+                else "unavailable"
+            )
+        current = _inspect_current_inference_child(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            child=child,
+            _previous=current,
+            _own_runtime=_own_runtime,
         )
-
-    current = _inspect_current_inference_child(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        child=child,
-        _previous=current,
-        _own_runtime=_own_runtime,
-    )
     if current.state is not _CurrentInferenceChildState.READY:
         return _bound_result(
             "authority_denied"
@@ -474,10 +498,10 @@ def _invoke_current_model_inference(
         )
 
     def native_current():
-        if pre_provider_revalidation() is not None:
-            raise ValueError("model authority changed")
         if native is not None:
-            native.require_dispatch()
+            native.require_dispatch(model_guard=pre_provider_revalidation)
+        elif pre_provider_revalidation() is not None:
+            raise ValueError("model authority changed")
         return True
 
     try:
@@ -489,7 +513,8 @@ def _invoke_current_model_inference(
             expected_authority_scope=child.authority_scope,
             native_model_request=None if native is None else native.native_request,
             operation_authority_guard=native_current if native is not None else None,
-            connection_record_validator=validate_connection,
+            connection_record_validator=(validate_connection if native is None else
+                native.connection_validator(native_current, fallback=validate_connection)),
         )
     except Exception:
         report_failure("outcome_unknown")

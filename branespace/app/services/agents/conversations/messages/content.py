@@ -10,6 +10,7 @@ from branespace.kernel.domain.substrate.message_content import (
 from branespace.kernel.domain.substrate.objects import (
     MAX_CONTENT_BATCH_ITEM_BYTES,
     MAX_CONTENT_BATCH_ITEMS,
+    MAX_CONTENT_SET_ITEMS,
     ObjectId,
     ObjectStoreIntegrityError,
     StoredObject,
@@ -69,6 +70,26 @@ class MessageContentReader:
         return StoredObject(object_id, len(self.get(object_id)))
 
 
+class MessageContentDecode:
+    """One walk's bounded pure decodes, keyed by freshly acquired complete bytes.
+
+    This object belongs to the caller's stack, never a service, storage owner or
+    prompt cache. Each message still proves its own current reference and graph.
+    """
+
+    def __init__(self):
+        self._blocks, self._bytes = {}, 0
+
+    def blocks(self, content):
+        if content in self._blocks:
+            return self._blocks[content]
+        blocks = tuple(block["text"] for block in message_content_payload_from_bytes(content)["blocks"])
+        if len(self._blocks) < 64 and self._bytes + len(content) <= 1024 * 1024:
+            self._blocks[content] = blocks
+            self._bytes += len(content)
+        return blocks
+
+
 _SCALAR_MESSAGE_READ = MessageContentReader.get_bounded
 
 
@@ -83,6 +104,7 @@ class _MessageContentBatch:
     def __init__(self, store, requests):
         self._store, self._requests = store, requests
         self._scalar, self._batch = store.read, store.read_batch
+        self._set = getattr(store, "read_set", None)
         self._index = self._stop = 0
         self._pending = None
         self._disabled = self._closed = False
@@ -99,6 +121,11 @@ class _MessageContentBatch:
         self._requests = ()
         self._discard()
 
+    def inspect_reference(self, **values):
+        if self._closed:
+            raise TransactionScopeError("Message content batch is closed.")
+        return self._store.inspect_reference(**values)
+
     def read(self, *, brane_id, schema_id, object_id, max_bytes):
         if self._closed:
             raise TransactionScopeError("Message content batch is closed.")
@@ -109,16 +136,19 @@ class _MessageContentBatch:
                 or type(max_bytes) is not int or max_bytes < MAX_CONTENT_BATCH_ITEM_BYTES
                 or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
                 or not _same_reader(self._store.read, self._scalar)
+                or not _same_reader(getattr(self._store, "read_set", None), self._set)
                 or not _same_reader(getattr(self._store, "read_batch", None), self._batch)):
             self._disabled = True
             self._discard()
             return self._store.read(**values)
         if self._pending is None:
-            remaining = self._requests[self._index:self._index + MAX_CONTENT_BATCH_ITEMS]
+            size = MAX_CONTENT_SET_ITEMS if callable(self._set) else MAX_CONTENT_BATCH_ITEMS
+            remaining = self._requests[self._index:self._index + size]
             if len(remaining) == 1:
                 self._index += 1
                 return self._store.read(**values)
-            pending = self._batch(remaining, max_bytes=MAX_CONTENT_BATCH_ITEM_BYTES)
+            read = self._set if callable(self._set) else self._batch
+            pending = read(remaining, max_bytes=MAX_CONTENT_BATCH_ITEM_BYTES)
             if pending is None:
                 self._disabled = True
                 return self._store.read(**values)
@@ -143,7 +173,7 @@ def message_content_batch(store, selectors):
     Each selector is (message_id, object_id). No bytes are read on construction.
     Large bodies use their original bound only when the consumer reaches them.
     """
-    if (type(selectors) is not tuple or not 2 <= len(selectors) <= 256
+    if (type(selectors) is not tuple or len(selectors) < 2
             or MessageContentReader.get_bounded is not _SCALAR_MESSAGE_READ
             or not callable(getattr(store, "read_batch", None))):
         yield store

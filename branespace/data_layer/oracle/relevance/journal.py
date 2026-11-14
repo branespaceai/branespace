@@ -2,7 +2,7 @@
 
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.oracle.database.event_queries import identity_key, identity_match
+from branespace.data_layer.oracle.database.event_queries import identity_key, query_operation_match
 from branespace.data_layer.oracle.database.statements import iter_rows, rows
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
@@ -36,7 +36,7 @@ class OracleQueryJournal:
             iter_rows(
                 self._connection,
                 "SELECT * FROM events WHERE (event_type=:event_type OR source=:source) AND "
-                + identity_match("operation_id", "identity")
+                + query_operation_match("identity")
                 + " ORDER BY sequence",
                 {
                     "event_type": QUERY_OPERATION_EVENT,

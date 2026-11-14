@@ -165,8 +165,8 @@ class UpdateSetupPermissions:
             # Even active grants pass through the owner's exact transaction fence.
             dispatched = True
 
-            def require_review_current():
-                self.require_surface(**surface, mutation=True)
+            def require_review_current(*, storage_session):
+                self.require_surface(**surface, mutation=True, _storage_session=storage_session)
                 if review.stopped or self.clock() >= review.deadline:
                     raise UpdatePermissionConflict("permission_review_expired_or_changed")
 

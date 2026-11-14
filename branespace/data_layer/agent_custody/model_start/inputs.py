@@ -1,7 +1,6 @@
 """Private same-writer inputs for the original local model-claim program."""
 
 from inspect import getattr_static
-from sys import modules
 from types import FunctionType
 
 from branespace.data_layer.transactions.observations import detached
@@ -49,14 +48,6 @@ class ModelClaimInputAdapter:
 
     def select(self, session, scope):
         return _ClaimReads(session, scope, self) if self.eligible(session) else None
-
-
-def select_claim_inputs(session, scope):
-    # Native adapters currently retain their complete ordinary path. This
-    # bounded SQLite composition is never inferred for an unknown provider.
-    module = modules.get("branespace.data_layer.sqlite.agents.conversation_turns.composition")
-    adapter = None if module is None else vars(module).get("_MODEL_CLAIM_INPUTS")
-    return None if type(adapter) is not ModelClaimInputAdapter else adapter.select(session, scope)
 
 
 class _ClaimReads:

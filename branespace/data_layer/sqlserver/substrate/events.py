@@ -58,13 +58,30 @@ class SQLServerEventStore(ObservedEventCommands):
         self._connection = connection
         self._transactions = transactions
 
+    def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
+        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+
+        return read_record_window(
+            self._connection,
+            namespace=namespace,
+            event_type=event_type,
+            before_sequence=before_sequence,
+            dialect="sqlserver",
+            decode=_event,
+        )
+
     def head_sequence(self) -> int:
         return int(
             row(self._connection, "SELECT COALESCE(MAX(sequence), 0) AS head FROM events")["head"]
         )
 
     def append(
-        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any],
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
         _resource_projection=None,
     ) -> Event:
         self._transactions.require_writable(self._connection)
@@ -82,15 +99,24 @@ class SQLServerEventStore(ObservedEventCommands):
             allow_nan=False,
         )
         if _resource_projection is not None:
-            require_direct_projection_witness(_resource_projection, self._connection,
-                event_type=event_type, actor_id=actor_id, source=source,
-                payload=payload, dialect="sqlserver")
+            require_direct_projection_witness(
+                _resource_projection,
+                self._connection,
+                event_type=event_type,
+                actor_id=actor_id,
+                source=source,
+                payload=payload,
+                dialect="sqlserver",
+            )
         rejected = recipient_rejection_candidate(event_type, payload)
         resource = resource_event_candidate(event_type, payload)
         routing = source == ROUTING_PROFILE_EVENT_SOURCE
         projected = rejected or resource or routing or event_type in ACTIVATION_EVENT_TYPES
-        with (self._projection_boundary(_resource_projection, self._transactions.savepoint)
-              if projected else nullcontext()):
+        with (
+            self._projection_boundary(_resource_projection, self._transactions.savepoint)
+            if projected
+            else nullcontext()
+        ):
             binding = self._rejection_binding(event_type, source, payload) if rejected else None
             # The INSTEAD OF INSERT trigger assigns the canonical sequence;
             # OUTPUT INSERTED would expose its provisional zero instead. Read
@@ -122,8 +148,9 @@ class SQLServerEventStore(ObservedEventCommands):
             if event_type in ACTIVATION_EVENT_TYPES:
                 project_activation_event(self._connection, result)
             if resource:
-                project_resource_event(self._connection, result, dialect="sqlserver",
-                    _witness=_resource_projection)
+                project_resource_event(
+                    self._connection, result, dialect="sqlserver", _witness=_resource_projection
+                )
             if routing:
                 project_routing_event(self._connection, result, dialect="sqlserver")
             return result
@@ -143,24 +170,27 @@ class SQLServerEventStore(ObservedEventCommands):
             event_type, source, payload, reservation_payloads=reservations
         )
 
+    def read_agent_relation_events(self, targets):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+
+        return read_agent_relation_events(
+            self._connection, targets, dialect="sqlserver", decode=_event
+        )
+
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
         if type(windows) is tuple and not windows:
             return ()
         self._transactions.require_readable(self._connection)
-        return read_event_windows(
-            self._connection, windows, dialect='sqlserver', decode=_event
-        )
+        return read_event_windows(self._connection, windows, dialect="sqlserver", decode=_event)
 
     @retain_event_read
     def get_events(self, event_ids):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
 
         self._transactions.require_readable(self._connection)
-        return read_exact_events(
-            self._connection, event_ids, dialect='sqlserver', decode=_event
-        )
+        return read_exact_events(self._connection, event_ids, dialect="sqlserver", decode=_event)
 
     @retain_event_read
     def get_event(self, event_id: str) -> Event | None:
@@ -296,7 +326,7 @@ class SQLServerEventStore(ObservedEventCommands):
 def _correlation(field: str) -> str:
     # Field names come only from the closed call sites above, never stored data.
     # The type check prevents JSON numbers/arrays from becoming string identities.
-    return (
+    exact = (
         f"((CASE [__core__].core_json_type(payload_json,N'$',N'"
         f"{field}"
         f"') WHEN 0 THEN 'null' WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' "
@@ -307,6 +337,32 @@ def _correlation(field: str) -> str:
         f"{field}"
         f")s))"
     )
+    if field in (
+        "move_id",
+        "invocation_id",
+        "job_id",
+        "run_id",
+        "operation_id",
+        "parent_operation_id",
+        "capability_name",
+        "agent_run_invocation_id",
+        "child_model_invocation_id",
+        "turn_id",
+        "conversation_id",
+        "brane_id",
+        "relation_id",
+        "source_id",
+        "failure_id",
+        "session_id",
+        "input_id",
+        "attempt_id",
+        "generation_id",
+    ):
+        return (
+            f"correlation_{field}=CONVERT(binary(32),"
+            f"HASHBYTES('SHA2_256',CONVERT(varbinary(max),%({field})s))) AND " + exact
+        )
+    return exact
 
 
 def _boundary(sequence: int) -> None:

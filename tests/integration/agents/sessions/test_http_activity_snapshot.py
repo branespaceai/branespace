@@ -23,7 +23,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionProjection,
     AgentSessionSummaryProjection,
 )
-from branespace.surfaces.http.features.agents.agent_sessions.corpus_revision import (
+from branespace.surfaces.http.features.agents.agent_sessions.observation import (
     wait_for_corpus_revision,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routes import _session_stream
@@ -45,6 +45,54 @@ FEATURE_HEADER = "X-Branespace-Activity-Features"
 
 
 class HttpActivitySnapshotTests(unittest.TestCase):
+    def test_catalog_watermark_and_summaries_share_one_snapshot(self):
+        from branespace.app.services.agents.sessions.projections import queries
+
+        with tempfile.TemporaryDirectory() as directory:
+            service, preset_id, preset_revision = configured_service(Path(directory))
+            self.addCleanup(service.close)
+            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            created = create_and_submit(
+                service, preset_id=preset_id, preset_revision=preset_revision,
+                suffix="catalog-first",
+            )
+            before = endpoint.corpus_revision().revision
+            original, added, errors, writers = queries._summary, [], [], []
+
+            def commit_next_session():
+                try:
+                    added.append(create_and_submit(
+                        service, preset_id=preset_id, preset_revision=preset_revision,
+                        suffix="catalog-second",
+                    ))
+                except BaseException as error:
+                    errors.append(error)
+
+            def advance_after_summary(*args, **kwargs):
+                value = original(*args, **kwargs)
+                writer = threading.Thread(target=commit_next_session)
+                writers.append(writer)
+                writer.start()
+                return value
+
+            with (
+                patch.object(queries, "_summary", advance_after_summary),
+                TestClient(route_app(endpoint)) as client,
+            ):
+                response = client.get(PATH, headers=AUTHORIZATION)
+            for writer in writers:
+                writer.join(timeout=5)
+                self.assertFalse(writer.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["corpus_revision"], before)
+            self.assertEqual([value["session_id"] for value in response.json()["sessions"]],
+                             [created.session_id])
+            current = endpoint.list(limit=100, include_archived=True)
+            self.assertGreater(current.corpus_revision, before)
+            self.assertEqual({value.session_id for value in current.sessions},
+                             {created.session_id, added[0].session_id})
+
     def test_usage_change_streams_without_a_lifecycle_revision(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, revision = configured_service(Path(tmpdir))
@@ -62,7 +110,10 @@ class HttpActivitySnapshotTests(unittest.TestCase):
                 ),
             )
             reader = SimpleNamespace(
-                get=Mock(return_value=updated), activity_snapshot=Mock(return_value=())
+                get=Mock(side_effect=(initial, updated)), activity_snapshot=Mock(return_value=()),
+                open_corpus_revision_wait=Mock(return_value=SimpleNamespace(
+                    changed=Mock(return_value=True), close=Mock(),
+                )),
             )
 
             async def exercise():
@@ -82,11 +133,11 @@ class HttpActivitySnapshotTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.surfaces.http.features.agents.agent_sessions.routes.SESSION_STREAM_PROJECTION_POLL_SECONDS",
+                    "branespace.surfaces.http.features.agents.agent_sessions.observation.SESSION_STREAM_PROJECTION_POLL_SECONDS",
                     0,
                 ),
                 patch(
-                    "branespace.surfaces.http.features.agents.agent_sessions.routes.SESSION_STREAM_POLL_SECONDS",
+                    "branespace.surfaces.http.features.agents.agent_sessions.observation.SESSION_STREAM_POLL_SECONDS",
                     0,
                 ),
             ):
@@ -94,6 +145,79 @@ class HttpActivitySnapshotTests(unittest.TestCase):
             self.assertEqual(first["turns"][0]["revision"], second["turns"][0]["revision"])
             self.assertIsNone(first["turns"][0]["token_usage"])
             self.assertEqual(second["turns"][0]["token_usage"]["total_tokens"], 125)
+
+    def test_stream_skips_unchanged_reads_and_refreshes_after_a_change(self):
+        initial = _StreamEndpoint().projection
+        terminal = replace(initial, summary=replace(initial.summary, revision=initial.summary.revision + 1))
+        initial = replace(initial, summary=replace(
+            initial.summary, active_turn_id=TURN_ID, active_turn_state="running",
+        ))
+        order = []
+        changed = iter((False, False, True))
+        waiter = SimpleNamespace(
+            changed=Mock(side_effect=lambda: order.append("pulse") or next(changed)),
+            close=Mock(),
+        )
+        reads = iter((initial, terminal))
+        endpoint = SimpleNamespace(
+            get=Mock(side_effect=lambda **kwargs: order.append("read") or next(reads)),
+            activity_snapshot=Mock(return_value=()),
+            open_corpus_revision_wait=Mock(side_effect=lambda: order.append("capture") or waiter),
+        )
+
+        async def exercise():
+            return [chunk async for chunk in _session_stream(
+                request=_NeverDisconnectedRequest(), endpoint=endpoint,
+                session_id=SESSION_ID, limit=1, initial=initial,
+            )]
+
+        with (
+            patch("branespace.surfaces.http.features.agents.agent_sessions.observation."
+                  "SESSION_STREAM_PROJECTION_POLL_SECONDS", 0),
+            patch("branespace.surfaces.http.features.agents.agent_sessions.observation."
+                  "SESSION_STREAM_POLL_SECONDS", 0),
+        ):
+            chunks = asyncio.run(exercise())
+        self.assertEqual(len(chunks), 2)
+        self.assertIn(b'"active_turn_state":null', chunks[-1])
+        self.assertEqual(order, ["capture", "read", "pulse", "pulse", "pulse", "read"])
+        waiter.close.assert_called_once_with()
+
+    def test_stream_initial_capture_cannot_miss_a_terminal_or_authorize_a_failed_read(self):
+        initial = _StreamEndpoint().projection
+        terminal = replace(initial, summary=replace(initial.summary, revision=initial.summary.revision + 1))
+        initial = replace(initial, summary=replace(
+            initial.summary, active_turn_id=TURN_ID, active_turn_state="running",
+        ))
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                waiter = SimpleNamespace(changed=Mock(return_value=False), close=Mock())
+                endpoint = SimpleNamespace(
+                    get=Mock(side_effect=AgentSessionEndpointUnavailable("Unavailable"))
+                    if failed else Mock(return_value=terminal),
+                    activity_snapshot=Mock(return_value=()),
+                    open_corpus_revision_wait=Mock(return_value=waiter),
+                )
+
+                async def exercise(endpoint=endpoint):
+                    return [chunk async for chunk in _session_stream(
+                        request=_NeverDisconnectedRequest(), endpoint=endpoint,
+                        session_id=SESSION_ID, limit=1, initial=initial,
+                    )]
+
+                with (
+                    patch("branespace.surfaces.http.features.agents.agent_sessions.observation."
+                          "SESSION_STREAM_PROJECTION_POLL_SECONDS", 0),
+                    patch("branespace.surfaces.http.features.agents.agent_sessions.observation."
+                          "SESSION_STREAM_POLL_SECONDS", 0),
+                ):
+                    chunks = asyncio.run(exercise())
+                self.assertEqual(len(chunks), 2)
+                self.assertIn(b"event: unavailable" if failed else b'"active_turn_state":null',
+                              chunks[-1])
+                endpoint.get.assert_called_once()
+                waiter.changed.assert_not_called()
+                waiter.close.assert_called_once_with()
 
     def test_omitted_opt_in_preserves_session_and_existing_activity_only(self) -> None:
         endpoint = _StreamEndpoint()
@@ -353,12 +477,12 @@ class CorpusRevisionWaitTests(unittest.TestCase):
             require_authority=kwargs.pop("authority", lambda: None), **kwargs,
         )
 
-    def test_idle_pulses_skip_full_reads_but_final_disclosure_is_fresh(self):
+    def test_idle_pulses_reuse_watermark_with_fresh_bearer_admission(self):
         endpoint, wait = self.endpoint()
         authority = Mock()
         result = asyncio.run(self.observe(endpoint, authority=authority))
         self.assertEqual(result.revision, 7)
-        self.assertEqual(endpoint.corpus_revision.call_count, 2)
+        self.assertEqual(endpoint.corpus_revision.call_count, 1)
         self.assertGreater(wait.changed.call_count, 0)
         self.assertEqual(authority.call_count, 2)
         wait.close.assert_called_once_with()
@@ -402,7 +526,7 @@ class CorpusRevisionWaitTests(unittest.TestCase):
             else:
                 drain.set()
                 self.assertEqual((await task).revision, 7)
-                self.assertEqual(endpoint.corpus_revision.call_count, 2)
+                self.assertEqual(endpoint.corpus_revision.call_count, 1)
             wait.close.assert_called_once_with()
         asyncio.run(exercise(False))
         asyncio.run(exercise(True))
@@ -449,22 +573,37 @@ class CorpusRevisionWaitTests(unittest.TestCase):
             )
             self.addCleanup(service.close)
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            from branespace.app.server.features.agents.agent_sessions.polling import (
+                AgentWorkPolling,
+            )
+
+            polling = AgentWorkPolling(selected.conversation_storage())
+            self.addCleanup(polling.stop)
+            polling._observe(reconcile=True)
+            self.assertIsNotNone(polling._value)
             wait = endpoint.open_corpus_revision_wait()
             self.addCleanup(wait.close)
             self.assertEqual(endpoint.corpus_revision().revision, 0)
             self.assertFalse(wait.changed())
             append_test_event(home, event_type="kernel.test.unrelated", plugin_id="test.plugin")
+            self.assertFalse(wait.changed())
+            polling._observe(reconcile=True)
+            self.assertIsNotNone(polling._value)
             self.assertTrue(wait.changed())
             self.assertFalse(wait.changed())
             self.assertEqual(endpoint.corpus_revision().revision, 0)
             revision = append_test_event(
                 home, event_type=PLUGIN_ENABLED_EVENT_TYPE, plugin_id="test.plugin"
             )
+            polling._observe(reconcile=True)
+            self.assertIsNotNone(polling._value)
             self.assertTrue(wait.changed())
             self.assertEqual(endpoint.corpus_revision().non_feedback_revision, revision)
             feedback = append_test_event(
                 home, event_type=FEEDBACK_SET_EVENT_TYPE, plugin_id="test.plugin"
             )
+            polling._observe(reconcile=True)
+            self.assertIsNotNone(polling._value)
             self.assertTrue(wait.changed())
             observed = endpoint.corpus_revision()
             self.assertEqual((observed.revision, observed.non_feedback_revision), (feedback, revision))

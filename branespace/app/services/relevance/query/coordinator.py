@@ -56,6 +56,7 @@ from .invocations import (
     RelevanceQueryResponseValidation,
     invoke_relevance_query,
 )
+from .response_validation import RelevanceQueryValidation
 
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 
@@ -153,6 +154,7 @@ class PreparedRelevanceLaneFacts:
         repr=False,
         compare=False,
     )
+    validation: RelevanceQueryValidation | None = field(default=None, repr=False, compare=False)
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None = field(
         default=None,
         repr=False,
@@ -696,6 +698,7 @@ def _invoke_pending_lane(
         invocation_lane=lane.invocation_lane,
         local_execution_binding=facts.local_execution_binding,
         invocation_read_scope=facts.invocation_read_scope,
+        validation=facts.validation,
         now_unix_ms=now_unix_ms,
     )
 

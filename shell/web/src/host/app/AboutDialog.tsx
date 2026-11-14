@@ -1,4 +1,5 @@
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
+import { UiKeyValueTable } from "../ui/UiPrimitives";
 
 export function AboutDialog(props: { onClose(): void }) {
   return <SystemAgendaDialog
@@ -9,31 +10,40 @@ export function AboutDialog(props: { onClose(): void }) {
     onClose={props.onClose}
   >
     <div class="about-dialog">
-      <img class="about-dialog__logo" src="/branespace-logo.png"
-        alt="branespace.ai" width={1502} height={848} decoding="async" />
+      {/* The logo kit draws the horizontal logo once for dark surfaces and once for light; CSS shows the one for this skin. */}
+      <span class="about-dialog__logo">
+        <img src="/branespace-unified-gradient-on-dark.svg" alt="branespace.ai"
+          width={1440} height={300} decoding="async" draggable={false} />
+        <img src="/branespace-unified-gradient-on-light.svg" alt=""
+          width={1440} height={300} decoding="async" draggable={false} />
+      </span>
+      {/* The landing page's hero description, kept word for word. */}
       <p class="about-dialog__description">
-        A local-first, plugin-native AI operating space for agents, models,
-        memory, and your work.
+        A personal, local-first AI operating space where plugins provide everything from new AI
+        capabilities to complete applications. It is designed to keep your conversations, artifacts,
+        agentic work, databases, and all data connected - even as models, memory systems, agentic
+        harnesses, local or remote computing infrastructure, devices, MCPs, tools, channels, routers,
+        and applications change. Everything is a module plugged into a universal latent space, letting
+        you compose working apps and features alongside the agentic AI conversations. It's open to
+        everyone, from hobbyists to large-scale enterprises on private networks that require strong
+        safety measures and a system of permissions.
       </p>
-      <dl class="about-dialog__details">
-        <div><dt>Version</dt><dd>{import.meta.env.BRANESPACE_VERSION}</dd></div>
-        <div><dt>License</dt><dd>
+      <UiKeyValueTable label="Project details" compact>
+        <tr><th scope="row">Version</th><td>{import.meta.env.BRANESPACE_VERSION}</td></tr>
+        <tr><th scope="row">License</th><td>
           <a href="https://github.com/branespaceai/branespace/blob/main/LICENSE"
             target="_blank" rel="noopener noreferrer">AGPL-3.0-only</a>
-        </dd></div>
-      </dl>
-      <nav class="about-dialog__links" aria-label="Project links">
-        <a href="https://github.com/branespaceai" target="_blank" rel="noopener noreferrer">GitHub organization</a>
-        <a href="https://github.com/branespaceai/branespace" target="_blank" rel="noopener noreferrer">Source code</a>
-      </nav>
-      <section class="about-dialog__websites" aria-label="Project websites">
-        <p class="about-dialog__coming-soon">Websites · Coming soon</p>
-        <nav class="about-dialog__links" aria-label="Project websites">
+        </td></tr>
+        <tr><th scope="row">Project</th><td><span class="about-dialog__links">
+          <a href="https://github.com/branespaceai" target="_blank" rel="noopener noreferrer">GitHub organization</a>
+          <a href="https://github.com/branespaceai/branespace" target="_blank" rel="noopener noreferrer">Source code</a>
+        </span></td></tr>
+        <tr><th scope="row">Websites</th><td><span class="about-dialog__links">
           <a href="https://branespace.ai" target="_blank" rel="noopener noreferrer">Website</a>
           <a href="https://docs.branespace.ai" target="_blank" rel="noopener noreferrer">Documentation</a>
           <a href="https://registry.branespace.ai" target="_blank" rel="noopener noreferrer">Plugin registry</a>
-        </nav>
-      </section>
+        </span></td></tr>
+      </UiKeyValueTable>
     </div>
   </SystemAgendaDialog>;
 }

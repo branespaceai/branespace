@@ -66,9 +66,8 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
         from branespace.app.services.memory.operation_coordination.plans.models import (
             MemoryOperationPlanError,
         )
-        from branespace.data_layer.sqlite.substrate.events import (
-            profile_preparation_changes as changes,
-        )
+        from branespace.data_layer.sqlite.transactions import resources
+        from branespace.data_layer.transactions import admission_rows
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
         from tests.support.memory.operations.operation_plans import _total_calls
 
@@ -110,11 +109,14 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 self.assertIs(proofs[1]._state.cursor, cursors[1])
                 with (
                     patch.object(
-                        changes,
+                        resources,
                         "connect_readonly_database",
-                        wraps=changes.connect_readonly_database,
+                        wraps=resources.connect_readonly_database,
                     ) as opened,
-                    patch.object(changes, "_snapshot", wraps=changes._snapshot) as snapshots,
+                    patch.object(
+                        admission_rows, "read_current_preparation_frontier",
+                        wraps=admission_rows.read_current_preparation_frontier,
+                    ) as snapshots,
                 ):
                     self.assertEqual(revalidate(0), expected)
                     revalidate(1)
@@ -123,15 +125,16 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
 
                 with (
                     patch.object(
-                        changes, "_snapshot", side_effect=RuntimeError("fixture read fault")
+                        admission_rows, "read_current_preparation_frontier",
+                        side_effect=RuntimeError("fixture read fault"),
                     ),
                     self.assertRaises(MemoryOperationPlanError),
                 ):
                     revalidate(0)
-                self.assertIsNone(reader._connection)
+                self.assertEqual(reader._connection_owner.state().active, 0)
                 self.assertFalse(reader._closed)
                 self.assertEqual(revalidate(0), expected)
-                self.assertIsNotNone(reader._connection)
+                self.assertEqual(reader._connection_owner.state().active, 0)
 
                 for change in (disable_plugin, enable_plugin):
                     change(
@@ -152,7 +155,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 revalidate(1)
                 asyncio.run(fixture.mounted_runtime.stop())
                 self.assertTrue(reader._closed)
-                self.assertIsNone(reader._connection)
+                self.assertEqual(reader._connection_owner.state().active, 0)
                 with self.assertRaises(MemoryOperationPlanError):
                     revalidate(1)
                 self.assertEqual(_total_calls(fixture.memory), 0)

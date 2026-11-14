@@ -58,6 +58,15 @@ _SOURCES = (
     "relevance/0042_multimodal_vector_spaces",
     "relevance/0043_message_raster_facets",
     "relevance/0044_projection_no_entry",
+    "agents/0045_turn_work_heads",
+    "agents/0046_worker_wake_heads",
+    "substrate/0047_corpus_revision_heads",
+    "substrate/0048_event_correlations",
+    "agents/0049_agent_relation_targets",
+    "substrate/0050_queue_event_locators",
+    "agents/0051_input_inventory_changes",
+    "agents/0052_recovery_owner_lookup",
+    "context/0053_generation_evidence_lookup",
 )
 
 # INSTEAD OF validation guards retain their existing savepoint behavior. An

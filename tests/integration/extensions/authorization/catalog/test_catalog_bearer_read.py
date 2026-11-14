@@ -67,10 +67,21 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
     def test_each_bearer_callback_joins_authorization_once_on_a_fresh_reader(self):
         original_guard = credentials.require_catalog_bearer_current
-        original_read = ceremonies.SQLiteAuthorizationCeremonyStore.get_authorization
+        original_read = ceremonies.SQLiteAuthorizationCeremonyStore.get_for_binding_digest
         callback_joins = []
         callback_connections = []
+        callback_sessions = []
         active_joins = None
+        active_sessions = None
+        provider_type = type(self.authority._provider)
+        original_session = provider_type.session
+
+        @contextmanager
+        def session(provider, **kwargs):
+            if active_sessions is not None:
+                active_sessions.append(kwargs.get("readonly", False))
+            with original_session(provider, **kwargs) as storage:
+                yield storage
 
         def join(store, *args, **kwargs):
             if active_joins is not None:
@@ -78,16 +89,19 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
             return original_read(store, *args, **kwargs)
 
         def guard(context):
-            nonlocal active_joins
+            nonlocal active_joins, active_sessions
             self.assertIsNone(active_joins)
             active_joins = []
+            active_sessions = []
             start = len(connections)
             try:
                 return original_guard(context)
             finally:
                 callback_joins.append(tuple(active_joins))
                 callback_connections.append(tuple(connections[start:]))
+                callback_sessions.append(tuple(active_sessions))
                 active_joins = None
+                active_sessions = None
                 self.assert_readers_closed(connections)
 
         original_vault_read = self.f.vault.read_secret
@@ -103,8 +117,9 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         with (
             self.readers() as connections,
             patch.object(credentials, "require_catalog_bearer_current", guard),
-            patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "get_authorization", join),
+            patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", join),
             patch.object(self.f.vault, "read_secret", read_vault),
+            patch.object(provider_type, "session", session),
             fault_server(self.f.http, respond) as requests,
         ):
             result = self.f.discover()
@@ -116,6 +131,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         self.assertEqual(len({items[0] for items in callback_joins}), 1)
         self.assertEqual([len(items) for items in callback_connections], [1] * 10)
         self.assertEqual(len({id(items[0]) for items in callback_connections}), 10)
+        self.assertEqual(callback_sessions, [(True,)] * 10)
         self.assert_readers_closed(connections)
         self.f.check_use()
 

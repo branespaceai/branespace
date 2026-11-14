@@ -96,12 +96,14 @@ def compatible_promoted_selection(
         expected_descriptor=reuse_record.ranking_descriptor,
     )
     try:
-        response = resolver._invoke_planner(selected.facts.planner, request)
+        descriptor = resolver._embedding_bindings.describe_ranking(
+            resolver=resolver, facts=selected.facts, request=request
+        )
     except RelevanceHostProjectionRankingIncompatible:
         # Only the host can classify a closed, valid current recipe as different.
         # Missing provider or historical evidence remains unavailable.
         return selected
-    if response.ranking_descriptor != reuse_record.ranking_descriptor:
+    if descriptor != reuse_record.ranking_descriptor:
         raise RelevanceHostProjectionMaintenanceUnavailable("promoted ranking proof unavailable")
     return compatible
 

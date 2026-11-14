@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from types import MappingProxyType
 
 from branespace.bootstrap.home.paths import resolve_home
@@ -27,7 +27,10 @@ from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
+from branespace.kernel.services.extensions.plugins.activation import (
+    manifest_contract_digest,
+    manifest_contract_payload,
+)
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
@@ -124,6 +127,10 @@ def _copy_validated_metadata(value):
         copied = object.__new__(type(value))
         for item in fields(value):
             object.__setattr__(copied, item.name, _copy_validated_metadata(getattr(value, item.name)))
+        if type(value) is PluginManifest:
+            # The immutable witness is independent of either detached DTO graph.
+            manifest_contract_digest(value)
+            object.__setattr__(copied, "_contract_digest_memo", value._contract_digest_memo)
         return copied
     raise ValueError("runtime_publication_metadata_value_unavailable")
 
@@ -132,10 +139,33 @@ class _PublicationManifests:
     """Two parsed snapshots owned by one loaded publication, never authority."""
 
     def __init__(self):
-        self._lock = Lock()
+        self._lock = RLock()
         self._source = self._activation = None
+        self._model_facts = None
+        self._host_inputs = None
 
-    def sources(self, records):
+    def host_inputs(self, publication):
+        """Private host-only graphs: copy once, check their inert witness on use."""
+        with self._lock:
+            key = (publication.source_records, publication.source_errors,
+                   publication.source_conflicts, publication.activation_candidates)
+            if self._host_inputs is None or self._host_inputs[0] != key:
+                value = (publication.source_discovery(), publication.materialize_activation_candidates())
+                self._host_inputs = key, value, capture_validated_metadata(value)
+            _, value, witness = self._host_inputs
+            if not matches_validated_metadata(witness, value):
+                raise ValueError("runtime_publication_metadata_changed")
+            return value
+
+    def model_facts(self):
+        from branespace.app.services.models.context.measurement import ModelFactDiscovery
+
+        with self._lock:
+            if self._model_facts is None:
+                self._model_facts = ModelFactDiscovery()
+            return self._model_facts
+
+    def sources(self, records, plugin_ids=None):
         with self._lock:
             if self._source is None or self._source[0] != records:
                 parsed = tuple(
@@ -143,9 +173,13 @@ class _PublicationManifests:
                     for root, path, value in records
                 )
                 self._source = records, parsed
-            return _copy_validated_metadata(self._source[1])
+            parsed = self._source[1]
+        selected = parsed if plugin_ids is None else tuple(
+            item for item in parsed if item.manifest.id in plugin_ids
+        )
+        return _copy_validated_metadata(selected)
 
-    def activations(self, candidates):
+    def activations(self, candidates, plugin_ids=None, connection_type_id=None):
         with self._lock:
             if self._activation is None or self._activation[0] != candidates:
                 parsed = tuple(
@@ -157,7 +191,15 @@ class _PublicationManifests:
                     for plugin_id, path, value, error, missing in candidates
                 )
                 self._activation = candidates, parsed
-            return _copy_validated_metadata(self._activation[1])
+            parsed = self._activation[1]
+        selected = tuple(
+            item for item in parsed
+            if (plugin_ids is None or item.plugin_id in plugin_ids)
+            and (connection_type_id is None or item.manifest is not None and any(
+                declaration.id == connection_type_id for declaration in item.manifest.connection_types
+            ))
+        )
+        return _copy_validated_metadata(selected)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -181,15 +223,32 @@ class RuntimePublicationMetadata:
         default_factory=_PublicationManifests, init=False, repr=False, compare=False,
     )
 
-    def source_discovery(self) -> SourcePluginDiscovery:
+    def model_fact_discovery(self):
+        return self._manifests.model_facts()
+
+    def host_source_inputs(self):
+        """Lend inert data to closed host joins only, never a plugin callback."""
+        return self._manifests.host_inputs(self)
+
+    def source_discovery(self, *, plugin_ids=None) -> SourcePluginDiscovery:
+        """Lend only requested graphs; preserve catalogue errors and conflicts."""
         return SourcePluginDiscovery(
-            records=self._manifests.sources(self.source_records),
+            records=self._manifests.sources(self.source_records, plugin_ids),
             errors=tuple(SourceManifestError(*values) for values in self.source_errors),
             conflicts=tuple(SourceManifestConflict(*values) for values in self.source_conflicts),
         )
 
-    def materialize_activation_candidates(self) -> tuple[ActivationManifestCandidate, ...]:
-        return self._manifests.activations(self.activation_candidates)
+    def materialize_activation_candidates(
+        self, *, plugin_ids=None, connection_type_id=None,
+    ) -> tuple[ActivationManifestCandidate, ...]:
+        """Select before copying, including every declarer of an exact connection type.
+
+        These are inert declarations, not current eligibility or permission.
+        Duplicate declarations remain visible to the contract owner.
+        """
+        return self._manifests.activations(
+            self.activation_candidates, plugin_ids, connection_type_id,
+        )
 
 
 def capture_runtime_publication_metadata(

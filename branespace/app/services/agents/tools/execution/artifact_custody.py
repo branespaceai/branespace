@@ -194,6 +194,12 @@ class RunArtifactCustody:
         self._disclosures: dict[str, tuple[str, str]] = {}
 
     @property
+    def has_model_inputs(self) -> bool:
+        """Inspect live local membership only; this grants no disclosure authority."""
+        self._check()
+        return bool(self._initial or self._disclosures)
+
+    @property
     def maximum_acquisition_bytes(self) -> int:
         """Bound the provider read before acquisition; this grants no authority."""
         self._check()

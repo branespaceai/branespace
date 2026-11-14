@@ -246,6 +246,12 @@ _SUBSTRATE_TABLES = (
         "SETTINGS_FACT_STATE",
         "SCHEDULED_CURRENT_EVENTS",
         "CONVERSATION_INTAKE_HEADS",
+        "CONVERSATION_TURN_HEADS",
+        "WORKER_WAKE_STATE",
+        "EVENT_TYPE_HEADS",
+        "TURN_PROJECTION_CHANGES",
+        "INPUT_PROJECTION_CHANGES",
+        "JOB_EVENT_HEADS", "AGENT_RELATION_TARGETS", "AGENT_JOB_INVOCATIONS",
         "NOTIFICATION_PROJECTION_STATE",
     }
 )
@@ -424,8 +430,12 @@ class OracleConnectionOwner:
         self._owner = ConnectionOwner(
             binding=lambda: _resolve_binding(destination, (expected_revision, expected_history)),
             opener=self._open_transport,
+            root_capacity=4,
+            storage_identity=(getattr(expected_revision, "identity", None)
+                              or getattr(expected_history, "identity", None)),
         )
         self.fact_retention = self._owner.fact_retention
+        self.changes = self._owner.changes
         self._structural_profile = None
         self._prepared_tables = None
         self._preparation = {}
@@ -578,7 +588,11 @@ class OracleConnectionOwner:
         from branespace.data_layer.transactions.schema_current import COLUMNS
 
         destination, connection = self.destination, lease.connection
-        if (self._revision is None or self._history is None or destination.proxy_user
+        # None is the exact initial, unenrolled-history expectation. Canonical
+        # admission still rejects an enrolled history, including on later uses.
+        # Requiring an external history pin here excluded ordinary fresh homes
+        # from the same protected preparation used by enrolled homes.
+        if (self._revision is None or destination.proxy_user
                 or destination.user == destination.namespace):
             return None
         if connection.transaction_in_progress:

@@ -153,13 +153,20 @@ def _publication_unit(unit):
                                   unit.compactable, unit.splittable, unit.content_digest)
 
 
-def _publication_sources(journal, session, scope, sources, validator):
+def _publication_sources(journal, session, scope, sources, validator, *, batch_only=False):
     borrowed = tuple(replace(source) for source in sources)
-    _validate_sources(journal, session, scope, borrowed, validator)
+    if batch_only:
+        from .sources import try_validate_message_sources
+
+        if not try_validate_message_sources(journal, session, scope, borrowed, validator):
+            return False
+    else:
+        _validate_sources(journal, session, scope, borrowed, validator)
     for source in borrowed:
         source.__post_init__()
     if borrowed != sources:
         raise ContextBudgetError("context source validator changed its supplied coverage")
+    return True
 
 
 class ContextJournal:
@@ -324,10 +331,26 @@ class ContextJournal:
                 value = ContextPublicationSummary(saved, inputs, text)
                 prepared.append(value)
                 built[saved.handle] = value
-            for item, saved in zip(units, captured_units, strict=True):
-                _publication_sources(self, session, scope, saved.sources, validate_source)
+            position = 0
+            while position < len(captured_units):
+                saved = captured_units[position]
                 if saved.role == "summary":
-                    validate_summary(item, saved)
+                    _publication_sources(self, session, scope, saved.sources, validate_source)
+                    validate_summary(units[position], saved)
+                    position += 1
+                    continue
+                end = position + 1
+                while end < len(captured_units) and captured_units[end].role != "summary":
+                    end += 1
+                # No deferred text, plugin callback or write occurs between
+                # these ordinary units. Prove their source graphs as one set;
+                # unknown validators/tool sources keep their original order.
+                group = captured_units[position:end]
+                sources = tuple(source for unit in group for source in unit.sources)
+                if not _publication_sources(self, session, scope, sources, validate_source, batch_only=True):
+                    for unit in group:
+                        _publication_sources(self, session, scope, unit.sources, validate_source)
+                position = end
             # Caller readers/validators ran before the closed command. Their
             # mutation witness is checked by apply; no altered input is adopted.
             originals = list(zip(units, captured_units, strict=True))

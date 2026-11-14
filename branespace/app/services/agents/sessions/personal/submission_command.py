@@ -3,6 +3,7 @@
 from types import FunctionType
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.runtime.storage.selection import selected_submission_writer
 from branespace.app.services.agents.conversations.contracts import identities
 from branespace.app.services.agents.conversations.messages import message_graph
 from branespace.app.services.agents.routing.storage import selected_route
@@ -17,7 +18,6 @@ from branespace.app.services.agents.sessions.lifecycle import completion_graph, 
 from branespace.app.services.agents.sessions.personal import acceptance, artifacts, projections
 from branespace.app.services.agents.sessions.projections.queries import _selection_view
 from branespace.app.services.agents.sessions.projections.turn_view import materialize_turn_view
-from branespace.data_layer.agent_custody.turns.submission_facts import selected_submission_writer
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

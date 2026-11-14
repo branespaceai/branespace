@@ -273,8 +273,7 @@ class QueryReportingRecoveryTests(unittest.TestCase):
         self.assertEqual(self.failures(), ())
         with self.assertRaises(OperationalStatusUnavailable):
             require_reporting_complete(self.home)
-        with self.assertRaises(OperationalStatusUnavailable):
-            self.endpoint(restarted).status()
+        self.assertEqual(self.endpoint(restarted).status()["mode"], "incomplete")
 
     def test_anonymous_legacy_marker_is_not_cleared_by_owned_receipt_recovery(self):
         mark_reporting_unavailable(self.home)
@@ -289,8 +288,7 @@ class QueryReportingRecoveryTests(unittest.TestCase):
         self.owner._settlement_recovery.retry_pending()
         self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.SUCCEEDED)
         self.assertEqual(self.owner._settlement_recovery.pending, 0)
-        with self.assertRaises(OperationalStatusUnavailable):
-            self.endpoint().status()
+        self.assertEqual(self.endpoint().status()["mode"], "incomplete")
         with self.assertRaises(OperationalStatusUnavailable):
             require_reporting_complete(self.home)
 

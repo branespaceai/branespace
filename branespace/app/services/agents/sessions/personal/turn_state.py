@@ -328,6 +328,7 @@ def cancel_turn_in_current_transaction(
     turns,
     idempotency,
     validate_target=None,
+    transaction_scope=None,
     clock: Callable[[], datetime],
     session_id: str,
     turn_id: str,
@@ -337,6 +338,7 @@ def cancel_turn_in_current_transaction(
     origin: str,
 ) -> tuple[AgentSessionTurnRecord, bool]:
     """The caller proves target ownership before entering this receipt phase."""
+    append = events.append if transaction_scope is None else events.append_in_current_transaction
     now_value = clock()
     timestamp = _timestamp_milliseconds(now_value)
     idempotency_now, expires_at = _idempotency_timestamps(now_value)
@@ -386,7 +388,8 @@ def cancel_turn_in_current_transaction(
         trace_event_id = current.latest_event_id
         trace_event_sequence = current.latest_event_sequence
     elif current.state is AgentSessionTurnState.QUEUED:
-        event = events.append(
+        event = append(
+            **({} if transaction_scope is None else {"scope": transaction_scope}),
             event_type=AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
             actor_id=actor_id,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -411,7 +414,8 @@ def cancel_turn_in_current_transaction(
         trace_event_id = event.id
         trace_event_sequence = event.sequence
     elif current.state is AgentSessionTurnState.RUNNING:
-        event = events.append(
+        event = append(
+            **({} if transaction_scope is None else {"scope": transaction_scope}),
             event_type=AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
             actor_id=actor_id,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -450,16 +454,18 @@ def cancel_turn_in_current_transaction(
 
 
 def reconcile_interrupted_turns_in_current_transaction(
-    *, clock: Callable[[], datetime], events, turns
+    *, clock: Callable[[], datetime], events, turns, transaction_scope=None
 ) -> tuple[str, ...]:
     """Reconcile one batch from the supplied owner-scoped running-turn reader."""
+    append = events.append if transaction_scope is None else events.append_in_current_transaction
     recovered = []
     running = turns.list_running(limit=100)
     if not running:
         return ()
     timestamp = _timestamp_milliseconds(clock())
     for record in running:
-        event = events.append(
+        event = append(
+            **({} if transaction_scope is None else {"scope": transaction_scope}),
             event_type=AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE,
             actor_id=AGENT_SESSION_ACTOR_ID,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,

@@ -7,6 +7,13 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 CORE_PROTECTED_TABLES = (
     "postgresql_storage_changes",
     "conversation_intake_heads",
+    "conversation_turn_heads",
+    "worker_wake_state",
+    "turn_projection_changes",
+    "input_projection_changes",
+    "event_type_heads",
+    "job_event_heads",
+    "agent_relation_targets", "agent_job_invocations",
     "notification_projection_state",
     "relevance_vector_members",
     "relevance_message_vectors",
@@ -102,6 +109,14 @@ def _grant_runtime_access(connection, runtime, *, protected_tables):
     for table, routine in (
         ("postgresql_storage_changes", "maintain_storage_change_revision"),
         ("conversation_intake_heads", "maintain_current_intake_head"),
+        ("conversation_turn_heads", "maintain_turn_work_head"),
+        ("worker_wake_state", "maintain_worker_wake_head"),
+        ("turn_projection_changes", "maintain_turn_projection_change"),
+        ("input_projection_changes", "maintain_input_projection_change"),
+        ("event_type_heads", "maintain_corpus_event_head"),
+        ("job_event_heads", "maintain_corpus_job_head"),
+        ("agent_relation_targets", "maintain_agent_relation_targets"),
+        ("agent_job_invocations", "maintain_agent_job_invocations"),
         ("notification_projection_state", "maintain_notification_projection_state"),
         ("conversation_relevance_state", "maintain_message_source_state"),
         ("settings_fact_state", "maintain_settings_fact_revision"),
@@ -163,11 +178,14 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         "OR has_schema_privilege(current_user, %s, 'CREATE') "
         "OR EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = %s "
         "AND pg_has_role(current_user, n.nspowner, 'MEMBER')) "
-        "OR 8<>(SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+        "OR 15<>(SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
         "WHERE n.nspname=%s AND p.proname IN ('maintain_message_source_state',"
         "'maintain_identity_fact_revision','maintain_scoped_grant_fact_revision',"
         "'maintain_settings_fact_revision','maintain_scheduled_current_event',"
         "'maintain_notification_projection_state','maintain_current_intake_head',"
+        "'maintain_turn_work_head','maintain_worker_wake_head',"
+        "'maintain_turn_projection_change',"
+        "'maintain_corpus_event_head','maintain_corpus_job_head','maintain_agent_relation_targets','maintain_agent_job_invocations',"
         "'maintain_storage_change_revision') AND p.pronargs=0 "
         "AND p.prokind='f' AND p.prorettype='pg_catalog.trigger'::regtype AND p.prosecdef "
         "AND p.proconfig=ARRAY['search_path=pg_catalog'] "

@@ -342,7 +342,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         except TypeError, ValueError:
             return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
         try:
-            current_session = self._current_session()
+            current_session = self._current_session(preliminary=True)
         except Exception:
             return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
         with self._condition:
@@ -359,6 +359,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                         actor_id=current_session.actor_id,
                         authority_scope=current_session.authority_scope,
                         host_generation_id=current_session.host_generation_id,
+                        preliminary=True,
                     )
                 except Exception:
                     return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
@@ -369,6 +370,14 @@ class SequentialWebComputerOperationApprovalPresenter:
                 return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
             if pending is None or self._wake is not _PresenterWake.WAITING:
                 return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
+            # Absence is a status read. Delivering a new review is a fresh
+            # admission boundary, even if this binding was just remembered.
+            try:
+                admitted = self._current_session()
+            except Exception:
+                return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
+            if admitted is None or admitted.presenter_session_id != exact_session_id:
+                return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
             packet = pending.packet
             return SequentialHttpOperationApprovalQueryResult(
                 state=SequentialHttpOperationApprovalQueryState.PENDING,
@@ -691,7 +700,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 "Web computer operation packet owner changed."
             )
 
-    def _current_session(self) -> WebShellPresenterSessionBinding | None:
+    def _current_session(self, *, preliminary=False) -> WebShellPresenterSessionBinding | None:
         session = self._context.session
         return self._context.registry.resolve_active_successor(
             presenter_session_id=session.presenter_session_id,
@@ -699,6 +708,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             actor_id=session.actor_id,
             authority_scope=session.authority_scope,
             host_generation_id=session.host_generation_id,
+            preliminary=preliminary,
         )
 
     def __repr__(self) -> str:

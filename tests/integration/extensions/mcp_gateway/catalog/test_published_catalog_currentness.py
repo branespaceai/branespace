@@ -15,6 +15,9 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.connections.catalog import authority as authority_owner
 from branespace.app.services.governance.connections.catalog import client_options as options_owner
+from branespace.app.services.governance.connections.catalog import (
+    participants as participants_owner,
+)
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
 )
@@ -35,7 +38,7 @@ class PublishedCatalogCurrentnessTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         for owner, names in (
-            (authority_owner, ("load_plugin_runtime_providers", "discover_source_plugins")),
+            (participants_owner, ("load_plugin_runtime_providers", "discover_source_plugins")),
             (options_owner, ("load_plugin_runtime_providers", "discover_source_plugins")),
             (
                 contract_resolution,
@@ -159,14 +162,14 @@ class PublishedCatalogCurrentnessTests(unittest.TestCase):
         with (
             fixture._legacy_loading_result(generation),
             patch.object(
-                authority_owner,
+                participants_owner,
                 "load_plugin_runtime_providers",
                 wraps=load_plugin_runtime_providers,
             ) as loaded,
             patch.object(
-                authority_owner,
+                participants_owner,
                 "discover_source_plugins",
-                wraps=authority_owner.discover_source_plugins,
+                wraps=participants_owner.discover_source_plugins,
             ) as discovered,
         ):
             result = self.f.authority._derive_authority(

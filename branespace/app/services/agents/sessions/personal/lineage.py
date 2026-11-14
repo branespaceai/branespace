@@ -13,7 +13,7 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_model_invocation_relations_in_current_transaction,
 )
 from branespace.app.services.agents.sessions.context.history import (
-    _require_history_candidate_graph,
+    _require_history_candidate_graphs,
 )
 from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.app.services.agents.sessions.contracts.errors import (
@@ -64,9 +64,11 @@ from branespace.kernel.ports.agents.direct_turns import DirectConversationTurnSt
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.substrate.relations import RelationStore
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.agent_runs import validate_agent_run_facts
+from branespace.kernel.services.agent_runs.event_candidates import read_windows
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -252,9 +254,9 @@ def _require_exact_model_input_lineage_facts(
 
     dispatch_events = tuple(
         event
-        for event in events.list_events_by_type(
-            event_types=(AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,)
-        )
+        for event in read_windows(events.read_event_windows, (
+            EventReadWindow((AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,), 256, turn_id=current.turn_id),
+        ))
         if event.payload.get("turn_id") == current.turn_id
         and event.payload.get("generation_id") == claimed.claimed_generation_id
     )
@@ -354,9 +356,9 @@ def _require_exact_model_input_lineage_facts(
 
     context_events = tuple(
         event
-        for event in events.list_events_by_type(
-            event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,)
-        )
+        for event in read_windows(events.read_event_windows, (
+            EventReadWindow((AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,), 256, turn_id=current.turn_id),
+        ))
         if event.payload.get("turn_id") == current.turn_id
     )
     history_profile = agent_run_execution_profile_uses_conversation_history(
@@ -387,8 +389,10 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("conversation context selection binding is invalid.")
 
     selected_message_ids: list[str] = []
-    for pair in context_payload.get("selected_turns", context_payload.get("selected_pairs", [])):
-        prior = turns.get(pair["turn_id"])
+    pairs = context_payload.get("selected_turns", context_payload.get("selected_pairs", []))
+    selected = turns.get_many(tuple(pair["turn_id"] for pair in pairs), conversation_id=current.conversation_id)
+    candidates = []
+    for pair, prior in zip(pairs, selected, strict=True):
         if (
             prior is None
             or prior.conversation_id != current.conversation_id
@@ -400,23 +404,20 @@ def _require_exact_model_input_lineage_facts(
             or prior.output_content_object_id != pair["output_content_object_id"]
         ):
             raise AgentSessionConflict("selected conversation history turn is invalid.")
-        _require_history_candidate_graph(
-            branes=participants.branes,
-            relations=participants.relations,
-            conversation_id=current.conversation_id,
-            candidate=ConversationHistoryTurnCandidate(
-                turn_id=prior.turn_id,
-                state=prior.state,
-                accepted_event_sequence=prior.accepted_event_sequence,
-                submitted_message_id=prior.submitted_message_id,
-                submitted_content_object_id=prior.submitted_content_object_id,
-                output_message_id=prior.output_message_id,
-                output_content_object_id=prior.output_content_object_id,
-            ),
-        )
+        candidates.append(ConversationHistoryTurnCandidate(
+            turn_id=prior.turn_id,
+            state=prior.state,
+            accepted_event_sequence=prior.accepted_event_sequence,
+            submitted_message_id=prior.submitted_message_id,
+            submitted_content_object_id=prior.submitted_content_object_id,
+            output_message_id=prior.output_message_id,
+            output_content_object_id=prior.output_content_object_id,
+))
         selected_message_ids.append(prior.submitted_message_id)
         if prior.output_message_id is not None:
             selected_message_ids.append(prior.output_message_id)
+    _require_history_candidate_graphs(branes=participants.branes, relations=participants.relations,
+                                     conversation_id=current.conversation_id, candidates=tuple(candidates))
     from branespace.app.services.models.context.readback import require_recorded_generation_use
 
     if require_recorded_generation_use(

@@ -514,6 +514,9 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
     def test_correlated_remote_error_never_claims_no_effect_or_retries(self):
         command = self.proposal()
         with (
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING") as logs,
             fault_server(
                 self.base.http,
                 lambda body, _: reply(
@@ -528,6 +531,8 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         ):
             self.executor.invoke(**command)
         self.assertEqual(len(seen), 1)
+        self.assertIn("tool_response_code=tool_failed", "\n".join(logs.output))
+        self.assertNotIn("private-partial-error", "\n".join(logs.output))
         self.assert_unknown_prefix(command)
         self.assertNotIn("private-partial-error", repr(self.harness.events.list_events()))
 

@@ -617,50 +617,23 @@
 .spatial-relevance-loading[hidden] { display: none !important; }
 .spatial-relevance-loading:focus-visible { outline: 2px solid var(--br-focus); outline-offset: 2px; }
 
-.product-shell .spatial-alternative--docked {
-  --spatial-text: var(--br-text);
-  --spatial-muted: var(--br-text-muted);
-  --spatial-panel: var(--br-surface);
-  position: relative;
-  inset: auto;
-  flex: none;
-  align-self: center;
-  width: min(880px, calc(100% - 2rem));
-  max-width: calc(100% - 2rem);
-  max-height: 25%;
-  overflow: auto;
-  margin: 0 auto .25rem;
-}
-.product-shell .spatial-alternative--docked[open] {
-  padding: 8px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
-  color: var(--br-text);
-  background: var(--br-surface);
-}
-.product-shell .spatial-alternative--docked .spatial-alternative__list { display: none !important; }
-
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-relevance-permissions {
   width: auto;
   min-width: 0;
   white-space: nowrap;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__summary::before {
-  content: "+";
-  font-size: 1.05rem;
-  line-height: 1;
-}
-
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__summary {
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__trigger {
   width: 36px;
   min-width: 36px;
   height: 36px;
   min-height: 36px;
   justify-content: center;
   padding: 0;
-  border-radius: var(--br-radius-control);
-  font-size: 0;
+}
+
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__label {
+  display: none;
 }
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-field {
@@ -669,12 +642,6 @@
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative {
   display: none;
-}
-
-/* Without current related targets there is no reader footer. Keep pending
-   coverage reachable in the same disclosure, without opening the scene. */
-.product-shell .spatial-enhancement[data-source-pending="true"][data-related-empty="true"]:not(.spatial-enhancement--full) .spatial-alternative {
-  display: block !important;
 }
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-card {
@@ -701,14 +668,6 @@
   display: block;
   width: 18px;
   height: 18px;
-}
-
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__panel {
-  top: 0;
-  right: auto;
-  left: calc(100% + 8px);
-  max-height: min(28rem, calc(100dvh - 160px));
-  overflow-y: auto;
 }
 
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-feedback-hidden {
@@ -824,7 +783,7 @@
     padding: 10px 10px 4px;
     border: 1px solid var(--br-border);
     border-radius: var(--br-radius-panel);
-    background: var(--br-panel-sheen), var(--br-surface);
+    background: var(--br-surface);
     color: var(--br-text);
     opacity: 1;
     box-shadow: var(--br-shadow-panel);
@@ -856,7 +815,7 @@
     gap: 6px;
     padding: 10px;
     border-radius: var(--br-radius-control);
-    background: var(--br-inset);
+    background: transparent;
     white-space: normal;
   }
 
@@ -906,7 +865,6 @@
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__media {
-    order: -1;
     border-radius: var(--br-radius-control);
   }
 
@@ -918,7 +876,7 @@
     object-fit: contain;
     border: 0;
     border-radius: var(--br-radius-control);
-    background: var(--br-surface);
+    background: transparent;
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-previewed="true"] {
@@ -931,39 +889,42 @@
     align-self: start;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    justify-content: flex-start;
+    gap: 4px 8px;
     min-width: 0;
-    padding: 8px 0 2px;
+    padding: 4px 0;
     color: var(--spatial-muted);
     font-size: 0.68rem;
   }
 
-  .spatial-reader-semantic-count { flex: 1 1 170px; }
-  .spatial-reader-semantic-unscored { flex-basis: 100%; }
+  .spatial-reader-semantic-count { flex: 0 1 auto; min-width: 0; }
+  .spatial-reader-semantic-footer > button { flex: 0 0 auto; }
+  .spatial-reader-semantic-details {
+    gap: 4px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 4px;
+    border: 0;
+    font-size: inherit;
+  }
+  .spatial-reader-result-details > p { margin: 0; }
+  .spatial-reader-result-details > p + p { margin-top: 8px; }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer[hidden] {
     display: none;
   }
 
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more[hidden] {
+  .spatial-reader-semantic-footer > button[hidden] {
     display: none;
   }
 
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-more {
-    min-height: var(--br-control-height);
-  }
-}
-
-@media (max-width: 1039px) {
-  /* The narrow reader has no related-card footer. Reuse its existing
-     disclosure for incomplete coverage without duplicating the card list. */
-  .product-shell .spatial-enhancement[data-source-pending="true"]:not(.spatial-enhancement--full) .spatial-alternative {
-    display: block;
-  }
-
-  .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative__list {
-    display: none;
+  .spatial-reader-semantic-footer > .br-icon-button {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
   }
 }
 

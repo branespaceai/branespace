@@ -50,7 +50,8 @@ def turn_challenge_parts(*, dialect, challenge_fields):
     return (
         [
             f"iv_challenge_ids AS (SELECT {native.identity('initial_challenge_id')} AS challenge_id "
-            f"FROM ft_turn_lifecycle l JOIN {table('events')} e ON e.id=l.id "
+            "FROM ft_turn_lifecycle l " + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ")
+            + f"{table('events')} e ON e.id=l.id "
             f"WHERE l.ordinal<=6 AND e.event_type={bind('iv_bound_kind')})",
             f"iv_challenges AS (SELECT c.* FROM {table('agent_run_sequential_supervised_challenges')} c "
             "WHERE c.challenge_id IN (SELECT challenge_id FROM iv_challenge_ids))",

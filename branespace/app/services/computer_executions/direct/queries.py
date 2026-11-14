@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from uuid import RFC_4122, UUID
@@ -75,10 +76,15 @@ def durable_quarantined_computer_resource_lock_ids(
     *,
     home: Path | None,
     storage_provider: ConversationStorageProvider,
+    storage_session=None,
 ) -> tuple[str, ...]:
     """Read canonical quarantine in the supplied storage snapshot."""
     try:
-        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            storage_provider.session(readonly=True) if storage_session is None
+            else nullcontext(storage_session)
+        ) as session, (session.read_snapshot() if storage_session is None else nullcontext()):
+            session.require_coherent_read()
             snapshot = _durable_quarantine_snapshot(
                 session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
             )

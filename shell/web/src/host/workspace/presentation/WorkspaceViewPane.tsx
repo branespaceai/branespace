@@ -1,4 +1,4 @@
-import { Show, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, onCleanup } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import type { FrontendViewManager } from "../../../composition/viewManager";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
@@ -13,15 +13,19 @@ interface WorkspaceViewPaneProps {
 
 export function WorkspaceViewPane(props: WorkspaceViewPaneProps) {
   let mountTarget: HTMLDivElement | undefined;
+  let attached = false;
 
-  onMount(() => {
-    if (mountTarget !== undefined) {
+  createEffect(() => {
+    // Restored tabs need only their summaries until first visited. Keep an
+    // attached view alive when hidden so its draft and navigation survive.
+    if (!attached && (props.active ?? props.snapshot?.active) === true && mountTarget !== undefined) {
+      attached = true;
       props.views.attachView(props.viewId, mountTarget);
     }
   });
 
   onCleanup(() => {
-    if (mountTarget !== undefined) {
+    if (attached && mountTarget !== undefined) {
       void props.views
         .detachView(props.viewId, mountTarget)
         .catch(() => undefined);

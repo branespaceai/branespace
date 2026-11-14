@@ -121,6 +121,7 @@ class RelevanceHostProjectionMaintenanceService:
         new_operation_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
         projection_storage=None,
+        inspection_configuration=None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -149,6 +150,7 @@ class RelevanceHostProjectionMaintenanceService:
             complete_provider_plan=complete_provider_plan,
             revalidate_provider_plan=revalidate_provider_plan,
             projection_storage=projection_storage,
+            inspection_configuration=inspection_configuration,
         )
         self._storage = self._planner._storage
         self._record_storage = (

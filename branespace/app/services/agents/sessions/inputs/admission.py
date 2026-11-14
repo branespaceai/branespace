@@ -1,9 +1,10 @@
 """An exact local queue handoff, confined to trusted application composition."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
+from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
     PendingInputConflict,
@@ -16,7 +17,7 @@ class PersonalPendingInputAdmission:
 
     execution: object = field(repr=False, compare=False)
     record: PendingInput
-    require_presenter: Callable[[], object] = field(repr=False, compare=False)
+    require_presenter: Callable[[object], object] = field(repr=False, compare=False)
 
     def require(
         self,
@@ -43,9 +44,9 @@ class PersonalPendingInputAdmission:
             or attachment_egress_confirmed
         ):
             raise PendingInputConflict("Pending input admission differs from its owner.")
-        # Recheck in-memory presenter liveness after acquiring the writer. This
-        # callback performs no provider, network or database work.
-        verified = self.require_presenter()
+        # The accepting writer owns the current durable pairing read as well
+        # as presenter liveness. A preliminary route observation cannot admit it.
+        verified = self.require_presenter(context.session)
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
         record = store.require_claim(self.record)
         command = store.command(record)
@@ -64,3 +65,50 @@ class PersonalPendingInputAdmission:
         ):
             raise PendingInputConflict("Pending input admission differs from its captured intent.")
         return store, record
+
+
+def require_function_tool_input(
+    context, *, request, roles, session_id, text_blocks, attachments,
+    attachment_egress_confirmed, idempotency_key,
+):
+    """Bind a hosted worker's complete request to its canonical claimed input.
+
+    The request is inert intent, not authority. Live Web roles and the selected
+    accepting writer still own all permission and lifetime checks.
+    """
+    if type(request) is not FunctionToolCommand or roles is None:
+        raise PendingInputConflict("Pending Agent request is invalid.")
+    if (
+        not idempotency_key.startswith("pending-input-")
+        or request.preset_id != roles.profile.record.preset_id
+        or request.expected_revision != roles.profile.record.revision
+        or request.text_blocks != tuple(text_blocks)
+        or request.attachments != attachments
+        or request.attachment_egress_confirmed != attachment_egress_confirmed
+        or request.computer_allowance != roles.computer.policy.payload["computer_allowance"]
+        or request.delegation_lifetime_seconds
+        != roles.computer.policy.payload["delegation_lifetime_seconds"]
+        or request.authority_scope != roles._surface.authority_scope
+        or request.shell_origin != roles._surface.shell_origin
+        or request.presenter_session_id != roles._surface.presenter_session_id
+    ):
+        raise PendingInputConflict("Pending Agent request differs from its prepared owner.")
+    store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
+    record = store.get(idempotency_key.removeprefix("pending-input-"))
+    if record is None or record.session_id != session_id or record.mode != "queue":
+        raise PendingInputConflict("Pending Agent input is unavailable.")
+    record = store.require_claim(record)
+    captured = FunctionToolCommand.from_payload(store.command(record))
+
+    def intent(command):
+        # The endpoint supplies defaults for omitted optional fields. Presenter
+        # rotation changes live proof, never the captured request or recipients.
+        return replace(
+            command, attachments_present=True, attachment_egress_confirmed_present=True,
+            read_requests_present=True, response_construction_present=True,
+            surface_present=True, presenter_session_id=None,
+        )
+
+    if intent(captured) != intent(request):
+        raise PendingInputConflict("Pending Agent request differs from captured intent.")
+    return store, record

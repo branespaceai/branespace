@@ -157,6 +157,7 @@ class _MemoryProfileBindingMixin:
         admitted_plan: object,
         lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
         final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        storage_session=None,
     ) -> None:
         """Recheck a ready profile without transferring semantic custody."""
 
@@ -175,7 +176,7 @@ class _MemoryProfileBindingMixin:
                 ):
                     raise _pin_unavailable()
             self._validate_static_custody()
-            self._validate_runtime_currentness()
+            self._validate_runtime_currentness(storage_session=storage_session)
             self._validate_static_custody()
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                 if (
@@ -239,6 +240,7 @@ class _MemoryProfileBindingMixin:
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        storage_session=None,
     ) -> None:
         try:
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
@@ -260,7 +262,7 @@ class _MemoryProfileBindingMixin:
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
-            self._validate_runtime_currentness()
+            self._validate_runtime_currentness(storage_session=storage_session)
             self._validate_finalized_profile_caller(
                 final_plan=final_plan,
                 execution_identity=execution_identity,
@@ -408,69 +410,73 @@ class _MemoryProfileBindingMixin:
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        storage_session=None,
     ) -> None:
         try:
-            if (
-                _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
-                or prepared_owner is None
-            ):
-                raise _pin_unavailable()
-            self._revalidate_profile_coordination_snapshot(
-                expected_state="joined",
-                prepared_owner=None,
-                execution_identity=execution_identity,
-                caller_seal=caller_seal,
-                participant_seals=participant_seals,
-            )
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            with self._runtime_read(storage_session=storage_session) as (session, observed):
                 if (
-                    self._VolatileMemoryProfilePlanCoordinationCapsule__state != "joined"
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
-                    is not None
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
-                    is not None
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
-                    is not execution_identity
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
-                    is not caller_seal
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
-                    is not participant_seals
+                    _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
+                    or prepared_owner is None
                 ):
                     raise _pin_unavailable()
-                if (
-                    type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
-                    is PreparedMemoryRecallPlan
-                ):
-                    lane_custody_type = self._memory_recall_profile_lane_execution_custody_type()
-                elif (
-                    type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
-                    is PreparedMemoryObservePlan
-                ):
-                    lane_custody_type = self._memory_observe_profile_lane_execution_custody_type()
-                else:
-                    raise _pin_unavailable()
-                lane_execution_custodies = tuple(
-                    lane_custody_type(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        capsule=self,
-                        prepared_owner=prepared_owner,
-                        participant_seal=participant_seal,
-                        ordinal=ordinal,
+                self._revalidate_profile_coordination_snapshot(
+                    expected_state="joined",
+                    prepared_owner=None,
+                    execution_identity=execution_identity,
+                    caller_seal=caller_seal,
+                    participant_seals=participant_seals,
+                    runtime_observation=observed, storage_session=session,
+                )
+                with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                    if (
+                        self._VolatileMemoryProfilePlanCoordinationCapsule__state != "joined"
+                        or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                        is not None
+                        or self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
+                        is not None
+                        or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                        is not execution_identity
+                        or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
+                        is not caller_seal
+                        or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
+                        is not participant_seals
+                    ):
+                        raise _pin_unavailable()
+                    if (
+                        type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
+                        is PreparedMemoryRecallPlan
+                    ):
+                        lane_custody_type = self._memory_recall_profile_lane_execution_custody_type()
+                    elif (
+                        type(self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan)
+                        is PreparedMemoryObservePlan
+                    ):
+                        lane_custody_type = self._memory_observe_profile_lane_execution_custody_type()
+                    else:
+                        raise _pin_unavailable()
+                    lane_execution_custodies = tuple(
+                        lane_custody_type(
+                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                            capsule=self,
+                            prepared_owner=prepared_owner,
+                            participant_seal=participant_seal,
+                            ordinal=ordinal,
+                        )
+                        for ordinal, participant_seal in enumerate(participant_seals)
                     )
-                    for ordinal, participant_seal in enumerate(participant_seals)
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner = prepared_owner
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies = (
+                        lane_execution_custodies
+                    )
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__state = "prepared"
+                self._revalidate_profile_coordination_snapshot(
+                    expected_state="prepared",
+                    prepared_owner=prepared_owner,
+                    execution_identity=execution_identity,
+                    caller_seal=caller_seal,
+                    participant_seals=participant_seals,
+                    runtime_observation=observed, storage_session=session,
                 )
-                self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner = prepared_owner
-                self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies = (
-                    lane_execution_custodies
-                )
-                self._VolatileMemoryProfilePlanCoordinationCapsule__state = "prepared"
-            self._revalidate_profile_coordination_snapshot(
-                expected_state="prepared",
-                prepared_owner=prepared_owner,
-                execution_identity=execution_identity,
-                caller_seal=caller_seal,
-                participant_seals=participant_seals,
-            )
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke_no_raise()
             raise

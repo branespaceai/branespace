@@ -413,6 +413,8 @@ class ChannelConversationHost:
                 )
                 if prepared.memory_owner is not None:
                     resources.callback(prepared.memory_owner.revoke)
+                if roles._observations is not None:
+                    roles._observations.close()
                 with function_tool_initial_preparation_transition(prepared):
                     owner = prepare_function_tool_remote_initial_run(prepared)
                     resources.callback(owner.close)

@@ -6,6 +6,9 @@ from threading import RLock
 from typing import NoReturn
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -50,7 +53,7 @@ from branespace.app.services.memory.operation_coordination.profiles.metadata imp
 from branespace.app.services.memory.operation_coordination.profiles.routes import (
     _bind_prepared_coordination_route,
     _ordered_lane_custodies_route,
-    _prepare_profile_coordination_route,
+    _prepare_memory_profile_plan_coordinations_for_execution_identity,
     _revalidate_prepared_coordination_route,
     _revalidate_retired_coordination_route,
 )
@@ -109,6 +112,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         binding: AgentRunMemoryAwareBinding | None = None,
         authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        storage_session=None,
     ) -> None:
         if _guard is not _PREPARED_COORDINATION_GUARD:
             raise _unavailable()
@@ -176,8 +180,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 participant_seals=participant_seals,
                 plan=plan,
                 legacy_backed=self.__legacy_backed,
+                storage_session=storage_session,
             )
-            self.__revalidate_snapshot(expected_state="ready")
+            self.__revalidate_snapshot(expected_state="ready", storage_session=storage_session)
 
     @property
     def __binding(self) -> AgentRunMemoryAwareBinding:
@@ -201,9 +206,9 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             raise _unavailable()
         return authority_scope
 
-    def _revalidate_ready(self) -> None:
+    def _revalidate_ready(self, *, storage_session=None) -> None:
         with _revoke_on_profile_coordination_failure(self):
-            self.__revalidate_snapshot(expected_state="ready")
+            self.__revalidate_snapshot(expected_state="ready", storage_session=storage_session)
 
     def _revalidate_agent_execution_join(
         self,
@@ -283,7 +288,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
     def _revalidate_agent_execution_pair(
         self,
         counterpart: _PreparedMemoryProfileCoordination,
-    ) -> None:
+    *, storage_session=None) -> None:
         """Prove Recall and Observe came from one atomic profile preparation."""
         try:
             if (
@@ -296,20 +301,26 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 pass
             else:
                 raise _unavailable()
-            self.__revalidate_snapshot(expected_state="ready")
-            counterpart.__revalidate_snapshot(expected_state="ready")
-            with self.__lock:
-                if self.__state != "ready":
+            publications = self._runtime_publications() + counterpart._runtime_publications()
+            with observe_runtime_publications(publications, storage_session=storage_session) as observed:
+                self.__revalidate_snapshot(expected_state="ready",
+                    runtime_observation=observed, storage_session=storage_session)
+                counterpart.__revalidate_snapshot(expected_state="ready",
+                    runtime_observation=observed, storage_session=storage_session)
+                with self.__lock:
+                    if self.__state != "ready":
+                        raise _unavailable()
+                    pair_identity = self.__pair_identity
+                with counterpart.__lock:
+                    if counterpart.__state != "ready":
+                        raise _unavailable()
+                    counterpart_pair_identity = counterpart.__pair_identity
+                if pair_identity is not counterpart_pair_identity:
                     raise _unavailable()
-                pair_identity = self.__pair_identity
-            with counterpart.__lock:
-                if counterpart.__state != "ready":
-                    raise _unavailable()
-                counterpart_pair_identity = counterpart.__pair_identity
-            if pair_identity is not counterpart_pair_identity:
-                raise _unavailable()
-            self.__revalidate_snapshot(expected_state="ready")
-            counterpart.__revalidate_snapshot(expected_state="ready")
+                self.__revalidate_snapshot(expected_state="ready",
+                    runtime_observation=observed, storage_session=storage_session)
+                counterpart.__revalidate_snapshot(expected_state="ready",
+                    runtime_observation=observed, storage_session=storage_session)
         except _MemoryProfileCoordinationUnavailable:
             self._revoke()
             if type(counterpart) in {
@@ -339,13 +350,14 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         self,
         *,
         counterpart: _PreparedMemoryProfileCoordination,
+        storage_session=None,
     ) -> tuple[object, ...]:
         if (
             type(self) is not _PreparedMemoryRecallProfileCoordination
             or type(counterpart) is not _PreparedMemoryObserveProfileCoordination
         ):
             raise _unavailable()
-        self._revalidate_agent_execution_pair(counterpart)
+        self._revalidate_agent_execution_pair(counterpart, storage_session=storage_session)
         with self.__lock:
             common = (
                 self.__app_home,
@@ -361,7 +373,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             snapshot=(*common, observe_plan),
             expected_state="ready",
         )
-        self._revalidate_agent_execution_pair(counterpart)
+        self._revalidate_agent_execution_pair(counterpart, storage_session=storage_session)
         return (*common, recall_plan, observe_plan)
 
     def _profile_pair_phase_custody(
@@ -743,7 +755,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         if failed:
             raise _unavailable() from None
 
-    def __revalidate_snapshot(self, *, expected_state: str, runtime_observation=None) -> None:
+    def __revalidate_snapshot(self, *, expected_state: str, runtime_observation=None, storage_session=None) -> None:
         with self.__lock:
             if self.__state != expected_state:
                 raise _unavailable()
@@ -768,6 +780,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             plan=plan,
             legacy_backed=self.__legacy_backed,
             runtime_observation=runtime_observation,
+            storage_session=storage_session,
         )
         with self.__lock:
             if (
@@ -888,6 +901,7 @@ def _prepare_sequential_memory_profile_plan_coordinations(
     observe_admitted: _AdmittedMemoryObserveProfilePlan,
     recall_caller_seal: _FinalizedMemoryRecallCallerSeal,
     observe_caller_seal: _FinalizedMemoryObserveCallerSeal,
+    storage_session=None,
 ) -> tuple[
     _PreparedMemoryRecallProfileCoordination,
     _PreparedMemoryObserveProfileCoordination,
@@ -905,7 +919,10 @@ def _prepare_sequential_memory_profile_plan_coordinations(
             raise _unavailable()
         recall_plan = recall_admitted.plan
         observe_plan = observe_admitted.plan
-        execution_identity._revalidate_currentness()
+        with observe_runtime_publications(execution_identity._runtime_publications(),
+            storage_session=storage_session,
+        ) as observed:
+            execution_identity._revalidate_currentness(runtime_observation=observed)
         _binding, _authority_scope, sealed_recall_plan, sealed_observe_plan = (
             execution_identity._sequential_evidence_structure()
         )
@@ -946,50 +963,9 @@ def _prepare_sequential_memory_profile_plan_coordinations(
             observe_admitted=observe_admitted,
             recall_caller_seal=recall_caller_seal,
             observe_caller_seal=observe_caller_seal,
+            storage_session=storage_session,
         )
     except BaseException:
         with suppress(BaseException):
             execution_identity._revoke()
         raise
-
-
-def _prepare_memory_profile_plan_coordinations_for_execution_identity(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    mounted_runtime: MountedPluginRuntime,
-    execution_identity: _MemoryProfileCallerExecutionIdentity,
-    recall_admitted: _AdmittedMemoryRecallProfilePlan,
-    observe_admitted: _AdmittedMemoryObserveProfilePlan,
-    recall_caller_seal: _FinalizedMemoryRecallCallerSeal,
-    observe_caller_seal: _FinalizedMemoryObserveCallerSeal,
-    binding: AgentRunMemoryAwareBinding | None = None,
-    authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
-) -> tuple[
-    _PreparedMemoryRecallProfileCoordination,
-    _PreparedMemoryObserveProfileCoordination,
-]:
-    """Join one exact closed execution identity to both admitted Memory lanes."""
-    recall, observe = _prepare_profile_coordination_route(
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        mounted_runtime=mounted_runtime,
-        execution_identity=execution_identity,
-        recall_admitted=recall_admitted,
-        observe_admitted=observe_admitted,
-        recall_caller_seal=recall_caller_seal,
-        observe_caller_seal=observe_caller_seal,
-        pair_identity=_MemoryProfileCoordinationPairIdentity(_guard=_PAIR_IDENTITY_GUARD),
-        prepared_guard=_PREPARED_COORDINATION_GUARD,
-        recall_coordination_factory=_PreparedMemoryRecallProfileCoordination,
-        observe_coordination_factory=_PreparedMemoryObserveProfileCoordination,
-        binding=binding,
-        authority_scope=authority_scope,
-    )
-    if (
-        type(recall) is not _PreparedMemoryRecallProfileCoordination
-        or type(observe) is not _PreparedMemoryObserveProfileCoordination
-    ):
-        _revoke_failed_profile_coordination_no_raise(recall, observe)
-        raise _unavailable()
-    return recall, observe

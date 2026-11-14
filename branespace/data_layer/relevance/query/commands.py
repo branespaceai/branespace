@@ -1,8 +1,8 @@
-"""Closed create/bind/consume audit commands with independent exact receipts."""
+"""Closed create/bind/consume writers own their exact receipt validation."""
 
-from contextlib import ExitStack
 from dataclasses import fields
 
+from branespace.data_layer.transactions.admission import read_history_pin
 from branespace.data_layer.transactions.event_commands import _enter
 from branespace.data_layer.transactions.fact_readers import (
     installed_fact_components,
@@ -10,8 +10,6 @@ from branespace.data_layer.transactions.fact_readers import (
 from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import (
     _ClosedCommandPhase,
-    fixed_read_boundary,
-    read_history_pin,
     repository_write,
 )
 from branespace.kernel.domain.relevance.query_history import (
@@ -35,7 +33,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
-from .authority import _query_fact_owner
 from .command_facts import QueryCommandComponents
 
 _COMMANDS = (QueryOperationCreation, QueryAuthorityBinding, QueryNonceConsumption)
@@ -56,29 +53,14 @@ def execute_relevance_query_command(provider, command, *, dialect):
     committed = False
     try:
         with provider.phase_session(expected_history=history) as owner:
-            result, event = _execute(owner, command, components)
+            result = _execute(owner, command, components)
             committed = True
         cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)
-        if cleanup is not None and cleanup.confirmed is not True:
+        if cleanup is None or cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("Query command physical completion is unconfirmed.")
-        with (
-            _query_fact_owner(provider, history, dialect=dialect, snapshot=True) as (session, _),
-            fixed_read_boundary(session, dialect),
-            ExitStack() as observation,
-        ):
-            # These adapters install their observation token separately from
-            # the native snapshot; the receipt must retain both until cleanup.
-            if dialect in ("sqlite", "postgresql"):
-                observation.enter_context(session.transactions.observed_snapshot())
-            original = session.transactions._observation_witness()
-            if original is None:
-                raise TransactionScopeError("Query receipt has no native witness.")
-            _, facts = components.read(session, command, receipt=True, expected_event=event)
-            if event not in facts.events:
-                raise TransactionOutcomeUnknownError("Query audit receipt is unavailable.")
-            session._require_read_participants()
-            if session.transactions._observation_witness() != original:
-                raise TransactionScopeError("Query receipt lost its original native owner.")
+        # Receipt facts were validated under the writer's mutation witness.
+        # Only acknowledged commit and confirmed cleanup release them. Later
+        # query dispatch/disclosure still admits its own current authority.
         return result
     except TransactionOutcomeUnknownError:
         raise
@@ -113,6 +95,14 @@ def _execute(owner, command, components):
                     type(event) is not Event or event.sequence <= observation.cursor.sequence
                 ):
                     raise RelevanceQueryOperationConflict("Query append did not advance its canonical prefix.")
+                original = phase.witness()
+                _, receipt = components.read(
+                    session, command, receipt=True, expected_event=event,
+                )
+                if event not in receipt.events or receipt.record != result:
+                    raise RelevanceQueryOperationConflict("Query audit receipt is unavailable.")
+                if phase.witness() != original:
+                    raise TransactionScopeError("Query receipt changed its original native writer.")
                 session._require_read_participants()
                 if owner._closed:
                     raise TransactionScopeError("Query command closed before commit.")
@@ -122,7 +112,7 @@ def _execute(owner, command, components):
             finally:
                 session.transactions._storage_phase = None
                 phase.close()
-        return result, event
+        return result
     except BaseException:
         if session._idle_proof is not None:
             session._idle_proof.fail()

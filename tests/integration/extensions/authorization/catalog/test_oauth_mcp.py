@@ -113,6 +113,7 @@ class OAuthMcpCatalogTests(unittest.TestCase):
     registration_command = attempt_fixture.OAuthDiscoveryAttemptTests.registration_command
     selection_setup = attempt_fixture.OAuthDiscoveryAttemptTests.selection_setup
     selected = attempt_fixture.OAuthDiscoveryAttemptTests.selected
+    captured_provider = attempt_fixture.OAuthDiscoveryAttemptTests.captured_provider
     resolve = attempt_fixture.OAuthDiscoveryAttemptTests.resolve
     review_patch = staticmethod(attempt_fixture.OAuthDiscoveryAttemptTests.review_patch)
     selection_patch = staticmethod(attempt_fixture.OAuthDiscoveryAttemptTests.selection_patch)

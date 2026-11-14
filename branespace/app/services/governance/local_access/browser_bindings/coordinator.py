@@ -310,7 +310,7 @@ class BrowserBindingAuthorityCoordinator:
 
             def commit():
                 try:
-                    return self._store.register(
+                    return self._gate.mutate(
                         LocalShellBrowserBindingRegistration(
                             binding_id=challenge.binding_id,
                             binding_brane_id=_allocate_uuid(self._new_uuid),
@@ -321,7 +321,7 @@ class BrowserBindingAuthorityCoordinator:
                             registration_request_id=challenge.request_id,
                             registration_grant_id=challenge.registration_grant_id,
                         ),
-                        active_binding_limit=self._active_binding_limit,
+                        operation=self._store.register, active_binding_limit=self._active_binding_limit,
                     )
                 except BindingQuotaExceededError:
                     raise BrowserBindingProtocolError("quota_exceeded") from None
@@ -579,12 +579,12 @@ class BrowserBindingAuthorityCoordinator:
             if challenge.target_binding_id is None or challenge.reason_code is None:
                 raise BrowserBindingProtocolError("coordinator_unavailable")
             try:
-                mutation = self._store.revoke(
+                mutation = self._gate.mutate(
                     LocalShellBrowserBindingRevocation(
                         binding_id=challenge.target_binding_id,
                         revocation_request_id=challenge.request_id,
                         reason_code=challenge.reason_code,
-                    )
+                    ), self._store.revoke,
                 )
             except TransactionOutcomeUnknownError:
                 # A possible durable revocation must immediately fence every
@@ -628,12 +628,12 @@ class BrowserBindingAuthorityCoordinator:
                     if binding.active
                 )
                 for binding in active:
-                    mutation = self._store.revoke(
+                    mutation = self._gate.mutate(
                         LocalShellBrowserBindingRevocation(
                             binding_id=binding.binding_id,
                             revocation_request_id=_allocate_uuid(self._new_uuid),
                             reason_code=reason_code,
-                        )
+                        ), self._store.revoke,
                     )
                     self._retire_binding_authority(mutation.binding.binding_id)
             except TransactionOutcomeUnknownError:

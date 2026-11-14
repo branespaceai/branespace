@@ -12,6 +12,7 @@ from branespace.data_layer.mysql.governance.permissions.projection import (
     coordinate_key,
 )
 from branespace.data_layer.mysql.governance.permissions.queries import (
+    _event_coordinate_match,
     _field,
     current_scoped_fact,
     latest_fact,
@@ -322,6 +323,7 @@ def current_grant_query_parts(grant, *, known_head=None):
     ctes = [
         "operation_grant_event AS (SELECT sequence,event_type,source,payload_json FROM events "
         "WHERE event_type IN (%(operation_granted)s,%(operation_revoked)s) AND "
+        + _event_coordinate_match(GRANT_KEY, prefix="operation_grant_") + " AND "
         + " AND ".join(
             "STRCMP(" + _field(name) + ",%(operation_grant_" + name + ")s)=0" for name in GRANT_KEY
         )

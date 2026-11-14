@@ -203,7 +203,7 @@ describe("Shell contribution workspace", () => {
     catalogGate.resolve(undefined);
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
     await waitFor(
-      () => host.querySelectorAll(".agentic-workspace").length === 2,
+      () => host.querySelectorAll(".agentic-workspace").length === 1,
     );
     const tabLabels = Array.from(
       host.querySelectorAll<HTMLElement>("[role='tab']"),
@@ -215,7 +215,7 @@ describe("Shell contribution workspace", () => {
     expect(
       tabLabels.filter((label) => label.includes(requested.summary.title)),
     ).toHaveLength(1);
-    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       requested.summary.sessionId,

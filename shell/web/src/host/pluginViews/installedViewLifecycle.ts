@@ -17,6 +17,7 @@ import {
 interface InstalledViewLifecycleOptions {
   readonly pluginViews: () => PluginViewOperations | undefined;
   readonly domainRecords: () => DomainRecordOperations | undefined;
+  readonly pluginName?: (pluginId: string) => string | undefined;
   readonly safeMode: () => boolean;
   readonly onRecordsChanged: () => void;
 }
@@ -336,6 +337,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       toolbar,
       overlayOwner: document.body,
       operations: options.domainRecords,
+      pluginName: options.pluginName,
       onRecordsChanged: () => {
         options.onRecordsChanged();
         void pluginRecordPresentationHost?.refreshCatalog();

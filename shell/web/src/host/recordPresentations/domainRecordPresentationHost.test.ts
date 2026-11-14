@@ -53,6 +53,31 @@ describe("host-owned domain-record presentations", () => {
     document.body.replaceChildren();
   });
 
+  test("lists only plugins with create actions and opens their submenus without catalog work", async () => {
+    const type = recordType();
+    const operations = operationsFixture({
+      listDomainRecordTypes: vi.fn().mockResolvedValue({ schemaVersion: 1, recordTypes: [
+        type,
+        { ...type, declaringPluginId: "ai.example.other", recordTypeId: "other.record.v1" },
+        { ...type, declaringPluginId: "ai.example.readonly", recordTypeId: "readonly.record.v1",
+          presentations: type.presentations.filter(item => item.operation !== "create") },
+      ] }),
+    });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+    const trigger = toolbar.querySelector<HTMLButtonElement>('[aria-label="New record"]')!;
+    trigger.focus();
+    pressKey(trigger, "ArrowDown");
+    await waitFor(() => document.querySelector('[role="menuitem"]') !== null);
+    const plugins = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(plugins.map(plugin => plugin.textContent)).toEqual(["Example records", "ai.example.other"]);
+    pressKey(plugins[1]!, "ArrowRight");
+    await waitFor(() => plugins[1]!.getAttribute("aria-expanded") === "true");
+    expect(operations.listDomainRecordTypes).toHaveBeenCalledTimes(1);
+    expect(operations.createDomainRecord).not.toHaveBeenCalled();
+    host.dispose();
+  });
+
   test("renders an inert create component and sends only the typed intent", async () => {
     const created = mutation("created", 1, "active");
     const operations = operationsFixture({
@@ -62,8 +87,7 @@ describe("host-owned domain-record presentations", () => {
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
 
-    const create = button(toolbar, "Create example");
-    create.click();
+    await chooseCreate(toolbar, "Create example");
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     expect(dialog?.isConnected ?? false).toBe(true);
     expect(dialog?.textContent).toContain("Add one record.");
@@ -110,6 +134,22 @@ describe("host-owned domain-record presentations", () => {
     expect(operations.createDomainRecord).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).not.toContain("request_digest");
     expect(document.body.textContent).not.toContain("authority_scope_digest");
+    host.dispose();
+  });
+
+  test.each(["keyboard", "pointer"] as const)("hands %s menu selection to the form and restores its persistent trigger on cancel", async interaction => {
+    const operations = operationsFixture();
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+    await chooseCreate(toolbar, "Create example", interaction);
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog")!;
+    await waitFor(() => document.activeElement === input(dialog, "label"));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(operations.createDomainRecord).not.toHaveBeenCalled();
+    button(dialog, "Cancel").click();
+    const trigger = toolbar.querySelector<HTMLButtonElement>('[aria-label="New record"]')!;
+    await waitFor(() => document.activeElement === trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
     host.dispose();
   });
 
@@ -169,7 +209,7 @@ describe("host-owned domain-record presentations", () => {
     const operations = operationsFixture({ createDomainRecord });
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
-    button(toolbar, "Create example").click();
+    await chooseCreate(toolbar, "Create example");
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     changeValue(input(dialog, "label"), "Uncertain");
     changeValue(select(dialog, "status"), "open");
@@ -188,7 +228,7 @@ describe("host-owned domain-record presentations", () => {
     });
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
-    button(toolbar, "Create example").click();
+    await chooseCreate(toolbar, "Create example");
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     changeValue(input(dialog, "label"), "One record");
     changeValue(select(dialog, "status"), "open");
@@ -207,7 +247,7 @@ describe("host-owned domain-record presentations", () => {
     const changed = vi.fn();
     const { host, toolbar } = mountedHost(operations, changed);
     await host.refreshCatalog();
-    button(toolbar, "Create example").click();
+    await chooseCreate(toolbar, "Create example");
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     changeValue(input(dialog, "label"), "Save once");
     changeValue(select(dialog, "status"), "open");
@@ -283,7 +323,7 @@ describe("host-owned domain-record presentations", () => {
     });
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
-    button(toolbar, "Create example").click();
+    await chooseCreate(toolbar, "Create example");
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     changeValue(input(dialog, "label"), "Rejected first");
     changeValue(select(dialog, "status"), "open");
@@ -349,7 +389,7 @@ describe("host-owned domain-record presentations", () => {
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
 
-    button(toolbar, "Create contact").click();
+    await chooseCreate(toolbar, "Create contact");
     await waitFor(() => document.querySelector('select[name="account_id"]') !== null);
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     changeValue(input(dialog, "name"), "Ada Lovelace");
@@ -469,6 +509,7 @@ function mountedHost(
     toolbar,
     overlayOwner: owner,
     operations: () => operations as unknown as DomainRecordOperations,
+    pluginName: id => id === "ai.example.records" ? "Example records" : undefined,
     onRecordsChanged,
   });
   return { host, toolbar };
@@ -757,6 +798,24 @@ function changeValue(
   control.value = value;
   control.dispatchEvent(new Event("input", { bubbles: true }));
   control.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+async function chooseCreate(toolbar: HTMLElement, title: string, interaction: "keyboard" | "pointer" = "keyboard"): Promise<void> {
+  const trigger = toolbar.querySelector<HTMLButtonElement>('[aria-label="New record"]')!;
+  trigger.focus();
+  pressKey(trigger, "ArrowDown");
+  await waitFor(() => document.querySelector('[role="menuitem"]') !== null);
+  const plugin = document.querySelector<HTMLElement>('[role="menuitem"]')!;
+  expect(plugin.textContent).toBe("Example records");
+  if (interaction === "pointer") plugin.click();
+  else pressKey(plugin, "ArrowRight");
+  await waitFor(() => plugin.getAttribute("aria-expanded") === "true");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(candidate => candidate.textContent === title)!;
+  expect(item).toBeDefined();
+  if (interaction === "pointer") item.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+  else pressKey(item, "Enter");
+  await waitFor(() => document.querySelector('.domain-record-dialog input') !== null);
 }
 
 function pressKey(target: HTMLElement, key: string): void {

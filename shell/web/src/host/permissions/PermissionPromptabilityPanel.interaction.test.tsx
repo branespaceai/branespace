@@ -20,7 +20,7 @@ const commands: TrustedCommandOperations = {
   listBackgroundWork: vi.fn(),
   inspectRelevanceIndexes: vi.fn(),
   startRelevanceReindex: vi.fn(),
-  readOperationalStatus: vi.fn(),
+  acknowledgeReportingGap: vi.fn(), readOperationalStatus: vi.fn(),
   readOperationalFailureHistory: vi.fn(),
   requestOperationalRecovery: vi.fn(),
   inspectPolicy: vi.fn(),

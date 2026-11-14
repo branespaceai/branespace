@@ -115,7 +115,7 @@ class OracleProfilePreparationSessionReader:
 
 
 class OracleProfilePreparationChangeReader:
-    """Logical serialized reader; every call borrows and releases a selected transport."""
+    """Logical reader; every observation borrows and releases selected transport."""
 
     def __init__(
         self,
@@ -284,7 +284,29 @@ class OracleProfilePreparationChangeReader:
                 ) from None
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
-        return self._read_with_current_head(cursor=cursor, max_events=max_events, runtime_only=runtime_only)
+        # Never hold this shared reader's lock while waiting for a pool root.
+        # Other callers may own both roots and need this reader to confirm their
+        # transactions through reserved capacity before releasing those roots.
+        # Keep native state private to this call; the pool still bounds resources.
+        with self._lock:
+            if self._closed or self._oauth_confirmation_only or self._current_admission_only:
+                raise ProfilePreparationChangesUnavailable("profile_preparation_changes_unavailable")
+            self._used = True
+            operation = OracleProfilePreparationChangeReader(
+                self._destination, self._expected_store_id,
+                expected_revision=self._expected_revision, expected_history=self._expected_history,
+                connection_owner=self._connection_owner,
+            )
+        try:
+            result = operation._read_with_current_head(
+                cursor=cursor, max_events=max_events, runtime_only=runtime_only
+            )
+            with self._lock:
+                if self._closed:
+                    raise ProfilePreparationChangesUnavailable("profile_preparation_changes_unavailable")
+                return result
+        finally:
+            operation.close()
 
     def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
         """Observe admission and relevant changes together before reusing metadata."""

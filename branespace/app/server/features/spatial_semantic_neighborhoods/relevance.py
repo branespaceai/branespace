@@ -5,6 +5,7 @@ from pathlib import Path
 from branespace.app.services.agents.sessions.projections.corpus_revision import (
     agent_session_corpus_revision_details,
 )
+from branespace.app.services.relevance.persistence.operations import QueryStorage
 from branespace.app.services.relevance.query.admission import relevance_lane_is_proved_busy
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
 from branespace.app.services.relevance.query.focus import (
@@ -59,6 +60,7 @@ class AppRelevanceMessageNeighborhoodEndpoint:
         self._storage = None if query_service is None else query_service._projection_storage
         if self._storage is not None and self._storage._home != self._home:
             raise CoreStorageUnavailable("Message presentation storage binding is unavailable.")
+        self._history = None if self._storage is None else self._storage.history
         self._cursors = SpatialSemanticPageCursorStore()
 
     def query(self, **_kwargs):
@@ -67,13 +69,24 @@ class AppRelevanceMessageNeighborhoodEndpoint:
     def _coordinates(self, focus_session_id, focus_turn_id):
         if self._query is None:
             raise SpatialSemanticNeighborhoodEndpointUnavailable
-        focus = read_completed_relevance_focus(
-            focus_session_id=focus_session_id,
-            focus_turn_id=focus_turn_id,
-            storage_provider=self._storage.provider,
-            expected_history=self._storage.history,
-        )
-        discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        if self._storage.history != self._history or self._storage._home != self._home:
+            raise SpatialSemanticNeighborhoodEndpointCursorStale
+        with self._storage.read() as observation:
+            source = observation.source
+            storage = QueryStorage(source, principal=self._storage.principal)
+            focus = read_completed_relevance_focus(
+                focus_session_id=focus_session_id,
+                focus_turn_id=focus_turn_id,
+                storage_provider=self._storage.provider,
+                expected_history=self._storage.history,
+                source_storage=source,
+            )
+            discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID, storage=storage)
+            revision, _ = source.messages.current_revision()
+            watermark, _ = agent_session_corpus_revision_details(source.conversations)
+            presentation = self._query.presentation_coordinate(
+                MESSAGE_SOURCE_PLUGIN_ID, discovered=discovered, selected_storage=observation,
+            ) if discovered is not None and discovered.active_grant is not None else None
         if discovered is None:
             raise SpatialSemanticNeighborhoodEndpointSourceUnavailable
         if discovered.resolution is None or discovered.resolution.sealed_route is None:
@@ -82,12 +95,10 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             raise SpatialSemanticNeighborhoodEndpointDenied
         sealed = discovered.resolution.sealed_route
         route = sealed.provider
-        with self._storage.open(readonly=True) as storage, storage.snapshot():
-            source = storage.source
-            source.require_owned_conversation(focus_session_id)
-            revision, _ = source.messages.current_revision()
-            watermark, _ = agent_session_corpus_revision_details(source.conversations)
-        presentation = self._query.presentation_coordinate(MESSAGE_SOURCE_PLUGIN_ID)
+        if presentation is None:
+            presentation = self._query.presentation_coordinate(
+                MESSAGE_SOURCE_PLUGIN_ID, discovered=discovered,
+            )
         coordinate = SpatialSemanticProviderCoordinate(
             provider_id=route.provider_id,
             provider_plugin_id=route.provider_plugin_id,
@@ -195,15 +206,16 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                     )
             nodes = {}
             edges = []
-            with self._storage.open(readonly=True) as storage, storage.snapshot():
+            with self._storage.read() as storage:
                 source = storage.source
                 facts = self._message_facts(source, focus_session_id, claims)
                 messages = {} if facts is None else {value.message_id: value for value in facts.messages}
                 owned = set() if facts is None else {value.resource_id for value in facts.conversations}
+                selected = {}
                 for claim in claims:
-                    target_id = claim["target"]["brane_id"]
-                    anchor_id = claim["context_match"]["brane_id"]
-                    for message_id, is_focus in ((anchor_id, True), (target_id, False)):
+                    for message_id, is_focus in (
+                        (claim["context_match"]["brane_id"], True), (claim["target"]["brane_id"], False)
+                    ):
                         message = (source.messages.get(message_id) if facts is None
                                    else messages.get(message_id))
                         if (
@@ -216,10 +228,16 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                             source.require_owned_conversation(message.conversation_id)
                         elif message.conversation_id not in owned:
                             raise SpatialSemanticNeighborhoodEndpointCursorStale
-                        if message_id in nodes:
-                            continue
+                        selected[message_id] = message, is_focus
+                # Authorize the entire exact selector set before probing any
+                # body. The existing reader keeps native lifetime, byte limits,
+                # scalar overrides and large-body fallback inside this snapshot.
+                selectors = tuple((key, message.content_object_id)
+                                  for key, (message, _) in selected.items())
+                with source.message_content_batch(selectors) as bodies:
+                    for message_id, (message, is_focus) in selected.items():
                         event = source.events.get_event_at_sequence(message.source_event_sequence)
-                        raw = source.session.structured_content.read(
+                        raw = bodies.read(
                             brane_id=message_id,
                             schema_id=MESSAGE_CONTENT_SCHEMA_ID,
                             object_id=ObjectId(message.content_object_id),
@@ -240,6 +258,9 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                             source_event_sequence=message.source_event_sequence,
                             is_focus=is_focus,
                         )
+                for claim in claims:
+                    target_id = claim["target"]["brane_id"]
+                    anchor_id = claim["context_match"]["brane_id"]
                     edges.append(
                         SpatialSemanticNeighborhoodEdgeProjection(
                             source_brane_id=anchor_id,

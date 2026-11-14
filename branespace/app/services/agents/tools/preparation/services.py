@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import FunctionType
 from typing import Any
 
 from branespace.app.services.extensions.domain_records.tool_service import (
@@ -61,6 +62,7 @@ def prepare_tool_services(
     storage_provider: ConversationStorageProvider,
     binding=None,
     vault=None,
+    storage_session=None,
 ) -> PreparedToolServices:
     """Read selected service coordinates; never grant, dispatch or select a source."""
     if storage_provider is None:
@@ -88,6 +90,7 @@ def prepare_tool_services(
                 scope=requirement["scope"],
                 storage_provider=storage_provider,
                 vault=vault,
+                **({} if storage_session is None else {"storage_session": storage_session}),
             )
         except Exception:
             raise ValueError("tool_host_service_unavailable") from None
@@ -121,7 +124,8 @@ def prepare_tool_services(
             raise ToolHostServiceBindingChanged("tool_host_service_binding_changed")
         for expected, (identity, service) in zip(saved, result.services, strict=True):
             if expected["service_id"] != identity or not service.accepts_binding_fingerprint(
-                expected["binding_fingerprint"]
+                expected["binding_fingerprint"],
+                **({} if storage_session is None else {"storage_session": storage_session}),
             ):
                 raise ToolHostServiceBindingChanged("tool_host_service_binding_changed")
         # Approval/Run coordinates still refer to the exact saved binding. The
@@ -130,7 +134,7 @@ def prepare_tool_services(
     return result
 
 
-def prepare_profile_tool_services(profile) -> tuple:
+def prepare_profile_tool_services(profile, *, storage_session=None) -> tuple:
     """Retain each exact service once for this prepared Profile, never an invocation."""
     projections = {item.projection.payload["projection_id"]: item for item in profile.projections}
     return tuple(
@@ -143,6 +147,7 @@ def prepare_profile_tool_services(profile) -> tuple:
                 resolved=projections[binding.payload["projection_id"]],
                 binding=binding,
                 storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+                **({} if storage_session is None else {"storage_session": storage_session}),
             ),
         )
         for binding in profile.record.document.function_tool_bindings.bindings
@@ -185,3 +190,89 @@ def require_profile_tool_services(
         prepared.require_current(
             storage_session=storage_session, transaction_scope=transaction_scope,
         )
+
+
+def _require_typed_authorizations(
+    profile, *, selected=None, storage_session=None, transaction_scope=None,
+):
+    from branespace.app.services.governance.authorizations.lifecycle.readiness import (
+        resolve_oauth_typed_binding_authorization,
+    )
+
+    require_profile_tool_services(
+        profile, selected=selected, storage_session=storage_session,
+        transaction_scope=transaction_scope,
+    )
+    for binding in profile.record.document.function_tool_bindings.bindings:
+        if (
+            binding.payload["source_class"] == "typed_capability"
+            and binding.payload["authentication_class"] == "oauth_bearer"
+            and (selected is None or binding.digest in selected)
+        ):
+            resolve_oauth_typed_binding_authorization(
+                home=profile.home,
+                plugin_source_roots=profile.source_roots,
+                mounted_runtime=profile.mounted_runtime,
+                binding=binding,
+                maintenance=True,
+                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+                storage_session=storage_session,
+                transaction_scope=transaction_scope,
+            )
+
+
+def original_service_preparation():
+    from branespace.app.services.extensions.domain_records import tool_service
+
+    return (all(globals().get(name) is value for name, value in _PREPARATION_READERS)
+            and all(vars(tool_service).get(name) is value
+                    for name, value in tool_service._PREPARATION_READERS)
+            and all(kind.__dict__.get(name) is value
+                    for kind, dispatch in tool_service._PREPARATION_DISPATCH
+                    for name, value in dispatch))
+
+
+def original_profile_services(profile, provider):
+    """Closed local service metadata; never grant or execute a tool here."""
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _original_dispatch,
+        _plain_fields,
+    )
+    from branespace.app.services.extensions.domain_records.authority import CoreLocalRecordStorage
+    from branespace.app.services.extensions.domain_records.tool_service import (
+        _PREPARATION_DISPATCH,
+        PreparedDomainRecordService,
+        _Source,
+    )
+
+    if not original_service_preparation() or type(profile._host_tool_services) is not tuple:
+        return False
+    dispatch = dict(_PREPARATION_DISPATCH)
+    for _, prepared in profile._host_tool_services:
+        if (not _original_dispatch(prepared, PreparedToolServices, _SERVICE_DISPATCH)
+                or not _plain_fields(prepared, ("services", "_owner", "_saved_bindings"))
+                or type(prepared.services) is not tuple):
+            return False
+        for identity, service in prepared.services:
+            if (identity != "domain.records.service.v1"
+                    or not _original_dispatch(service, PreparedDomainRecordService,
+                                              dispatch[PreparedDomainRecordService])
+                    or not _plain_fields(service, ("_storage", "_runtime", "_source", "_home", "_roots"))
+                    or service._runtime is not profile.mounted_runtime
+                    or service._home != profile.home or service._roots != profile.source_roots
+                    or type(service._source) is not _Source
+                    or not service._source.selected.is_core_local
+                    or not _original_dispatch(service._storage, CoreLocalRecordStorage,
+                                              dispatch[CoreLocalRecordStorage])
+                    or service._storage.provider is not provider
+                    or service._storage.history != profile.agent.generation._publication_metadata.history):
+                return False
+    return True
+
+
+_SERVICE_DISPATCH = tuple((name, value) for name, value in vars(PreparedToolServices).items()
+                         if isinstance(value, (FunctionType, staticmethod, classmethod, property)))
+_PREPARATION_READERS = tuple((name, globals()[name]) for name in (
+    "prepare_domain_record_service", "prepare_tool_services", "prepare_profile_tool_services",
+    "require_profile_tool_services", "_require_typed_authorizations",
+))

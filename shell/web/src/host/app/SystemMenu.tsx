@@ -49,18 +49,18 @@ export function SystemMenu(props: {
   </Show>;
   const statusTone = () => props.operationalStatus.unavailable ? "warning" :
     props.operationalStatus.issueCount > 0 ? "danger" : "success";
-  const issueDescription = () => `${props.operationalStatus.unavailable ? "Last known: " : ""}${props.operationalStatus.issueCount} unresolved operational ${props.operationalStatus.issueCount === 1 ? "issue" : "issues"}${props.operationalStatus.unavailable ? "; current status unavailable" : ""}`;
+  const issueDescription = () => `${props.operationalStatus.unavailable ? "Last known: " : ""}${props.operationalStatus.attentionCount} operational ${props.operationalStatus.attentionCount === 1 ? "issue needs" : "issues need"} attention${props.operationalStatus.unavailable ? "; current status unavailable" : ""}`;
   return <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}
     placement="bottom-end" gutter={8} fitViewport>
     <DropdownMenu.Trigger as={Button} ref={props.triggerRef}
       class="product-toolbar__action system-menu__trigger"
       classList={{ "product-toolbar__action--active": props.settingsOpen }} aria-label="Open System menu"
-      aria-describedby={[props.operationalStatus.issueCount > 0 ? issueCountId : "", (props.notificationUnread.count ?? 0) > 0 ? notificationCountId : ""].filter(Boolean).join(" ") || undefined}>
+      aria-describedby={[props.operationalStatus.attentionCount > 0 ? issueCountId : "", (props.notificationUnread.count ?? 0) > 0 ? notificationCountId : ""].filter(Boolean).join(" ") || undefined}>
       <span>System</span>
-      <Show when={props.operationalStatus.issueCount > 0}>
+      <Show when={props.operationalStatus.attentionCount > 0}>
         <span id={issueCountId} class="system-menu__issue-count" role="status"
           aria-label={issueDescription()}>
-          {props.operationalStatus.issueCount}
+          {props.operationalStatus.attentionCount}
         </span>
       </Show>
       {unreadBadge(notificationCountId)}

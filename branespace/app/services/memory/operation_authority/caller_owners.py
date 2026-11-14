@@ -8,6 +8,7 @@ from branespace.app.services.memory.operation_authority.caller_evidence import (
     _PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON,
     _ProfileScopedCallerEvidence,
     _raise_admission_failure,
+    _require_evidence_outer,
     _revalidate_caller_evidence,
     _revalidate_plan_caller_activation,
     _revalidate_stored_caller_evidence,
@@ -122,6 +123,7 @@ class _ProfileCallerConstructionClaim:
         *,
         selections: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
+        runtime_observation=None,
     ) -> _MemoryRecallProfilePlanAdmissionLease | _MemoryObserveProfilePlanAdmissionLease:
         with self.__lock:
             invalid = self.__state != "ready" or selections is not self.__evidence.selections
@@ -137,6 +139,7 @@ class _ProfileCallerConstructionClaim:
                 evidence=evidence,
                 outer_prebinding=evidence.outer_prebinding,
                 selections=selections,
+                runtime_observation=runtime_observation,
             )
             if type(self) is _MemoryRecallProfileCallerConstructionClaim:
                 if evidence.capability_name != MEMORY_RECALL_CAPABILITY_NAME:
@@ -225,6 +228,7 @@ class _ProfileCallerConstructionClaim:
         self,
         *,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> _ProfileScopedCallerEvidence:
         try:
             with self.__lock:
@@ -239,8 +243,9 @@ class _ProfileCallerConstructionClaim:
                 owner=self,
                 evidence=evidence,
                 plan=plan,
+                runtime_observation=runtime_observation,
             )
-            _revalidate_stored_caller_evidence(evidence)
+            _revalidate_stored_caller_evidence(evidence, runtime_observation=runtime_observation)
         except BaseException:
             self._revoke()
             raise
@@ -250,6 +255,7 @@ class _ProfileCallerConstructionClaim:
         self,
         *,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> object:
         try:
             with self.__lock:
@@ -263,8 +269,9 @@ class _ProfileCallerConstructionClaim:
                 owner=self,
                 evidence=evidence,
                 plan=plan,
+                runtime_observation=runtime_observation,
             )
-            _revalidate_stored_caller_evidence(evidence)
+            _revalidate_stored_caller_evidence(evidence, runtime_observation=runtime_observation)
             with self.__lock:
                 if (
                     self.__state != "admitted"
@@ -329,8 +336,9 @@ class _MemoryRecallProfileCallerConstructionClaim(_ProfileCallerConstructionClai
         self,
         *,
         selections: tuple[_MemoryRecallPrebindingSelection, ...],
+        runtime_observation=None,
     ) -> _MemoryRecallProfilePlanAdmissionLease:
-        lease = self._begin_plan_admission_for_lane(selections=selections)
+        lease = self._begin_plan_admission_for_lane(selections=selections, runtime_observation=runtime_observation)
         if type(lease) is not _MemoryRecallProfilePlanAdmissionLease:
             self._revoke()
             raise _unavailable()
@@ -344,8 +352,9 @@ class _MemoryObserveProfileCallerConstructionClaim(_ProfileCallerConstructionCla
         self,
         *,
         selections: tuple[_MemoryObservePrebindingSelection, ...],
+        runtime_observation=None,
     ) -> _MemoryObserveProfilePlanAdmissionLease:
-        lease = self._begin_plan_admission_for_lane(selections=selections)
+        lease = self._begin_plan_admission_for_lane(selections=selections, runtime_observation=runtime_observation)
         if type(lease) is not _MemoryObserveProfilePlanAdmissionLease:
             self._revoke()
             raise _unavailable()
@@ -426,12 +435,23 @@ class _ProfilePlanAdmissionLease:
         owner._revalidate_admission_lease(lease=self, evidence=evidence)
         return pair
 
+    def _runtime_publications(self):
+        """Expose only exact loaded metadata for one callback-free observation."""
+        with self.__lock:
+            if self.__state != "live":
+                raise _unavailable()
+            evidence, owner = self.__evidence, self.__owner
+        owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        outer = _require_evidence_outer(evidence)
+        return outer._runtime_publications() if evidence.profile == "sequential" else (None,)
+
     def _bind_exact_mounted_runtime(
         self,
         *,
         mounted_runtime: MountedPluginRuntime,
         app_home: Path,
         source_roots: tuple[Path, ...],
+        runtime_observation=None,
     ) -> ActivatedPluginManifestDigest:
         try:
             with self.__lock:
@@ -445,6 +465,7 @@ class _ProfilePlanAdmissionLease:
                 mounted_runtime=mounted_runtime,
                 app_home=app_home,
                 source_roots=source_roots,
+                runtime_observation=runtime_observation,
             )
             with self.__lock:
                 if (
@@ -496,6 +517,7 @@ class _ProfilePlanAdmissionLease:
         mounted_runtime: MountedPluginRuntime,
         app_home: Path,
         source_roots: tuple[Path, ...],
+        runtime_observation=None,
     ) -> ActivatedPluginManifestDigest:
         try:
             with self.__lock:
@@ -510,6 +532,7 @@ class _ProfilePlanAdmissionLease:
                 mounted_runtime=mounted_runtime,
                 app_home=app_home,
                 source_roots=source_roots,
+                runtime_observation=runtime_observation,
             )
             if current_activation is not caller_activation:
                 raise _unavailable()
@@ -532,6 +555,7 @@ class _ProfilePlanAdmissionLease:
         *,
         selections: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
+        runtime_observation=None,
     ) -> None:
         try:
             with self.__lock:
@@ -545,10 +569,12 @@ class _ProfilePlanAdmissionLease:
                 evidence=evidence,
                 outer_prebinding=evidence.outer_prebinding,
                 selections=selections,
+                runtime_observation=runtime_observation,
             )
             _revalidate_plan_caller_activation(
                 evidence=evidence,
                 caller_activation=caller_activation,
+                runtime_observation=runtime_observation,
             )
             with self.__lock:
                 if (
@@ -567,6 +593,7 @@ class _ProfilePlanAdmissionLease:
         self,
         *,
         selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+        runtime_observation=None,
     ) -> _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection:
         try:
             with self.__lock:
@@ -580,6 +607,7 @@ class _ProfilePlanAdmissionLease:
             _revalidate_plan_caller_activation(
                 evidence=evidence,
                 caller_activation=caller_activation,
+                runtime_observation=runtime_observation,
             )
             current_snapshots = _selection_snapshots(
                 selections=evidence.selections,
@@ -622,6 +650,7 @@ class _ProfilePlanAdmissionLease:
         self,
         *,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> None:
         try:
             with self.__lock:
@@ -638,6 +667,7 @@ class _ProfilePlanAdmissionLease:
                 evidence=evidence,
                 caller_activation=caller_activation,
                 plan=plan,
+                runtime_observation=runtime_observation,
             )
             with self.__lock:
                 if (
@@ -674,6 +704,7 @@ class _ProfilePlanAdmissionLease:
         owner: _ProfileCallerConstructionClaim,
         evidence: _ProfileScopedCallerEvidence,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> None:
         with self.__lock:
             if (
@@ -691,6 +722,7 @@ class _ProfilePlanAdmissionLease:
             evidence=evidence,
             caller_activation=caller_activation,
             plan=plan,
+            runtime_observation=runtime_observation,
         )
         with self.__lock:
             if (
@@ -751,19 +783,20 @@ class _MemoryRecallProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
         self,
         *,
         selection: _MemoryRecallPrebindingSelection,
+        runtime_observation=None,
     ) -> _MemoryRecallPrebindingSelection:
         from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
             _MemoryRecallPrebindingSelection,
         )
 
-        sealed_selection = super()._claim_selection_once(selection=selection)
+        sealed_selection = super()._claim_selection_once(selection=selection, runtime_observation=runtime_observation)
         if type(sealed_selection) is not _MemoryRecallPrebindingSelection:
             self._revoke()
             raise _unavailable()
         return sealed_selection
 
-    def _complete(self, *, plan: PreparedMemoryRecallPlan) -> None:
-        super()._complete(plan=plan)
+    def _complete(self, *, plan: PreparedMemoryRecallPlan, runtime_observation=None) -> None:
+        super()._complete(plan=plan, runtime_observation=runtime_observation)
 
 
 class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
@@ -773,16 +806,17 @@ class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
         self,
         *,
         selection: _MemoryObservePrebindingSelection,
+        runtime_observation=None,
     ) -> _MemoryObservePrebindingSelection:
         from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
             _MemoryObservePrebindingSelection,
         )
 
-        sealed_selection = super()._claim_selection_once(selection=selection)
+        sealed_selection = super()._claim_selection_once(selection=selection, runtime_observation=runtime_observation)
         if type(sealed_selection) is not _MemoryObservePrebindingSelection:
             self._revoke()
             raise _unavailable()
         return sealed_selection
 
-    def _complete(self, *, plan: PreparedMemoryObservePlan) -> None:
-        super()._complete(plan=plan)
+    def _complete(self, *, plan: PreparedMemoryObservePlan, runtime_observation=None) -> None:
+        super()._complete(plan=plan, runtime_observation=runtime_observation)

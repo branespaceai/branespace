@@ -290,6 +290,7 @@ class RemoteFunctionToolExecutor:
         invocation_id = report_home = None
         started = phase_started = diagnostic_monotonic()
         phase, provider_elapsed, provider_returned, reported = "preparation", 0.0, False, False
+        response_code = None
 
         def report(error=None):
             nonlocal reported
@@ -308,6 +309,7 @@ class RemoteFunctionToolExecutor:
                     phase_seconds=diagnostic_elapsed(phase_started, now),
                     provider_call_inclusive_seconds=provider_elapsed,
                     provider_returned=provider_returned,
+                    tool_response_code=response_code,
                 )
 
         try:
@@ -419,6 +421,7 @@ class RemoteFunctionToolExecutor:
                     )
                     context._close()
                     result = self._response(raw, envelope, request)
+                    response_code = result.get("failure_code", "succeeded")
                     if result["dispatch_evidence"] == "proven_no_bytes_sent":
                         self._journal.require_not_dispatched(seal)
                         if result["status"] != "failed" or context._acknowledged:

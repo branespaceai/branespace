@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from threading import get_ident
+from types import FunctionType as _FunctionType
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -139,6 +140,7 @@ def prepare_domain_record_service(
     scope: Mapping[str, Any],
     storage_provider: ConversationStorageProvider,
     vault: SecretVault | None = None,
+    storage_session=None,
 ) -> PreparedDomainRecordService:
     return PreparedDomainRecordService(
         home=home,
@@ -148,6 +150,7 @@ def prepare_domain_record_service(
         scope=scope,
         storage_provider=storage_provider,
         vault=vault if vault is not None else default_secret_vault_registry(),
+        storage_session=storage_session,
     )
 
 
@@ -162,6 +165,7 @@ class PreparedDomainRecordService:
         scope,
         vault,
         storage_provider: ConversationStorageProvider,
+        storage_session=None,
     ):
         self._home = Path(home)
         self._roots = tuple(Path(root) for root in plugin_source_roots)
@@ -178,11 +182,12 @@ class PreparedDomainRecordService:
                     raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
                 history = publication.history
         self._storage = CoreLocalRecordStorage(
-            self._home, provider=storage_provider, expected_history=history
+            self._home, provider=storage_provider, expected_history=history,
+            storage_session=storage_session,
         )
         self._scope = validate_domain_record_service_scope(scope)
         self._source_inputs = None
-        self._source = self._capture()
+        self._source = self._capture(storage_session=storage_session)
         allowed = {
             entry["record_type_id"]: entry["operations"] for entry in self._scope["record_access"]
         }
@@ -201,7 +206,7 @@ class PreparedDomainRecordService:
         self.risk_floor = self.authority_descriptor["risk_floor"]
         self.dependencies = self._source.dependencies
 
-    def accepts_binding_fingerprint(self, fingerprint: str) -> bool:
+    def accepts_binding_fingerprint(self, fingerprint: str, *, storage_session=None) -> bool:
         """Prove exact equivalence of a legacy local binding without rewriting it."""
         if fingerprint == self.fingerprint:
             return True
@@ -209,7 +214,9 @@ class PreparedDomainRecordService:
         anchor = source.records[0]
         if not source.selected.is_core_local or anchor.authority is None:
             return False
-        with self._storage.snapshot() as session:
+        with (self._storage.snapshot() if storage_session is None
+              else nullcontext(storage_session)) as session:
+            self._storage.require_current(session)
             for snapshot in session.settings.history(plugin_id=self._plugin):
                 if (
                     snapshot.plugin_version != anchor.plugin_version
@@ -276,6 +283,10 @@ class PreparedDomainRecordService:
         selected = resolve_domain_record_authority(
             app_home=self._home, activated=records[0], storage_session=session
         )
+        if previous is not None and previous.selected.is_core_local and not selected.is_core_local:
+            # A retained local service cannot switch to an external inspection
+            # while borrowing its caller's fresh read or writer.
+            raise DomainRecordServiceUnavailable("domain_record_service_source_changed")
         dependencies = {("plugin", self._plugin)}
         if selected.is_core_local:
             if (
@@ -725,3 +736,18 @@ def _read_value(record, corpus_revision, record_type_id):
 
 def _digest(value):
     return "sha256:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+# Only these Core-owned readers may join a Profile's admitted phase. A replaced
+# method or source reader keeps its original independently owned call path.
+_PREPARATION_DISPATCH = tuple(
+    (kind, tuple((name, value) for name, value in vars(kind).items()
+                 if isinstance(value, (_FunctionType, staticmethod, classmethod, property))))
+    for kind in (PreparedDomainRecordService, CoreLocalRecordStorage)
+)
+_PREPARATION_READERS = tuple((name, globals()[name]) for name in (
+    "prepare_domain_record_service", "resolve_domain_record_authority",
+    "_list_activated_domain_record_types_from_sources", "list_activated_domain_record_types",
+    "_borrow_published_runtime_sources", "local_domain_record_authority_coordinate_digest",
+    "_local_coordinate_digest", "validate_domain_record_service_scope",
+))

@@ -13,6 +13,7 @@ import binascii
 import hmac
 import re
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from inspect import getattr_static
 from pathlib import Path
@@ -540,6 +541,7 @@ def prepare_sequential_run_computer_resource(
     remote_presenter=None,
     channel_grant_review=None,
     storage_provider,
+    _storage_session=None,
 ) -> SequentialRunComputerResourcePreparation:
     """Derive exact ADR-123 values from one freshly mounted ADR-122 resource."""
 
@@ -555,10 +557,17 @@ def prepare_sequential_run_computer_resource(
     if storage_provider is None:
         raise TypeError("computer resource preparation requires selected runtime storage.")
     provider = storage_provider
-    with (
-        provider.phase_session(readonly=True) as owner,
-        owner.admitted_read() as (session, history),
-    ):
+    with ExitStack() as reads:
+        if _storage_session is None:
+            owner = reads.enter_context(provider.phase_session(readonly=True))
+            session, history = reads.enter_context(owner.admitted_read())
+        else:
+            # Only local host construction joins a caller-owned read. Remote
+            # presenter callbacks retain their independent current boundary.
+            if remote_presenter is not None or channel_grant_review is not None:
+                raise ValueError("remote computer preparation requires its own read")
+            session, history = _storage_session, _storage_session.admitted_history
+            session.require_coherent_read()
         session.computer_delegation_policy.inspect().policy.require_permits(
             computer_allowance=computer_allowance,
             delegation_lifetime_seconds=delegation_lifetime_seconds,

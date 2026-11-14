@@ -67,7 +67,7 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
             )
             with patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_activated_connection_type",
+                "resolve_global_default_connection",
                 side_effect=RuntimeError(sentinel),
             ):
                 error_result = list_model_provider_options(

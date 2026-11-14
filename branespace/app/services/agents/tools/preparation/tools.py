@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import FunctionType
 
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     FunctionToolRuntimeContribution,
@@ -263,6 +264,7 @@ def resolve_remote_tool_client(
     *,
     client_id: str,
     connection_type_id: str,
+    _binding_metadata=None,
 ) -> ResolvedRemoteToolClient:
     matches = [
         (owner, facet)
@@ -348,13 +350,31 @@ def resolve_remote_tool_client(
             policies[0], active_provider_risk=providers[0].risk_class, contract=None
         )
         handlers.append(matching_handlers[0])
-    binding = AgentToolRemoteClientBinding.from_client(
-        facet,
-        provider_plugin_id=owner.plugin_id,
-        activated_manifest_digest=owner.activated_manifest_digest,
-        runtime_artifact_revision=owner.runtime_artifact_revision,
-        connection_type_id=connection_type_id,
+    # Route/handler checks above always run. Only the inert binding declaration
+    # may be reused by an explicitly supplied publication/catalog owner.
+    from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+        _copy_validated_metadata,
+        capture_validated_metadata,
+        matches_validated_metadata,
     )
+    key = (owner.plugin_id, owner.activated_manifest_digest, owner.runtime_artifact_revision,
+           connection_type_id, capture_validated_metadata(facet))
+    saved = None if _binding_metadata is None else _binding_metadata.get(key)
+    if saved is not None:
+        if not matches_validated_metadata(saved[1], saved[0]):
+            raise AgentToolContractValidationError("remote_client_binding_changed")
+        binding = _copy_validated_metadata(saved[0])
+    else:
+        binding = AgentToolRemoteClientBinding.from_client(
+            facet, provider_plugin_id=owner.plugin_id,
+            activated_manifest_digest=owner.activated_manifest_digest,
+            runtime_artifact_revision=owner.runtime_artifact_revision,
+            connection_type_id=connection_type_id,
+        )
+        if _binding_metadata is not None:
+            if len(_binding_metadata) >= 64:
+                _binding_metadata.clear()
+            _binding_metadata[key] = _copy_validated_metadata(binding), capture_validated_metadata(binding)
     return ResolvedRemoteToolClient(facet, owner, binding, *handlers)
 
 
@@ -671,3 +691,7 @@ def resolve_model_tool_contract_compatibility(
     ):
         raise AgentToolContractValidationError("model_tool_compatibility_unavailable")
     return owner, facet
+
+
+_PROJECTION_DISPATCH = tuple((name, value) for name, value in vars(ResolvedTypedToolProjection).items()
+                            if isinstance(value, (FunctionType, staticmethod, classmethod, property)))

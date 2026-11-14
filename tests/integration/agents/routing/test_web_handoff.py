@@ -99,6 +99,46 @@ class RoutingHttpTests(unittest.TestCase):
 
 
 class RoutingFunctionToolHandoffTests(unittest.TestCase):
+    def test_selected_catalog_lineage_uses_one_snapshot_without_renewing_expired_readiness(self):
+        from branespace.app.services.governance.connections.catalog import saved_observations
+        from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+            SQLiteCatalogOperationStore,
+        )
+        from tests.support.connections.fixtures import last_event_sequence
+
+        fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        remote = fixture.f.f.f
+        bindings = tuple(
+            item for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
+            if item.payload["source_class"] == "remote_mcp"
+        )
+        original = SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization
+        reads = []
+
+        def observe(store, revision, *, readiness_revision=None):
+            reads.append((revision, readiness_revision))
+            return original(store, revision, readiness_revision=readiness_revision)
+
+        before = last_event_sequence(fixture.h.home)
+        clock = SimpleNamespace(
+            time_ns=lambda: remote.observation.expires_at_epoch_ms * 1_000_000,
+            monotonic_ns=time.monotonic_ns,
+        )
+        with (
+            patch.object(SQLiteCatalogOperationStore,
+                         "saved_observation_with_readiness_and_authorization", observe),
+            patch.object(saved_observations, "time", clock),
+            patch("socket.getaddrinfo", side_effect=AssertionError("Metadata read made DNS")),
+        ):
+            observed = saved_observations.selected_binding_observations(remote.catalog, bindings)
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(len(reads), 1)
+        self.assertIsNone(reads[0][1])
+        self.assertLessEqual(observed[0].cutoff_ns, time.monotonic_ns())
+        self.assertEqual(last_event_sequence(fixture.h.home), before)
+
     def test_existing_hosted_worker_approvals_and_effect_custody_survive_routed_acceptance(self):
         self.exercise_routed_worker(expired=False)
 
@@ -283,8 +323,10 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.fresh, self.calls, self.checked = set(), [], []
         self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None)
         self.bindings = tuple(
-            SimpleNamespace(payload={"source_class": "remote_mcp", "source": source})
-            for source in ("first", "second")
+            SimpleNamespace(payload={"source_class": "remote_mcp", "source": source,
+                "observed_catalog_revision": index + 1,
+                "remote_client_options_snapshot_id": source})
+            for index, source in enumerate(("first", "second"))
         )
         self.profile = SimpleNamespace(
             document=SimpleNamespace(function_tool_bindings=SimpleNamespace(bindings=self.bindings))
@@ -341,6 +383,14 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.assertIn(("first", "second"), self.checked)
         self.run_preflight()
         self.assertEqual(len(self.calls), 2)
+
+    def test_tools_sharing_a_catalog_are_checked_together_before_refresh(self):
+        first, second = self.bindings
+        self.profile.document.function_tool_bindings.bindings = (first, first, second)
+        self.run_preflight()
+        self.assertEqual(self.checked[0], ("first", "first"))
+        self.assertEqual(self.checked[1], ("second",))
+        self.assertEqual([value["source_id"] for value in self.calls], ["first", "second"])
 
     def test_latest_unknown_blocks_even_when_old_observations_are_fresh(self):
         self.fresh.update(("first", "second"))

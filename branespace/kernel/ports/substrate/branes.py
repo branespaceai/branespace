@@ -44,6 +44,14 @@ class BraneReadError(RuntimeError):
 
 
 class BraneStore(Protocol):
+    def get_branes(self, brane_ids: tuple[str, ...]) -> tuple[Brane | None, ...]:
+        """Exact projections in input order, including repeats and missing rows.
+
+        Native chunks share the caller's current snapshot or writer. No fact is
+        retained across calls; this read grants no ownership or content access.
+        """
+        ...
+
     def list_branes(self, *, limit: int) -> tuple[Brane, ...]:
         """At most 100 projections, ordered by creation timestamp and exact ID."""
         ...

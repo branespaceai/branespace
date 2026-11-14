@@ -144,13 +144,14 @@ class ComputerArtifactApprovalPresenter:
             self._unavailable()
         deadline = self._wait_deadline(wait_ms)
         if wait_ms == 0:
-            return self._owner._active(lambda: self._read(after_revision))
+            snapshot = self._owner._active(lambda: self._read(after_revision), preliminary=True)
+            return self._deliver_snapshot(snapshot, after_revision)
         self._enter_waiter()
         admitted = False
         try:
             while True:
                 try:
-                    snapshot = self._owner._active(lambda: self._read(after_revision))
+                    snapshot = self._owner._active(lambda: self._read(after_revision), preliminary=True)
                 except ComputerArtifactApprovalUnavailable:
                     with self._condition:
                         if not admitted or self._closed_receipt is None:
@@ -162,12 +163,17 @@ class ComputerArtifactApprovalPresenter:
                     or time.monotonic() >= deadline
                     or snapshot.state == "closed"
                 ):
-                    return snapshot
+                    return self._deliver_snapshot(snapshot, after_revision)
                 with self._condition:
                     if self._snapshot.approval_revision == snapshot.approval_revision:
                         self._condition.wait(timeout=max(0, min(1, deadline - time.monotonic())))
         finally:
             self._leave_waiter()
+
+    def _deliver_snapshot(self, snapshot, revision):
+        if snapshot.review is not None:
+            return self._owner._active(lambda: self._read(revision), for_review=True)
+        return snapshot
 
     def submit_decision(
         self,

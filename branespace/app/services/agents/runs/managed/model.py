@@ -51,6 +51,8 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.substrate.events import EventReadWindow
+from branespace.kernel.services.agent_runs.event_candidates import read_windows
 
 _DISPATCH = "kernel.agent_run.managed_model_dispatch"
 _OBSERVED = "kernel.agent_run.managed_model_observed"
@@ -233,9 +235,10 @@ def begin_model_in_transaction(
         expected_revision=retained_authority_revision,
         scope=scope,
     )
-    prior = session.events.list_events_by_type(
-        event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,)
-    )
+    prior = read_windows(session.events.read_event_windows, (
+        EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 256,
+                       agent_run_invocation_id=operation.origin.operation_id),
+    ))
     if any(
         event.payload.get("agent_run_invocation_id") == operation.origin.operation_id
         for event in prior

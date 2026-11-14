@@ -63,6 +63,7 @@ class AppAgentDebuggerEndpoint:
                 or self._presenters is None
                 or self._mounted is None
                 or self._presenters.resolve_active_successor(
+                    preliminary=True,
                     presenter_session_id=presenter_session_id,
                     shell_origin=origin,
                     actor_id="local.node.operator",

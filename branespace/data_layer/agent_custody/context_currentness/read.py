@@ -7,12 +7,13 @@ from branespace.data_layer.agent_custody.context_currentness.retention import (
     known_facts,
     remember,
 )
+from branespace.data_layer.transactions.admission import read_history_pin
 from branespace.data_layer.transactions.fact_readers import acquire_runtime_authority
 from branespace.data_layer.transactions.observations import (
     detached,
     retained_currentness_acquisition,
 )
-from branespace.data_layer.transactions.phase import read_history_pin
+from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessFacts,
     ContextCurrentnessRequest,
@@ -75,12 +76,24 @@ def read_context_currentness(session, request, *, dialect, graph_adapter, scope=
 
 
 def read_context_writer_facts(session, request, *, scope, dialect, graph_adapter):
-    """Join the original serialized writer; no second lease or retained verdict."""
+    """Join the original admitted read or writer; never acquire another lease."""
     if type(request) is not ContextCurrentnessRequest:
         raise ValueError("Context currentness requires exact typed selectors.")
     request = detached(request)
     request.__post_init__()
     transactions, phase = session.transactions, session.transactions._storage_phase
+    if scope is None:
+        if (type(phase) is not StorageObservationPhase or phase.scope is not None
+                or transactions._scope is not None or phase.session is not session):
+            raise TransactionScopeError("Context facts require their original admitted read.")
+        phase.require_scope(None)
+        session.require_coherent_read()
+        session.require_observed_history(request.history)
+        result = read_context_currentness(
+            session, request, dialect=dialect, graph_adapter=graph_adapter,
+        )
+        phase.finish()
+        return detached(result)
     if (scope is None or transactions._scope is not scope
             or session._expected_history not in (None, request.history)):
         raise TransactionScopeError("Context facts require their original writer.")

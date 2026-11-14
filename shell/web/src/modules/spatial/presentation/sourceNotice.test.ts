@@ -112,6 +112,54 @@ describe("generic semantic status stability", () => {
     return { chrome, retry, update, details };
   }
 
+  test("keeps pending coverage compact with read-only details and an explicit refresh", () => {
+    const { chrome, retry, update } = fixture();
+    const pending = projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.source_refresh_pending" },
+    ]);
+    update(pending);
+    chrome.setReaderCount("1 shown · 8 loaded", "Showing 1 of 1 matching related objects (8 loaded)");
+    expect(chrome.readerSemanticFooter.textContent).toBe("1 shown · 8 loadedIncomplete");
+    expect(document.querySelector(".spatial-reader-result-details")).toBeNull();
+    expect(chrome.readerSourceRefresh.textContent).toBe("");
+    expect(chrome.readerSourceRefresh.getAttribute("aria-label")).toBe("Refresh related items");
+    expect(chrome.readerSourceRefresh.getAttribute("data-ui-tooltip")).toBe("Refresh related items");
+    chrome.readerSemanticDetails.click();
+    const details = document.querySelector(".spatial-reader-result-details")!;
+    expect(details.textContent).toContain("Showing 1 of 1 matching related objects (8 loaded)");
+    expect(details.textContent).toContain("Customer records have not been checked yet");
+    expect(retry).not.toHaveBeenCalled();
+    expect(chrome.readerSemanticDetails.getAttribute("aria-expanded")).toBe("true");
+    document.querySelector<HTMLButtonElement>('[aria-label="Close related result details"]')!.click();
+    chrome.readerSourceRefresh.click();
+    expect(retry).toHaveBeenCalledExactlyOnceWith("records");
+    update({ ...pending, domainRecordFreshness: "refreshing" });
+    expect(chrome.readerSourceRefresh.disabled).toBe(true);
+    chrome.readerSourceRefresh.click();
+    expect(retry).toHaveBeenCalledOnce();
+    update(projection([], "complete"));
+    expect(chrome.readerSourceRefresh.hidden).toBe(true);
+    expect(chrome.readerSourceCoverage.hidden).toBe(true);
+    expect(chrome.readerSemanticDetails.getAttribute("aria-label")).toBe("Related result details");
+  });
+
+  test("closes result details and returns focus to the rail when particles are hidden", async () => {
+    const { chrome, update } = fixture();
+    update({ ...projection([], "complete"), satelliteById: new Map([["related", {
+      braneId: "related", sessionId: "other", turnId: "turn", role: "user",
+      title: "Related message", summary: "Related message", createdAt: "2026-09-28T00:00:00Z",
+      sourceEventSequence: 1, isFocus: false,
+    }]]) });
+    chrome.readerSemanticFooter.hidden = chrome.readerSemanticLayer.hidden = false;
+    chrome.readerSemanticDetails.focus();
+    chrome.readerSemanticDetails.click();
+    expect(chrome.readerSemanticDetails.getAttribute("aria-expanded")).toBe("true");
+    chrome.readerToggle.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chrome.readerSemanticDetails.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(chrome.readerToggle);
+  });
+
   test("quietly absorbs a recovered generic failure without changing freshness or requesting another read", async () => {
     const { chrome, retry, update } = fixture();
     const failed = projection([], "unavailable");

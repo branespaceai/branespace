@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -16,13 +17,22 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 
-_UNIQUE_CONSTRAINT_MESSAGE = "UNIQUE constraint failed: command_idempotency."
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class SQLiteCommandIdempotencyRegistry:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
+
+    def _write(self, statement, parameters):
+        scope = None if self._transactions is None else self._transactions._scope
+        with repository_write(self, scope):
+            cursor = self._connection.execute(statement, parameters)
+            try:
+                return cursor.fetchone() if cursor.description is not None else None
+            finally:
+                cursor.close()
 
     def reserve(
         self,
@@ -60,60 +70,62 @@ class SQLiteCommandIdempotencyRegistry:
             expires_at=normalized_expires_at,
         )
         self._prune_expired(now=record.updated_at)
-        try:
-            self._connection.execute(
-                """
-                INSERT INTO command_idempotency (
-                    command_name,
-                    command_origin,
-                    authority_scope,
-                    profile_namespace,
-                    caller_plugin_id,
-                    capability_name,
-                    requested_provider_id,
-                    idempotency_key,
-                    request_digest,
-                    state,
-                    selected_provider_id,
-                    invocation_id,
-                    trace_event_id,
-                    trace_event_sequence,
-                    failure_category,
-                    failure_reason,
-                    created_at,
-                    updated_at,
-                    expires_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.scope.command_name,
-                    record.scope.command_origin,
-                    record.scope.authority_scope,
-                    _optional_to_db(record.scope.profile_namespace),
-                    _optional_to_db(record.scope.caller_plugin_id),
-                    _optional_to_db(record.scope.capability_name),
-                    _optional_to_db(record.scope.requested_provider_id),
-                    record.idempotency_key,
-                    record.request_digest,
-                    record.state.value,
-                    _optional_to_db(record.selected_provider_id),
-                    _optional_to_db(record.invocation_id),
-                    "",
-                    None,
-                    "",
-                    "",
-                    record.created_at,
-                    record.updated_at,
-                    record.expires_at,
-                ),
+        stored = self._write(
+            """
+            INSERT INTO command_idempotency (
+                command_name,
+                command_origin,
+                authority_scope,
+                profile_namespace,
+                caller_plugin_id,
+                capability_name,
+                requested_provider_id,
+                idempotency_key,
+                request_digest,
+                state,
+                selected_provider_id,
+                invocation_id,
+                trace_event_id,
+                trace_event_sequence,
+                failure_category,
+                failure_reason,
+                created_at,
+                updated_at,
+                expires_at
             )
-        except sqlite3.IntegrityError as exc:
-            if _UNIQUE_CONSTRAINT_MESSAGE not in str(exc):
-                raise
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (
+                command_name, command_origin, authority_scope, profile_namespace,
+                caller_plugin_id, capability_name, requested_provider_id, idempotency_key
+            ) DO NOTHING
+            RETURNING *
+            """,
+            (
+                record.scope.command_name,
+                record.scope.command_origin,
+                record.scope.authority_scope,
+                _optional_to_db(record.scope.profile_namespace),
+                _optional_to_db(record.scope.caller_plugin_id),
+                _optional_to_db(record.scope.capability_name),
+                _optional_to_db(record.scope.requested_provider_id),
+                record.idempotency_key,
+                record.request_digest,
+                record.state.value,
+                _optional_to_db(record.selected_provider_id),
+                _optional_to_db(record.invocation_id),
+                "",
+                None,
+                "",
+                "",
+                record.created_at,
+                record.updated_at,
+                record.expires_at,
+            ),
+        )
+        if stored is None:
             existing = self.get(scope=record.scope, idempotency_key=record.idempotency_key)
             if existing is None:
-                raise
+                raise CommandIdempotencyValidationError("command idempotency record not found.")
             if existing.request_digest != record.request_digest:
                 return CommandIdempotencyReservationResult(
                     state=CommandIdempotencyReservationState.CONFLICT,
@@ -126,7 +138,7 @@ class SQLiteCommandIdempotencyRegistry:
                 reason="idempotency key already has matching request.",
             )
 
-        persisted = self._record_by_key(scope=record.scope, idempotency_key=record.idempotency_key)
+        persisted = _record_from_row(stored)
         return CommandIdempotencyReservationResult(
             state=CommandIdempotencyReservationState.RESERVED,
             record=persisted,
@@ -157,7 +169,7 @@ class SQLiteCommandIdempotencyRegistry:
             trace_event_id=trace_event_id,
             trace_event_sequence=trace_event_sequence,
         )
-        cursor = self._connection.execute(
+        row = self._write(
             """
             UPDATE command_idempotency
             SET state = ?,
@@ -226,7 +238,6 @@ class SQLiteCommandIdempotencyRegistry:
                 expected.expires_at,
             ),
         )
-        row = cursor.fetchone()
         if row is None:
             raise CommandIdempotencyValidationError(
                 "command idempotency reservation is no longer current."
@@ -259,7 +270,7 @@ class SQLiteCommandIdempotencyRegistry:
             trace_event_id=trace_event_id,
             trace_event_sequence=trace_event_sequence,
         )
-        cursor = self._connection.execute(
+        row = self._write(
             """
             UPDATE command_idempotency
             SET state = ?,
@@ -330,7 +341,6 @@ class SQLiteCommandIdempotencyRegistry:
                 expected.expires_at,
             ),
         )
-        row = cursor.fetchone()
         if row is None:
             raise CommandIdempotencyValidationError(
                 "command idempotency reservation is no longer current."
@@ -394,7 +404,7 @@ class SQLiteCommandIdempotencyRegistry:
 
     def _prune_expired(self, *, now: str) -> None:
         normalized_now, _ = _canonical_timestamp("now", now)
-        self._connection.execute(
+        self._write(
             """
             DELETE FROM command_idempotency
             WHERE expires_at <= ?

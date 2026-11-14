@@ -35,6 +35,14 @@ export function domainRecordPresentationAnchor(
   neighborhood: SpatialSemanticNeighborhood | null,
   items: readonly SpatialSemanticItem[],
 ): string | undefined {
+  // Prefer the canonical conversation anchor so an independently completed
+  // message ranking cannot change this record query's identity.
+  const exactItem = [...items].reverse().find((item) =>
+    item.braneId !== undefined &&
+    item.target?.sessionId === focus.sessionId &&
+    (focus.turnId === undefined || item.target.turnId === focus.turnId)
+  );
+  if (exactItem !== undefined) return exactItem.braneId;
   const eligibleFocusNodes = (neighborhood?.nodes ?? [])
     .filter((node) =>
       node.isFocus &&
@@ -50,12 +58,7 @@ export function domainRecordPresentationAnchor(
   if (exactFocusNode !== undefined) return exactFocusNode.braneId;
   if (eligibleFocusNodes[0] !== undefined) return eligibleFocusNodes[0].braneId;
 
-  const exactItem = [...items].reverse().find((item) =>
-    item.braneId !== undefined &&
-    item.target?.sessionId === focus.sessionId &&
-    (focus.turnId === undefined || item.target.turnId === focus.turnId)
-  );
-  return exactItem?.braneId;
+  return undefined;
 }
 
 export function discardDomainRecordContinuation(

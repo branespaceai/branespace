@@ -187,6 +187,19 @@ class FunctionToolPresetService:
         with _errors(), self._read() as storage:
             return preset_result(_required(storage.agent_profile_presets, preset_id))
 
+    def inspect_with_connections(self, preset_id):
+        """Profile and inert saved-account labels from one owned snapshot."""
+        from branespace.app.services.agents.tools.preparation.selection import (
+            saved_tool_connection_ids,
+        )
+
+        with _errors(), self._read() as storage:
+            result = preset_result(_required(storage.agent_profile_presets, preset_id))
+            connections = saved_tool_connection_ids(home=self._home,
+                bindings=result.function_tool_bindings, storage_provider=self._storage,
+                storage_session=storage)
+            return result, connections
+
     def list(
         self, *, limit: int = 50, after_preset_id: str | None = None
     ) -> SequentialAgentRunFunctionToolPresetListResult:

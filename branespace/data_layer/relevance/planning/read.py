@@ -11,9 +11,9 @@ from branespace.data_layer.relevance.planning.retention import (
     discard,
     remember,
 )
+from branespace.data_layer.transactions.admission import read_history_pin
 from branespace.data_layer.transactions.fact_readers import read_committed_revision
 from branespace.data_layer.transactions.observations import detached
-from branespace.data_layer.transactions.phase import read_history_pin
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.relevance.message_source import MAX_MESSAGE_SOURCE_PAGE
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable

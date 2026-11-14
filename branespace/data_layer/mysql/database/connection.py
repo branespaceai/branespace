@@ -242,6 +242,12 @@ _SUBSTRATE_TABLES = (
         "scoped_grant_fact_state",
         "settings_fact_state",
         "scheduled_current_events",
+        "conversation_turn_heads",
+        "worker_wake_state",
+        "event_type_heads",
+        "turn_projection_changes",
+        "input_projection_changes",
+        "job_event_heads", "agent_relation_targets", "agent_job_invocations",
         "scoped_grant_invalid_state",
     }
 )

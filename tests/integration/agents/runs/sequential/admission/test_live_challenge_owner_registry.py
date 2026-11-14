@@ -97,6 +97,19 @@ class _RecordingLiveOwner:
 
 
 class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
+    def test_absent_process_owner_needs_no_durable_reconciliation_read(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch(
+                "branespace.app.services.computer_executions.custody.live_challenge_owners._durable_active_identity",
+                side_effect=AssertionError("no live owner to reconcile"),
+            ),
+        ):
+            reconcile_live_computer_challenge_owner(
+                app_home=Path(temporary), authority_scope="app_home:fixture",
+                physical_resource_lock_id="sha256:" + "a" * 64,
+            )
+
     def test_abandoned_live_challenge_revokes_and_unregisters_exact_owner(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,

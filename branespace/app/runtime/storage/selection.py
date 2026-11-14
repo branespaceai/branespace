@@ -7,6 +7,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from types import FunctionType
 from uuid import uuid4
 
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
@@ -570,3 +571,95 @@ def initialize_selected_core_under_maintenance(
         raise
     except Exception as exc:
         raise CoreStorageUnavailable("Core initialization requires exact setup recovery.") from exc
+
+
+_PROVIDER_LOCATIONS = tuple(
+    "branespace.data_layer." + engine + location
+    for engine, location in (
+        ("sqlite", ".agents.conversation_turns.provider"),
+        *((engine, ".agents.composition.provider")
+          for engine in ("postgresql", "mysql", "oracle", "sqlserver")),
+    )
+)
+
+
+
+def initial_preparation_provider_original(provider):
+    """Compare loaded original identities; never infer trust from a class name."""
+    # Provider construction already loaded its module. Inspect only these fixed
+    # pins; do not import another engine or a caller-selected module.
+    for path in _PROVIDER_LOCATIONS:
+        module = sys.modules.get(path)
+        pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
+        if pin is None or type(provider) is not pin[0]:
+            continue
+        cls, methods = pin
+        lookup = next(vars(base)["__getattribute__"] for base in cls.__mro__
+                      if "__getattribute__" in vars(base))
+        if (lookup is not object.__getattribute__
+                or any("__getattr__" in vars(base) for base in cls.__mro__)
+                or any(vars(cls).get(name) is not value for name, value in methods)):
+            return False
+        for name, descriptor in methods:
+            if type(descriptor) not in (FunctionType, staticmethod, classmethod):
+                continue
+            read = object.__getattribute__(provider, name)
+            original = descriptor if type(descriptor) is FunctionType else descriptor.__func__
+            if (getattr(read, "__func__", read) is not original
+                    or type(descriptor) is FunctionType and getattr(read, "__self__", None) is not provider
+                    or type(descriptor) is classmethod and getattr(read, "__self__", None) is not cls):
+                return False
+        return True
+    return False
+
+
+def public_catalog_composition_supported(provider):
+    """Original priority adapters only; unsupported providers keep their old path."""
+    if not initial_preparation_provider_original(provider):
+        return False
+    for path in _PROVIDER_LOCATIONS:
+        module = sys.modules.get(path)
+        pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
+        if pin is None or type(provider) is not pin[0]:
+            continue
+        dialect = path.split(".")[2]
+        if dialect not in ("sqlite", "postgresql", "oracle"):
+            return False
+        catalog = sys.modules.get(
+            "branespace.data_layer.sqlite.governance.connections.remote_catalog"
+            if dialect == "sqlite" else f"branespace.data_layer.{dialect}.tools.catalog_operations"
+        )
+        return catalog is not None and "_SAVED_READERS" in vars(catalog)
+    return False
+
+
+def select_claim_inputs(session, scope):
+    from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
+
+    # Only already loaded concrete compositions may lend facts in this writer.
+    # Each adapter still matches the exact session class and its original code;
+    # a custom provider receives no inferred database-specific behavior.
+    name = type(session).__module__
+    admitted = {"branespace.data_layer.sqlite.agents.conversation_turns.composition", *(
+        f"branespace.data_layer.{dialect}.agents.composition.session"
+        for dialect in ("postgresql", "mysql", "oracle", "sqlserver")
+    )}
+    module = sys.modules.get(name) if name in admitted else None
+    adapter = None if module is None else vars(module).get("_MODEL_CLAIM_INPUTS")
+    return None if type(adapter) is not ModelClaimInputAdapter else adapter.select(session, scope)
+
+
+def selected_submission_writer(provider, session):
+    """Use only the already loaded original provider's explicit adapter pin."""
+    from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
+
+    for dialect, suffix in (("sqlite", ".agents.conversation_turns.provider"),
+            *((kind, ".agents.composition.provider") for kind in
+              ("postgresql", "mysql", "oracle", "sqlserver"))):
+        module = sys.modules.get("branespace.data_layer." + dialect + suffix)
+        adapter = None if module is None else vars(module).get("_PERSONAL_SUBMISSION")
+        provider_pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
+        if (type(adapter) is SubmissionAdapter and provider_pin is not None
+                and type(provider) is provider_pin[0]):
+            return adapter.bind(session)
+    return None

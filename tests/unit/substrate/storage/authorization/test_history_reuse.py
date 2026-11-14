@@ -17,6 +17,197 @@ from branespace.data_layer.authorization_journal.ceremony.history.ceremony_fold 
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
+class CeremonyEntityRecordTests(unittest.TestCase):
+    """Pure decoding may be reused; fresh rows, envelopes and graphs still win."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests.integration.extensions.authorization.lifecycle import test_ceremony_journal
+
+        test_ceremony_journal.CeremonyJournalTests.setUpClass.__func__(cls)
+
+    def setUp(self):
+        from branespace.data_layer.authorization_journal.ceremony.projection import entity_records
+        from branespace.data_layer.authorization_journal.ceremony.projection.codec import (
+            encode_state,
+        )
+        from branespace.data_layer.authorization_journal.ceremony.projection.reducer import (
+            CeremonyReducer,
+        )
+        from tests.contract.authorization.ceremonies.test_ceremony_records import uid
+        from tests.integration.extensions.authorization.lifecycle import test_ceremony_journal
+
+        self.f = test_ceremony_journal.CeremonyJournalTests()
+        self.f.root, self.f.base = self.root, self.base
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.f.prepare()
+        self.auth = uid(2)
+        self.memo = entity_records
+        entity_records._entries.clear()
+        self.addCleanup(entity_records._entries.clear)
+        reducer = CeremonyReducer(self.auth, rules=self.f.store, dependencies=self.f.store)
+        facts = self.f.store._facts(self.auth)
+        for event in facts:
+            reducer.apply(event)
+        reducer.finish()
+        self.rows = encode_state(reducer.state())
+        self.events = {event.id: event for event in facts}
+
+    def decode(self):
+        return self.memo.decode_entities(self.rows, self.events, self.auth)
+
+    def test_equal_fresh_inputs_skip_only_decoding_and_detach_every_result(self):
+        import sys
+
+        expected = self.decode()
+        self.assertTrue(self.memo._entries)
+        code = self.memo.decode.decode_entities.__code__
+        calls = []
+        previous = sys.getprofile()
+        sys.setprofile(lambda frame, event, arg: calls.append(1)
+                       if event == "call" and frame.f_code is code else None)
+        try:
+            actual = self.decode()
+        finally:
+            sys.setprofile(previous)
+        self.assertFalse(calls)
+        self.assertEqual(actual, expected)
+        approval = next(iter(actual["approvals"].values()))
+        object.__setattr__(approval, "payload", {})
+        actual["operations"].clear()
+        self.assertEqual(self.decode(), expected)
+
+    def test_every_event_column_and_nested_numeric_type_changes_the_key(self):
+        from dataclasses import replace
+
+        first = next(iter(self.events.values()))
+        original = self.memo._key(self.rows, self.events, self.auth)
+        for field, value in (
+            ("sequence", first.sequence + 1), ("id", "different"),
+            ("event_type", "different"), ("source", "different"),
+            ("actor_id", "different"), ("created_at", "different"),
+            ("payload", {"number": True}), ("payload", {"number": 1}),
+            ("payload", {"number": 1.0}),
+        ):
+            with self.subTest(field=field, kind=type(value)):
+                changed = self.events | {first.id: replace(first, **{field: value})}
+                self.assertNotEqual(original, self.memo._key(self.rows, changed, self.auth))
+        keys = [self.memo._key(self.rows, self.events | {
+            first.id: replace(first, payload={"number": value})
+        }, self.auth) for value in (True, 1, 1.0)]
+        self.assertEqual(len(set(keys)), 3)
+
+    def test_changed_row_and_same_id_envelope_cannot_reuse_a_warm_parse(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.authorization_journal.ceremony.projection import schema
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        expected = self.decode()
+        row = next(iter(self.rows[schema.APPROVAL].values()))
+        previous = row["state"]
+        row["state"] = "approved"
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.decode()
+        row["state"] = previous
+        first = next(iter(self.events.values()))
+        self.events[first.id] = replace(first, actor_id="changed.actor")
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.decode()
+        self.events[first.id] = first
+        self.assertEqual(self.decode(), expected)
+
+    def test_missing_ancestry_and_changed_successor_require_their_exact_facts(self):
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        expected = self.decode()
+        key = next(iter(self.events))
+        event = self.events.pop(key)
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.decode()
+        self.events = {key: event, **self.events}
+        self.assertEqual(self.decode(), expected)
+        # A changed canonical successor is checked even with the same event ID.
+        from dataclasses import replace
+
+        approval = next(e for e in self.events.values() if "approval_record" in e.payload)
+        payload = dict(approval.payload)
+        payload["approval_record"] = dict(payload["approval_record"], state="approved")
+        self.events[approval.id] = replace(approval, payload=payload)
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.decode()
+        self.events[approval.id] = approval
+        self.assertEqual(self.decode(), expected)
+
+    def test_custom_decoder_and_supplied_mapping_keep_the_uncached_path(self):
+        from collections import UserDict
+
+        self.decode()
+        with (patch.object(self.memo.decode, "decode_entities", side_effect=LookupError),
+              self.assertRaises(LookupError)):
+            self.decode()
+        self.assertIsNone(self.memo._key(UserDict(self.rows), self.events, self.auth))
+
+    def test_capture_limits_fall_back_and_total_retention_stays_bounded(self):
+        from dataclasses import replace
+
+        expected = self.decode()
+        self.memo._entries.clear()
+        with patch.object(self.memo, "_MAX_ENTRY_BYTES", 1):
+            self.assertEqual(self.decode(), expected)
+        self.assertFalse(self.memo._entries)
+        first = next(iter(self.events.values()))
+        with patch.object(self.memo, "_MAX_ENTRIES", 2):
+            for stamp in ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"):
+                self.events[first.id] = replace(first, created_at=stamp)
+                self.decode()
+            self.assertEqual(len(self.memo._entries), 2)
+        with patch.object(self.memo, "_MAX_TOTAL_BYTES", 1):
+            self.events[first.id] = first
+            self.decode()
+        self.assertFalse(self.memo._entries)
+
+    def current(self):
+        operation = next(iter(self.events.values())).payload["operation_record"]
+        return self.f.store.get_current_for_connection(
+            operation["connection_id"], operation["authorization_profile_id"],
+        )
+
+    def test_warm_entities_do_not_hide_fresh_graph_corruption(self):
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        before = self.current()
+        self.assertTrue(self.memo._entries)
+        self.f.database.execute("SAVEPOINT graph_damage")
+        try:
+            self.f.database.execute("DELETE FROM relations")
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                self.current()
+        finally:
+            self.f.database.execute("ROLLBACK TO graph_damage")
+            self.f.database.execute("RELEASE graph_damage")
+        self.assertEqual(self.current(), before)
+
+    def test_rolled_back_approval_cannot_supply_the_next_current_result(self):
+        before = self.current()
+        with self.f.transactions.transaction() as scope:
+            self.f.database.execute("SAVEPOINT future_approval")
+            try:
+                self.f.store.decide(scope=scope, expected=self.f.approval, successor="approved")
+                self.assertNotEqual(self.current(), before)
+            finally:
+                self.f.database.execute("ROLLBACK TO future_approval")
+                self.f.database.execute("RELEASE future_approval")
+            self.assertEqual(self.current(), before)
+
+
 class NativeAuthorizationReadParityTests(unittest.TestCase):
     @contextmanager
     def fixture(self, engine, name, driver):
@@ -101,7 +292,7 @@ class NativeAuthorizationReadParityTests(unittest.TestCase):
                 )
                 stack.enter_context(
                     patch.object(
-                        transactions,
+                        manager._native_observations,
                         "observe",
                         side_effect=lambda _: NativeObservation(
                             (changed["identity"],),

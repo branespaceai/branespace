@@ -58,9 +58,21 @@ class _Native:
             return (f"jsonb_typeof(e.payload_json::jsonb->'{field}')='string' AND "
                 f"(e.payload_json::jsonb->>'{field}') COLLATE \"C\"={value}")
         native = import_module(f"branespace.data_layer.{self.dialect}.database.event_queries")
-        return native.identity_match(field, "tg_identity").replace(
-            "payload_json", "e.payload_json"
-        ).replace(self.bind("tg_identity"), value)
+        # These closed turn-graph selectors are canonical UUID columns/parameters.
+        # Preserve the complete predicate after locating their indexed candidates.
+        if self.dialect == "oracle" and field in native.EXECUTION_LOOKUPS:
+            predicate = native.execution_identity_match(field, "tg_identity")
+        elif self.dialect in ("mysql", "sqlserver") and field in {
+            "job_id", "run_id", "move_id", "invocation_id", "operation_id",
+            "parent_operation_id", "agent_run_invocation_id", "child_model_invocation_id", "turn_id",
+            "conversation_id", "brane_id", "relation_id", "source_id", "generation_id",
+        }:
+            events = import_module(f"branespace.data_layer.{self.dialect}.substrate.events")
+            predicate = events._correlation(field).replace(self.bind(field), self.bind("tg_identity"))
+            predicate = predicate.replace("correlation_", "e.correlation_")
+        else:
+            predicate = native.identity_match(field, "tg_identity")
+        return predicate.replace("payload_json", "e.payload_json").replace(self.bind("tg_identity"), value)
 
     def identity(self, field):
         if self.dialect == "sqlite":
@@ -69,6 +81,19 @@ class _Native:
             return f"(e.payload_json::jsonb->>'{field}') COLLATE \"C\""
         native = import_module(f"branespace.data_layer.{self.dialect}.database.event_queries")
         return native.identity_key(field).replace("payload_json", "e.payload_json")
+
+    def creation_match(self, field, *, value):
+        if self.dialect == "sqlite":
+            # JSON expression indexes have no affinity. Remove the RHS column's
+            # TEXT affinity too; otherwise SQLite scans the event-type index.
+            # The typed predicate already excludes every non-string JSON value.
+            return self.match(field, value="+" + value)
+        if self.dialect != "oracle":
+            return self.match(field, value=value)
+        native = import_module("branespace.data_layer.oracle.database.event_queries")
+        return native.creation_identity_match(field, "tg_identity").replace(
+            "payload_json", "e.payload_json"
+        ).replace("event_type", "e.event_type").replace(":tg_identity", value)
 
 
 def turn_graph_parts(*, dialect, turn_id):
@@ -86,7 +111,7 @@ def turn_graph_parts(*, dialect, turn_id):
     events, branes = native.table("events"), native.table("branes")
     relations, participants = native.table("relations"), native.table("relation_participants")
     ctes = [
-        f"ft_turn_lifecycle AS (SELECT e.id,ROW_NUMBER() OVER (ORDER BY e.sequence) AS ordinal "
+        f"ft_turn_lifecycle AS (SELECT e.id,e.sequence,ROW_NUMBER() OVER (ORDER BY e.sequence) AS ordinal "
         f"FROM {events} e WHERE e.event_type IN ({kinds('life', TURN_EVENT_TYPES)}) "
         f"AND ({native.match('turn_id', value=turn)}))",
         f"ft_turn_brane AS (SELECT * FROM {branes} WHERE id={turn})",
@@ -96,15 +121,16 @@ def turn_graph_parts(*, dialect, turn_id):
         f"AS ordinal FROM ft_turn_relation_ids a JOIN {relations} r ON r.id=a.relation_id "
         f"WHERE r.relation_type IN ({kinds('rel', _RELATIONS)}))",
         "ft_turn_relations AS (SELECT * FROM ft_turn_relations_ranked WHERE ordinal<=5)",
-        "ft_turn_objects AS (SELECT 'brane' AS object_kind,id AS object_id FROM ft_turn_brane "
-        "UNION ALL SELECT 'relation',id FROM ft_turn_relations)",
-        "ft_turn_creations AS (SELECT o.object_kind,o.object_id,e.id,ROW_NUMBER() OVER "
-        "(PARTITION BY o.object_kind,o.object_id ORDER BY e.sequence) AS ordinal "
-        f"FROM ft_turn_objects o JOIN {events} e ON "
-        f"(o.object_kind='brane' AND e.event_type={native.bind('tg_brane_created')} "
-        f"AND ({native.match('brane_id', value='o.object_id')})) OR "
-        f"(o.object_kind='relation' AND e.event_type={native.bind('tg_relation_created')} "
-        f"AND ({native.match('relation_id', value='o.object_id')})))",
+        # Keep creation kinds separate so each canonical identity lookup uses
+        # its own index. Joining an OR over both kinds scans creation families.
+        "ft_turn_creations AS (" + " UNION ALL ".join(
+            f"SELECT '{kind}' AS object_kind,o.id AS object_id,e.id,ROW_NUMBER() OVER "
+            f"(PARTITION BY o.id ORDER BY e.sequence) AS ordinal FROM {source} o "
+            + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ") + events + " e ON "
+            f"e.event_type={native.bind('tg_' + kind + '_created')} AND "
+            f"({native.creation_match(kind + '_id', value='o.id')})"
+            for kind, source in (("brane", "ft_turn_brane"), ("relation", "ft_turn_relations"))
+        ) + ")",
         "ft_turn_participants AS (SELECT p.*,ROW_NUMBER() OVER "
         f"(PARTITION BY p.relation_id ORDER BY p.position) AS ordinal FROM {participants} p "
         "WHERE p.relation_id IN (SELECT id FROM ft_turn_relations))",

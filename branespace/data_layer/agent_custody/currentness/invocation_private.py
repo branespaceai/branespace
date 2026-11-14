@@ -34,8 +34,13 @@ def private_ownership_parts(conversation_id, *, dialect, ownership_columns):
         {"iv_private_conversation": conversation_id},
     )
     join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+    candidate_hint = ("/*+ LEADING(p r) USE_NL(r) INDEX(p relation_participants_target_idx) INDEX(r) */ "
+                      if dialect == "oracle" else "")
+    graph_hint = ("/*+ LEADING(o n c r e p) USE_NL(n c r e p) "
+                  "INDEX(o) INDEX(n) INDEX(c) INDEX(r) INDEX(e) INDEX(p) */ "
+                  if dialect == "oracle" else "")
     candidates = bounded(
-        f"SELECT r.id FROM {table('relation_participants')} p {join} {table('relations')} r "
+        f"SELECT {candidate_hint}r.id FROM {table('relation_participants')} p {join} {table('relations')} r "
         "ON r.id=p.relation_id WHERE p.target_type='brane' AND p.role='resource' "
         f"AND p.target_id={bind('iv_private_conversation')} AND r.relation_type={bind('iv_ownership_kind')}",
         2,
@@ -43,7 +48,7 @@ def private_ownership_parts(conversation_id, *, dialect, ownership_columns):
     fields = tuple(f"{alias}_{name}" for alias, names in ownership_columns.items() for name in names)
     selected = [f"{alias}.{name} AS {alias}_{name}" for alias, names in ownership_columns.items() for name in names]
     graph = bounded(
-        "SELECT " + ",".join(selected) +
+        "SELECT " + graph_hint + ",".join(selected) +
         ",(SELECT COUNT(*) FROM iv_ownership_candidates) AS candidate_count,"
         "(SELECT MIN(id) FROM iv_ownership_candidates) AS candidate_id "
         f"FROM iv_ownership o JOIN {table('branes')} n ON n.id=o.resource_id "

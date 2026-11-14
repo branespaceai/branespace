@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
@@ -32,10 +33,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE as TEXT,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.substrate.restore.native import fixture as restore_fixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_turns import prepare_turns
@@ -55,12 +55,7 @@ class ContextualTurnContract:
 
     @staticmethod
     def graph(session):
-        return BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=session.events,
-            transactions=session.transactions,
-        )
+        return session.brane_commands
 
     def create_conversation(self):
         return create_session(
@@ -104,13 +99,14 @@ class ContextualTurnContract:
                 )
             return record_queued_turn(
                 registry=graph,
+                content_store=session.structured_content,
                 transaction_scope=scope,
                 events=session.events,
                 turns=access,
                 session_id=conversation,
                 selection=selection,
                 conversation_authority_selection=selection,
-                stored_input=SimpleNamespace(object_id=ObjectId("a" * 64), size_bytes=12),
+                stored_input=PreparedMessageContent(message_content_bytes_from_text("context fixture")),
                 execution_profile=CONTEXTUAL,
                 origin="local.http",
                 actor_id="local.node.operator",

@@ -99,12 +99,17 @@ def _key(role, key, source=None, position="NULL", dialect="sqlite"):
 
 def _head_from_slots(name, kinds, maximum, dialect):
     literals = ",".join(f"'{kind}'" for kind in kinds)
+    hint = "/*+ INDEX(events oauth_slot_head_idx) */ " if dialect == "oracle" else ""
     select = _bounded(
-        "SELECT id FROM events WHERE oauth_slot_digest=input_slot.slot_digest "
+        f"SELECT {hint}id FROM events WHERE oauth_slot_digest=input_slot.slot_digest "
         f"AND event_type IN ({literals}) ORDER BY sequence DESC",
         maximum, dialect,
     )
     source = f"input_{name}_slots input_slot"
+    if dialect == "oracle":
+        # The redundant outer events join expanded into a full identity-index
+        # scan. The bounded correlated select already supplies these same IDs.
+        return f"SELECT input_hit.id FROM {source} CROSS APPLY ({select}) input_hit"
     if dialect == "mysql":
         return f"SELECT input_hit.id FROM {source} JOIN LATERAL ({select}) input_hit ON TRUE"
     return f"SELECT input_hit.id FROM {source} JOIN events input_hit ON input_hit.id IN ({select})"
@@ -134,8 +139,9 @@ def _graph_parts(roots, bind, dialect, parameters):
         # event IDs have an existing relation index and need no SQL UUIDv5
         # implementation. The pure graph decoder still requires the exact
         # UUIDv5 identities, evidence events and complete participant sets.
+        hint = "/*+ INDEX(relations relations_source_event_idx) */ " if dialect == "oracle" else ""
         selected = _bounded(
-            "SELECT id FROM relations WHERE source_event_id=input_origin.id ORDER BY id",
+            f"SELECT {hint}id FROM relations WHERE source_event_id=input_origin.id ORDER BY id",
             3, dialect,
         )
         origins = (
@@ -145,21 +151,24 @@ def _graph_parts(roots, bind, dialect, parameters):
         relation_keys = (
             "SELECT input_relation.id FROM " + origins
             + (" JOIN LATERAL (" + selected + ") input_relation ON TRUE" if dialect == "mysql"
+               else " CROSS APPLY (" + selected + ") input_relation" if dialect == "oracle"
                else " JOIN relations input_relation ON input_relation.id IN (" + selected + ")")
         )
     else:
         relation_keys = " UNION ".join(
             _constant(f"SELECT {bind('input_' + name)} AS id", dialect) for name in relations
         )
+    hint = "/*+ INDEX(relation_participants) */ " if dialect == "oracle" else ""
     positions = _bounded(
-        "SELECT position FROM relation_participants WHERE relation_id=input_relation.id "
+        f"SELECT {hint}position FROM relation_participants WHERE relation_id=input_relation.id "
         "ORDER BY position", 3, dialect,
     )
-    if dialect == "mysql":
+    if dialect in ("mysql", "oracle"):
         participants = (
             "SELECT input_relation.id AS relation_id,input_participant.position "
-            "FROM input_relation_keys input_relation JOIN LATERAL ("
-            + positions + ") input_participant ON TRUE"
+            "FROM input_relation_keys input_relation "
+            + ("JOIN LATERAL (" if dialect == "mysql" else "CROSS APPLY (")
+            + positions + ") input_participant" + (" ON TRUE" if dialect == "mysql" else "")
         )
     else:
         participants = (
@@ -247,6 +256,7 @@ def _input_query_parts(roots, *, bind, dialect):
             f"input_{name}_slots AS (SELECT DISTINCT oauth_slot_digest AS slot_digest "
             f"FROM input_{name}_publication_keys)"
         )
+    connection_hint = "/*+ INDEX(events oauth_connection_head_idx) */ " if dialect == "oracle" else ""
     ctes.extend((
         _event_keys("registration_head", _head_from_slots(
             "registration", REGISTRATION_EVENTS, 3, dialect,
@@ -257,7 +267,8 @@ def _input_query_parts(roots, *, bind, dialect):
             + " ORDER BY sequence DESC", 1, dialect,
         )),
         _event_keys("connection_creation", _bounded(
-            "SELECT id FROM events WHERE oauth_connection_id=" + bind("input_connection_id")
+            f"SELECT {connection_hint}id FROM events WHERE oauth_connection_id="
+            + bind("input_connection_id")
             + " AND event_type='" + CONNECTION_CREATED_EVENT_TYPE + "' ORDER BY sequence", 2, dialect,
         )),
     ))

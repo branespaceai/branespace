@@ -292,11 +292,14 @@ export function SystemSurface(props: SystemSurfaceProps) {
       error: undefined,
       loading: true,
     });
+    // The menu needs inventory badges while Settings is closed. The settings
+    // schemas and contract catalog belong to the dialog's fresh opening read.
+    const includeSettings = props.visible !== false;
     const [inventoryResult, settingsCatalogResult, profilesResult] =
       await Promise.allSettled([
         fetchPluginInventory({ signal: controller.signal }),
-        fetchActivatedSettingsCatalog({ signal: controller.signal }),
-        fetchContractProfiles({ signal: controller.signal }),
+        includeSettings ? fetchActivatedSettingsCatalog({ signal: controller.signal }) : settingsCatalog(),
+        includeSettings ? fetchContractProfiles({ signal: controller.signal }) : profiles(),
       ]);
     clearDeadline();
     if (sequence !== systemSequence) {

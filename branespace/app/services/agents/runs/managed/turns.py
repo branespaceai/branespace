@@ -507,6 +507,7 @@ def accept_managed_turn_in_transaction(
         actor_id=actor,
     )
     turn = claim_turn_in_current_transaction(
+        transaction_scope=scope,
         turns=session.turns,
         events=session.events,
         record=turn,

@@ -56,11 +56,15 @@ export async function listAgentSessions(
     signal: options.signal,
     maxResponseBytes: 1_048_576,
   });
-  const record = requireExactRecord(value, ["sessions"]);
+  const candidate = requireRecord(value, "Agent session catalog");
+  const record = requireExactRecord(value, ["sessions",
+    ...(Object.hasOwn(candidate, "corpus_revision") ? ["corpus_revision"] : [])]);
   return {
     sessions: requireArray(record.sessions, "Agent sessions").map((item) =>
       parseSummary(item),
     ),
+    corpusRevision: Object.hasOwn(record, "corpus_revision")
+      ? requireSequence(record.corpus_revision, "Agent session catalog revision") : undefined,
   };
 }
 
@@ -339,7 +343,9 @@ export async function streamAgentSession(
   if (stream === undefined) {
     throw new TypeError("Agent session lifecycle streaming is unavailable.");
   }
-  const query = new URLSearchParams({ limit: String(MAX_TURNS) });
+  // Transcript loading is separate. Core adds the latest turn to this bounded
+  // page, so live updates need not materialize the full history on every tick.
+  const query = new URLSearchParams({ limit: "1" });
   const activityCursors = Object.entries(options.activityAfterByTurn ?? {});
   if (activityCursors.length > MAX_TURNS) {
     throw new TypeError("Agent activity cursor count is invalid.");

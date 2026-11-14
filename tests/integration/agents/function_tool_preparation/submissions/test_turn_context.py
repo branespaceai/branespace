@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from contextlib import closing, contextmanager
 from copy import deepcopy
+from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -23,6 +24,8 @@ from branespace.app.services.agents.sessions.context.function_tool_context impor
     FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
 )
+from branespace.app.services.agents.sessions.context.selection import read_context_selection
+from branespace.app.services.agents.sessions.context.turn_context import conversation_context
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -50,6 +53,23 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )
+
+
+def selection(home, event):
+    with closing(connect_existing_database(database_path(home))) as connection:
+        return read_context_selection(SQLiteEventStore(connection), event)
+
+
+def require_source(test, prepared, roles, blocks=None):
+    source = prepared.conversation_source
+    test.assertFalse(source.truncated)
+    test.assertEqual([message.role for message in source.messages], roles)
+    test.assertEqual(prepared.prepare_result.plan.payload["request"]["metadata"][
+        "branespace.conversation_context.v2"], conversation_context(source))
+    if blocks is not None:
+        text = "\n\n".join(block["text"] for block in blocks)
+        raw = text.encode()
+        test.assertEqual(source.messages[0].text_metadata, (len(text), len(raw), sha256(raw).hexdigest()))
 
 
 class FunctionToolTurnContextTests(unittest.TestCase):
@@ -97,7 +117,7 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         self.assertEqual(len(after), len(before) + 1)
         self.assertEqual(after[-1].event_type, AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE)
         self.assertEqual(after[-1].payload["execution_profile"], self.f.turn.execution_profile)
-        self.assertEqual(after[-1].payload["selected_turns"], [])
+        self.assertEqual(selection(self.f.prepared.profile.home, after[-1])["selected_turns"], [])
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def build(self):
@@ -129,13 +149,11 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         )
         prepared = self.build()
         request = prepared.prepare_result.plan.payload["request"]
-        context = request["metadata"]["branespace.conversation_context.v1"]
-        self.assertEqual([message["role"] for message in context["messages"]], ["user"])
-        self.assertEqual(context["messages"][0]["content"], original_goal)
+        require_source(self, prepared, ["user"], original_goal)
         self.assertEqual([block["text"] for block in request["goal"]], ["Please try again."])
         self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
         event = self.f.owner.harness.events.list_events()[-1]
-        selected = event.payload["selected_turns"]
+        selected = selection(self.f.prepared.profile.home, event)["selected_turns"]
         self.assertEqual(
             [(turn["turn_id"], turn["state"]) for turn in selected], [(failed.turn_id, "failed")]
         )
@@ -149,9 +167,7 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         self.assertEqual(
             plan["request"]["goal"], self.f.prepared.prepare_result.plan.payload["request"]["goal"]
         )
-        self.assertEqual(
-            plan["request"]["metadata"]["branespace.conversation_context.v1"]["messages"], []
-        )
+        require_source(self, prepared, [])
         self.assertEqual(plan["computer_cwd"], str(prepared.operation_workspace.work))
         self.assertEqual(
             prepared.operation_workspace.root,
@@ -189,15 +205,12 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         prepared = self.build()
         original = prepared.prepare_result.plan.payload
         before = self.f.owner.harness.events.list_events()
-        for field in ("branespace.conversation_context.v1", "branespace.operation_workspace.v1"):
+        for field in ("branespace.conversation_context.v2", "branespace.operation_workspace.v1"):
             with self.subTest(field=field):
                 request = deepcopy(to_json_compatible(original["request"]))
                 metadata = request["metadata"][field]
-                if field == "branespace.conversation_context.v1":
-                    metadata["messages"] = [
-                        {"role": role, "content": [{"type": "text", "text": "Never submitted"}]}
-                        for role in ("user", "assistant")
-                    ]
+                if field == "branespace.conversation_context.v2":
+                    metadata["coverage_digest"] = "sha256:" + "0" * 64
                 else:
                     metadata["working_directory"] += "-substituted"
                 with self.assertRaises(FunctionToolInitialConsentUnavailable):
@@ -256,8 +269,8 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         turn_id = self.f.turn.turn_id
 
         @contextmanager
-        def lost(unit):
-            with original(unit) as scope:
+        def lost(unit, **options):
+            with original(unit, **options) as scope:
                 before = function_tool_turn_context_events(unit._connection, turn_id=turn_id)
                 yield scope
                 after = function_tool_turn_context_events(unit._connection, turn_id=turn_id)
@@ -286,7 +299,12 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
     def test_completed_pair_is_context_and_current_text_remains_the_exact_goal(self):
         run = run_fixture.FunctionToolCoordinatorTests()
         self.addCleanup(run.doCleanups)
-        run.setUp()
+        from tests.integration.models.context.agent_fixture import setup_context_worker
+
+        setup_context_worker(
+            run, lambda owner: owner.setUp(public_submission=True),
+            expand_tool_result=False, context_limit=65536,
+        )
         completed, seen = run.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(completed.state, "completed")
         self.assertEqual(len(seen), 1)
@@ -319,25 +337,22 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
         )
         request = prepared.prepare_result.plan.payload["request"]
         self.assertEqual([block["text"] for block in request["goal"]], list(blocks))
-        context = request["metadata"]["branespace.conversation_context.v1"]
-        self.assertFalse(context["truncated"])
-        self.assertEqual(
-            [message["role"] for message in context["messages"]], ["user", "assistant"]
-        )
-        self.assertEqual(
-            context["messages"][0]["content"],
-            run.f.prepared.prepare_result.plan.payload["request"]["goal"],
-        )
+        require_source(self, prepared, ["user", "assistant"],
+                       run.f.prepared.prepare_result.plan.payload["request"]["goal"])
         self.assertEqual(len(harness.events.list_events()), len(before) + 1)
         self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
         event = harness.events.list_events()[-1]
-        self.assertEqual(event.payload["selected_turns"][0]["turn_id"], run.f.turn.turn_id)
+        selected = selection(profile.home, event)["selected_turns"]
+        self.assertEqual(selected[0]["turn_id"], run.f.turn.turn_id)
         self.assertNotIn("Thanks", repr(event.payload))
         self.assertEqual(len(harness.requests()), 2)
         # Loss of an actually selected prior object must invalidate the packet,
         # rather than silently dropping history or substituting the current goal.
-        digest = event.payload["selected_turns"][0]["output_content_object_id"]
-        (profile.home / "objects" / "sha256" / digest[:2] / digest).unlink()
+        digest = selected[0]["output_content_object_id"]
+        with closing(connect_existing_database(database_path(profile.home))) as connection:
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute("DELETE FROM structured_content_objects WHERE object_id=?", (digest,))
+            connection.commit()
         before = harness.events.list_events()
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(prepared)

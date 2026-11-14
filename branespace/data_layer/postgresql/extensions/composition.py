@@ -144,6 +144,10 @@ class PostgreSQLPluginConfigurationProofProvider:
     expected_history: CoreHistoryAdmission | None = None
     connection_owner: object = field(default=None, repr=False, compare=False)
 
+    @property
+    def local_changes(self):
+        return None if self.connection_owner is None else self.connection_owner.changes
+
     def preparation_reader(self):
         return PostgreSQLProfilePreparationChangeReader(
             self.destination,

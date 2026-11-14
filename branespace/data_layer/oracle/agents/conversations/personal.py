@@ -5,7 +5,10 @@ from contextlib import closing, contextmanager
 from itertools import groupby
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
-from branespace.data_layer.agent_custody.turns.personal_reads import acknowledge_personal_write
+from branespace.data_layer.agent_custody.turns.personal_reads import (
+    PersonalTurnReadAdapter,
+    acknowledge_personal_write,
+)
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.oracle.agents.conversations import personal_queries
 from branespace.data_layer.oracle.agents.conversations.attachments import (
@@ -120,8 +123,12 @@ class OraclePersonalTurnStore:
     def _read(self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None):
         if self._read_adapter is not None:
             value = self._read_adapter.acquire(
-                self, turn_id, principal_scope, current,
-                before_sequence=before_sequence, ownership=ownership,
+                self,
+                turn_id,
+                principal_scope,
+                current,
+                before_sequence=before_sequence,
+                ownership=ownership,
             )
             if value is not NotImplemented:
                 return value
@@ -144,6 +151,18 @@ class OraclePersonalTurnStore:
         ):
             raise AgentSessionTurnValidationError("Turn is outside the personal worker profile.")
         return record
+
+    def get_many(self, turn_ids, *, conversation_id, principal_scope, allowed_profiles, scope=None):
+        from branespace.data_layer.agent_custody.turns.personal_reads import read_personal_turn_set
+
+        return read_personal_turn_set(
+            self,
+            turn_ids,
+            conversation_id=conversation_id,
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+        )
 
     def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
@@ -269,6 +288,32 @@ class OraclePersonalTurnStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            from branespace.data_layer.agent_custody.turns.candidates import (
+                changed_worker_candidates,
+                worker_frontier,
+            )
+
+            observed, prior = worker_frontier(self, current, scope, dialect="oracle")
+            if prior is not None:
+                selected = []
+                for record in changed_worker_candidates(
+                    self,
+                    principal_scope,
+                    current,
+                    prior,
+                    dialect="oracle",
+                ):
+                    if (
+                        record is not None
+                        and record.command_origin in LOCAL_TURN_ORIGINS
+                        and record.execution_profile in allowed_profiles
+                        and record.state in states
+                    ):
+                        selected.append(record)
+                        selected.sort(key=lambda item: item.accepted_event_sequence)
+                        del selected[limit:]
+                self._no_work_proof.stage_frontier(observed)
+                return tuple(selected)
             proof = self._no_work_proof if reuse_idle else None
             if proof is not None and not proof.eligible(scope):
                 proof = None
@@ -294,6 +339,8 @@ class OraclePersonalTurnStore:
                 if witness is None:
                     witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
                 proof.stage(witness)
+            if observed is not None:
+                self._no_work_proof.stage_frontier(observed)
             return tuple(selected)
 
     def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
@@ -347,16 +394,20 @@ class OraclePersonalTurnStore:
             conversation_id = validate_uuid("conversation_id", conversation_id)
             if self._ownership.get_owned(conversation_id, principal_scope) is None:
                 raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-            with self._active_candidates(
-                principal_scope, current, conversation_id=conversation_id
-            ) as records:
-                active = [
-                    record
-                    for record in records
-                    if record is not None
-                    and record.conversation_id == conversation_id
-                    and record.state in {"queued", "running", "cancellation_requested"}
-                ]
+            from branespace.data_layer.agent_custody.turns.candidates import (
+                active_conversation_candidates,
+            )
+
+            records = active_conversation_candidates(
+                self, principal_scope, current, scope, conversation_id, dialect="oracle"
+            )
+            active = [
+                record
+                for record in records
+                if record is not None
+                and record.conversation_id == conversation_id
+                and record.state in {"queued", "running", "cancellation_requested"}
+            ]
             if len(active) > 1:
                 raise AgentSessionTurnValidationError("Conversation has conflicting active turns.")
             return active[0] if active else None
@@ -405,8 +456,8 @@ class OraclePersonalTurnStore:
         ownership = self._ownership.get_owned(conversation_id, principal_scope)
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-        records = tuple(
-            self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
+        identities = tuple(
+            row["turn_id"]
             for row in self._conversation_rows(
                 conversation_id,
                 after_sequence=after_sequence,
@@ -415,6 +466,20 @@ class OraclePersonalTurnStore:
                 terminal=terminal,
             )
         )
+        records = NotImplemented
+        if type(self._read_adapter) is PersonalTurnReadAdapter:
+            records = self._read_adapter.acquire_inventory(
+                self,
+                identities,
+                principal_scope,
+                current,
+                ownership,
+            )
+        if records is NotImplemented:
+            records = tuple(
+                self._read_inventory_record(identity, principal_scope, current, ownership)
+                for identity in identities
+            )
         if any(
             record is None
             or record.conversation_id != conversation_id
@@ -498,9 +563,10 @@ class OraclePersonalTurnStore:
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             self._require_selected(record, allowed_profiles)
             self._validate(record, self._facts(record.turn_id), principal_scope, current)
-            return self._turns.insert_queued(
-                record, attachment_relation_ids=attachment_relation_ids
-            )
+            with repository_write(self, scope):
+                return self._turns.insert_queued(
+                    record, attachment_relation_ids=attachment_relation_ids
+                )
 
     def first_appearance_attachment_versions(
         self, record, *, principal_scope, allowed_profiles, scope=None
@@ -519,7 +585,9 @@ class OraclePersonalTurnStore:
             yield
 
     def _mutate(self, method, *, principal_scope, allowed_profiles, scope, **values):
-        states = {key: value for key, value in values.items() if type(value) is AgentSessionTurnState}
+        states = {
+            key: value for key, value in values.items() if type(value) is AgentSessionTurnState
+        }
         values = to_json_compatible(values)
         values.update(states)
         self._transactions.require_active_for_connection(scope, connection=self._connection)

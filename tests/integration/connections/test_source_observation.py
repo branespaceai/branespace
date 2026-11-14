@@ -176,6 +176,28 @@ class ConnectionSourceObservationTests(unittest.TestCase):
             self.resolved_type(_source_discovery=discovery)
         repeated.assert_not_called()
 
+    def test_connection_reads_only_its_declarers_and_keeps_duplicate_candidates(self):
+        from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+
+        discovery = contracts.discover_source_plugins(PLUGIN_SOURCE_ROOTS)
+        candidates = contracts.discover_activation_manifest_candidates(discovery)
+        selected = next(item for item in candidates if item.plugin_id == OPENAI_PLUGIN_ID)
+        source = next(item for item in discovery.records if item.manifest.id == OPENAI_PLUGIN_ID)
+        other = replace(selected.manifest, id="fixture.duplicate")
+        discovery = replace(discovery, records=(*discovery.records, replace(source, manifest=other)))
+        candidates = (*candidates, replace(selected, plugin_id=other.id, manifest=other))
+        original = SQLitePluginLifecycleStore.current_activation_facts
+        selectors = []
+
+        def read(store, *, plugin_ids=None):
+            selectors.append(plugin_ids)
+            return original(store, plugin_ids=plugin_ids)
+
+        with patch.object(SQLitePluginLifecycleStore, "current_activation_facts", read):
+            result = self.resolved_type(_source_discovery=discovery, _activation_candidates=candidates)
+        self.assertEqual(result.plugin_id, OPENAI_PLUGIN_ID)
+        self.assertEqual(selectors, [tuple(sorted((OPENAI_PLUGIN_ID, other.id)))])
+
     def test_shared_discovery_requires_exact_immutable_container_shape(self):
         for observation in (
             object(),

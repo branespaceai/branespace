@@ -11,6 +11,8 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnValidationError,
 )
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+from branespace.kernel.domain.model_context.record_deltas import make_record, reconstruct_record
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 _ROW_EVENT = "kernel.conversation.turn.context_source_selected"
@@ -24,31 +26,75 @@ def _digest(rows):
     return "sha256:" + value.hexdigest()
 
 
-def record_context_selection(events, *, actor_id, payload):
+def record_context_selection(events, *, actor_id, payload, transaction_scope=None):
     value = dict(context_selection_event_payload(payload))
     rows = value.pop("selected_turns")
-    for row in rows:
-        events.append(
-            event_type=_ROW_EVENT,
-            actor_id=actor_id,
-            source=AGENT_SESSION_TURN_EVENT_SOURCE,
-            payload={
-                "operation_id": value["turn_id"],
-                "conversation_id": value["conversation_id"],
-                "selection": row,
-            },
-        )
-    return events.append(
+    namespace = value["conversation_id"]
+    window = events.read_context_record_window(
+        namespace=namespace,
+        event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+    )
+    parent = window[0] if window else None
+    previous = (
+        ()
+        if parent is None
+        else read_context_selection(events, parent, _window=window)["selected_turns"]
+    )
+    append = events.append if transaction_scope is None else events.append_in_current_transaction
+    return append(
+        **({} if transaction_scope is None else {"scope": transaction_scope}),
         event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         actor_id=actor_id,
-        payload={**value, "selected_turn_count": len(rows), "selected_turn_digest": _digest(rows)},
+        payload={
+            **value,
+            "parent_operation_id": namespace,
+            "record": make_record(
+                rows, key="turn_id", parent=parent, previous=previous, position_base=1
+            ),
+        },
     )
 
 
-def read_context_selection(events, event):
+def read_context_selection(events, event, *, _window=None):
     """Require a complete ordered set; never infer absent rows or truncate."""
     value = to_json_compatible(event.payload)
+    if (
+        event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
+        or event.source != AGENT_SESSION_TURN_EVENT_SOURCE
+    ):
+        raise AgentSessionTurnValidationError("conversation context event is invalid.")
+    if "selected_turns" in value:
+        # Original complete selection events precede both row and delta forms.
+        # The closed schema rejects mixed representations and malformed rows.
+        return context_selection_event_payload(value)
+    if "record" in value:
+        namespace = value.get("parent_operation_id")
+        if namespace != value.get("conversation_id"):
+            raise AgentSessionTurnValidationError("conversation context ancestry is foreign.")
+        window = (
+            _window
+            if _window is not None
+            else events.read_context_record_window(
+                namespace=namespace,
+                event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+                before_sequence=event.sequence,
+            )
+        )
+        try:
+            rows = reconstruct_record(
+                event,
+                window,
+                key="turn_id",
+                namespace=namespace,
+                event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+                source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                position_base=1,
+            )
+        except ContextBudgetError as error:
+            raise AgentSessionTurnValidationError(str(error)) from error
+        del value["record"], value["parent_operation_id"]
+        return context_selection_event_payload({**value, "selected_turns": rows})
     count = value.pop("selected_turn_count", None)
     digest = value.pop("selected_turn_digest", None)
     if (

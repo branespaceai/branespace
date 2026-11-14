@@ -15,7 +15,7 @@ async function mount(feedback: FeedbackOperations, accelerated = false, options:
   installResizeObserver();
   let frame = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
-    if (!accelerated) queueMicrotask(() => callback(performance.now())); return ++frame;
+    queueMicrotask(() => callback(performance.now())); return ++frame;
   });
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
   const original = { ...pagedNeighborhoodWithRelatedTargets(["one", "two"], null), focusVersionId: "focus-1" };

@@ -248,7 +248,7 @@ class FunctionToolWebTurn:
                 or (activity_hub is not None and type(activity_hub) is not AgentSessionActivityHub)
             ):
                 raise ValueError
-            self._require_surface(**self._surface)
+            self._require_surface(preliminary=True, **self._surface)
             self._session_id = require_correlation_id(session_id)
             self._idempotency_key = validate_idempotency_key(idempotency_key)
             validate_preset_id(preset_id)
@@ -301,7 +301,7 @@ class FunctionToolWebTurn:
 
     def submit(self, **surface):
         """Start at most once; an acknowledgement timeout never authorizes replay."""
-        self._require_surface(**surface)
+        self._require_surface(preliminary=True, **surface)
         with self._condition:
             if self._stop.is_set() or self._waiters >= _MAX_WAITERS:
                 raise FunctionToolWebTurnUnavailable()
@@ -327,7 +327,7 @@ class FunctionToolWebTurn:
 
     def read_submission(self, *, session_id, **surface):
         """Read this live owner's receipt without starting or repeating submission."""
-        self._require_surface(**surface)
+        self._require_surface(preliminary=True, **surface)
         if require_correlation_id(session_id) != self._session_id:
             raise FunctionToolWebTurnUnavailable()
         with self._condition:
@@ -336,11 +336,11 @@ class FunctionToolWebTurn:
             if not self._submitted.done():
                 return None
         result = self._submitted.result(timeout=0)
-        self._require_surface(**surface)
+        self._require_surface(preliminary=True, **surface)
         return result
 
     def wait_for_initial(self, *, after_revision=0, wait_ms=0, **surface):
-        self._require_surface(**surface)
+        self._require_surface(preliminary=True, **surface)
         cutoff = self._wait_deadline(wait_ms)
         if type(after_revision) is not int or after_revision < 0:
             raise FunctionToolWebTurnUnavailable()
@@ -349,7 +349,8 @@ class FunctionToolWebTurn:
                 if after_revision > self._snapshot.revision:
                     raise FunctionToolWebTurnUnavailable()
                 result = self._snapshot
-            self._require_surface(**surface)
+            self._require_surface(
+                preliminary=result.state != "prepared" or result.revision <= after_revision, **surface)
             return result
         with self._condition:
             if after_revision > self._snapshot.revision or self._waiters >= _MAX_WAITERS:
@@ -365,7 +366,8 @@ class FunctionToolWebTurn:
                 result = self._snapshot
             finally:
                 self._waiters -= 1
-        self._require_surface(**surface)
+        self._require_surface(
+                preliminary=result.state != "prepared" or result.revision <= after_revision, **surface)
         return result
 
     def decide_initial(
@@ -436,7 +438,7 @@ class FunctionToolWebTurn:
 
     def tool_presentation(self, *, job_id, **surface):
         """Application-only delivery of the exact live Job key and bounded presenter."""
-        self._require_surface(**surface)
+        self._require_surface(preliminary=True, **surface)
         with self._condition:
             if (
                 self._stop.is_set()
@@ -450,7 +452,7 @@ class FunctionToolWebTurn:
             presenter, session = self._presenter, self._tool_session
         if (
             self._presenters.resolve_tool_operation_session(
-                job_id=job_id, presenter_session_id=session.presenter_session_id
+                job_id=job_id, presenter_session_id=session.presenter_session_id, preliminary=True
             )
             is None
         ):
@@ -463,6 +465,8 @@ class FunctionToolWebTurn:
         return closed_approval_presentation(self, **selectors)
 
     def _serve(self):
+        from .function_tool_preparation import preparation_input_cancellation
+
         service = AgentSessionService(
             app_home=self._home,
             plugin_source_roots=self._roots,
@@ -482,12 +486,36 @@ class FunctionToolWebTurn:
                 verified_authority_scope=self._surface["authority_scope"],
                 shell_origin=self._origin,
                 presenter_session_id=self._surface["presenter_session_id"],
+                _read_cancellation=preparation_input_cancellation(
+                    session_id=self._session_id, routing_attempt_id=self._routing_attempt_id,
+                    idempotency_key=self._idempotency_key, stop=self._stop),
                 **self._selectors,
             ) as roles:
                 if self._stop.is_set():
                     raise FunctionToolWebTurnUnavailable()
                 acceptance_started = True
                 stage = "submission"
+                pending_request = None
+                if self._idempotency_key.startswith("pending-input-"):
+                    from dataclasses import asdict
+
+                    from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
+                    from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+                    pending_request = FunctionToolCommand.from_payload(dict(
+                        family="function_tools", surface=self._surface,
+                        submission=dict(
+                            preset_id=self._selectors["preset_id"],
+                            expected_revision=self._selectors["expected_revision"],
+                            goal=[dict(type="text", text=text) for text in self._blocks],
+                            computer_allowance=self._selectors["computer_allowance"],
+                            delegation_lifetime_seconds=self._selectors["delegation_lifetime_seconds"],
+                            attachments=[asdict(item) for item in self._attachments],
+                            attachment_egress_confirmed=self._attachment_egress_confirmed,
+                            read_requests=to_json_compatible(self._read_requests),
+                            response_construction=self._response_construction,
+                        ),
+                    ))
                 submitted, claimed = submit_function_tool_web_turn(
                     service=service,
                     roles=roles,
@@ -498,6 +526,7 @@ class FunctionToolWebTurn:
                     generation_id=generation,
                     idempotency_key=self._idempotency_key,
                     _routing_attempt_id=self._routing_attempt_id,
+                    _pending_input_request=pending_request,
                 )
                 self._blocks = None
                 with self._condition:
@@ -516,6 +545,10 @@ class FunctionToolWebTurn:
                     response_construction=self._response_construction,
                 )
                 stage = "initial"
+                # The initial challenge/Run owner admits fresh authority. No
+                # preparation observation crosses its write or a user wait.
+                if roles._observations is not None:
+                    roles._observations.close()
                 owner = None
                 try:
                     with function_tool_initial_preparation_transition(prepared):
@@ -525,7 +558,9 @@ class FunctionToolWebTurn:
                         stage = "consumption"
                         implicit = owner.can_consume_web_without_effect_delegation()
                         if implicit:
-                            self._require_surface(**self._surface)
+                            # This only resolves the live presenter. The implicit
+                            # approval writer below checks that same binding fresh.
+                            self._require_surface(preliminary=True, **self._surface)
                             settled = service.settle_requested_cancellation(
                                 claimed=claimed, generation_id=claimed.claimed_generation_id
                             )
@@ -746,7 +781,7 @@ class FunctionToolWebTurn:
         # their full Profile/authority joins; idle wakeups check only liveness
         # and the preparation's fixed deadlines, without renewing either clock.
         owner._require_ready()
-        self._require_surface(**self._surface)
+        self._require_surface(preliminary=True, **self._surface)
         prepared = owner._prepared
         plan = prepared.prepare_result.plan.payload
         now = datetime.now(UTC)
@@ -875,7 +910,7 @@ class FunctionToolWebTurn:
             )
             self._condition.notify_all()
 
-    def _require_surface(self, *, authority_scope, shell_origin, presenter_session_id):
+    def _require_surface(self, *, authority_scope, shell_origin, presenter_session_id, preliminary=False):
         try:
             if (
                 authority_scope != f"app_home:{self._home}"
@@ -888,6 +923,7 @@ class FunctionToolWebTurn:
             ):
                 raise ValueError
             current = self._presenters.resolve_active_successor(
+                preliminary=preliminary,
                 presenter_session_id=presenter_session_id,
                 shell_origin=shell_origin,
                 actor_id="local.node.operator",

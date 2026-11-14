@@ -196,14 +196,17 @@ class StaticRemoteToolExecutionTests(unittest.TestCase):
     ):
         command = self.f.proposal(index=0)
         get = SQLiteRecipientAcceptanceStore.get
+        lost = []
 
         def lose_readback(store, identity):
             value = get(store, identity)
+            phase = store._transactions._storage_phase
             if (
                 value
                 and value.payload["state"] == "invalidated"
-                and not store._connection.in_transaction
+                and phase is not None and phase.scope is None
             ):
+                lost.append(True)
                 raise ValueError("synthetic lost recipient readback")
             return value
 
@@ -218,6 +221,7 @@ class StaticRemoteToolExecutionTests(unittest.TestCase):
             self.assertRaises(ToolInvocationOutcomeUnknown),
         ):
             self.f.executor.invoke(**command)
+        self.assertEqual(lost, [True])
         self.assertEqual(len(seen), 1)
         self.f.assert_unknown_prefix(command)
         self.assertEqual(self.recipient().payload["state"], "invalidated")

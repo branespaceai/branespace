@@ -11,6 +11,7 @@ from pymysql import Connection
 
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -47,6 +48,10 @@ class MySQLCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: MySQLUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
+
+    def _write(self, statement, parameters):
+        with repository_write(self, self._transactions._scope):
+            return execute(self._connection, statement, parameters)
 
     def get(
         self, *, scope: CommandIdempotencyScope, idempotency_key: str
@@ -106,8 +111,7 @@ class MySQLCommandIdempotencyRegistry:
             updated_at=normalized_now,
             expires_at=normalized_expires,
         )
-        execute(
-            self._connection,
+        self._write(
             "DELETE FROM command_idempotency WHERE expires_at <= %(now)s",
             {"now": normalized_now},
         )
@@ -124,8 +128,7 @@ class MySQLCommandIdempotencyRegistry:
                 else "idempotency key already has matching request.",
             )
         parameters = _parameters(record)
-        execute(
-            self._connection,
+        self._write(
             (
                 "\n            INSERT INTO command_idempotency (\n                storage_key, "
                 "command_name, command_origin, authority_scope,\n                "
@@ -258,8 +261,7 @@ class MySQLCommandIdempotencyRegistry:
             raise CommandIdempotencyValidationError(
                 "command idempotency reservation is no longer current."
             )
-        count = execute(
-            self._connection,
+        count = self._write(
             (
                 "\n            UPDATE command_idempotency SET state=%(state)s,\n                "
                 "selected_provider_id=%(selected_provider_id)s, "

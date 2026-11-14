@@ -218,6 +218,14 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
             replace(
                 query, generation=replace(query.generation, checkpoint_digest="sha256:" + "e" * 64)
             ),
+            replace(
+                query,
+                generation=replace(query.generation, maintenance_route_digest="sha256:" + "e" * 64),
+            ),
+            replace(
+                query,
+                generation=replace(query.generation, generation=query.generation.generation + 1),
+            ),
             replace(query, vector_space=other),
             replace(query, query_f32le=b"\0" * len(query.query_f32le)),
             replace(query, query_f32le=struct.pack("<f", float("nan")) + query.query_f32le[4:]),

@@ -98,7 +98,8 @@ def record_queued_turn(
         ).id
         for attachment in normalized_attachments
     )
-    accepted_event = events.append(
+    accepted_event = events.append_in_current_transaction(
+        scope=transaction_scope,
         event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,

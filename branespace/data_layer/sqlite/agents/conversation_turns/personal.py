@@ -9,7 +9,10 @@ from branespace.data_layer.agent_custody.turns.candidates import (
     conversation_inventory_query,
 )
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
-from branespace.data_layer.agent_custody.turns.personal_reads import acknowledge_personal_write
+from branespace.data_layer.agent_custody.turns.personal_reads import (
+    PersonalTurnReadAdapter,
+    acknowledge_personal_write,
+)
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.sqlite.agents.conversation_turns.attachments import (
     first_appearance_attachment_versions,
@@ -100,7 +103,9 @@ class SQLitePersonalTurnStore:
             ).fetchall()
         )
 
-    def _validate(self, record, events, principal_scope, current, *, projected=True, ownership=None):
+    def _validate(
+        self, record, events, principal_scope, current, *, projected=True, ownership=None
+    ):
         managed = require_turn_facts(record, events)
         owner = (
             principal_scope
@@ -130,8 +135,12 @@ class SQLitePersonalTurnStore:
     def _read(self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None):
         if self._read_adapter is not None:
             value = self._read_adapter.acquire(
-                self, turn_id, principal_scope, current,
-                before_sequence=before_sequence, ownership=ownership,
+                self,
+                turn_id,
+                principal_scope,
+                current,
+                before_sequence=before_sequence,
+                ownership=ownership,
             )
             if value is not NotImplemented:
                 return value
@@ -154,6 +163,18 @@ class SQLitePersonalTurnStore:
         ):
             raise AgentSessionTurnValidationError("Turn is outside the personal worker profile.")
         return record
+
+    def get_many(self, turn_ids, *, conversation_id, principal_scope, allowed_profiles, scope=None):
+        from branespace.data_layer.agent_custody.turns.personal_reads import read_personal_turn_set
+
+        return read_personal_turn_set(
+            self,
+            turn_ids,
+            conversation_id=conversation_id,
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+        )
 
     def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
@@ -207,6 +228,7 @@ class SQLitePersonalTurnStore:
             "SELECT candidates.turn_id AS selected_turn_id, "
             "projected.turn_id IS NOT NULL AS candidate_projected, "
             "projected.state AS candidate_state, "
+            "projected.history_transition_id AS candidate_history_transition_id, "
             "facts.* FROM candidates "
             "LEFT JOIN conversation_agent_turns projected ON projected.turn_id = candidates.turn_id "
             "LEFT JOIN facts ON facts.candidate_turn_id = candidates.turn_id "
@@ -233,6 +255,9 @@ class SQLitePersonalTurnStore:
 
     def _candidate_records(self, cursor, principal_scope, current):
         def rows():
+            if not hasattr(cursor, "fetchmany"):
+                yield from cursor
+                return
             while batch := cursor.fetchmany(100):
                 yield from batch
 
@@ -254,7 +279,13 @@ class SQLitePersonalTurnStore:
                 events = (event_from_row(first), *(event_from_row(row) for row in group))
                 historical = self._require_terminal_closure(events, current)
                 if first["candidate_projected"]:
-                    require_projection(self._connection, turn_id, historical)
+                    columns = first.keys()  # sqlite3.Row membership checks values, not column names.
+                    if "candidate_history_transition_id" not in columns:
+                        require_projection(self._connection, turn_id, historical)
+                    elif first["candidate_history_transition_id"] != historical.transition_event_id:
+                        raise AgentSessionTurnValidationError(
+                            "Turn history projection contradicts canonical acceptance."
+                        )
                 if (
                     first["candidate_projected"]
                     and first["candidate_state"] != events[-1].event_type.rsplit(".", 1)[1]
@@ -337,6 +368,32 @@ class SQLitePersonalTurnStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            from branespace.data_layer.agent_custody.turns.candidates import (
+                changed_worker_candidates,
+                worker_frontier,
+            )
+
+            observed, prior = worker_frontier(self, current, scope, dialect="sqlite")
+            if prior is not None:
+                selected = []
+                for record in changed_worker_candidates(
+                    self,
+                    principal_scope,
+                    current,
+                    prior,
+                    dialect="sqlite",
+                ):
+                    if (
+                        record is not None
+                        and record.command_origin in LOCAL_TURN_ORIGINS
+                        and record.execution_profile in allowed_profiles
+                        and record.state in states
+                    ):
+                        selected.append(record)
+                        selected.sort(key=lambda item: item.accepted_event_sequence)
+                        del selected[limit:]
+                self._no_work_proof.stage_frontier(observed)
+                return tuple(selected)
             proof = self._no_work_proof if reuse_idle else None
             if proof is not None and not proof.eligible(scope):
                 proof = None
@@ -362,6 +419,8 @@ class SQLitePersonalTurnStore:
                 if witness is None:
                     witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
                 proof.stage(witness)
+            if observed is not None:
+                self._no_work_proof.stage_frontier(observed)
             return tuple(selected)
 
     def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
@@ -396,16 +455,20 @@ class SQLitePersonalTurnStore:
             conversation_id = validate_uuid("conversation_id", conversation_id)
             if self._ownership.get_owned(conversation_id, principal_scope) is None:
                 raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-            with self._active_candidates(
-                principal_scope, current, conversation_id=conversation_id
-            ) as records:
-                active = [
-                    record
-                    for record in records
-                    if record is not None
-                    and record.conversation_id == conversation_id
-                    and record.state in {"queued", "running", "cancellation_requested"}
-                ]
+            from branespace.data_layer.agent_custody.turns.candidates import (
+                active_conversation_candidates,
+            )
+
+            records = active_conversation_candidates(
+                self, principal_scope, current, scope, conversation_id, dialect="sqlite"
+            )
+            active = [
+                record
+                for record in records
+                if record is not None
+                and record.conversation_id == conversation_id
+                and record.state in {"queued", "running", "cancellation_requested"}
+            ]
             if len(active) > 1:
                 raise AgentSessionTurnValidationError("Conversation has conflicting active turns.")
             return active[0] if active else None
@@ -414,8 +477,12 @@ class SQLitePersonalTurnStore:
         self, conversation_id, *, after_sequence, before_sequence, limit, terminal
     ):
         query, parameters = conversation_inventory_query(
-            conversation_id, dialect="sqlite", after_sequence=after_sequence,
-            before_sequence=before_sequence, limit=limit, terminal=terminal,
+            conversation_id,
+            dialect="sqlite",
+            after_sequence=after_sequence,
+            before_sequence=before_sequence,
+            limit=limit,
+            terminal=terminal,
         )
         cursor = self._connection.execute(query, parameters)
         try:
@@ -455,8 +522,8 @@ class SQLitePersonalTurnStore:
         ownership = self._ownership.get_owned(conversation_id, principal_scope)
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-        records = tuple(
-            self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
+        identities = tuple(
+            row["turn_id"]
             for row in self._conversation_rows(
                 conversation_id,
                 after_sequence=after_sequence,
@@ -465,6 +532,20 @@ class SQLitePersonalTurnStore:
                 terminal=terminal,
             )
         )
+        records = NotImplemented
+        if type(self._read_adapter) is PersonalTurnReadAdapter:
+            records = self._read_adapter.acquire_inventory(
+                self,
+                identities,
+                principal_scope,
+                current,
+                ownership,
+            )
+        if records is NotImplemented:
+            records = tuple(
+                self._read_inventory_record(identity, principal_scope, current, ownership)
+                for identity in identities
+            )
         if any(
             record is None
             or record.conversation_id != conversation_id
@@ -551,9 +632,10 @@ class SQLitePersonalTurnStore:
                 record, self._facts(record.turn_id), principal_scope, current, projected=False
             )
             require_current(record, current)
-            return self._turns.insert_queued(
-                record, attachment_relation_ids=attachment_relation_ids
-            )
+            with repository_write(self, scope):
+                return self._turns.insert_queued(
+                    record, attachment_relation_ids=attachment_relation_ids
+                )
 
     def first_appearance_attachment_versions(
         self, record, *, principal_scope, allowed_profiles, scope=None
@@ -579,7 +661,9 @@ class SQLitePersonalTurnStore:
             self._connection.execute("RELEASE personal_turn_projection")
 
     def _mutate(self, method, *, principal_scope, allowed_profiles, scope, **values):
-        states = {key: value for key, value in values.items() if type(value) is AgentSessionTurnState}
+        states = {
+            key: value for key, value in values.items() if type(value) is AgentSessionTurnState
+        }
         values = to_json_compatible(values)
         values.update(states)
         self._transactions.require_active_for_connection(scope, connection=self._connection)

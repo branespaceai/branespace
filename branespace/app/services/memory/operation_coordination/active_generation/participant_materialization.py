@@ -39,6 +39,7 @@ from branespace.app.services.memory.operation_coordination.active_generation.bin
     _current_memory_profile_runtime_evidence,
     _exact_memory_profile_pin_resolver_or_none,
     _exact_pin_resolver_or_none,
+    _MemoryProfileCallbackCurrentness,
     _observe_contract_identity,
     _preflight_profile_digests,
     _recall_contract_identity,
@@ -118,6 +119,7 @@ def _materialize_memory_recall_profile_participant(
         evidence = _current_memory_profile_runtime_evidence(
             fence,
             provider_currentness,
+            host_observations=fence.host_observations,
         )
         _require_memory_profile_selected_resolver_current(
             runtime=fence.runtime,
@@ -128,10 +130,9 @@ def _materialize_memory_recall_profile_participant(
         query_embedding = None
         embedding_currentness: tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...] = ()
         if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
-            fence.revalidate()
+            fence.revalidate_host()
 
-            def revalidate_embedding_host() -> None:
-                _revalidate_memory_profile_callback_host(
+            revalidate_embedding_host = _MemoryProfileCallbackCurrentness(
                     fence=fence,
                     selection=selection,
                     provider_currentness=provider_currentness,
@@ -139,7 +140,7 @@ def _materialize_memory_recall_profile_participant(
                     evidence=evidence,
                     selected_resolver=selected_resolver,
                     selected_resolver_callable=selected_resolver_callable,
-                )
+            )
 
             embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
                 mounted_runtime=fence.mounted_runtime,
@@ -158,41 +159,48 @@ def _materialize_memory_recall_profile_participant(
                 selected_resolver=selected_resolver,
                 selected_resolver_callable=selected_resolver_callable,
             )
-            fence.revalidate()
+            fence.revalidate_host()
         dependency = MemoryDependencyProfile.for_recall(
             selection.dependency_id,
             evidence.provider_activation,
             query_embedding=query_embedding,
         )
-        participant = _prepare_memory_recall_profile_participant(
-            home=fence.app_home,
-            plugin_source_roots=fence.plugin_source_roots,
-            runtime_snapshot=fence.runtime,
-            caller_activation=fence.caller_activation,
-            provider_currentness=provider_currentness,
-            retention_currentness=retention_currentness,
-            selection=MemoryRecallParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
-            sealed_embedding_binding=(
-                None if not embedding_currentness else embedding_currentness[0].binding
-            ),
-        )
-        fence.revalidate()
-        for embedding_seal in embedding_currentness:
-            _revalidate_profile_scoped_model_embedding_operation_binding(
+        published = provider_currentness._published
+        publications = (*fence.admission_lease._runtime_publications(),
+                        None if published is None else published[0],
+                        *(seal._route._publication for seal in embedding_currentness))
+        with fence.host_read(publications) as (session, observed):
+            participant = _prepare_memory_recall_profile_participant(
+                home=fence.app_home,
                 plugin_source_roots=fence.plugin_source_roots,
                 runtime_snapshot=fence.runtime,
-                seal=embedding_seal,
+                caller_activation=fence.caller_activation,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                selection=MemoryRecallParticipantSelection(
+                    provider_id=selection.provider_id,
+                    participant_ordinal=selection.participant_ordinal,
+                    participant_required=selection.participant_required,
+                    memory_scope=selection.memory_scope,
+                    recipient=selection.recipient,
+                    downstream_flow=selection.downstream_flow,
+                    policy=selection.policy,
+                    limits=selection.limits,
+                    dependency=dependency,
+                ),
+                sealed_embedding_binding=(
+                    None if not embedding_currentness else embedding_currentness[0].binding
+                ),
+                storage_session=session,
             )
+            fence.revalidate(runtime_observation=observed)
+            for embedding_seal in embedding_currentness:
+                _revalidate_profile_scoped_model_embedding_operation_binding(
+                    plugin_source_roots=fence.plugin_source_roots,
+                    runtime_snapshot=fence.runtime,
+                    seal=embedding_seal,
+                    storage_session=session,
+                )
         return (
             _MaterializedMemoryRecallParticipant(
                 participant=participant,
@@ -244,6 +252,7 @@ def _materialize_memory_observe_profile_participant(
         evidence = _current_memory_profile_runtime_evidence(
             fence,
             provider_currentness,
+            host_observations=fence.host_observations,
         )
         _require_memory_profile_selected_resolver_current(
             runtime=fence.runtime,
@@ -251,10 +260,9 @@ def _materialize_memory_observe_profile_participant(
             selected_resolver=selected_resolver,
             selected_resolver_callable=selected_resolver_callable,
         )
-        fence.revalidate()
+        fence.revalidate_host()
 
-        def revalidate_embedding_host() -> None:
-            _revalidate_memory_profile_callback_host(
+        revalidate_embedding_host = _MemoryProfileCallbackCurrentness(
                 fence=fence,
                 selection=selection,
                 provider_currentness=provider_currentness,
@@ -262,7 +270,7 @@ def _materialize_memory_observe_profile_participant(
                 evidence=evidence,
                 selected_resolver=selected_resolver,
                 selected_resolver_callable=selected_resolver_callable,
-            )
+        )
 
         if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
             embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
@@ -294,7 +302,7 @@ def _materialize_memory_observe_profile_participant(
             selected_resolver=selected_resolver,
             selected_resolver_callable=selected_resolver_callable,
         )
-        fence.revalidate()
+        fence.revalidate_host()
         dependency = MemoryDependencyProfile.for_observe(
             selection.dependency_id,
             evidence.provider_activation,
@@ -302,32 +310,39 @@ def _materialize_memory_observe_profile_participant(
             document_embedding=MemoryDocumentEmbeddingDependency(embedding_binding),
             desired_embedding_settings_revision=desired_embedding_settings_revision,
         )
-        participant = _prepare_memory_observe_profile_participant(
-            home=fence.app_home,
-            plugin_source_roots=fence.plugin_source_roots,
-            runtime_snapshot=fence.runtime,
-            caller_activation=fence.caller_activation,
-            provider_currentness=provider_currentness,
-            retention_currentness=retention_currentness,
-            selection=MemoryObserveParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
-            sealed_embedding_binding=embedding_seal.binding,
-        )
-        fence.revalidate()
-        _revalidate_profile_scoped_model_embedding_operation_binding(
-            plugin_source_roots=fence.plugin_source_roots,
-            runtime_snapshot=fence.runtime,
-            seal=embedding_seal,
-        )
+        published = provider_currentness._published
+        publications = (*fence.admission_lease._runtime_publications(),
+                        None if published is None else published[0],
+                        *(seal._route._publication for seal in (embedding_seal,)))
+        with fence.host_read(publications) as (session, observed):
+            participant = _prepare_memory_observe_profile_participant(
+                home=fence.app_home,
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                caller_activation=fence.caller_activation,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                selection=MemoryObserveParticipantSelection(
+                    provider_id=selection.provider_id,
+                    participant_ordinal=selection.participant_ordinal,
+                    participant_required=selection.participant_required,
+                    memory_scope=selection.memory_scope,
+                    recipient=selection.recipient,
+                    downstream_flow=selection.downstream_flow,
+                    policy=selection.policy,
+                    limits=selection.limits,
+                    dependency=dependency,
+                ),
+                sealed_embedding_binding=embedding_seal.binding,
+                storage_session=session,
+            )
+            fence.revalidate(runtime_observation=observed)
+            _revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                seal=embedding_seal,
+                storage_session=session,
+            )
         return (
             _MaterializedMemoryObserveParticipant(
                 participant=participant,
@@ -385,6 +400,7 @@ def _certify_unpinned_memory_recall_profile_participant(
     current = _current_memory_profile_runtime_evidence(
         fence,
         provider_currentness,
+        host_observations=fence.host_observations,
     )
     if _exact_memory_profile_pin_resolver_or_none(fence.runtime, current) is not None:
         raise _pin_unavailable()
@@ -445,6 +461,7 @@ def _certify_unpinned_memory_observe_profile_participant(
     current = _current_memory_profile_runtime_evidence(
         fence,
         provider_currentness,
+        host_observations=fence.host_observations,
     )
     if (
         require_resolver_absent
@@ -491,6 +508,7 @@ def _resolve_memory_profile_active_generation_pin(
         evidence=evidence,
         selected_resolver=selected_resolver,
         selected_resolver_callable=selected_resolver_callable,
+        host_observations=fence.host_observations,
     )
     query = _MemoryActiveGenerationPinQuery(
         memory_scope_id=selection.memory_scope.memory_scope_id,
@@ -511,24 +529,27 @@ def _resolve_memory_profile_active_generation_pin(
         policy_digest,
         limits_digest,
     ) = _preflight_profile_digests(selection)
-    prepared_database = _prepare_memory_profile_active_generation_pin_database(
-        home=fence.app_home,
-        plugin_source_roots=fence.plugin_source_roots,
-        mounted_runtime=fence.mounted_runtime,
-        caller_plugin_id=fence.caller_activation.plugin_id,
-        caller_activated_manifest_digest=fence.caller_activation.manifest_digest,
-        provider_currentness=provider_currentness,
-        participant_ordinal=selection.participant_ordinal,
-        participant_required=selection.participant_required,
-        memory_scope_digest=memory_scope_digest,
-        recipient_digest=recipient_digest,
-        downstream_flow_digest=downstream_flow_digest,
-        policy_digest=policy_digest,
-        limits_digest=limits_digest,
-        operation_nonce=query.operation_nonce,
-    )
+    published = provider_currentness._published
+    with fence.host_runtime((None if published is None else published[0],)) as observed:
+        prepared_database = _prepare_memory_profile_active_generation_pin_database(
+            home=fence.app_home,
+            plugin_source_roots=fence.plugin_source_roots,
+            mounted_runtime=fence.mounted_runtime,
+            caller_plugin_id=fence.caller_activation.plugin_id,
+            caller_activated_manifest_digest=fence.caller_activation.manifest_digest,
+            provider_currentness=provider_currentness,
+            participant_ordinal=selection.participant_ordinal,
+            participant_required=selection.participant_required,
+            memory_scope_digest=memory_scope_digest,
+            recipient_digest=recipient_digest,
+            downstream_flow_digest=downstream_flow_digest,
+            policy_digest=policy_digest,
+            limits_digest=limits_digest,
+            operation_nonce=query.operation_nonce,
+            runtime_observation=observed,
+        )
 
-    def revalidate() -> None:
+    def revalidate(storage_session=None) -> None:
         _revalidate_memory_profile_callback_host(
             fence=fence,
             selection=selection,
@@ -537,6 +558,7 @@ def _resolve_memory_profile_active_generation_pin(
             evidence=evidence,
             selected_resolver=selected_resolver,
             selected_resolver_callable=selected_resolver_callable,
+            storage_session=storage_session,
         )
         _require_preflight_inputs_current(
             selection=selection,
@@ -549,6 +571,7 @@ def _resolve_memory_profile_active_generation_pin(
         prepared=prepared_database,
         memory_scope_id=query.memory_scope_id,
         revalidate=revalidate,
+        revalidate_in_storage=revalidate,
         work=resolve_with_database,
     )
     _revalidate_memory_profile_callback_host(
@@ -559,6 +582,7 @@ def _resolve_memory_profile_active_generation_pin(
         evidence=evidence,
         selected_resolver=selected_resolver,
         selected_resolver_callable=selected_resolver_callable,
+        host_observations=fence.host_observations,
     )
     _require_preflight_inputs_current(
         selection=selection,
@@ -566,7 +590,7 @@ def _resolve_memory_profile_active_generation_pin(
         evidence=evidence,
         binding=prepared_database.binding,
     )
-    fence.revalidate()
+    fence.revalidate_host()
     return _validate_pin_result(raw_result)
 
 

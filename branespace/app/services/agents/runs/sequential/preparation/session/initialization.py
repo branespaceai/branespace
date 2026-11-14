@@ -532,6 +532,16 @@ def _initialize_sequential_agent_session(
                     session.require_participants(transaction_scope)
                 elif invalidated_challenge is None:
                     session.require_participants(transaction_scope)
+                    consent = (None if sealed_authority is None else
+                               sealed_authority.function_tool_consent)
+                    if consent is not None and consent.memory_owner is not None:
+                        # This exact Run-creation writer owns both consumption
+                        # checks. No earlier allow or read snapshot is carried in.
+                        consent.memory_owner.claim_for_consumption(
+                            challenge=durable_challenge, prepare_result=prepare_result,
+                            binding=binding, authority_scope=authority_scope,
+                            storage_session=session, transaction_scope=transaction_scope,
+                        )
                     session.computer_delegation_policy.inspect().policy.require_permits(
                         computer_allowance=computer_policy.payload["computer_allowance"],
                         delegation_lifetime_seconds=(

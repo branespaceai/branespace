@@ -188,21 +188,21 @@
 /* Independent approval owners share this dock; inactive siblings cannot hide
    a pending computer, tool, or response-filter review. */
 .agentic-operation-approval-dock:not(:has(> :not([hidden]))) { display: none; }
-.agentic-operation-approval-dock { display: flex; flex-direction: column; width: 100%; }
+.agentic-operation-approval-dock { display: flex; flex-direction: column; gap: .4rem; width: 100%; }
 .agentic-operation-approval { display: flex; flex-direction: column; min-height: 0; }
 .agentic-operation-approval[hidden] { display: none; }
 .agentic-operation-approval > .ui-alert { align-items: stretch; min-height: 0; margin: 0; }
 .agentic-operation-approval .ui-alert__content { display: flex; flex-direction: column; min-height: 0; }
 /* Only the review body scrolls; exact decision controls keep their own space. */
-.agentic-operation-approval .ui-alert__message {
+.agentic-operation-approval .ui-approval__body {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-color: var(--br-warning) transparent;
+  max-height: min(24dvh, 16rem);
 }
-.agentic-operation-approval .ui-alert__actions { flex: none; }
-.agentic-operation-approval__content { display: grid; gap: .5rem; }
+.agentic-operation-approval .ui-approval__actions { flex: none; }
 .agentic-operation-approval__content > h3,
 .agentic-operation-approval__copy,
 .agentic-operation-approval__status { margin: 0; }
@@ -217,7 +217,7 @@
 .agentic-operation-approval__facts {
   display: grid;
   min-height: 0;
-  gap: 6px;
+  gap: 4px;
   margin: 0;
   padding: 2px 6px 2px 0;
 }
@@ -262,7 +262,7 @@
 }
 
 .agentic-operation-approval__actions > .ui-action {
-  min-height: var(--br-control-height);
+  min-height: 30px;
 }
 
 .agentic-operation-approval:focus-visible {

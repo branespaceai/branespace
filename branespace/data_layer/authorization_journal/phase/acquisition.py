@@ -444,7 +444,10 @@ class RefreshPhaseReader:
             checkpoint = (_cursor_parts(cursor, access),)
         first_part = part
         ceremony_records = None
-        if self._components.dialect in ("mysql", "sqlserver"):
+        if self._components.dialect in ("mysql", "oracle", "sqlserver"):
+            from branespace.data_layer.authorization_journal.ceremony.acquisition.actor_witnesses import (
+                acquire_actor_witnesses,
+            )
             from branespace.data_layer.authorization_journal.ceremony.acquisition.staged import (
                 acquire_current,
                 phase_roots_part,
@@ -453,8 +456,12 @@ class RefreshPhaseReader:
 
             # Bind finite locators once. Expanding the ceremony dependency DAG
             # beneath every other owner overwhelms these native query planners.
-            ceremony_records = acquire_current(
-                part, read=access.read, bind=access.bind, dialect=self._components.dialect
+            ceremony_records = (
+                acquire_actor_witnesses(part, read=access.read, event=self._components.event,
+                    bind=access.bind, dialect="oracle")
+                if self._components.dialect == "oracle" else acquire_current(
+                    part, read=access.read, bind=access.bind, dialect=self._components.dialect
+                )
             )
             roots = resource_roots_part if "connection_type_id" in options else phase_roots_part
             first_part = roots(

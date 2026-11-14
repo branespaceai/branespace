@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from threading import Lock
 
@@ -13,9 +15,11 @@ from branespace.app.services.relevance.persistence.operations import (
     bind_query_storage,
     matching_query_grants,
     query_grant_revision,
+    query_storage_read,
     require_retained_query_selection,
 )
 from branespace.app.services.relevance.persistence.projections import (
+    ProjectionStorageSession,
     RelevanceProjectionStorage,
     projection_storage_snapshot,
 )
@@ -23,7 +27,6 @@ from branespace.app.services.relevance.persistence.query_reads import RelevanceQ
 from branespace.app.services.relevance.query.preparation_values import (
     RelevanceIndexingNeedsAttention,
     RelevanceIndexingPending,
-    _authority_local_readiness_snapshot,
     _canonical_digest,
     _include_discovery_failures,
     _LaneUnavailable,
@@ -32,9 +35,6 @@ from branespace.app.services.relevance.query.preparation_values import (
     _with_query_deadline,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.extensions.domain_record_authorities import (
-    DomainRecordAuthorityKind,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -106,7 +106,7 @@ from .focus import (
     read_completed_relevance_focus,
     validate_relevance_focus_inputs,
 )
-from .invocations import RelevanceProviderInvocationLane, RelevanceQueryResponseValidation
+from .invocations import RelevanceProviderInvocationLane
 from .local_execution import (
     RelevanceHostLocalExecutionBindingResolver,
     RelevanceHostLocalMaintenancePendingResolver,
@@ -114,6 +114,7 @@ from .local_execution import (
     promoted_record_matches_route,
     resolve_host_local_query_projection,
 )
+from .response_validation import RelevanceQueryValidation, validate_query_response
 from .settlement import settle_query_operation_with_recovery as settle_query_operation
 from .settlement_recovery import QuerySettlementRecovery
 from .startup_recovery import (
@@ -140,6 +141,7 @@ class ProductionRelevanceQueryService(
         resolve_host_local_execution_binding: (
             RelevanceHostLocalExecutionBindingResolver | None
         ) = None,
+        resolve_selected_query_binding=None,
         host_local_maintenance_pending: RelevanceHostLocalMaintenancePendingResolver | None = None,
         vault: SecretVault | None = None,
         runtime_generation: str | None = None,
@@ -175,6 +177,7 @@ class ProductionRelevanceQueryService(
             expected_history=self._storage_history,
         )
         self._resolve_host_local_execution_binding = resolve_host_local_execution_binding
+        self._resolve_selected_query_binding = resolve_selected_query_binding
         self._host_local_maintenance_pending = host_local_maintenance_pending
         self._vault = vault
         self._runtime_generation = runtime_generation or str(uuid.uuid4())
@@ -210,21 +213,29 @@ class ProductionRelevanceQueryService(
             )
         )
 
-    def inspect_source(self, source_plugin_id: str):
+    def inspect_source(self, source_plugin_id: str, *, storage=None):
+        discover = (self._discover_routes if storage is None else
+                    partial(self._discover_routes_in_snapshot, storage=storage))
         return next(
             (
                 route
-                for route in self._discover_routes(resolve_grants=True)
+                for route in discover(
+                    resolve_grants=True, source_plugin_ids=(source_plugin_id,)
+                )
                 if route.source.source_plugin_id == source_plugin_id
             ),
             None,
         )
 
-    def presentation_coordinate(self, source_plugin_id: str) -> str:
-        """Revalidate cached presentation against the live index and permissions."""
-        discovered = self.inspect_source(source_plugin_id)
+    def presentation_coordinate(
+        self, source_plugin_id: str, *, discovered=None, selected_storage=None,
+    ) -> str | None:
+        """Validate presentation after the caller's fresh source observation has closed."""
+        if discovered is None:
+            discovered = self.inspect_source(source_plugin_id)
         if (
             discovered is None
+            or discovered.source.source_plugin_id != source_plugin_id
             or discovered.active_grant is None
             or discovered.resolution is None
             or discovered.resolution.sealed_route is None
@@ -234,8 +245,12 @@ class ProductionRelevanceQueryService(
             projection = self._resolve_host_local_projection(
                 discovered,
                 sealed_route=discovered.resolution.sealed_route,
+                selected_storage=selected_storage,
             )
-            projection.local_execution_binding._require_current()
+            if projection is None:
+                return None
+            if selected_storage is None:
+                projection.local_execution_binding._require_current()
         except _LaneUnavailable as exc:
             if exc.state is RelevanceLanePreparationState.INDEXING_PENDING:
                 raise RelevanceIndexingPending from None
@@ -274,15 +289,11 @@ class ProductionRelevanceQueryService(
         if type(max_results) is not int or not 1 <= max_results <= MAX_RELEVANCE_QUERY_RESULTS:
             raise ValueError("max_results is outside the relevance result bound")
         self._recover_prior_runtime_once()
-        focus = self._read_completed_focus(
+        focus, discovered, projections = self._read_query_preparation(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
+            source_plugin_ids=source_plugin_ids,
         )
-        discovered = self._discover_routes(resolve_grants=True)
-        if source_plugin_ids is not None:
-            discovered = tuple(
-                route for route in discovered if route.source.source_plugin_id in source_plugin_ids
-            )
         inputs: list[RelevanceCoordinationRouteInput] = []
         discovery_lanes: list[RelevanceCoordinatedLane] = []
         discovery_failures: list[RelevanceFederationDiscoveryFailure] = []
@@ -319,7 +330,9 @@ class ProductionRelevanceQueryService(
                 )
                 continue
             preparation, operation = self._prepare_query_lane(
-                route, focus=focus, deadline_ceiling_unix_ms=deadline_ceiling_unix_ms
+                route, focus=focus, deadline_ceiling_unix_ms=deadline_ceiling_unix_ms,
+                **({"prepared_projection": projections[route.source.source_plugin_id]}
+                   if route.source.source_plugin_id in projections else {}),
             )
             if operation is not None:
                 operations[operation.operation_id] = operation
@@ -391,7 +404,11 @@ class ProductionRelevanceQueryService(
                 is RelevanceRouteKind.HOST_LOCAL_PROJECTION,
                 response=None if lane is None else lane.response,
                 captured=captured,
-                availability_is_current=lambda lane=lane, facts=facts, sealed=sealed, grant=grant: (
+                # Recovery proof can only resolve an episode captured before
+                # this attempt. A healthy query needs no second availability
+                # inspection merely to produce proof that nobody can consume.
+                availability_is_current=None if captured is None else
+                lambda lane=lane, facts=facts, sealed=sealed, grant=grant: (
                     lane is not None
                     and lane.request is not None
                     and facts.route_is_current(lane.request, sealed)
@@ -409,12 +426,44 @@ class ProductionRelevanceQueryService(
 
     # The execution methods below deliberately remain on this concrete service:
     # they own the durable nonce, route currentness, and provider lane together.
+    def _read_query_preparation(self, *, focus_session_id, focus_turn_id, source_plugin_ids):
+        """One host read for focus, source scope and already-derived plans.
+
+        Planner misses and all provider callbacks run after this phase closes.
+        The invocation still freshly checks authority before dispatch and release.
+        """
+        focus_values = dict(focus_session_id=focus_session_id, focus_turn_id=focus_turn_id)
+        if self._resolve_selected_query_binding is None:
+            return (self._read_completed_focus(**focus_values),
+                    self._discover_routes(resolve_grants=True, source_plugin_ids=source_plugin_ids), {})
+        projections = {}
+        with query_storage_read(self) as storage:
+            focus = self._read_completed_focus(**focus_values, source_storage=storage.source)
+            discovered = self._discover_routes_in_snapshot(
+                resolve_grants=True, source_plugin_ids=source_plugin_ids, storage=storage,
+            )
+            for route in discovered:
+                sealed = None if route.resolution is None else route.resolution.sealed_route
+                if (sealed is not None and route.active_grant is not None
+                        and sealed.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION):
+                    try:
+                        projection = self._resolve_host_local_projection(
+                            route, sealed_route=sealed,
+                            selected_storage=ProjectionStorageSession(storage.source),
+                        )
+                    except _LaneUnavailable as error:
+                        projection = error
+                    if projection is not None:
+                        projections[route.source.source_plugin_id] = projection
+        return focus, discovered, projections
+
     def _prepare_query_lane(
         self,
         discovered: _DiscoveredRoute,
         *,
         focus: RelevanceCompletedFocus,
         deadline_ceiling_unix_ms: int | None = None,
+        prepared_projection=None,
     ) -> tuple[RelevanceLanePreparation, RelevanceQueryOperationRecord | None]:
         sealed = None if discovered.resolution is None else discovered.resolution.sealed_route
         scope = discovered.authority_scope
@@ -440,7 +489,9 @@ class ProductionRelevanceQueryService(
             if sealed.provider.query_mode is not RelevanceQueryMode.AUTHORITY_QUERY:
                 raise _LaneUnavailable(RelevanceLanePreparationState.QUERY_MATERIAL_UNAVAILABLE)
             if sealed.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION:
-                host_projection = self._resolve_host_local_projection(
+                if isinstance(prepared_projection, _LaneUnavailable):
+                    raise prepared_projection
+                host_projection = prepared_projection or self._resolve_host_local_projection(
                     discovered,
                     sealed_route=sealed,
                 )
@@ -481,6 +532,8 @@ class ProductionRelevanceQueryService(
                 for facet in discovered.source.semantic_facets
             )
             grant_reads = RelevanceQueryGrantReads(self)
+            validation = (RelevanceQueryValidation(self, discovered, focus, host_projection)
+                          if host_projection is not None else None)
             facts = PreparedRelevanceLaneFacts(
                 query=focus.authority_query,
                 target_classes=target_classes,
@@ -494,7 +547,13 @@ class ProductionRelevanceQueryService(
                 operation_id=operation.operation_id,
                 operation_nonce=operation.operation_nonce,
                 deadline_unix_ms=(self._clock() + DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS * 1000),
-                resolve_scoped_grant=self._matching_active_grant,
+                # Local preparation already captured this exact scope/grant.
+                # Dispatch and disclosure each admit its revision afresh in
+                # their closed validation phase, before any provider effect.
+                resolve_scoped_grant=(
+                    (lambda candidate: discovered.active_grant if candidate == scope else None)
+                    if validation is not None else self._matching_active_grant
+                ),
                 grant_is_current=lambda grant: self._grant_is_current(
                     grant,
                     expected=discovered.active_grant,
@@ -515,6 +574,7 @@ class ProductionRelevanceQueryService(
                     focus=focus,
                     host_projection=host_projection,
                     authority_readiness=authority_readiness,
+                    validation=validation,
                 ),
                 consume_operation_nonce=lambda nonce: self._consume_operation_nonce(
                     operation,
@@ -523,6 +583,7 @@ class ProductionRelevanceQueryService(
                 ),
                 local_execution_binding=local_binding,
                 invocation_read_scope=grant_reads.scope,
+                validation=validation,
             )
             return RelevanceLanePreparation.ready(facts), operation
         except RelevanceQueryRouteBusy:
@@ -560,6 +621,7 @@ class ProductionRelevanceQueryService(
         *,
         focus_session_id: str,
         focus_turn_id: str | None,
+        source_storage=None,
     ) -> RelevanceCompletedFocus:
         try:
             require_retained_query_selection(self)
@@ -568,6 +630,7 @@ class ProductionRelevanceQueryService(
                 focus_turn_id=focus_turn_id,
                 storage_provider=getattr(self, "_storage_provider", None),
                 expected_history=getattr(self, "_storage_history", None),
+                source_storage=source_storage,
             )
         except (RelevanceCompletedFocusUnavailable, CoreStorageUnavailable) as exc:
             raise RelevancePreparationUnavailable(
@@ -597,6 +660,7 @@ class ProductionRelevanceQueryService(
         discovered: _DiscoveredRoute,
         *,
         sealed_route: SealedRelevanceRoute,
+        selected_storage=None,
     ) -> RelevanceHostLocalQueryProjection:
         return resolve_host_local_query_projection(
             storage=self._projection_storage,
@@ -604,6 +668,8 @@ class ProductionRelevanceQueryService(
             sealed_route=sealed_route,
             resolver=self._resolve_host_local_execution_binding,
             maintenance_pending=self._host_local_maintenance_pending,
+            selected_resolver=self._resolve_selected_query_binding,
+            selected_storage=selected_storage,
         )
 
     def _observe_authority_local_readiness(
@@ -726,15 +792,21 @@ class ProductionRelevanceQueryService(
         discovered: _DiscoveredRoute,
         *,
         route: SealedRelevanceRoute,
+        storage=None,
     ) -> bool:
         if getattr(self, "_storage_provider", None) is not None:
             try:
+                discover = (self._discover_routes if storage is None else
+                            partial(self._discover_routes_in_snapshot, storage=storage))
                 return any(
                     current.source == discovered.source
                     and current.resolution is not None
                     and current.resolution.sealed_route == route
                     and current.scope_facts == discovered.scope_facts
-                    for current in self._discover_routes(resolve_grants=False)
+                    for current in discover(
+                        resolve_grants=False,
+                        source_plugin_ids=(discovered.source.source_plugin_id,),
+                    )
                 )
             except Exception:
                 return False
@@ -792,22 +864,20 @@ class ProductionRelevanceQueryService(
         route: SealedRelevanceRoute,
         focus: RelevanceCompletedFocus,
         host_projection: RelevanceHostLocalQueryProjection | None,
+        storage=None,
     ) -> bool:
-        if not self._route_scope_is_current(discovered, route=route):
-            return False
         try:
-            if (
-                self._read_completed_focus(
-                    focus_session_id=focus.focus_session_id,
-                    focus_turn_id=focus.focus_turn_id,
-                )
-                != focus
-            ):
-                return False
-            if host_projection is None:
-                return True
-            with projection_storage_snapshot(storage=self._projection_storage) as storage:
-                current = storage.projections.get_promoted_for_route(
+            with query_storage_read(self) if storage is None else nullcontext(storage) as storage:
+                if not self._route_scope_is_current(discovered, route=route, storage=storage):
+                    return False
+                if self._read_completed_focus(
+                    focus_session_id=focus.focus_session_id, focus_turn_id=focus.focus_turn_id,
+                    source_storage=storage.source,
+                ) != focus:
+                    return False
+                if host_projection is None:
+                    return True
+                current = storage.session.relevance_projections.get_promoted_for_route(
                     host_projection.maintenance_route_digest
                 )
             return (
@@ -822,67 +892,8 @@ class ProductionRelevanceQueryService(
         except Exception:
             return False
 
-    def _response_is_current(
-        self,
-        discovered: _DiscoveredRoute,
-        *,
-        request: RelevanceQueryRequest,
-        response: RelevanceQueryResponse,
-        route: SealedRelevanceRoute,
-        focus: RelevanceCompletedFocus,
-        host_projection: RelevanceHostLocalQueryProjection | None,
-        authority_readiness: RelevanceAuthorityLocalReadinessResponse | None,
-    ) -> RelevanceQueryResponseValidation:
-        if not self._lane_is_current(
-            discovered,
-            route=route,
-            focus=focus,
-            host_projection=host_projection,
-        ):
-            return RelevanceQueryResponseValidation.LANE_UNAVAILABLE
-        if route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION:
-            if route.dataset.authority_mode.kind is not DomainRecordAuthorityKind.CORE_LOCAL:
-                return RelevanceQueryResponseValidation.UNAVAILABLE
-            if host_projection is None:
-                return RelevanceQueryResponseValidation.EXECUTION_BINDING_UNAVAILABLE
-            try:
-                host_projection.local_execution_binding._require_current()
-            except BaseException:
-                return RelevanceQueryResponseValidation.EXECUTION_BINDING_UNAVAILABLE
-            current = self._core_local_claims_are_current(
-                discovered,
-                request=request,
-                response=response,
-            )
-            return (
-                RelevanceQueryResponseValidation.CURRENT
-                if current
-                else RelevanceQueryResponseValidation.CLAIMS_UNAVAILABLE
-            )
-        if route.provider.route_kind is not RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER:
-            return RelevanceQueryResponseValidation.UNAVAILABLE
-        if type(authority_readiness) is not RelevanceAuthorityLocalReadinessResponse:
-            return RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE
-        try:
-            current = self._observe_authority_local_readiness(
-                discovered,
-                sealed_route=route,
-                focus_digest=focus.focus_digest,
-                deadline_ceiling_unix_ms=request.payload["deadline_unix_ms"],
-            )
-            ready = (
-                current.query_ready
-                and response.payload["corpus_revision"] == current.payload["corpus_revision"]
-                and _authority_local_readiness_snapshot(current)
-                == _authority_local_readiness_snapshot(authority_readiness)
-            )
-            return (
-                RelevanceQueryResponseValidation.CURRENT
-                if ready
-                else RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE
-            )
-        except Exception:
-            return RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE
+    def _response_is_current(self, discovered, **kwargs):
+        return validate_query_response(self, discovered, **kwargs)
 
     def _core_local_claims_are_current(
         self,
@@ -890,6 +901,7 @@ class ProductionRelevanceQueryService(
         *,
         request: RelevanceQueryRequest,
         response: RelevanceQueryResponse,
+        storage=None,
     ) -> bool:
         try:
             require_retained_query_selection(self)
@@ -903,6 +915,7 @@ class ProductionRelevanceQueryService(
             response=response,
             storage_provider=getattr(self, "_storage_provider", None),
             expected_history=getattr(self, "_storage_history", None),
+            source_storage=None if storage is None else storage.source,
         )
 
     def _readiness_invocation_lane(

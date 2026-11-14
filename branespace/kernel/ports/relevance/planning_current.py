@@ -189,7 +189,7 @@ class ProjectionPlanningFixedFacts:
             and self.connection_default.connection_type_id != self.request.connection_type_id
             or self.connection is not None and (
                 self.connection_default is None
-                or self.connection.id != self.connection_default.connection_id
+                or self.connection.connection_id != self.connection_default.connection_id
             )
             or self.abandoned is not None and (
                 self.request.operation is None

@@ -63,10 +63,10 @@ def capture_claim_inputs(bound):
 @contextmanager
 def owned_claim_inputs(captured, phase):
     """The same native writer owns all inputs; unsupported stores stay ordinary."""
+    from branespace.app.runtime.storage.selection import select_claim_inputs
     from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
         _InvocationParentRows,
     )
-    from branespace.data_layer.agent_custody.model_start.inputs import select_claim_inputs
 
     if captured is None:
         yield None

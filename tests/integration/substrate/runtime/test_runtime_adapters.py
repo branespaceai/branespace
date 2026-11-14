@@ -59,6 +59,54 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
 class RuntimeAdapterContract:
+    def agent_job_reader(self):
+        read = getattr(self.runtime, "read_jobs_for_agent_invocation", None)
+        if read is None or read(job_type="absent", invocation_id="x", limit=1) is NotImplemented:
+            self.skipTest("Adapter retains the complete Job inventory path.")
+        return read
+
+    def test_agent_job_values_and_pages_share_the_snapshot(self):
+        read = self.agent_job_reader()
+        identity, kind = "Invocation-É", "fixture.job.correlation"
+        with self.transactions.transaction():
+            for value in (identity.lower(), identity + " ", None, True, 123,
+                          [identity], {"nested": identity}):
+                self.runtime.create_job(job_type=kind, payload={"agent_run_invocation_id": value})
+            for _ in range(3):
+                self.runtime.create_job(job_type=kind, payload={"agent_run_invocation_id": identity})
+            self.runtime.create_job(job_type=kind + ".other",
+                                    payload={"agent_run_invocation_id": identity})
+            expected = tuple(job for job in self.runtime.list_jobs()
+                if job.job_type == kind and job.payload.get("agent_run_invocation_id") == identity)
+            actual = tuple(job for offset in range(3) for job in read(job_type=kind,
+                           invocation_id=identity, limit=1, offset=offset))
+            self.assertEqual(actual, expected)
+            self.assertEqual(read(job_type=kind, invocation_id=identity, limit=1, offset=3), ())
+
+    def test_agent_job_window_rejects_invalid_bounds(self):
+        read = self.agent_job_reader()
+        for limit in (True, 0, 101):
+            with self.subTest(limit=limit), self.assertRaises(RuntimeValidationError):
+                read(job_type="fixture", invocation_id="x", limit=limit)
+        for offset in (True, -1, 2**63, "0"):
+            with self.subTest(offset=offset), self.assertRaises(RuntimeValidationError):
+                read(job_type="fixture", invocation_id="x", limit=1, offset=offset)
+
+    def test_agent_job_duplicate_json_members_cannot_hide_a_match(self):
+        read = self.agent_job_reader()
+        with self.transactions.transaction():
+            job = self.runtime.create_job(job_type="fixture", payload={})
+            with closing(self.connection.cursor()) as cursor:
+                for first, second in (("chosen", "other"), ("other", "chosen")):
+                    payload = ('{"agent_run_invocation_id":"' + first +
+                               '","agent_run_invocation_id":"' + second + '"}')
+                    query = "UPDATE jobs SET payload_json=:payload WHERE id=:job_id"
+                    if type(self.runtime).__name__ == "PostgreSQLRuntimeStore":
+                        query = query.replace(":payload", "%(payload)s").replace(":job_id", "%(job_id)s")
+                    cursor.execute(query, {"payload": payload, "job_id": job.id})
+                    with self.subTest(first=first), self.assertRaises(RuntimeReadError):
+                        read(job_type="fixture", invocation_id="chosen", limit=1)
+
     def service(self, runtime=None, events=None, transactions=None):
         return RuntimeService(
             runtime=self.runtime if runtime is None else runtime,

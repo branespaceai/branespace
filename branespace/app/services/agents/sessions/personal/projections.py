@@ -65,8 +65,16 @@ def require_session(context, conversation_id):
 
 def inspect_turn(service, context, turn_id):
     record = context.session.turns.get(turn_id)
-    if record is None or record.command_origin != "remote.channel":
+    if record is None:
         return context.turns.get(turn_id)
+    return _inspect_projected_turn(context, record)
+
+
+def _inspect_projected_turn(context, record):
+    # A supplied record is only a locator. Always acquire its canonical owned
+    # facts again in this snapshot before comparing or disclosing the content.
+    if record.command_origin != "remote.channel":
+        return context.turns.get(record.turn_id)
     # Remote intake has its own custody owner. Inspection uses canonical private
     # conversation inventory; personal worker get/claim does not admit this origin.
     records = context.turns.list_for_conversation(
@@ -98,7 +106,7 @@ def _has_artifacts(view):
 
 def turn_view(service, context, record):
     require_session(context, record.conversation_id)
-    current = inspect_turn(service, context, record.turn_id)
+    current = _inspect_projected_turn(context, record)
     if current != record:
         raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
     if not _uses_selected_view(service, record):

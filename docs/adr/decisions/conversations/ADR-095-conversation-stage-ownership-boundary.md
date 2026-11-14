@@ -6,6 +6,9 @@ Date: 2026-07-06
 
 Accepted
 
+Amended in place 2026-11-14 with ADR-105/138/175, owner approved: canonical
+Context generations use verified changes and bounded full checkpoints.
+
 Clarified 2026-11-04 with ADR-175: compaction construction consumes the Context
 owner's captured Profile metadata without opening storage or granting authority.
 Its first preparation or retention boundary selects current compactor settings
@@ -332,3 +335,22 @@ The 2026-10-25 owner-approved pre-release cutover replaces ADR-138's closed
 Configuration and fresh disclosure authority bind broader source and summarizer
 access. Old environment/profile migration is not required; unrelated contracts,
 capability policy and uncertain-effect rules retain their independent meanings.
+
+### Canonical generation changes (2026-11-14)
+
+Previously every publication repeated every unit and its source relation as
+separate events. A long conversation therefore multiplied writes at each model
+call. A generation now records its parent generation and the units added and
+removed, with the count and digest of the complete ordered metadata. Its exact
+model-use relation still binds the published generation, never an inferred head.
+A full checkpoint is mandatory without a parent, after changed compaction, and
+every 32 generations in the same conversation and composition domain. This bounds
+reconstruction to 31 inherited records while amortizing full metadata writes.
+Unit metadata may share one canonical event; source identities, revisions, spans,
+roles and summary identities remain exact. No message or summary text is stored
+in that event. Readers reconstruct in order and verify every count and digest;
+missing parents, cycles, duplicate identities, foreign domains, invalid changes
+and conflicting publications fail closed. Old full unit/relation records remain
+readable and immutable. This changes storage representation, not source access,
+compaction policy or fresh disclosure authority. ADR-175 owns native persistence
+on every selected engine; mutable expansion/head indexes are only projections.

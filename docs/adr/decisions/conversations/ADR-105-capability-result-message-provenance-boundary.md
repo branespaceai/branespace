@@ -6,6 +6,9 @@ Date: 2026-07-07
 
 Accepted
 
+Clarified 2026-11-14 with ADR-095/138/175: verified generation ancestry retains
+complete source provenance under the owner-approved delta representation.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 
@@ -238,3 +241,9 @@ ADR-095's owner-approved compaction amendment records the exact immutable summar
 actually supplied to a model separately from its transitive source coverage.
 Source-message provenance must not falsely claim the original text was sent.
 Current source/deletion checks also govern summary reuse and authorized expansion.
+
+ADR-095/138's 2026-11-14 amendment records generation and selection changes with
+verified full checkpoints. Expanding that ancestry must recover every unit's
+source and the exact generation supplied to the model. Missing or tampered
+ancestry is not evidence of use. Legacy direct input relations retain their
+existing validation and are not replaced by inferred chronological provenance.

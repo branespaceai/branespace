@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, current_thread
 from typing import Final
 
 MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS: Final = 0.01
@@ -42,6 +42,7 @@ class RelevanceHostProjectionMaintenanceWorker:
         poll_interval_seconds: float = 5.0,
         max_attempts_per_cycle: int = 4,
         thread_name: str = "branespace-relevance-maintenance",
+        local_changes=None,
     ) -> None:
         if (
             not callable(reconcile)
@@ -74,6 +75,36 @@ class RelevanceHostProjectionMaintenanceWorker:
         self._cycles_completed = 0
         self._attempts_completed = 0
         self._failures_observed = 0
+        self._retry_on_reconciliation = False
+        self._local_changes = local_changes
+        self._subscriptions = (() if local_changes is None else (
+            local_changes.subscribe(self._committed_change),
+            local_changes.subscribe_reconciliation(self._reconciled_change),
+        ))
+
+    def _committed_change(self):
+        # This worker already drains its own committed progress. Waking on its
+        # own bookkeeping would turn an idle cycle into a write/wake loop.
+        if current_thread() is not self._thread:
+            self.wake()
+
+    def _reconciled_change(self, changed):
+        if changed or self._retry_on_reconciliation:
+            self.wake()
+
+    def bind_work_observations(self, subscribe):
+        """Use the server's one fresh work read instead of every raw commit."""
+        with self._lock:
+            if self._thread is not None or self._stop.is_set():
+                raise RelevanceMaintenanceWorkerUnavailable("Work observations must bind before start.")
+            for remove in self._subscriptions:
+                remove()
+            self._subscriptions = (subscribe(self._observed_work),)
+            self._shared_work = True
+
+    def _observed_work(self, changed, *, reconcile=False):
+        if changed or reconcile and self._retry_on_reconciliation:
+            self.wake()
 
     def start(self) -> None:
         with self._lock:
@@ -149,6 +180,9 @@ class RelevanceHostProjectionMaintenanceWorker:
 
         with self._lock:
             self._stop.set()
+        for remove in self._subscriptions:
+            remove()
+        self._subscriptions = ()
         self._wake.set()
 
     def stop(self, *, timeout_seconds: float | None = 5.0) -> None:
@@ -190,6 +224,7 @@ class RelevanceHostProjectionMaintenanceWorker:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            self._wake.clear()
             progressing = self._cycle()
             if self._stop.is_set():
                 return
@@ -199,15 +234,17 @@ class RelevanceHostProjectionMaintenanceWorker:
                 MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS
                 if progressing
                 else self._poll_interval_seconds
+                if self._local_changes is None and not getattr(self, "_shared_work", False) else None
             )
-            self._wake.clear()
 
     def _cycle(self) -> bool:
+        self._retry_on_reconciliation = False
         try:
             admitted, _ = self._callback(self._reconcile)
             if not admitted:
                 return False
         except Exception:
+            self._retry_on_reconciliation = True
             with self._lock:
                 self._failures_observed += 1
                 self._cycles_completed += 1
@@ -228,6 +265,7 @@ class RelevanceHostProjectionMaintenanceWorker:
                 if not more_work:
                     break
         except Exception:
+            self._retry_on_reconciliation = True
             more_work = False
             with self._lock:
                 self._failures_observed += 1

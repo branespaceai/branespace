@@ -1,4 +1,4 @@
-import { Button, type ButtonProps } from "@brane-uikit";
+import { Button, Collapsible, Icon, type ButtonProps } from "@brane-uikit";
 import {
   Show,
   createEffect,
@@ -27,6 +27,31 @@ export function UiKeyValueTable(props: {
     data-compact={props.compact ? "" : undefined} aria-label={props.label}>
     <tbody>{props.children}</tbody>
   </table>;
+}
+
+/** One compact decision surface; owners retain exact requests and authority. */
+export function UiApprovalPanel(props: {
+  readonly heading: JSX.Element;
+  readonly description: JSX.Element;
+  readonly actions: JSX.Element;
+  readonly children: JSX.Element;
+}) {
+  return <UiAlert severity="warning" class="ui-approval">
+    <div class="ui-approval__header">{props.heading}<div class="ui-approval__actions">{props.actions}</div></div>
+    <div class="ui-approval__description">{props.description}</div>
+    <div class="ui-approval__body">{props.children}</div>
+  </UiAlert>;
+}
+
+/** Supplementary consent metadata only; request and destination stay visible. */
+export function UiApprovalDetails(props: { readonly children: JSX.Element }) {
+  const [open, setOpen] = createSignal(false);
+  return <Collapsible class="br-collapsible ui-approval__details" open={open()} onOpenChange={setOpen} forceMount>
+    <Collapsible.Trigger as={Button} variant="quiet" class="br-collapsible__trigger">
+      <Icon name="chevron" />Approval details
+    </Collapsible.Trigger>
+    <Collapsible.Content class="br-collapsible__content" hidden={!open()}>{props.children}</Collapsible.Content>
+  </Collapsible>;
 }
 
 export function UiCloseIcon() {

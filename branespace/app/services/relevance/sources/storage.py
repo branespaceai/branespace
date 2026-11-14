@@ -38,8 +38,9 @@ def require_relevance_storage_provider(
 
 
 class RelevanceSourceStorage:
-    def __init__(self, *, session, expected_history=None, existing_snapshot=False,
-                 current_operation=None):
+    def __init__(
+        self, *, session, expected_history=None, existing_snapshot=False, current_operation=None
+    ):
         if session is None:
             raise CoreStorageUnavailable("Selected relevance storage is unavailable.")
         self.session = session
@@ -72,7 +73,8 @@ class RelevanceSourceStorage:
 
     def _personal_scope(self):
         identity = (
-            self.session.local_identity.read() if self._current_operation is None
+            self.session.local_identity.read()
+            if self._current_operation is None
             else self._current_operation.read().identity
         )
         if identity is None:
@@ -112,6 +114,15 @@ class RelevanceSourceStorage:
         if self.conversations.get_private_session(conversation_id, self.principal) is None:
             raise CoreStorageUnavailable("Personal relevance conversation is unavailable.")
 
+    def message_content_batch(self, selectors):
+        """Read already authorized source selectors in this exact source snapshot."""
+        from branespace.app.services.agents.conversations.messages.content import (
+            message_content_batch,
+        )
+
+        self.session.require_coherent_read()
+        return message_content_batch(self.session.structured_content, selectors)
+
     def require_owned_record(self, record_id):
         if self.session.ownership.get_owned(record_id, self.principal) is None:
             raise CoreStorageUnavailable("Personal relevance record is unavailable.")
@@ -120,7 +131,8 @@ class RelevanceSourceStorage:
         """One bounded exact metadata set in this caller's original snapshot."""
         self.session.require_coherent_read()
         if (
-            type(message_ids) is not tuple or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
+            type(message_ids) is not tuple
+            or len(message_ids) > MAX_MESSAGE_SOURCE_PAGE
             or any(type(identity) is not str or not identity for identity in message_ids)
         ):
             raise CoreStorageUnavailable("Personal relevance message selectors are invalid.")
@@ -132,13 +144,23 @@ class RelevanceSourceStorage:
         # remains sufficient when an adapter has no bounded implementation yet.
         if getattr(batch, "__func__", None) is RelevanceMessageSourceStore.get_many:
             batch = None
-        rows = batch(selected) if callable(batch) else tuple(self.messages.get(key) for key in selected)
-        if type(rows) is not tuple or len(rows) != len(selected) or any(
-            row is not None and (
-                type(row) is not MessageRelevanceSource or row.message_id != identity
-            ) for identity, row in zip(selected, rows, strict=True)
+        rows = (
+            batch(selected)
+            if callable(batch)
+            else tuple(self.messages.get(key) for key in selected)
+        )
+        if (
+            type(rows) is not tuple
+            or len(rows) != len(selected)
+            or any(
+                row is not None
+                and (type(row) is not MessageRelevanceSource or row.message_id != identity)
+                for identity, row in zip(selected, rows, strict=True)
+            )
         ):
-            raise CoreStorageUnavailable("Personal relevance message set differs from its selectors.")
+            raise CoreStorageUnavailable(
+                "Personal relevance message set differs from its selectors."
+            )
         self.session.require_coherent_read()
         return dict(zip(selected, rows, strict=True))
 
@@ -186,7 +208,6 @@ class RelevanceSourceStorage:
         ):
             raise CoreStorageUnavailable("Deleted message cleanup authority is unavailable.")
 
-
     def current_record_rows(self, selectors):
         """Read each exact current record once within this caller-owned snapshot."""
         selected = tuple(dict.fromkeys(selectors))
@@ -196,14 +217,17 @@ class RelevanceSourceStorage:
             rows = self.domain_records.get_many(chunk)
             if type(rows) is not tuple or len(rows) != len(chunk):
                 raise CoreStorageUnavailable("Personal relevance record set is unavailable.")
-            if any(row is not None and (
-                type(row) is not DomainRecordCurrentRow
-                or (row.declaring_plugin_id, row.record_type_id, row.record_id) != selector
-            ) for selector, row in zip(chunk, rows, strict=True)):
+            if any(
+                row is not None
+                and (
+                    type(row) is not DomainRecordCurrentRow
+                    or (row.declaring_plugin_id, row.record_type_id, row.record_id) != selector
+                )
+                for selector, row in zip(chunk, rows, strict=True)
+            ):
                 raise CoreStorageUnavailable("Personal relevance record selector differs.")
             result.update(zip(chunk, rows, strict=True))
         return result
-
 
     def require_owned_records(self, record_ids):
         """Prove this exact set in the caller's current snapshot; retain nothing."""
@@ -211,15 +235,18 @@ class RelevanceSourceStorage:
         for start in range(0, len(identities), 100):
             selected = identities[start : start + 100]
             rows = self.session.ownership.get_owned_many(selected, self.principal)
-            if type(rows) is not tuple or len(rows) != len(selected) or any(
-                type(row) is not ResourceOwnership or row.resource_id != identity
-                or (row.principal_id, row.private_space_id)
-                != (self.principal.principal_id, self.principal.private_space_id)
-                for identity, row in zip(selected, rows, strict=True)
+            if (
+                type(rows) is not tuple
+                or len(rows) != len(selected)
+                or any(
+                    type(row) is not ResourceOwnership
+                    or row.resource_id != identity
+                    or (row.principal_id, row.private_space_id)
+                    != (self.principal.principal_id, self.principal.private_space_id)
+                    for identity, row in zip(selected, rows, strict=True)
+                )
             ):
                 raise CoreStorageUnavailable("Personal relevance record is unavailable.")
-
-
 
 
 @contextmanager

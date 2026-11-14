@@ -64,8 +64,11 @@ class SQLiteConnectionOwner:
         self._binding_lock = Lock()
         self._bound = None
         self._changed = False
-        self._owner = ConnectionOwner(binding=self._binding, opener=self._open)
+        self._owner = ConnectionOwner(binding=self._binding, opener=self._open,
+            storage_identity=expected_identity or getattr(expected_revision, "identity", None)
+            or getattr(expected_history, "identity", None))
         self.fact_retention = self._owner.fact_retention
+        self.changes = self._owner.changes
 
     def _binding(self):
         try:
@@ -118,6 +121,10 @@ class SQLiteConnectionOwner:
             busy_timeout_ms=profile.opening_timeout_ms,
         )
         try:
+            # Keep the bounded prompt graph working set in SQLite's page cache.
+            # This is demand-allocated per reused transport, not retained facts
+            # or authority. The existing physical-owner limit remains unchanged.
+            connection.execute("PRAGMA cache_size=-16384").close()
             if self._binding() != binding:
                 raise CoreStorageUnavailable(
                     "Selected SQLite physical binding changed while opening."

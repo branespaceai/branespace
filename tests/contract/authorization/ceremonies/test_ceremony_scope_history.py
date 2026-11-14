@@ -88,6 +88,69 @@ def ceremony_payload(*, current):
 
 
 class CeremonyScopeHistoryTests(unittest.TestCase):
+    def test_replay_validates_each_incoming_review_once(self):
+        for current_scope in (False, True):
+            with self.subTest(current_scope=current_scope):
+                prepared = OAuthCeremonyApproval(ceremony_payload(current=current_scope))
+                approved = prepared.transition(expected=prepared, successor="approved")
+                consumed = approved.transition(expected=approved, successor="consumed")
+                pairs = ((None, prepared), (prepared, approved), (approved, consumed))
+                for previous, incoming in pairs:
+                    event = approval_event(previous, incoming)
+                    original = OAuthCeremonyApproval.__post_init__
+                    with patch.object(
+                        OAuthCeremonyApproval, "__post_init__", autospec=True,
+                        side_effect=original,
+                    ) as validate:
+                        replayed = replay_approval_event(previous, APPROVAL_TRANSITIONED_EVENT, event)
+                    self.assertEqual(replayed, incoming)
+                    self.assertEqual(validate.call_count, 1)
+
+    def test_replay_keeps_transition_graph_and_all_immutable_review_fields(self):
+        prepared = OAuthCeremonyApproval(ceremony_payload(current=True) | {
+            "presenter_origin": "local.http", "presenter_session_id": uid(96),
+        })
+        approved = prepared.transition(
+            expected=prepared, successor="approved", presenter_proof_digest=DIGEST,
+        )
+        consumed = approved.transition(expected=approved, successor="consumed")
+        original = approval_event(approved, consumed)
+        changes = (
+            {"state": "approved", "revision": 2},
+            {"state": "denied", "revision": 2},
+            {"presenter_proof_digest": "sha256:" + "2" * 64},
+            {"challenge_id": uid(97)},
+            {"presenter_session_id": uid(97)},
+            {"trusted_rendering_digest": "sha256:" + "2" * 64},
+            {"nonce": "b" * 64},
+            {"deadline_epoch_ms": consumed.payload["deadline_epoch_ms"] - 1},
+        )
+        for change in changes:
+            with self.subTest(change=tuple(change)):
+                incoming = OAuthCeremonyApproval(dict(consumed.payload) | change)
+                forged = dict(original, approval_record=incoming.payload, record_digest=incoming.digest,
+                              to_state=incoming.payload["state"], revision=incoming.payload["revision"],
+                              presenter_proof_digest=incoming.payload["presenter_proof_digest"])
+                with self.assertRaises(ValueError):
+                    replay_approval_event(approved, APPROVAL_TRANSITIONED_EVENT, forged)
+        # Reusing a fully valid terminal event cannot resurrect consumed consent.
+        forged = dict(approval_event(prepared, approved), expected_revision=3, from_state="consumed")
+        with self.assertRaises(ValueError):
+            replay_approval_event(consumed, APPROVAL_TRANSITIONED_EVENT, forged)
+
+        # Even an exact-class predecessor cannot hide a changed scalar behind
+        # Python's True == 1 equality. No constructor is trusted from its type.
+        class DerivedString(str):
+            pass
+
+        for change in ({"schema_version": True}, {"nonce": DerivedString(approved.payload["nonce"])}):
+            altered = to_json_compatible(approved.payload)
+            altered.update(change)
+            impostor = object.__new__(OAuthCeremonyApproval)
+            object.__setattr__(impostor, "payload", altered)
+            with self.subTest(predecessor=tuple(change)), self.assertRaises(ValueError):
+                replay_approval_event(impostor, APPROVAL_TRANSITIONED_EVENT, original)
+
     def test_empty_choice_does_not_reinterpret_historical_discovery_or_allow_policy_stripping(self):
         original = fixture.registration_payload
 

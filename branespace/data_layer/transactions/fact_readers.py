@@ -302,8 +302,9 @@ def _current_clock(session, components, *, eligible):
 
 def probe_currentness(provider, request, *, dialect):
     """Fresh admission and complete clock; release only after native cleanup."""
+    from branespace.data_layer.transactions.admission import read_history_pin
     from branespace.data_layer.transactions.observations import acquire_currentness_probe
-    from branespace.data_layer.transactions.phase import DeferredStorageSession, read_history_pin
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
 
     history = read_history_pin(provider.expected_history, request.history)
     attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
@@ -652,8 +653,9 @@ def acquire_permission_admission(provider, request, *, dialect):
     admission shapes. The broader authority acquisition keeps its original
     snapshot requirement; this statement profile cannot admit its other shapes.
     """
+    from branespace.data_layer.transactions.admission import read_history_pin
     from branespace.data_layer.transactions.observations import detached
-    from branespace.data_layer.transactions.phase import DeferredStorageSession, read_history_pin
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
     from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 
     if (
@@ -923,6 +925,11 @@ def read_retained_settings(store, plugin_id, *, read_head, read):
         return head, value
 
     session = store._retained_fact_binding[1]
+    if session.transactions._scope is not None and not retained_snapshot_active(session):
+        # An ordinary writer owns its transaction but has no retained read
+        # admission. Read its current value directly; do not nest a snapshot or
+        # publish a reusable fact from this unadmitted transaction.
+        return read()
     with nullcontext() if retained_snapshot_active(session) else session.read_snapshot():
         _bound(store)
         phase = session.transactions._storage_phase

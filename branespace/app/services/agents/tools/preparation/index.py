@@ -61,6 +61,7 @@ class ProfilePreparationLease:
         "_published",
         "_invalid",
         "_configuration",
+        "_publication_cursor",
         "__weakref__",
     )
 
@@ -70,6 +71,7 @@ class ProfilePreparationLease:
         self._published = False
         self._invalid = False
         self._configuration: object | None = None
+        self._publication_cursor: ProfilePreparationChangeCursor | None = None
 
     def require_current(self) -> None:
         self._owner._require_lease(self)
@@ -80,6 +82,10 @@ class ProfilePreparationLease:
     def capture_observation(self, configuration: object):
         """Capture before native acquisition, without observing the database."""
         return self._owner._capture_observation(self, configuration)
+
+    def capture_storage_observation(self, configuration: object):
+        """Validate an already-open snapshot from this configuration's publication."""
+        return self._owner._capture_observation(self, configuration, in_storage=True)
 
     def reconcile_observation(self, observation, changes, *, publish=True):
         """Publish completed reads; validate provisional facts without retaining them."""
@@ -132,6 +138,27 @@ class ProfilePreparationIndex:
         self._leases: WeakSet[ProfilePreparationLease] = WeakSet()
         self._dependents: dict[tuple[str, str], WeakSet[ProfilePreparationLease]] = {}
 
+    def configuration_candidate(self, preset_id, revision):
+        """Return local configuration for validation in the caller's own read.
+
+        This is not a currentness answer. The caller may only materialize inert
+        metadata before checking the lease against its new storage snapshot.
+        """
+        with self._condition:
+            self._require_observation_generation()
+            entry = self._entries.get((preset_id, revision))
+            if entry is None or entry[1]._invalid:
+                return None
+            configuration, lease = entry
+            self._entries.move_to_end((preset_id, revision))
+        try:
+            configuration.require_integrity()
+            lease.require_local_configuration(configuration)
+        except Exception:
+            lease.invalidate()
+            raise ProfilePreparationStale("profile_preparation_stale") from None
+        return configuration
+
     def get_or_prepare[T: _Configuration](
         self,
         preset_id: str,
@@ -166,7 +193,9 @@ class ProfilePreparationIndex:
         if configuration is not None:
             try:
                 configuration.require_integrity()
-                lease.require_current()
+                # The immediately preceding observation already reconciled this
+                # host-only stage; integrity inspection performs no effect.
+                lease.require_local_configuration(configuration)
             except Exception:
                 lease.invalidate()
                 raise ProfilePreparationStale("profile_preparation_stale") from None
@@ -178,7 +207,7 @@ class ProfilePreparationIndex:
             if type(dependencies) is not frozenset or ("profile", preset_id) not in dependencies:
                 raise ValueError("profile_preparation_dependencies_invalid")
             with self._condition:
-                self._observe()
+                self._require_observation_generation()
                 try:
                     changes = self._tracker.changes_since(frontier)
                 except Exception:
@@ -193,6 +222,7 @@ class ProfilePreparationIndex:
                 self._apply(changes)
                 lease._dependencies = dependencies
                 lease._configuration = configuration
+                lease._publication_cursor = changes.cursor
                 lease._published = True
                 self._leases.add(lease)
                 for dependency in dependencies:
@@ -200,7 +230,7 @@ class ProfilePreparationIndex:
                 self._entries[key] = (configuration, lease)
                 while len(self._entries) > self._capacity:
                     self._entries.popitem(last=False)
-            lease.require_current()
+            lease.require_local_configuration(configuration)
             return configuration
         except Exception:
             lease.invalidate()
@@ -237,13 +267,17 @@ class ProfilePreparationIndex:
             self._invalidate_all()
             raise ProfilePreparationStale("profile_preparation_changes_unavailable") from None
 
-    def _capture_observation(self, lease, configuration):
+    def _capture_observation(self, lease, configuration, *, in_storage=False):
         with self._condition:
             self._require_observation_generation()
             self._require_lease_identity(lease, configuration)
-            if type(self._cursor) is not ProfilePreparationChangeCursor:
+            # A caller-owned snapshot may predate another reader's latest
+            # observation. Publication is an immutable baseline known to have
+            # validated this configuration, not a retained authority verdict.
+            cursor = lease._publication_cursor if in_storage else self._cursor
+            if type(cursor) is not ProfilePreparationChangeCursor:
                 raise ProfilePreparationStale("profile_preparation_changes_unavailable")
-            return _ProfilePreparationObservation(lease, configuration, self._cursor)
+            return _ProfilePreparationObservation(lease, configuration, cursor)
 
     def _consume_observation(self, lease, observation):
         if (

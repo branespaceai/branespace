@@ -14,6 +14,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,
 )
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsSnapshot,
+    validate_plugin_settings_plugin_id,
+)
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChanges,
@@ -46,6 +50,13 @@ from branespace.kernel.ports.tools.catalog_operations import PublicSavedBindingF
 
 class PublicCatalogCompositionUnsupported(Exception):
     """Optional composition declined after clean exit; no partial facts escape."""
+
+
+def _validate_settings_selectors(values):
+    if type(values) is not tuple or len(values) > 64 or len(set(values)) != len(values):
+        raise ValueError("function_tool_settings_selectors_invalid")
+    for value in values:
+        validate_plugin_settings_plugin_id(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,8 +155,10 @@ class FunctionToolCurrentnessRequest:
     read_steering_inputs: bool = False
     context: ContextCurrentnessRequest | None = None
     public_catalogs: tuple[PublicCatalogSelector, ...] = ()
+    settings_plugin_ids: tuple[str, ...] = ()
 
     def __post_init__(self):
+        _validate_settings_selectors(self.settings_plugin_ids)
         if (
             type(self.acquisition_id) is not str
             or str(UUID(self.acquisition_id)) != self.acquisition_id
@@ -238,8 +251,10 @@ class FunctionToolMoveCurrentnessRequest:
     callback_ordinal: int
     move_type: str | None
     move_states: tuple[MoveState, ...]
+    settings_plugin_ids: tuple[str, ...] = ()
 
     def __post_init__(self):
+        _validate_settings_selectors(self.settings_plugin_ids)
         if (
             type(self.acquisition_id) is not str
             or str(UUID(self.acquisition_id)) != self.acquisition_id
@@ -341,6 +356,7 @@ class FunctionToolCurrentnessFacts:
     steering_inputs: tuple[PendingInput, ...] | None = None
     context: ContextCurrentnessFacts | None = None
     public_catalogs: tuple[PublicSavedBindingFacts, ...] = ()
+    settings: tuple[tuple[str, PluginSettingsSnapshot | None], ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)

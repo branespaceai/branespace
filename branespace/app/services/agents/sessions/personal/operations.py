@@ -32,6 +32,14 @@ from branespace.app.services.agents.sessions.personal.turn_state import (
 )
 
 
+def prepare_worker_inventory(service):
+    with (
+        personal_operation("durable worker inventory could not be prepared."),
+        personal_turn_session(service._execution, readonly=True) as context,
+    ):
+        context.turns.next_queued()
+
+
 def claim_next_turn(service, *, generation_id):
     with personal_operation("next durable turn could not be claimed."):
         with personal_turn_session(service._execution, readonly=True) as context:
@@ -42,6 +50,7 @@ def claim_next_turn(service, *, generation_id):
             if queued is None:
                 return None
             return claim_turn_in_current_transaction(
+                transaction_scope=context.scope,
                 turns=context.turns,
                 events=context.session.events,
                 record=queued,
@@ -84,6 +93,7 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
                     raise AgentSessionUnavailable("remote cancellation target is unavailable.")
                 _remote_control.record_in_session(context.session, context.scope)
             record, duplicate = cancel_turn_in_current_transaction(
+                transaction_scope=context.scope,
                 events=context.session.events,
                 turns=(
                     context.session.turns
@@ -181,6 +191,7 @@ def reconcile_interrupted_turns(service):
                 service._execution, profiles=service._execution.view_profiles
             ) as context:
                 batch = reconcile_interrupted_turns_in_current_transaction(
+                    transaction_scope=context.scope,
                     clock=service._clock, events=context.session.events, turns=context.turns
                 )
             recovered.extend(batch)
@@ -216,6 +227,7 @@ def _reconcile_interrupted_remote_turns(service):
                 scope=context.scope,
             )
             batch = reconcile_interrupted_turns_in_current_transaction(
+                transaction_scope=context.scope,
                 clock=service._clock,
                 events=context.session.events,
                 turns=_InterruptedRemoteTurns(context.session.turns, records),

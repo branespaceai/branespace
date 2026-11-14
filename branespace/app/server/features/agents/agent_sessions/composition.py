@@ -59,6 +59,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionArtifactContentProjection,
     AgentSessionAttachmentProjection,
     AgentSessionAttachmentSelection,
+    AgentSessionCatalogProjection,
     AgentSessionCorpusRevisionProjection,
     AgentSessionCreateProjection,
     AgentSessionDeletionProjection,
@@ -181,14 +182,11 @@ class AppAgentSessionEndpoint:
         *,
         limit: int,
         include_archived: bool,
-    ) -> tuple[AgentSessionSummaryProjection, ...]:
+    ) -> AgentSessionCatalogProjection:
         try:
-            return tuple(
-                _summary_projection(value)
-                for value in self._service.list_sessions(
-                    limit=limit,
-                    include_archived=include_archived,
-                )
+            catalog = self._service.session_catalog(limit=limit, include_archived=include_archived)
+            return AgentSessionCatalogProjection(
+                tuple(_summary_projection(value) for value in catalog.sessions), catalog.corpus_revision,
             )
         except AgentSessionConflict as exc:
             raise AgentSessionEndpointRejected(str(exc)) from None

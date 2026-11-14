@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,10 @@ from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
 )
 from branespace.app.services.governance.connection_context import ProviderInvocationContext
+from branespace.app.services.governance.connection_context.queries import (
+    _ConnectionValidationAuthority,
+    _same_authority_guard,
+)
 from branespace.app.services.operational_failures.fallback import observe_provider_invocation
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.capabilities.capability_invocations import (
@@ -107,6 +112,13 @@ def _invoke_provider_handler_membrane(
 
             def operation_authority_guard():
                 return native_model_request.require_authority(original_authority_guard)
+
+            if (type(connection_record_validator) is _ConnectionValidationAuthority
+                    and _same_authority_guard(connection_record_validator.authority_guard,
+                                              original_authority_guard)):
+                connection_record_validator = replace(
+                    connection_record_validator, authority_guard=operation_authority_guard,
+                )
     if _entry_observation is not None:
         if type(_entry_observation) is not _ProviderEntryObservation:
             raise ValueError("Provider entry observation is unavailable.")
@@ -177,7 +189,7 @@ def _invoke_provider_handler_membrane(
                 if _entry_observation is not None:
                     _entry_observation.entered = True
                 provider_return = handler_ref.handler(request_envelope)
-    except Exception:
+    except Exception as error:
         if _entry_observation is not None:
             _entry_observation.failed = True
         activity_guard.discard()
@@ -195,7 +207,7 @@ def _invoke_provider_handler_membrane(
             else "provider_failed"
         )
         report_invocation_failure(
-            invocation_id=request_envelope.invocation_id, phase=phase, outcome=state
+            invocation_id=request_envelope.invocation_id, phase=phase, outcome=state, error=error
         )
         return _provider_failure_result(
             preparation=preparation,

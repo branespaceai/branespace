@@ -15,6 +15,10 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     _operation_fact_pair,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    RuntimePublicationObservation,
+)
 from branespace.app.services.memory.operation_authority import (
     caller_execution_identity as identity_module,
 )
@@ -44,6 +48,7 @@ from branespace.app.services.memory.operation_invocations.observe_context import
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallContextController,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles.profile_fanout import _memory_events_at
@@ -107,6 +112,52 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
             caller_seal=lane["seal"],
             participant_seals=lane["participants"],
         )
+
+    def test_pair_checks_share_one_fresh_runtime_read_and_reject_later_revocation(self):
+        from tests.integration.memory.profile_routing.caller_evidence.test_caller_bridge_currentness import (
+            _runtime_reads,
+        )
+
+        with self.arranged() as (fixture, lanes):
+            proof = fixture.memory_owners.currentness
+            recall, observe = proof._recall_owner, proof._observe_owner
+            evidence = getattr(lanes[0]["seal"], _SEAL + "__evidence")
+            with _runtime_reads(evidence.outer_prebinding) as reads:
+                recall._revalidate_agent_execution_pair(observe)
+                self.assertEqual(len(reads), 1)
+                recall._revalidate_agent_execution_pair(observe)
+                self.assertEqual(len(reads), 2)
+                recall._capture_profile_pair_currentness_seal(counterpart=observe)
+                self.assertEqual(len(reads), 4)
+            disable_plugin(
+                home=proof._app_home, plugin_source_roots=proof._source_roots,
+                plugin_id=proof._recall_plan.participants[0].provider_activation.plugin_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            with self.assertRaises(RuntimeError):
+                recall._revalidate_agent_execution_pair(observe)
+
+    def test_failed_pair_observation_closes_it_and_retires_both_owners(self):
+        with self.arranged() as (fixture, _):
+            proof = fixture.memory_owners.currentness
+            recall, observe = proof._recall_owner, proof._observe_owner
+            observations = []
+
+            def fail(observation, **_):
+                observations.append(observation)
+                raise ValueError("fixture observation failure")
+
+            with (
+                patch.object(RuntimePublicationObservation, "finish", fail),
+                self.assertRaises(RuntimeError),
+            ):
+                recall._revalidate_agent_execution_pair(observe)
+            self.assertEqual(len(observations), 1)
+            with self.assertRaises(ValueError):
+                observations[0]._require_open()
+            for owner in (recall, observe):
+                with self.assertRaises(RuntimeError):
+                    owner._revalidate_ready()
 
     def test_complete_seal_and_route_each_check_live_identity_once_with_published_metadata(
         self,

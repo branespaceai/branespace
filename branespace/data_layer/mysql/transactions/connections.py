@@ -48,12 +48,15 @@ class MySQLRuntimeConnections:
         self.destination = destination
         self._revision, self._history = expected_revision, expected_history
         self._owner = ConnectionOwner(
+            storage_identity=(getattr(expected_revision, "identity", None)
+                              or getattr(expected_history, "identity", None)),
             binding=lambda: resolve_runtime_binding(destination),
             opener=lambda _profile, binding: open_connection(
                 destination, runtime_binding=binding, strict_cleanup=True
             ),
         )
         self.fact_retention = self._owner.fact_retention
+        self.changes = self._owner.changes
         self._structural_profile_entry = None
 
     @property

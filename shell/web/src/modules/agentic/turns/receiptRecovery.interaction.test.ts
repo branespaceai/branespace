@@ -3,11 +3,40 @@ import { describe, test, vi, expect } from "vitest";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
-import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn, functionToolSessionTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
+import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn, functionToolSessionTurn, pendingComputerOperationApproval, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { queryButton, waitForAbort, deferred } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
+
+  test.each(["queued", "running"] as const)("defers computer-operation discovery for a %s receipt until its Run is bound", async state => {
+    vi.useFakeTimers();
+    const preparing = { ...functionToolSessionTurn("queued"), state, jobId: null, runId: null };
+    let visible = sessionWithTurn(emptySession(), preparing);
+    let publish: ((view: typeof visible) => void) | undefined;
+    const getApproval = vi.fn(async () => pendingComputerOperationApproval());
+    const decide = vi.fn();
+    const pending = renderAgentic({
+      functionTools: functionToolOperations(), durableSession: visible,
+      getAgentSession: vi.fn(async () => visible),
+      streamAgentSession: vi.fn(async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); }),
+      getAgentSessionComputerOperationApproval: getApproval, decideAgentSessionComputerOperation: decide,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getApproval).not.toHaveBeenCalled();
+    expect(publish).toBeDefined();
+    visible = sessionWithTurn(emptySession(), { ...preparing, state: "running", revision: 3,
+      latestEventSequence: preparing.latestEventSequence + 1,
+      jobId: "10000000-0000-4000-8000-000000000001", runId: "10000000-0000-4000-8000-000000000002" });
+    publish!(visible);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getApproval).toHaveBeenCalledOnce();
+    expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+    await disposeRenderedAgenticViews();
+  });
 
   test("an unavailable acceptance receipt preserves the transcript and warning during background reconciliation", async () => {
     const tools = functionToolOperations();

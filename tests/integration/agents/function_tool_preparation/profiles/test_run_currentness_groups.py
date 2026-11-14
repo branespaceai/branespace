@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event, Thread, current_thread
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
 )
 from branespace.app.services.agents.tools.preparation.profile import (
+    FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
@@ -65,6 +67,47 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 
 class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
+    def test_profile_checkpoint_shares_snapshot_and_rechecks_readiness_after_cleanup(self):
+        from branespace.app.services.governance.connections.catalog import saved_observations
+
+        f = remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(f.doCleanups)
+        f.setUp(remote_only=True)
+        profile = prepare_function_tool_profile(**f.arguments())
+        provider = runtime_storage_provider(profile.home, profile.agent.generation)
+        native = getattr(provider, "native", provider)
+        open_phase = type(native).phase_session
+        wall_time = saved_observations.time.time_ns
+        acquisitions = []
+        expire_after_cleanup = expired = False
+
+        @contextmanager
+        def phase(owner, **options):
+            nonlocal expired
+            acquisitions.append(owner)
+            with open_phase(owner, **options) as lease:
+                yield lease
+            if expire_after_cleanup:
+                expired = True
+
+        before = f.harness.events.list_events()
+        with (
+            patch.object(type(native), "phase_session", phase),
+            patch.object(saved_observations.time, "time_ns",
+                         lambda: wall_time() + (600_000_000_000 if expired else 0)),
+            patch.object(f.catalog, "_saved_binding_observation_at",
+                         wraps=f.catalog._saved_binding_observation_at) as read,
+            patch("socket.getaddrinfo", side_effect=AssertionError("Currentness used DNS")),
+        ):
+            profile.require_current()
+            self.assertEqual((len(acquisitions), read.call_count), (1, 1))
+            expire_after_cleanup = True
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                profile.require_current()
+            self.assertEqual((len(acquisitions), read.call_count), (2, 2))
+        self.assertEqual(f.harness.events.list_events(), before)
+        self.assertEqual(f.harness.requests(), [])
+
     def live_admission(self):
         f = fixture.FunctionToolTurnBindingTests()
         self.addCleanup(f.doCleanups)
@@ -279,7 +322,7 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         catalog = live._profile.remote_tools[0]._catalog
         before = f.events()
         first = live._profile.remote_tools[0]
-        boundary = gate._read_current_boundary
+        boundary = gate._read_initial_boundary
 
         def revoke_after_boundary(scope, selected, *, phase):
             evidence = boundary(scope, selected, phase=phase)
@@ -301,7 +344,7 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
 
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("Admission used DNS")),
-            patch.object(gate, "_read_current_boundary", revoke_after_boundary),
+            patch.object(gate, "_read_initial_boundary", revoke_after_boundary),
             patch.object(
                 catalog,
                 "_saved_binding_observation_at",

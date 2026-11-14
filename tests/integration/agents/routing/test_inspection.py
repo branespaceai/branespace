@@ -15,7 +15,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
 )
 from branespace.app.services.extensions.management.settings.commands import replace_plugin_settings
-from tests.support.substrate.home import sqlite_storage_provider
 
 from .runtime_fixture import (
     MODEL_ID,
@@ -61,6 +60,35 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         self.assertIsNone(fixture.binding().classifier)
         self.assertEqual(fixture.model_calls(), [])
 
+    def test_router_inspection_uses_one_read_and_joins_the_callers_boundary(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        fixture = self.fixture()
+        counter = StorageVisitCounter()
+        with counter.capture():
+            expected = fixture.binding()
+        self.assertEqual(counter.snapshot()["visits"], 1)
+        with (fixture.storage_provider.phase_session(readonly=True) as owner,
+              owner.admitted_read() as (session, _)):
+            joined = StorageVisitCounter()
+            with joined.capture():
+                binding = inspect_router_binding(
+                    fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
+                    storage_provider=fixture.storage_provider, storage_session=session,
+                )
+            self.assertEqual(joined.snapshot()["visits"], 0)
+            self.assertEqual(binding.settings_revision, expected.settings_revision)
+            self.assertEqual(
+                (binding.classifier.provider_id, binding.classifier.model_id, binding.classifier.authority_scope),
+                (expected.classifier.provider_id, expected.classifier.model_id, expected.classifier.authority_scope),
+            )
+        with self.assertRaises(RouterBindingUnavailable):
+            inspect_router_binding(
+                fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
+                storage_provider=fixture.storage_provider, storage_session=session,
+            )
+        self.assertEqual(fixture.model_calls(), [])
+
     def test_required_classifier_is_rejected_before_profile_creation_or_model_work(self):
         fixture = self.fixture(save_settings=False)
         with self.assertRaises(RouterBindingUnavailable):
@@ -68,6 +96,28 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         self.assertEqual(fixture.profiles.choices()[0], ())
         with self.assertRaises(RouterBindingUnavailable):
             fixture.create_profile()
+        self.assertEqual(fixture.model_calls(), [])
+
+    def test_router_inspection_joins_a_live_writer_but_rejects_its_closed_scope(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        fixture = self.fixture()
+        with fixture.storage_provider.session() as session, session.transaction() as scope:
+            visits = StorageVisitCounter()
+            with visits.capture():
+                binding = inspect_router_binding(
+                    fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
+                    storage_provider=fixture.storage_provider, storage_session=session,
+                    transaction_scope=scope,
+                )
+                binding.require_current(session, scope=scope)
+            self.assertEqual(visits.snapshot()["visits"], 0)
+        with self.assertRaises(RouterBindingUnavailable):
+            inspect_router_binding(
+                fixture.home, fixture.router_provider_id, (fixture.root,), fixture.mounted,
+                storage_provider=fixture.storage_provider, storage_session=session,
+                transaction_scope=scope,
+            )
         self.assertEqual(fixture.model_calls(), [])
 
     def test_plain_inference_leaf_cannot_substitute_for_structured_contract(self):
@@ -95,7 +145,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         fixture = self.fixture()
         fixture.create_profile()
         replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(fixture.home),
+            storage_provider=fixture.storage_provider,
             home=fixture.home,
             plugin_source_roots=(fixture.root,),
             plugin_id=ROUTER_PLUGIN,
@@ -180,7 +230,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         }
         path = "/api/v1/routing-profiles/" + profile.profile_id
         settings = replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(fixture.home),
+            storage_provider=fixture.storage_provider,
             home=fixture.home,
             plugin_source_roots=(fixture.root,),
             plugin_id=ROUTER_PLUGIN,
@@ -219,6 +269,9 @@ class MountedRoutingInspectionTests(unittest.TestCase):
                     router_provider_id=profile.document.router_provider_id,
                     candidates=[asdict(candidate) for candidate in profile.document.candidates],
                     fallback_alias=profile.document.fallback_alias,
+                    compaction_provider_id=profile.document.compaction_provider_id,
+                    compaction_provider_plugin_id=profile.document.compaction_provider_plugin_id,
+                    context_strategy=profile.document.context_strategy,
                     idempotency_key="explicit-rebind",
                 ),
             )
@@ -239,7 +292,10 @@ class MountedRoutingInspectionTests(unittest.TestCase):
             self.assertEqual(event_count(), before)
             self.assertEqual(
                 {item["role"]: item["grant_status"] for item in reviewed.json()["requirements"]},
-                {"routing_disclosure": "missing", "classifier_model": "active"},
+                {
+                    "routing_disclosure": "missing", "classifier_model": "active",
+                    "context_compaction": "missing", "compaction_summary": "active",
+                },
             )
             self.assertTrue(
                 all(item["state"] == "current" for item in reviewed.json()["destinations"])

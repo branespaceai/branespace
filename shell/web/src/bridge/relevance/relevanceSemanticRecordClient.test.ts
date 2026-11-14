@@ -25,6 +25,19 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted relevance semantic-record bridge", () => {
+  test("empty ranking retains diagnostics without a second canonical inventory", async () => {
+    const value = federation();
+    value.results = [];
+    const records = recordOperations();
+    const authorities = authorityOperations();
+    const result = await query(value, records, authorities);
+    expect(result.records).toEqual([]);
+    expect(result.federationState).toBe("complete");
+    expect(records.listDomainRecordTypes).toHaveBeenCalledOnce();
+    expect(authorities.listDomainRecordAuthorities).toHaveBeenCalledOnce();
+    expect(records.readDomainRecord).not.toHaveBeenCalled();
+  });
+
   test("inspects omitted implicit local authorities before and after canonical reads", async () => {
     const records = recordOperations();
     const authorities = authorityOperations();

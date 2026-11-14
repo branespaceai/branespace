@@ -11,6 +11,8 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 
 
 def run_turn_sources(*, dialect, job_id, run_id):
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+
     if dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
         raise ValueError("Unsupported Run-to-turn adapter.")
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
@@ -43,14 +45,17 @@ def run_turn_sources(*, dialect, job_id, run_id):
                          f"jsonb_typeof(payload_json::jsonb->'{field}')='string' AND "
                          f"{expression} COLLATE \"C\"={bind(parameter)}")
         else:
-            native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
-            identity, predicate = native.identity_key("turn_id"), native.identity_match(field, parameter)
+            native = _Native(dialect)
+            identity = native.identity("turn_id").replace("e.payload_json", "payload_json")
+            predicate = native.match(field, value=bind(parameter)).replace(
+                "e.payload_json", "payload_json").replace("e.correlation_", "correlation_")
         queries.append(limited(f"SELECT DISTINCT {identity} AS turn_id FROM {table('events')} "
                                f"WHERE {predicate} AND event_type IN ({kinds})"))
+    join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
     queries.append(limited(
-        f"SELECT DISTINCT turn.target_id AS turn_id FROM {table('relations')} relation "
-        f"JOIN {table('relation_participants')} turn ON turn.relation_id=relation.id "
-        f"JOIN {table('relation_participants')} target ON target.relation_id=relation.id "
+        f"SELECT DISTINCT turn.target_id AS turn_id FROM {table('relation_participants')} target "
+        f"{join} {table('relations')} relation ON relation.id=target.relation_id "
+        f"{join} {table('relation_participants')} turn ON turn.relation_id=relation.id "
         f"WHERE relation.relation_type={bind('rt_relation')} AND turn.role='turn' "
         "AND turn.target_type='brane' AND "
         f"((target.role='job' AND target.target_type='job' AND target.target_id={bind('rt_job')}) "

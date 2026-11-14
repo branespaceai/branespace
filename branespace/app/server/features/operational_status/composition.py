@@ -14,6 +14,10 @@ from branespace.app.services.operational_failures.native_cleanup import (
 )
 from branespace.app.services.operational_failures.query import reconcile_existing_query_failures
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
+from branespace.app.services.operational_failures.reporting import (
+    acknowledge_coverage,
+    coverage_view,
+)
 from branespace.app.services.operational_failures.storage import (
     operational_storage,
 )
@@ -21,15 +25,17 @@ from branespace.app.services.operational_failures.uncertainty import (
     reconcile_existing_tool_failures,
 )
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
-    require_reporting_complete,
+    read_reporting_gap,
 )
 from branespace.kernel.domain.substrate.operational_failures import (
     OperationalFailureConflict,
     OperationalStatusUnavailable,
 )
+from branespace.kernel.services.status.reporting import history_digest as reporting_history_digest
 from branespace.surfaces.http.features.operational.contracts import (
     OperationalNotFound,
     OperationalRequestConflict,
+    OperationalUnavailable,
 )
 
 _DETAILS = {
@@ -308,9 +314,9 @@ class AppOperationalEndpoint:
 
     def status(self, *, after="", limit=50):
         if self._projection_audit_failed:
-            raise OperationalStatusUnavailable("operational status projection is incomplete")
-        require_reporting_complete(self.home)
-        revision = None if self._reporting_complete is None else self._reporting_complete()
+            raise OperationalUnavailable(reason="operational_startup_check_failed")
+        revision = self._reporting_revision()
+        gap = read_reporting_gap(self.home)
         with self._storage(readonly=True) as owner, owner.snapshot():
             store = owner.store
             store.require_ready()
@@ -326,6 +332,8 @@ class AppOperationalEndpoint:
             result = {
                 "mode": "alternate" if total else "normal",
                 "unresolved_count": total,
+                "projection": {"history_id": reporting_history_digest(owner.history),
+                               "revision": store.projection_revision()},
                 "observed_at": datetime.now(UTC).isoformat(),
                 "failures": [
                     _failure_view(
@@ -335,12 +343,40 @@ class AppOperationalEndpoint:
                 ],
                 "next_cursor": failures[-1].failure_id if more else None,
             }
-            require_reporting_complete(self.home)
-            if self._reporting_complete is not None and self._reporting_complete() != revision:
+            coverage = coverage_view(owner, gap)
+            if coverage is not None:
+                result["reporting_coverage"] = coverage
+                if not coverage["acknowledged"]:
+                    result["mode"] = "incomplete"
+            if self._reporting_revision() != revision or read_reporting_gap(self.home) != gap:
                 raise OperationalStatusUnavailable(
                     "operational reporting changed during inspection"
                 )
             return result
+
+    def _reporting_revision(self):
+        try:
+            return None if self._reporting_complete is None else self._reporting_complete()
+        except OperationalStatusUnavailable:
+            raise OperationalUnavailable(reason="operational_reporting_pending") from None
+
+    def acknowledge_reporting_gap(self, *, gap_id, history_digest):
+        gap = read_reporting_gap(self.home)
+        if (gap is None or gap.identity != gap_id
+                or reporting_history_digest(self._history) != history_digest):
+            raise OperationalRequestConflict
+        try:
+            # These existing owners inspect retained facts, never dispatch work.
+            for reconcile in (reconcile_existing_tool_failures, reconcile_existing_query_failures):
+                reconcile(storage_provider=self._provider, expected_history=self._history)
+            with self._storage() as owner:
+                acknowledge_coverage(owner, home=self.home, gap_id=gap_id,
+                                     expected_history_digest=history_digest,
+                                     check_current=self._reporting_revision)
+            self._projection_audit_failed = False
+        except OperationalFailureConflict:
+            raise OperationalRequestConflict from None
+        return self.status()
 
     def history(self, *, failure_id, after="", limit=50):
         with self._storage(readonly=True) as owner, owner.snapshot():

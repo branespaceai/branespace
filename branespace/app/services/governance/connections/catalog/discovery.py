@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 import uuid
 from contextlib import closing
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
 from types import FunctionType as _FunctionType
@@ -73,6 +73,31 @@ from branespace.kernel.domain.tools.remote.operations import (
 )
 from branespace.kernel.services.commands import CommandPolicy
 
+from .outcomes import (
+    CatalogDiscoveryResult as CatalogDiscoveryResult,
+)
+from .outcomes import (
+    RemoteCatalogDiscoveryBusy as RemoteCatalogDiscoveryBusy,
+)
+from .outcomes import (
+    RemoteCatalogDiscoveryConflict as RemoteCatalogDiscoveryConflict,
+)
+from .outcomes import (
+    RemoteCatalogDiscoveryOutcomeUnknown as RemoteCatalogDiscoveryOutcomeUnknown,
+)
+from .outcomes import (
+    RemoteCatalogDiscoveryUnavailable as RemoteCatalogDiscoveryUnavailable,
+)
+from .outcomes import (
+    RemoteCatalogObservationChanged as RemoteCatalogObservationChanged,
+)
+from .outcomes import (
+    RemoteCatalogReadinessExpired as RemoteCatalogReadinessExpired,
+)
+from .outcomes import (
+    RemoteCatalogReviewExpiredAfterRefresh as RemoteCatalogReviewExpiredAfterRefresh,
+)
+
 _COMMAND = "kernel.agent_tools.catalog.discover"
 _POLICY = CommandPolicy(
     descriptors=(
@@ -83,30 +108,6 @@ _POLICY = CommandPolicy(
     )
 )
 _MAX_OBSERVATIONS = 16
-
-
-class RemoteCatalogDiscoveryUnavailable(RuntimeError):
-    """A fixed diagnostic. No provider text, endpoint, or credentials are echoed."""
-
-
-class RemoteCatalogObservationChanged(RemoteCatalogDiscoveryUnavailable):
-    """Saved tools need review after their catalog or saved client selection changed."""
-
-
-class RemoteCatalogReadinessExpired(RemoteCatalogDiscoveryUnavailable):
-    """Saved catalog readiness is outside its original fixed validity window."""
-
-
-class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
-    """The command key or exact reviewed choice/grant changed."""
-
-
-class RemoteCatalogReviewExpiredAfterRefresh(RemoteCatalogDiscoveryConflict):
-    """Confirmed renewal completed, but no catalog operation was issued before review expiry."""
-
-
-class RemoteCatalogDiscoveryOutcomeUnknown(RemoteCatalogDiscoveryUnavailable):
-    """Only metadata inspection may follow an unconfirmed command completion."""
 
 
 class _DuplicateCommand(Exception):
@@ -124,19 +125,6 @@ class _DiscoveryCommand:
     selection_revision: int
     grant_revision: int
     channel_refresh: object | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogDiscoveryResult:
-    operation_id: str
-    status: str
-    dispatch_status: str
-    diagnostic_code: str | None
-    response: McpCatalogReadResponse | None = field(default=None, repr=False)
-    expires_at_epoch_ms: int | None = None
-    duplicate: bool = False
-    accepted_count: int | None = None
-    rejected_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -323,9 +311,12 @@ class RemoteCatalogDiscovery:
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_key_required")
         with self._lock:
             self._expire()
-            if self._busy or len(self._observations) >= _MAX_OBSERVATIONS:
+            if self._busy:
+                raise RemoteCatalogDiscoveryBusy(self._settled)
+            if len(self._observations) >= _MAX_OBSERVATIONS:
                 raise RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_capacity")
             self._busy = True
+            settled = self._settled = Event()
         try:
             # A missing preflight read may race another command before busy admission.
             if _command is not None:
@@ -358,9 +349,15 @@ class RemoteCatalogDiscovery:
                 if self._live is not None:
                     self._live._close()
                 self._live, self._busy = None, False
+                settled.set()
 
     def _discover(self, identity, origin, scope, command=None):
-        if command is None:
+        generation = self._mounted.loading_result_for_host(
+            app_home=self._authority._home, source_roots=self._authority._roots
+        )
+        # Published releases already have exact mounted namespace/currentness
+        # checks. A normal refresh must not reload every activated plugin.
+        if command is None or generation is not None and generation._publication_metadata is not None:
             return self._discover_with_observation(identity, origin, scope, command, None)
         with closing(
             _CatalogRuntimeObservation(
@@ -570,6 +567,7 @@ class RemoteCatalogDiscovery:
         except RemoteCatalogDiscoveryConflict:
             raise
         except Exception as exc:
+            report_catalog_review_failure(exc, phase="catalog_result")
             if isinstance(exc, RemoteNetworkPolicyUnavailable):
                 diagnostic = "endpoint_rejected"
             if context is not None and context._reflection_blocked:
@@ -607,11 +605,11 @@ class RemoteCatalogDiscovery:
             raise ValueError
         return cutoff
 
-    def _require_current(self, context, *, _storage_session=None):
+    def _require_current(self, context, *, _storage_session=None, _transaction_scope=None):
         context._require_live()
         with self._authority._lock:
             self._authority._require_operation_current(
-                context._requirement, _storage_session=_storage_session
+                context._requirement, _storage_session=_storage_session, _transaction_scope=_transaction_scope
             )
         _revalidate_exact_provider_runtime_route(
             runtime_snapshot=context._requirement.generation,
@@ -642,11 +640,11 @@ class RemoteCatalogDiscovery:
                     self._authority._require_current(
                         requirement,
                         _runtime_observation=runtime_observation,
-                        _storage_session=storage,
+                        _storage_session=storage, _transaction_scope=scope,
                     )
                     self._reserve_command(storage, command, fields["record"])
                 if context is not None:
-                    self._require_current(context, _storage_session=storage)
+                    self._require_current(context, _storage_session=storage, _transaction_scope=scope)
                     if fields["expected"].record != context._record:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
@@ -655,7 +653,7 @@ class RemoteCatalogDiscovery:
                     self._authority._require_current(
                         requirement,
                         _runtime_observation=runtime_observation,
-                        _storage_session=storage,
+                        _storage_session=storage, _transaction_scope=scope,
                     )
                 if context is not None:
                     context._require_live()

@@ -584,6 +584,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "context.py",
                 "credentials.py",
                 "discovery.py",
+                "outcomes.py",
                 "recipient_review.py",
                 "runtime_observation.py",
                 "sources.py",

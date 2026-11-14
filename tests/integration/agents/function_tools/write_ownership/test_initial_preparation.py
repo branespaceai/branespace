@@ -4,6 +4,7 @@ import unittest
 from contextlib import contextmanager
 from functools import wraps
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation import initial
 from branespace.app.services.agents.tools.preparation.profile import (
@@ -24,6 +25,111 @@ def _initial_observation():
     from branespace.app.services.agents.runs.function_tools.preparation import initial_observation
 
     return initial_observation
+
+
+class WebInitialTurnPreparationTests(unittest.TestCase):
+    def setUp(self):
+        from tests.integration.agents.function_tool_preparation.submissions import test_submission
+
+        self.fixture = test_submission
+        self.case = test_submission.FunctionToolSubmissionTests("runTest")
+        self.addCleanup(self.case.doCleanups)
+        self.case.setUp()
+        self.roles, _ = self.case.web_roles()
+        authority = test_submission.FunctionToolProfileAuthority(
+            profile=self.roles.profile, computer=self.roles.computer)
+        self.addCleanup(authority.close)
+        review = authority.inspect()
+        authority.authorize_all(
+            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+            expected_preset_revision=review.preset_revision,
+            idempotency_key=str(uuid4()), command_origin="local.http",
+        )
+        _, self.turn = self.case.submit_web(self.roles)
+        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+            self.jobs_before = tuple(job.id for job in session.runtime.list_jobs())
+
+    def prepare(self):
+        prepare, lease = initial._prepare_initial_consent, ConnectionOwner.lease
+        captured, active, acquisitions = [], [], []
+
+        def observe(**inputs):
+            captured.append(inputs)
+            active.append(True)
+            try:
+                return prepare(**inputs)
+            finally:
+                active.pop()
+
+        @contextmanager
+        @wraps(lease)
+        def counted(owner, *args, **kwargs):
+            if active:
+                acquisitions.append(owner)
+            with lease(owner, *args, **kwargs) as connection:
+                yield connection
+
+        _, request, _ = self.fixture.consent_fixture.payloads(self.turn.execution_profile)
+        with (patch.object(initial, "_prepare_initial_consent", observe),
+              patch.object(ConnectionOwner, "lease", counted)):
+            result = self.fixture.prepare_function_tool_web_turn(
+                roles=self.roles, claimed=self.turn,
+                computer_predicates=request["computer_predicates"],
+            )
+        self.assertEqual(len(captured), 1)
+        return result, captured[0], acquisitions
+
+    def test_web_initial_metadata_and_final_turn_check_share_one_writer(self):
+        prepared, _, acquisitions = self.prepare()
+        self.assertEqual(len(acquisitions), 1)
+        self.assertEqual(prepared.prepare_result.plan.payload["command_origin"], "local.http")
+        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
+            self.assertEqual(session.turns.get(self.turn.turn_id), self.turn)
+
+    def test_web_initial_writer_reads_committed_cancellation(self):
+        _, inputs, _ = self.prepare()
+        self.case.sessions.cancel_turn(
+            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
+            command_origin="local.cli", authority_scope=f"app_home:{self.case.sessions.app_home}",
+            idempotency_key=str(uuid4()),
+        )
+        with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
+            initial._prepare_initial_consent(**inputs)
+
+    def test_web_initial_writer_withholds_result_after_failed_cleanup(self):
+        _, inputs, _ = self.prepare()
+        lease, reached = ConnectionOwner.lease, []
+
+        @contextmanager
+        @wraps(lease)
+        def fail_cleanup(owner, *args, **kwargs):
+            with lease(owner, *args, **kwargs) as connection:
+                yield connection
+            reached.append(True)
+            raise RuntimeError("synthetic writer cleanup failure")
+
+        with (patch.object(ConnectionOwner, "lease", fail_cleanup),
+              self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            initial._prepare_initial_consent(**inputs)
+        self.assertEqual(reached, [True])
+
+    def test_custom_web_materializer_keeps_ordinary_preparation(self):
+        _, inputs, _ = self.prepare()
+        body, joined = initial._prepare_initial_consent_in_storage, []
+
+        def observe(**arguments):
+            joined.append(arguments["_storage_session"] is not None)
+            return body(**arguments)
+
+        def refuse(**arguments):
+            raise ValueError("synthetic custom construction refusal")
+
+        with (patch.object(initial, "_prepare_initial_consent_in_storage", observe),
+              patch.object(initial, "prepare_function_tool_construction", refuse),
+              self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
+            initial._prepare_initial_consent(**inputs)
+        self.assertEqual(joined, [False])
 
 
 class InitialPreparationOwnerTests(unittest.TestCase):
@@ -61,9 +167,9 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         self.assertEqual(len(captured), 1)
         return captured[0], acquisitions
 
-    def test_initial_preparation_uses_one_read_owner_without_dispatch(self):
+    def test_initial_preparation_joins_final_currentness_to_its_turn_writer(self):
         _, acquisitions = self.capture()
-        self.assertEqual(len(acquisitions), 1)
+        self.assertEqual(len(acquisitions), 2)  # Metadata read, then fresh turn writer.
         self.assertEqual(self.case.source.requests(), [])
         self.assertFalse(self.case.source.computer_calls.exists())
         with self.case.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -163,6 +269,7 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         import sys
 
         inputs, _ = self.capture()
+        inputs.pop("_expected_unbound_turn")  # Exercise standalone read-only preparation.
         code = initial._prepare_initial_consent_in_storage.__code__
         reached = []
 

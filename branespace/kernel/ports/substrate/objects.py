@@ -82,3 +82,15 @@ class StructuredContentBatchStore(Protocol):
     def read_batch(
         self, requests: tuple[StructuredContentReadRequest, ...], *, max_bytes: int
     ) -> Iterator[StructuredContentReadResult] | None: ...
+
+    def read_set(
+        self, requests: tuple[StructuredContentReadRequest, ...], *, max_bytes: int
+    ) -> tuple[StructuredContentReadResult, ...] | None:
+        """Eager facts from one reader/writer, bounded to 512 selectors/64 KiB each.
+
+        All selectors must be authorized before acquisition. The complete set is
+        read and verified before return; no cursor, callbacks or deferred reads
+        escape. Its owning host stage discards the values before leaving scope.
+        This does not change the lazy read_batch contract or release authority.
+        """
+        ...

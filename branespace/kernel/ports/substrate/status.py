@@ -33,6 +33,10 @@ class OperationalFailureStore(Protocol):
 
     def active_count(self) -> int: ...
 
+    def projection_revision(self) -> int:
+        """Canonical event sequence for consistent read-only projection pages."""
+        ...
+
     def list_active(
         self, *, limit: int = 50, after: str = ""
     ) -> tuple[OperationalFailure, ...]: ...

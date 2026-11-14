@@ -499,12 +499,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         </div>
       </Show>
       <header class="product-toolbar br-frosted">
-        <div class="product-brand" aria-label="Branespace">
+        <div class="product-brand" role="img" aria-label="Branespace">
           <BraneMark class="product-brand__mark" />
-          <span class="product-brand__copy">
-            <strong>branespace</strong>
-            <small>modular intelligence</small>
-          </span>
         </div>
 
         <nav
@@ -518,6 +514,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
 
         <div class="product-toolbar__actions">
           <DeclaredModuleHost
+            menuOpen={systemMenuOpen()}
             indexing={indexing}
             moduleRequest={declaredModuleRequest()}
             onModuleRequestUnavailable={() => { setModuleNavigationUnavailable(true); returnFromDeclaredModuleSettings(); }}

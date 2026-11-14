@@ -29,6 +29,7 @@ interface OpenModule {
 
 export function DeclaredModuleHost(props: {
   indexing?: IndexingController;
+  menuOpen?: boolean;
   /** Render only the menu entries inside the dropdown's disposable portal. */
   renderMenu: (items: () => JSX.Element, empty: () => boolean) => JSX.Element;
   moduleRequest?: DeclaredModuleOpenRequest;
@@ -54,6 +55,8 @@ export function DeclaredModuleHost(props: {
   const [channelCatalog, setChannelCatalog] = createSignal<ChannelSetupCatalog>();
   const [channelsLoading, setChannelsLoading] = createSignal(false);
   let previousModuleRequestId = 0;
+  const observing = createMemo(() => props.menuOpen !== false || opened() !== undefined ||
+    (props.moduleRequest?.id ?? 0) > previousModuleRequestId);
   const installedViews = createInstalledViewLifecycle({
     pluginViews: () => props.pluginViews, domainRecords: () => props.domainRecords,
     safeMode: () => props.safeMode, onRecordsChanged: () => {},
@@ -62,7 +65,11 @@ export function DeclaredModuleHost(props: {
   createEffect(() => {
     props.pluginViews;
     inventoryCoordinate();
-    untrack(() => { installedViews.operationsChanged(); void installedViews.refreshCatalog(); });
+    const observe = observing();
+    untrack(() => {
+      installedViews.operationsChanged();
+      if (observe) void installedViews.refreshCatalog();
+    });
   });
   onCleanup(() => installedViews.dispose());
   const inventoryCoordinate = createMemo(() => JSON.stringify([
@@ -89,6 +96,7 @@ export function DeclaredModuleHost(props: {
     )) : []);
 
   createEffect(() => {
+    if (!observing()) return;
     inventoryCoordinate();
     const operations = props.channels;
     const controller = new AbortController();
@@ -105,6 +113,7 @@ export function DeclaredModuleHost(props: {
   });
 
   createEffect(() => {
+    if (!observing()) return;
     inventoryCoordinate();
     const controller = new AbortController();
     const execution = moduleDeadline(controller.signal);

@@ -140,18 +140,21 @@ class PostgreSQLPersonalCoreStorageBootstrap:
         # Supported personal processes are excluded by their common home owner.
         # This lock also serializes native initialization/maintenance; it is not
         # the managed deployment's separate drain and transaction barrier.
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, self._operator.namespace),
-        ):
-            _require_personal_namespace(connection)
-            self._require_history(connection, before.identity)
-            require_maintenance_privileges(connection, self._runtime)
-            count = _maintain_selection(
-                connection, before=before, after=after, migration_digest=migration_digest
-            )
-            grant_runtime_access(connection, self._runtime)
-        return count
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
+
+        with fence_local_storage_mutation(before.identity):
+            with (
+                open_connection(self._operator) as connection,
+                _initialization_lock(connection, self._operator.namespace),
+            ):
+                _require_personal_namespace(connection)
+                self._require_history(connection, before.identity)
+                require_maintenance_privileges(connection, self._runtime)
+                count = _maintain_selection(
+                    connection, before=before, after=after, migration_digest=migration_digest
+                )
+                grant_runtime_access(connection, self._runtime)
+            return count
 
 
 def backup_for_update(operator, runtime, revision, scope, *, expected_history=None):
@@ -195,27 +198,32 @@ class PostgreSQLPersonalCoreBackup:
         self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
-        from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryStore
-        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-        from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+        from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        if (
-            type(enrollment) is not CoreAnchorEnrollment
-            or enrollment.identity != self._revision.identity
-        ):
-            raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, self._operator.namespace),
-        ):
-            _require_personal_namespace(connection)
-            transactions = PostgreSQLUnitOfWork(connection)
-            with transactions.transaction() as scope:
-                require_selected_revision(connection, self._revision, migrations=self._migrations)
-                require_maintenance_privileges(connection, self._runtime)
-                return PostgreSQLHistoryStore(connection, transactions).enroll_anchor(
-                    enrollment, scope=scope
-                )
+        with fence_local_storage_mutation(self._revision.identity):
+            from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryStore
+            from branespace.data_layer.postgresql.transactions.unit_of_work import (
+                PostgreSQLUnitOfWork,
+            )
+            from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+
+            if (
+                type(enrollment) is not CoreAnchorEnrollment
+                or enrollment.identity != self._revision.identity
+            ):
+                raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
+            with (
+                open_connection(self._operator) as connection,
+                _initialization_lock(connection, self._operator.namespace),
+            ):
+                _require_personal_namespace(connection)
+                transactions = PostgreSQLUnitOfWork(connection)
+                with transactions.transaction() as scope:
+                    require_selected_revision(connection, self._revision, migrations=self._migrations)
+                    require_maintenance_privileges(connection, self._runtime)
+                    return PostgreSQLHistoryStore(connection, transactions).enroll_anchor(
+                        enrollment, scope=scope
+                    )
 
     def capture(self, *, expected_history, native_tool_directory, archive_path, boundary=None):
         return self._capture(expected_history, native_tool_directory, archive_path, boundary)

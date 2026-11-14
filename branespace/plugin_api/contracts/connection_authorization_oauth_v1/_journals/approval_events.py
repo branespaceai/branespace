@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from .._authorization.ceremony_approvals import CEREMONY_MAX_BYTES, OAuthCeremonyApproval
-from .._discovery.approvals import OAuthMetadataDiscoveryApproval
-from .._protocol.values import OAuthContractValidationError, bounded_value, identity, record
+from .._discovery.approvals import OAuthMetadataDiscoveryApproval, _transition_payload
+from .._protocol.values import (
+    OAuthContractValidationError,
+    bounded_value,
+    identity,
+    record,
+    value_digest,
+)
 
 APPROVAL_EVENT_SOURCE = "kernel.connection_authorizations.oauth"
 APPROVAL_TRANSITIONED_EVENT = "kernel.connection_authorization.oauth.approval.transitioned"
@@ -107,8 +113,12 @@ def replay_approval_event(current, event_type, payload):
         if incoming.payload["state"] != "prepared" or incoming.payload["revision"] != 1:
             _invalid()
     else:
-        expected = current.transition(
-            expected=current,
+        # Incoming already passed the complete concrete review validator above.
+        # Derive the legal successor with the same transition rule and compare
+        # every field, without validating an identical second copy of its large
+        # nested discovery/registration evidence. Nothing survives this replay.
+        expected = _transition_payload(
+            current, current,
             successor=value["to_state"],
             presenter_proof_digest=(
                 value["presenter_proof_digest"]
@@ -116,7 +126,13 @@ def replay_approval_event(current, event_type, payload):
                 else None
             ),
         )
-        if expected != incoming:
+        expected = bounded_value(
+            expected,
+            maximum_bytes=CEREMONY_MAX_BYTES if approval_type is OAuthCeremonyApproval else 32768,
+        )
+        # Canonical equality also distinguishes booleans from integers in the
+        # predecessor; ordinary Python container equality would conflate them.
+        if value_digest(incoming.payload["schema_id"], expected) != value["record_digest"]:
             _invalid()
     return incoming
 

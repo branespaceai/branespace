@@ -285,6 +285,11 @@ export class FunctionToolProfileControls {
     } catch (error) {
       if (revision === this.#revision && !this.#disposed) {
         if (error instanceof FunctionToolProfileToolsChangedError) this.profileToolsChanged();
+        else if (error instanceof FunctionToolCatalogReadinessError && error.state === "expired") {
+          // Send already refreshes expired catalogs. This read adds no warning,
+          // requests or readiness, and cannot replace an earlier actionable failure.
+          this.presentAttention();
+        }
         else if (revealDetails) this.showFailure("Permissions could not be checked. Refresh or review access before sending.", true);
         else this.presentAttention();
       }
@@ -410,10 +415,11 @@ export class FunctionToolProfileControls {
       this.#request = request;
       await waitForRequest(this.operations.refreshFunctionToolCatalogs({
         presetId: selection.presetId, expectedRevision: selection.presetRevision, signal: request.signal,
+        ...(forRun && !this.#failure ? { reuseRecentReadiness: true } : {}),
       }), request.signal);
       if (!current()) return;
-      // Catalog readiness rejects changed definitions. A still-current composer
-      // observation needs no second GET: Run admission enforces the live grants.
+      // Core admission rejects changed definitions and enforces live grants.
+      // A still-current composer observation needs no second permission GET.
       // Keep its original expiry; this is not a renewed permission observation.
       if (reviewedUntil > performance.now() && JSON.stringify(this.selection) === JSON.stringify(captured)) {
         this.#readyUntil = reviewedUntil;

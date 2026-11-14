@@ -27,7 +27,6 @@ interface SpatialNeighborhoodOptions {
   readonly abortSignal: AbortSignal;
   readonly isActive: () => boolean;
   readonly isDisposed: () => boolean;
-  readonly isProfileLoading: () => boolean;
   readonly getSession: () => AgentSessionView | undefined;
   readonly request: (deadlineMs: number) => BoundedRequest;
   readonly onChange: () => void;
@@ -168,20 +167,6 @@ export class SpatialNeighborhoodController {
     }
     if (this.options.candidateGeneration.isAvailable() &&
       this.#queryKey !== undefined && this.#queryKey === spatialQueryKey(view)) return;
-    // Required run-profile initialization and its Core catalog reads own the
-    // startup path. Defer this optional projection until they settle so the
-    // one ADR-140 provider attempt is not spent contending with cold startup
-    // work. finishProfileLoading() starts the still-current exact query.
-    if (this.options.isProfileLoading()) {
-      if (
-        typeof query === "function" && this.options.isActive() && !this.isDisposed() &&
-        view.turns.length > 0
-      ) {
-        this.#freshness = "refreshing";
-        this.options.onChange();
-      }
-      return;
-    }
     if (
       typeof query !== "function" ||
       this.isDisposed() ||

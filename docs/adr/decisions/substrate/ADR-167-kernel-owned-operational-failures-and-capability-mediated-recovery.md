@@ -6,69 +6,51 @@ Date: 2026-09-17
 
 Accepted
 
+Amended with owner approval 2026-11-10: a verified current projection remains
+readable alongside incomplete historical reporting. Explicit audited acceptance
+of that exact coverage gap may restore current status, without claiming recovery
+of missing facts or resolving any operation. New gaps require a new decision.
+
 Clarified 2026-11-04 with ADR-175: an exact invocation's already captured Core
 history identifies its reporting destination; constructing a reporter grants no
 effect authority and needs no fresh read when no prior episode can be resolved.
 Each later failure write admits that exact history. Recovery still captures the
 prior episode before execution and compares its revision when resolving it.
 
-Accepted on 2026-09-17 after the owner approved the revised global kernel
-envelope and explicitly authorized implementation.
-
-In-place amended on 2026-09-22, with ADR-161, after the owner authorized explicit
-retirement and rebuilding of an unfinished index while preserving failed-attempt
-history and disclosing possible repeated embedding calls.
-
-In-place amended with owner approval on 2026-09-25 for contract-owned recovery,
-and on 2026-09-28 to separate restored host-local read-only query availability
-from historical uncertainty. ADR-156 records the query boundary; uncertain
-operation receipts retain their original meaning and grant no replay authority.
-
-Clarified on 2026-09-27: incomplete reporting may recover from exact operation
-custody and atomic owner reconciliation; anonymous evidence of lost reporting
-cannot be cleared by an unrelated successful receipt.
-
-Clarified with ADR-161's owner-approved 2026-09-27 amendment: exact current
-non-dispatch closure may preserve proved earlier completed effects. Missing proof
-or any unresolved effect still forbids automatic successors and replay.
-
-Clarified on 2026-09-27 with owner approval: provider-independent Normal/Alternate
-status and contract-owned recovery are mandatory boundaries for the kernel,
-operational-status backend, and every presentation surface.
+Owner-approved history: accepted 2026-09-17; amended with ADR-161 on 2026-09-22
+for explicit unfinished-index retirement/rebuilding, preserving failed attempts
+and disclosing repeated embedding calls; amended 2026-09-25 for contract-owned
+recovery and 2026-09-28 for host-local query availability distinct from historical
+uncertainty. ADR-156 owns that query boundary; receipts grant no replay authority.
+On 2026-09-27, clarified exact-custody reporting reconciliation, mandatory provider
+independence, and ADR-161's exact non-dispatch closure preserving proved completed
+effects. Unrelated success cannot clear lost reports; missing proof or unresolved
+effects forbid automatic successors and replay. The rules below retain these choices.
 
 Amends: ADR-004, ADR-156, ADR-161
 
-Builds on ADR-001, ADR-002, ADR-010, ADR-016, ADR-023, ADR-034, ADR-040,
-ADR-118, ADR-139, ADR-156, ADR-159, and ADR-160.
+Builds on ADR-001, ADR-002, ADR-010, ADR-016, ADR-023, ADR-034, ADR-040, ADR-118, ADR-139, ADR-156, ADR-159, ADR-160.
 
 ## Context
 
-Failed relevance maintenance and uncertain OAuth/MCP operations need the same
-durable, inspectable account of what limits the node. A plugin can report a
-known failure, throw an ordinary exception, or return invalid data. Separate
-feature notices cannot provide one reliable active list across restarts, while
-a universal repair engine would duplicate execution and settlement ownership.
-
-The admission gate is met. These independent consumers require shared identity,
-canonical observation/resolution facts, recovery references, and concurrency
-rules. Federating existing views, adding this small shared lifecycle, and
-deferring it have materially different persistence and authority semantics.
-ADR-139 owns diagnostic meaning and ADR-161 owns relevance maintenance; neither
-can honestly be expanded into this cross-domain lifecycle as a clarification.
-The choice is independent of a provider, endpoint, surface, or rollout. The
-kernel owns the common lifecycle; existing operation owners retain execution.
+Relevance maintenance and uncertain OAuth/MCP operations need one durable,
+inspectable account across restarts, including declared failures, exceptions and
+invalid output. Separate notices lack common identity; a universal repair engine
+would duplicate execution ownership. These independent consumers justify shared
+observation/resolution facts, recovery references and concurrency rules. ADR-139's
+diagnostic meaning and ADR-161's maintenance ownership cannot absorb this boundary
+as clarification. The kernel owns the common lifecycle; operation owners retain
+execution, independently of providers, endpoints, surfaces and rollout.
 
 ## Decision
 
-The kernel owns one operational-failure service over existing branes, events,
-and typed relations. Its public model is a bounded list of active failures.
-The shared problem lifecycle is only **unresolved -> resolved**. Recovery
-progress and uncertainty refer to existing operation evidence; they are not a
-second execution state machine, scheduler, retry loop, or operation ledger.
+The kernel owns one operational-failure service over branes, events and typed
+relations, presenting a bounded active list. Its lifecycle is **unresolved -> resolved**.
+Recovery progress and uncertainty reference existing evidence; they are not a second
+execution state machine, scheduler, retry loop, or operation ledger.
 
-Preserve unaffected work first, constrain the affected operation, then explain
-its limitation and available choices. A required dependency remains unavailable;
-continuation never substitutes success or bypasses integrity or policy checks.
+Preserve unaffected work, constrain the affected operation and explain its choices.
+Continuation never substitutes success or bypasses a required dependency or policy.
 
 ### Facts, Identity, And Observation
 
@@ -97,7 +79,7 @@ unknown outcome even when a plugin does not cooperate. A propagated failure
 must not create duplicate episodes for the same original evidence.
 
 Reporting failure cannot mask the original result or block unrelated work.
-Missing observation publication or incomplete reconciliation withholds Normal.
+Pending publication or incomplete reconciliation withholds complete current status.
 Narrow startup reconciliation may observe admitted existing failure facts
 idempotently; status reads never execute it or invoke a provider. This introduces
 no generic event subscriber, private-ledger importer, or health scanner.
@@ -110,7 +92,24 @@ atomically preserve the operation's conservative outcome and publish any require
 observation before reporting can be complete. It cannot recover a lost result by
 repeating execution. A status snapshot spanning a reporting transition cannot
 claim completeness from an earlier view. Anonymous evidence of missing reports
-remains incomplete unless its original missing facts can be proved recovered.
+remains historically incomplete unless its original facts can be proved recovered.
+An optional pre-execution recovery lookup loses no observation and must not create
+a reporting gap. A missing reporter withholds completeness only after its owner
+supplies an actual failed or uncertain result. Actual reporting failures retain
+bounded host diagnostics, safe operation references and a fresh gap identity, never private content
+or authority to execute; existing operation custody still owns reconciliation.
+
+The local operator may explicitly acknowledge irrecoverable historical coverage
+loss after the reporting owner audits canonical status and admits existing owner
+reconciliation gates. A canonical brane/event binds the decision to the exact gap,
+selected history and operator. It does not delete the negative evidence, count as
+recovered observation proof, resolve failures, settle unknown effects or replay
+work. Duplicate acknowledgement is idempotent; stale history, a changed gap or
+pending reconciliation refuses it. A newer concurrent gap remains unacknowledged.
+The current list remains readable with a separate coverage notice before and
+after acknowledgement; acknowledgement permits Normal only for an otherwise
+verified empty current list. The historical limitation remains inspectable.
+Unreadable, corrupt or pending current state still cannot become healthy-empty.
 
 ### Recovery References And Authority
 
@@ -268,8 +267,9 @@ identity supplies no recovery proof.
 **Normal** means no unresolved observed operational failures, with a complete
 current projection. It is not a certification of every installed plugin or an
 assertion of proactive health testing. **Alternate** means at least one such
-failure remains active. A failed or incomplete status read shows **Status
-unavailable**, never Normal. Ordinary queued work or deliberately unconfigured
+failure remains active. A failed current-status read shows **Status unavailable**,
+never Normal. Unacknowledged historical coverage loss shows **Report incomplete**
+alongside the verified current list. Ordinary queued work or deliberately unconfigured
 optional functionality is not by itself an operational failure.
 
 Surfaces show safe host-authored explanations and specific admitted actions.
@@ -286,21 +286,15 @@ guarantee, and does not change event-bus fail-fast or Core integrity semantics.
 
 ## Alternatives
 
-- Federate feature status views: fewer shared facts, but no common durable
-  episode identity, recovery history, or revision fence across independent
-  consumers.
-- Keep a process-local array: simple until restart or competing commands lose
-  unresolved truth and dispatch ownership.
-- Add a universal recovery engine: duplicates existing execution state and
-  risks treating diagnostic labels as authority to retry uncertain effects.
-- Defer: preserves separate notices and leaves uncooperative plugin failures
-  without the requested common inspectable envelope.
+- Federate views: fewer shared facts, but no common durable episode/recovery fence.
+- Process-local state: restart or competing commands lose truth and ownership.
+- Universal repair: duplicates execution and risks replaying uncertain effects.
+- Defer: preserves fragmented notices and misses uncooperative-plugin failures.
+- Permanently block the list after anonymous loss: hides verified failures indefinitely.
+  Audited acknowledgement retains the limitation; it cannot reconstruct missing facts.
 
 ## Consequences
 
-The user sees one small list while operation owners keep their specialized
-proof, execution, and uncertainty rules. Events preserve history and projection
-replay without a competing durable object store. Incomplete observation remains
-visible rather than producing false assurance. Some failures can remain active
-indefinitely when their owner cannot prove resolution; neither dismissal nor
-plugin disablement fabricates that proof.
+One list preserves owner proof, execution and uncertainty. Events permit rebuilding
+without a competing durable store. Incomplete coverage remains visible; failures can
+persist indefinitely. Dismissal and plugin disablement cannot fabricate resolution.

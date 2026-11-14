@@ -669,6 +669,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             for changed in (
                 replace(second, _cutoff_ns=0),
                 replace(second, _operation_id=str(uuid4())),
+                replace(second, _review_destination="https://changed.invalid/"),
             ):
                 with self.subTest(cutoff=changed._cutoff_ns):
                     read.reset_mock()

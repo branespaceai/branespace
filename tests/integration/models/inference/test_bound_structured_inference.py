@@ -77,6 +77,43 @@ def _complete(value=_VALUE):
 
 
 class BoundStructuredInferenceTests(unittest.TestCase):
+    def test_joined_provider_entry_reads_after_claim_and_denies_revocation_or_read_failure(self):
+        for revoked in (True, False):
+            with self.subTest(revoked=revoked), tempfile.TemporaryDirectory() as directory:
+                fixture, runtime = _structured_fixture(self, Path(directory))
+                called = []
+                runtime = _runtime_with_model_handler(runtime, lambda _, called=called: called.append(True))
+                transaction = bound.model_invocation_events._model_fact_transaction
+                writer_sessions, readers = [], []
+
+                @contextmanager
+                def claim(current, transaction=transaction, writer_sessions=writer_sessions,
+                          revoked=revoked, fixture=fixture):
+                    with transaction(current) as values:
+                        writer_sessions.append(values[0])
+                        yield values
+                    if revoked:
+                        _revoke(fixture)
+
+                def parent(session, readers=readers, writer_sessions=writer_sessions,
+                           revoked=revoked):
+                    session.require_coherent_read()
+                    readers.append(session)
+                    self.assertEqual(len(writer_sessions), 1)
+                    self.assertIsNot(session, writer_sessions[0])
+                    if not revoked:
+                        raise OSError("fixture current read failed")
+
+                with (
+                    patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                    patch.object(bound.model_invocation_events, "_model_fact_transaction", claim),
+                ):
+                    result = _invoke(fixture, pre_provider_read_revalidation=parent)
+                self.assertEqual(result.invocation_state, "authority_denied" if revoked else "unavailable")
+                self.assertEqual(len(readers), 1)
+                self.assertEqual(called, [])
+                self.assertEqual(len(_model_events(fixture)), 1)
+
     def test_host_reserved_invocation_identity_reaches_the_actual_model_events(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture, runtime = _structured_fixture(self, Path(directory))

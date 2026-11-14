@@ -101,5 +101,6 @@ export function bindSkillMentions(goal: HTMLTextAreaElement, operations: Pick<Sk
     }
   }, { signal, capture: true });
   signal.addEventListener("abort", () => list.remove(), { once: true });
-  void refresh();
+  // Restored views mount while hidden. Fetch only when their composer receives
+  // focus, so inactive conversations do not contend with the selected view.
 }

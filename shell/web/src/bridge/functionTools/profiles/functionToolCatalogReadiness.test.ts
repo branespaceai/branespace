@@ -48,6 +48,110 @@ function bridge() {
 }
 
 describe("explicit saved Profile catalog preflight", () => {
+  test("a warm Send reuses only its last successful check without extending its lifetime or polling", async () => {
+    vi.useFakeTimers();
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const send = { ...request, reuseRecentReadiness: true };
+    await operations.refreshFunctionToolCatalogs(send);
+    expect(client.get).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await operations.refreshFunctionToolCatalogs(send);
+    expect(client.get).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(client.get).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+    await operations.refreshFunctionToolCatalogs(send);
+    expect(client.get).toHaveBeenCalledTimes(6);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test.each(["wall forward", "wall backward", "monotonic", "catalog margin"])(
+    "Send readiness is bounded by %s", async (change) => {
+      vi.useFakeTimers();
+      const { operations, client, state } = bridge();
+      state.latest = operation({ expires_at_epoch_ms: Date.now() + (change === "catalog margin" ? 70_000 : 300_000) });
+      const send = { ...request, reuseRecentReadiness: true };
+      await operations.refreshFunctionToolCatalogs(send);
+      client.get.mockClear();
+      if (change === "wall forward") vi.setSystemTime(Date.now() + 240_000);
+      else if (change === "wall backward") vi.setSystemTime(Date.now() - 1);
+      else await vi.advanceTimersByTimeAsync(change === "catalog margin" ? 10_000 : 60_000);
+      await operations.refreshFunctionToolCatalogs(send);
+      expect(client.get).toHaveBeenCalled();
+    },
+  );
+
+  test("an explicit refresh always checks again and a refusal clears a previous Send hint", async () => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const send = { ...request, reuseRecentReadiness: true };
+    await operations.refreshFunctionToolCatalogs(send);
+    state.latest = operation({ status: "dispatch_started", dispatch_status: "unknown", expires_at_epoch_ms: null });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    client.get.mockClear();
+    await expect(operations.refreshFunctionToolCatalogs(send)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.get).toHaveBeenCalled();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("slow preparation consumes the Send hint lifetime before it is published", async () => {
+    vi.useFakeTimers();
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const original = client.get.getMockImplementation()!;
+    client.get.mockImplementationOnce(async (path) => {
+      await new Promise((resolve) => setTimeout(resolve, 50_000));
+      return original(path);
+    });
+    const send = { ...request, reuseRecentReadiness: true };
+    const first = operations.refreshFunctionToolCatalogs(send);
+    await vi.advanceTimersByTimeAsync(50_000);
+    await first;
+    client.get.mockClear();
+    await operations.refreshFunctionToolCatalogs(send);
+    expect(client.get).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await operations.refreshFunctionToolCatalogs(send);
+    expect(client.get).toHaveBeenCalledTimes(3);
+  });
+
+  test.each(["presenter", "revision", "profile"])("a changed %s cannot reuse the Send hint", async (change) => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const send = { ...request, reuseRecentReadiness: true };
+    await operations.refreshFunctionToolCatalogs(send);
+    client.get.mockClear();
+    if (change === "presenter") state.presenter = UUID("b");
+    else if (change === "revision") send.expectedRevision = `rev_${"d".repeat(32)}`;
+    else send.presetId = `preset_${"b".repeat(32)}`;
+    await operations.refreshFunctionToolCatalogs(send).catch(() => undefined);
+    expect(client.get).toHaveBeenCalled();
+  });
+
+  test("a Send waits for an explicit in-flight check instead of using earlier readiness", async () => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const send = { ...request, reuseRecentReadiness: true };
+    await operations.refreshFunctionToolCatalogs(send);
+    const original = client.get.getMockImplementation()!;
+    let release!: () => void;
+    client.get.mockImplementationOnce(async (path) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return original(path);
+    });
+    const explicit = operations.refreshFunctionToolCatalogs(request);
+    await Promise.resolve(); await Promise.resolve();
+    const settled = vi.fn();
+    const pending = operations.refreshFunctionToolCatalogs(send).then(settled);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    release();
+    await Promise.all([explicit, pending]);
+    expect(settled).toHaveBeenCalledOnce();
+    expect(client.get).toHaveBeenCalledTimes(6);
+  });
+
   test("uncertain sign-in renewal is recoverable without inventing an unknown catalog dispatch", async () => {
     const { operations, client } = bridge();
     client.post.mockRejectedValueOnce(new ApiClientError("private detail", "http", 503, "remote_catalog_oauth_recovery_required"));

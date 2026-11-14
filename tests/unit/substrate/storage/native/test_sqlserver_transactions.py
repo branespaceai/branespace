@@ -68,7 +68,7 @@ class SQLServerConnectionSetupTests(unittest.TestCase):
 
         native = SQLServerConnection(SimpleNamespace(), SimpleNamespace())
         lease = ConnectionLease(None, SimpleNamespace(thread=get_ident()),
-                                SimpleNamespace(connection=native))
+                                SimpleNamespace(connection=native, observation_exposed=False))
         connection = LeaseConnection(lease)
         transactions = SQLServerUnitOfWork(connection)
         journal = SQLServerAuthorizationCeremonyStore(

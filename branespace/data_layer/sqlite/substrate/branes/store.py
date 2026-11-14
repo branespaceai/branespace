@@ -50,6 +50,14 @@ class SQLiteBraneStore:
             raise BraneValidationError("brane could not be persisted.") from exc
         return brane_from_row(row)
 
+    def get_branes(self, brane_ids):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_branes
+
+        if getattr(self.get_brane, "__func__", None) is not _SCALAR_BRANE_READ:
+            return tuple(self.get_brane(identity) for identity in brane_ids)
+        return read_exact_branes(self._connection, brane_ids, dialect="sqlite",
+                                decode=brane_from_row)
+
     def get_brane(self, brane_id: str) -> Brane | None:
         row = self._connection.execute(
             """
@@ -157,3 +165,6 @@ def brane_from_row(row: sqlite3.Row) -> Brane:
         source_event_id=row["source_event_id"],
         created_at=row["created_at"],
     )
+
+
+_SCALAR_BRANE_READ = SQLiteBraneStore.get_brane

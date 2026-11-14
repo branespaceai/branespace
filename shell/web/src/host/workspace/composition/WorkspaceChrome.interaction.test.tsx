@@ -443,7 +443,7 @@ describe("Shell contribution workspace", () => {
       await flushMicrotasks();
       const archive = Array.from(
         openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-      ).find((button) => button.textContent?.trim() === "Archive");
+      ).find((button) => button.getAttribute("aria-label")?.startsWith("Archive "));
 
       activateMenuItem(archive);
       await vi.waitFor(() => expect(queryButton(document.body, "Archive conversation")).toBeDefined());
@@ -907,7 +907,7 @@ describe("Shell contribution workspace", () => {
     const archivePanel = openSessionOptions(tabsMount, 7).panel;
     const archive = Array.from(
       archivePanel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ).find((button) => button.textContent?.trim() === "Archive");
+    ).find((button) => button.getAttribute("aria-label")?.startsWith("Archive "));
     activateMenuItem(archive);
     const confirmation = await waitForElement<HTMLElement>(document.body, '.workspace-session-action-dialog[role="alertdialog"]');
     queryButton(confirmation, "Archive conversation")?.click();

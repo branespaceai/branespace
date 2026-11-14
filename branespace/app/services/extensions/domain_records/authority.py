@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,7 +49,7 @@ class DomainRecordAuthorityConflict(ValueError):
 class CoreLocalRecordStorage:
     """Captured personal record authority; a caller cannot select a different owner."""
 
-    def __init__(self, home, *, provider=None, expected_history=None):
+    def __init__(self, home, *, provider=None, expected_history=None, storage_session=None):
         self.home = resolve_home(home)
         self._owner = None
         self._closed = self._acknowledged = False
@@ -58,7 +58,11 @@ class CoreLocalRecordStorage:
                 self._owner = select_core_storage(self.home)
                 provider = self._owner.conversation_storage()
             self.provider = provider
-            with self.provider.session(readonly=True) as session, session.read_snapshot():
+            with (
+                self.provider.session(readonly=True) if storage_session is None
+                else nullcontext(storage_session)
+            ) as session, (session.read_snapshot() if storage_session is None else nullcontext()):
+                session.require_coherent_read()
                 self.history = session.history.require_current(
                     session.admitted_history if expected_history is None else expected_history
                 )

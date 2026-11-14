@@ -6,6 +6,22 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_bounded_preparation_reuse_preserves_fresh_effect_boundaries(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        for number in ("071", "159", "160", "161", "162", "175"):
+            self.assertIn("2026-11-12", records[number])
+        for clause in (
+            "ten seconds from read start", "no overlapping writer",
+            "fence publication through commit/rollback settlement",
+            "Undeclared mutations and unknown outcomes invalidate all observations",
+            "Stored cancellation is read in each stage's own observation",
+            "model-request claim", "Ambiguous allocation provenance prevents retention",
+        ):
+            self.assertIn(clause, " ".join(records[number] for number in ("175", "159", "071")))
+        for clause in ("two seconds from read start", "Proof consumption",
+                       "No cached answer grants proof, session or effect authority"):
+            self.assertIn(clause, records["162"])
+
     def test_memory_coordination_is_not_an_independent_database(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

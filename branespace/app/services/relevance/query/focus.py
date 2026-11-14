@@ -68,13 +68,19 @@ def read_completed_relevance_focus(
     focus_turn_id: str | None,
     storage_provider,
     expected_history=None,
+    source_storage=None,
 ) -> RelevanceCompletedFocus:
     """Seal all retained message membership without loading its text into a request."""
 
     try:
-        count, revision, feedback_revision = _read_focus_values(
-            storage_provider, expected_history, focus_session_id,
-        )
+        if source_storage is not None:
+            if source_storage.history != expected_history:
+                raise CoreStorageUnavailable("Focus observation belongs to another history.")
+            count, revision, feedback_revision = _snapshot_focus_values(source_storage, focus_session_id)
+        else:
+            count, revision, feedback_revision = _read_focus_values(
+                storage_provider, expected_history, focus_session_id,
+            )
         if count == 0:
             raise ValueError("conversation has no eligible messages")
         content_digest = _canonical_digest(
@@ -129,14 +135,20 @@ def _generic_focus_values(storage_provider, expected_history, focus_session_id):
         ) as owner,
         owner.snapshot(),
     ):
-        owner.require_owned_conversation(focus_session_id)
-        count, revision = owner.messages.focus_revision(focus_session_id)
-        feedback_revision = owner.feedback.context_revision(
-            actor_id="local.node.operator",
-            authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
-            brane_id=focus_session_id,
-            kind=CONTEXT_USEFULNESS,
-        )
+        values = _snapshot_focus_values(owner, focus_session_id)
+    return values
+
+
+def _snapshot_focus_values(owner, focus_session_id):
+    owner.session.require_coherent_read()
+    owner.require_owned_conversation(focus_session_id)
+    count, revision = owner.messages.focus_revision(focus_session_id)
+    feedback_revision = owner.feedback.context_revision(
+        actor_id="local.node.operator",
+        authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+        brane_id=focus_session_id,
+        kind=CONTEXT_USEFULNESS,
+    )
     return count, revision, feedback_revision
 
 

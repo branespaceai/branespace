@@ -38,10 +38,30 @@ from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.support.models import context_begin, context_progress, context_publication
 
+from . import test_cache_candidates
+
 
 class ContextJournalTests(unittest.TestCase):
+    def test_generation_delta_digest_is_verified_from_native_records(self):
+        context_publication.reject_corrupt_generation(self, {"digest": "sha256:" + "0" * 64})
+
+    def test_generation_delta_requires_its_exact_parent(self):
+        context_publication.reject_corrupt_generation(self, {"parent_event_id": str(uuid4())})
+
+    def test_generation_delta_cannot_remove_an_unknown_unit(self):
+        context_publication.reject_corrupt_generation(self, {"removed": ["unknown-unit"]})
+
+    def test_summary_candidates_preserve_membership_and_bound_plain_growth(self):
+        test_cache_candidates.summary_membership_and_growth(self)
+
+    def test_summary_candidates_skip_plain_generations(self):
+        test_cache_candidates.summary_selector_preserves_absence(self)
+
     def test_publication_chained_summaries_use_prepared_graph(self):
         context_publication.chained_summaries_use_prepared_graph(self)
+
+    def test_unit_batches_preserve_lineage_and_atomic_failure(self):
+        context_publication.unit_batches_preserve_lineage_and_atomic_failure(self)
 
     def test_publication_source_mutation_aborts_entire_writer(self):
         context_publication.source_mutation_aborts_publication(self)
@@ -194,9 +214,10 @@ class ContextJournalTests(unittest.TestCase):
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         journal, _ = self._publish_summary()
-        journal.provider = replace(journal.provider, expected_identity=CoreStoreIdentity(
-            str(uuid4()), str(uuid4()), str(uuid4()), "b" * 64,
-        ))
+        foreign = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "b" * 64)
+        pin = (dict(expected_identity=foreign) if hasattr(journal.provider, "expected_identity")
+               else dict(expected_store_id=foreign.store_id))
+        journal.provider = replace(journal.provider, **pin)
         called = []
 
         def read(session, source):
@@ -298,6 +319,11 @@ class ContextJournalTests(unittest.TestCase):
             PortableDriverCalls,
         )
 
+        # Compare equivalent admitted reads. SQL Server's first observation
+        # also fetches the immutable store-identity event; the next borrower
+        # may retain that raw fact under the same current witness.
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            _require_owned(session, self.conversation, self.principal, "core.conversation")
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with (
             self.provider.session(readonly=True) as session,
@@ -543,7 +569,8 @@ class ContextJournalTests(unittest.TestCase):
         ):
             units, summaries = reusable_context(
                 owner, (self.original,), target=self.target,
-                compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None),
+                compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None,
+                    require_in_session=lambda session, **_: owner.require_in_session(session)),
                 profile_revision="profile-r1",
             )
         self.assertEqual(units, (summary,))
@@ -566,7 +593,8 @@ class ContextJournalTests(unittest.TestCase):
         )
         return reusable_context(
             owner, (self.original,), target=self.target,
-            compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None),
+            compactor=SimpleNamespace(provider_id="compaction.provider", configuration_revision=None,
+                    require_in_session=lambda session, **_: owner.require_in_session(session)),
             profile_revision="profile-r1",
         )
 
@@ -943,42 +971,8 @@ class SQLiteContextLookupWorkTests(unittest.TestCase):
     _reusable_summary = ContextJournalTests._reusable_summary
 
     def test_nonmatching_operation_growth_keeps_lookup_reads_and_work_bounded(self):
-        from dataclasses import replace
+        test_cache_candidates.lookup_work_stays_bounded(self)
 
-        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
-        from tests.integration.relevance.performance.meter import SQLiteMeter
-
-        _, summary = self._publish_summary()
-        meter = SQLiteMeter(progress_interval=10)
-        with meter.enabled():
-            owner = SQLiteConnectionOwner(self.provider.path)
-            self.provider = replace(self.provider, connection_owner=owner)
-            try:
-                self.assertEqual(self._reusable_summary()[0], (summary,))
-                with meter.measure("before"):
-                    self.assertEqual(self._reusable_summary()[0], (summary,))
-                for index in range(64):
-                    ContextJournal.begin(
-                        storage_provider=self.provider, principal=self.principal,
-                        conversation_id=self.conversation, actor_id="fixture",
-                        require_authority=lambda session, **_: session.require_coherent_read(),
-                        model_target=self.target,
-                        compaction_provider_id="other.compactor", profile_revision="other-profile",
-                        turn_id=f"unrelated-{index}", process_generation="process",
-                    )
-                with meter.measure("after"):
-                    self.assertEqual(self._reusable_summary()[0], (summary,))
-            finally:
-                owner.close()
-        report = meter.report()
-        self.assertTrue(report["valid"])
-        self.assertEqual(report["lifecycle"]["live"], 0)
-        before, after = report["windows"]
-        def reads(window):
-            return sum(window["statements"].get(kind, 0) for kind in ("SELECT", "WITH"))
-
-        self.assertEqual(reads(before), reads(after))
-        self.assertLessEqual(after["vm_steps_approx"], before["vm_steps_approx"] + 256)
 
 
 if __name__ == "__main__":

@@ -15,8 +15,13 @@ from branespace.app.services.governance.connections import (
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
 )
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    CONNECTION_QUERY_OPERATION_ERRORS,
+    resolve_global_default_connection_in_session,
+)
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.substrate.connections import ConnectionRecord, ConnectionStatus
 from branespace.kernel.domain.substrate.json_values import (
     FrozenJsonArray,
@@ -45,6 +50,38 @@ def _same_authority_guard(first, second):
         and first.__self__ is second.__self__
         and first.__func__ is second.__func__
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _ConnectionValidationAuthority:
+    """Own fresh authority together with validation of the exact captured record."""
+
+    authority_guard: Callable[[], bool]
+    validate_record: Callable[[ConnectionRecord], None]
+
+    def __post_init__(self):
+        if not callable(self.authority_guard) or not callable(self.validate_record):
+            raise RuntimeConnectionResolutionError("connection unavailable")
+
+    def __call__(self, record):
+        if self.authority_guard() is not True:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        if self.validate_record(record) is not None:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+
+
+_CONNECTION_VALIDATION_CALL = _ConnectionValidationAuthority.__call__
+
+
+def _register_connection_callback(scope, callback, validator, *, unavailable_message):
+    if type(validator) is _ConnectionValidationAuthority:
+        if type(validator).__call__ is not _CONNECTION_VALIDATION_CALL:
+            raise RuntimeConnectionResolutionError(unavailable_message)
+        return scope.register_with_authority_owner(
+            callback, authority_guard=validator.authority_guard,
+            unavailable_message=unavailable_message,
+        )
+    return scope.register(callback, unavailable_message=unavailable_message)
 
 
 class _OperationScope:
@@ -138,7 +175,15 @@ class _OperationScope:
             if authority_guard is not None:
                 try:
                     authorized = authority_guard()
-                except BaseException:
+                except BaseException as error:
+                    from branespace.app.services.governance.capabilities.invocations.diagnostics import (
+                        report_invocation_failure,
+                    )
+
+                    report_invocation_failure(
+                        invocation_id=None, phase="operation_authority",
+                        outcome="unavailable", error=error,
+                    )
                     authorized = False
                 if authorized is not True:
                     raise RuntimeConnectionResolutionError(unavailable_message) from None
@@ -295,8 +340,8 @@ class ProviderInvocationContext:
         self._operation_binding_context = require_immutable_operation_binding_context(
             operation_binding_context
         )
-        self._require_default_connection_by_type = operation_scope.register(
-            require_default_connection_by_type,
+        self._require_default_connection_by_type = _register_connection_callback(
+            operation_scope, require_default_connection_by_type, connection_record_validator,
             unavailable_message="connection unavailable",
         )
         self._bound_model_inference_invoker = (
@@ -634,31 +679,25 @@ def _resolve_default_connection(
 ) -> RuntimeConnection:
     source_discovery = discover_source_plugins(plugin_source_roots)
     try:
-        resolved_type = resolve_activated_connection_type(
-            _source_discovery=source_discovery,
-            app_home=app_home,
-            storage_provider=storage_provider,
-            plugin_source_roots=plugin_source_roots,
-            connection_type_id=connection_type_id,
-        )
-    except ConnectionContractResolutionError:
-        raise RuntimeConnectionResolutionError("connection unavailable") from None
-
-    if resolved_type.plugin_id != selected_provider_plugin_id:
-        raise RuntimeConnectionResolutionError(
-            "connection type not owned by selected provider plugin"
-        )
-
-    try:
-        default = resolve_global_default_connection(
-            _source_discovery=source_discovery,
-            home=app_home,
-            storage_provider=storage_provider,
-            plugin_source_roots=plugin_source_roots,
-            connection_type_id=connection_type_id,
-            _resolved_connection_type=resolved_type,
-        )
-    except ConnectionQueryError:
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            resolved_type = resolve_activated_connection_type_in_session(
+                _source_discovery=source_discovery, app_home=app_home,
+                storage_session=session, plugin_source_roots=plugin_source_roots,
+                connection_type_id=connection_type_id,
+            )
+            if resolved_type.plugin_id != selected_provider_plugin_id:
+                raise RuntimeConnectionResolutionError(
+                    "connection type not owned by selected provider plugin"
+                )
+            default = resolve_global_default_connection_in_session(
+                _source_discovery=source_discovery, home=app_home,
+                storage_session=session, plugin_source_roots=plugin_source_roots,
+                connection_type_id=connection_type_id,
+                _resolved_connection_type=resolved_type,
+            )
+    except (ConnectionQueryError, ConnectionContractResolutionError,
+            *CONNECTION_QUERY_OPERATION_ERRORS):
         raise RuntimeConnectionResolutionError("connection unavailable") from None
     if not default.available or default.connection is None:
         if default.default_connection_id is None:
@@ -686,8 +725,8 @@ def _resolve_default_connection(
         connection_type_id=connection.connection_type_id,
         declaring_plugin_id=connection.declaring_plugin_id,
         settings=connection.settings,
-        _require_secret_by_name=operation_scope.register(
-            require_secret_by_name,
+        _require_secret_by_name=_register_connection_callback(
+            operation_scope, require_secret_by_name, connection_record_validator,
             unavailable_message="secret unavailable",
         ),
     )
@@ -697,6 +736,9 @@ def _validate_connection_record(connection, validator):
     if validator is None:
         return connection
     try:
+        if (type(validator) is _ConnectionValidationAuthority
+                and type(validator).__call__ is not _CONNECTION_VALIDATION_CALL):
+            raise RuntimeConnectionResolutionError("connection unavailable")
         if type(connection) is ConnectionRecordResult:
             # The application query returns a detached DTO. Normalize that exact
             # capture once so its settings, credential references and validator
@@ -731,22 +773,13 @@ def _resolve_bound_connection_settings(
     if _source_discovery is None:
         _source_discovery = discover_source_plugins(plugin_source_roots)
     try:
-        resolved_type = resolve_activated_connection_type(
-            app_home=app_home,
-            storage_provider=storage_provider,
-            plugin_source_roots=plugin_source_roots,
-            connection_type_id=bound_connection_type_id,
-            _source_discovery=_source_discovery,
-            _activation_candidates=_activation_candidates,
-        )
-        if resolved_type.plugin_id != selected_provider_plugin_id:
-            raise RuntimeConnectionResolutionError("connection unavailable")
+        # The default owner resolves the activated type and validates its
+        # declaring plugin in the same fresh snapshot as the connection.
         default = resolve_global_default_connection(
             home=app_home,
             storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=bound_connection_type_id,
-            _resolved_connection_type=resolved_type,
             _source_discovery=_source_discovery,
             _activation_candidates=_activation_candidates,
         )

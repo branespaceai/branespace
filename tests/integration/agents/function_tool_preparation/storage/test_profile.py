@@ -15,7 +15,6 @@ from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.tools.preparation import model as model_preparation
-from branespace.app.services.agents.tools.preparation.changes import ProfilePreparationChangeTracker
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
@@ -36,6 +35,38 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 
 
 class SelectedProfileContract(fixture.ProfileFixture):
+
+    def test_currentness_uses_one_fresh_admitted_snapshot_per_check(self):
+        prepared = self.prepare()
+        publication = self.generation._publication_metadata
+        provider = getattr(publication.storage_provider, "native", publication.storage_provider)
+        ordinary = type(provider).session
+        phased = type(provider).phase_session
+        acquisitions = []
+
+        @contextmanager
+        def session(owner, **options):
+            acquisitions.append("ordinary")
+            with ordinary(owner, **options) as value:
+                yield value
+
+        @contextmanager
+        def phase_session(owner, **options):
+            acquisitions.append("phase")
+            with phased(owner, **options) as value:
+                yield value
+
+        before = self.events()
+        with (
+            patch.object(type(provider), "session", session),
+            patch.object(type(provider), "phase_session", phase_session),
+        ):
+            prepared.require_current()
+            self.assertEqual(acquisitions, ["phase"])
+            prepared.require_current()
+            self.assertEqual(acquisitions, ["phase", "phase"])
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.source.requests(), [])
 
     def test_admitted_profile_preparation_preserves_reuse_and_settings_invalidation(self):
         before = self.events()
@@ -59,6 +90,7 @@ class SelectedProfileContract(fixture.ProfileFixture):
 
         from branespace.app.services.agents.tools.preparation import storage
 
+        prepared = self.prepare()
         publication = self.generation._publication_metadata
         provider = getattr(publication.storage_provider, "native", publication.storage_provider)
         original = type(provider).phase_session
@@ -75,6 +107,11 @@ class SelectedProfileContract(fixture.ProfileFixture):
             storage.profile_read_session(self.home, self.generation) as session,
         ):
             self.assertEqual(session.agent_profile_presets.get(self.preset.preset_id), self.preset)
+        with (
+            patch.object(type(provider), "phase_session", unconfirmed),
+            self.assertRaises(FunctionToolProfileUnavailable),
+        ):
+            prepared.require_current()
 
     def test_real_profile_preparation_reuses_configuration_without_writing_or_dispatching(self):
         before = self.events()
@@ -185,12 +222,17 @@ class SelectedProfileContract(fixture.ProfileFixture):
 
     def test_unavailable_frontier_invalidates_without_resurrecting_retained_configuration(self):
         old = self.prepare()
+        with self.reopen().session(readonly=True) as session:
+            reader = type(session.preparation_changes)
+        read = reader.read
+
+        def unavailable(owner, **options):
+            if options.get("runtime_only"):
+                return read(owner, **options)
+            raise ProfilePreparationChangesUnavailable("injected")
+
         with (
-            patch.object(
-                ProfilePreparationChangeTracker,
-                "changes_since",
-                side_effect=ProfilePreparationChangesUnavailable("injected"),
-            ),
+            patch.object(reader, "read", unavailable),
             self.assertRaises(FunctionToolProfileUnavailable),
         ):
             old.require_current()

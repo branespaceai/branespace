@@ -208,6 +208,33 @@
   display: none;
 }
 
+.spatial-reader-semantic-card__artifact {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--br-radius-control);
+  background: transparent;
+}
+
+.spatial-reader-semantic-card__file-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: .75rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Keep the UIKit focus ring inside the strip's clipped bounds. */
+.spatial-reader-semantic-card__artifact:focus-visible { outline-offset: -2px; }
+
 .spatial-reader-semantic-card__thumbnail,
 .spatial-card__thumbnail {
   display: block;

@@ -87,24 +87,24 @@ def prepare_conversation_request(
         authority_scope=model_scope,
         require_current=compactor.require_current,
         require_dispatch_current=dispatch_current,
+        dispatch_model_guard=require_model_current,
         release_revision=activation.runtime_artifact_revision,
         vault=vault,
         streaming=activity_sink is not None,
+        discovery=(None if runtime._publication_metadata is None else
+                   runtime._publication_metadata.model_fact_discovery()),
     )
     # Discover the exact model constraints with protected input first. Avoid
     # disclosing the original full history merely to rediscover known limits.
     model_budget = NativeRequestBudget(measurement, layout.render(()))
-    units, summary_sources = (
-        reusable_context(
+    units, summary_sources = reusable_context(
             owner,
             layout.units,
             target=model_budget.target,
             compactor=compactor,
             profile_revision=record.revision,
+            inspect_cache=mode == "compact",
         )
-        if mode == "compact"
-        else (layout.units, {})
-    )
     journal = ContextJournal.begin(
         storage_provider=owner.storage_provider,
         principal=owner.principal,

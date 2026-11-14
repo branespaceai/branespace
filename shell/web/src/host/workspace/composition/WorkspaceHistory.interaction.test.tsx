@@ -58,7 +58,7 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => bindAgenticView.mock.calls.length === 1);
     const archive = Array.from(
       openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ).find((button) => button.textContent?.trim() === "Archive");
+    ).find((button) => button.getAttribute("aria-label")?.startsWith("Archive "));
 
     expect(archive?.getAttribute("aria-label")).toContain("preserve its history");
     expect(document.body.textContent).not.toContain("Delete");
@@ -500,6 +500,7 @@ describe("Shell contribution workspace", () => {
     const secondSession = secondaryAgentSession();
     sessionWorkspace.listAgentSessions = vi.fn(async () => ({
       sessions: [firstSession.summary, secondSession.summary],
+      corpusRevision: 1,
     }));
     sessionWorkspace.createAgentSession = vi.fn();
     const operations = agenticViewOperationsForSessions([

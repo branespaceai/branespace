@@ -51,7 +51,7 @@ class Control(StrictSchema):
     paused: bool
 
 
-async def _controls(request, services, session_id):
+async def _controls(request, services, session_id, *, joined_snapshot=False):
     authority = require_authority(services, request.headers.getlist("Authorization") or None)
     if request.query_params:
         raise_error(422, "Query parameters are not supported.")
@@ -65,8 +65,7 @@ async def _controls(request, services, session_id):
     endpoint = services.pending_input_endpoint
     if endpoint is None:
         raise_error(503, "Conversation input controls are unavailable.")
-    surface = await _call(
-        endpoint.require_surface,
+    surface = dict(
         authority_scope=authority,
         shell_origin=require_shell_origin(
             request.headers.getlist("Origin") or None, required=request.method != "GET"
@@ -75,6 +74,8 @@ async def _controls(request, services, session_id):
             request.headers.getlist("Branespace-Presenter-Session-Id") or None
         ),
     )
+    if not joined_snapshot:
+        surface = await _call(endpoint.require_surface, **surface)
     return endpoint, surface
 
 
@@ -99,9 +100,9 @@ async def _call(callback, **kwargs):
 async def snapshot(
     session_id: str, request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
 ):
-    endpoint, _ = await _controls(request, services, session_id)
+    endpoint, surface = await _controls(request, services, session_id, joined_snapshot=True)
     return JSONResponse(
-        await _call(endpoint.snapshot, session_id=session_id), headers=NO_STORE_HEADERS
+        await _call(endpoint.snapshot, session_id=session_id, surface=surface), headers=NO_STORE_HEADERS
     )
 
 

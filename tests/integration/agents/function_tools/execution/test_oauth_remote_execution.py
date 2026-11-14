@@ -236,12 +236,13 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             finally:
                 active.pop()
 
-        def renew(prepared, observations, *, _storage_session=None):
+        def renew(prepared, observations, *, _storage_session=None, _transaction_scope=None):
             if active:
                 index, expected = active[-1]
                 self.assertIs(prepared, expected)
                 checks[index] += 1
-            return source(prepared, observations, _storage_session=_storage_session)
+            return source(prepared, observations, _storage_session=_storage_session,
+                          _transaction_scope=_transaction_scope)
 
         with (
             patch.object(self.f.executor, "_require_current", side_effect=checkpoint),
@@ -310,6 +311,28 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             self.f.executor.invoke(**command)
         self.assertEqual(revoked, [True])
         secret.assert_not_called()
+        self.assertEqual(seen, [])
+        self.f.assert_unknown_prefix(command)
+
+    def test_revocation_during_vault_read_withholds_bearer_from_transport(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        read = self.base.vault.read_secret
+        reads = []
+
+        def revoke_after_read(reference):
+            value = read(reference)
+            self.f.revoke(authority=self.f.leaves[0])
+            reads.append(True)
+            return value
+
+        with (
+            patch.object(self.base.vault, "read_secret", revoke_after_read),
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(reads, [True])
         self.assertEqual(seen, [])
         self.f.assert_unknown_prefix(command)
 

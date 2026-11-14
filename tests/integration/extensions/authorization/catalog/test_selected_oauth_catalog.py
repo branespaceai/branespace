@@ -9,6 +9,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
+from branespace.app.runtime.storage import selection as provider_selection
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -28,7 +29,6 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.app.services.governance.connections.lifecycle import storage as provider_selection
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
 from branespace.kernel.ports.substrate.transactions import (

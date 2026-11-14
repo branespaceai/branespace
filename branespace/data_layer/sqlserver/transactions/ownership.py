@@ -40,7 +40,9 @@ class SQLServerRuntimeConnections:
         self._destination, self._retain = destination, retain
         self._revision, self._history = expected_revision, expected_history
         self._structural_profile = None
-        self._owner = ConnectionOwner(binding=self._binding, opener=self._open)
+        identity = getattr(expected_revision, "identity", None) or getattr(expected_history, "identity", None)
+        self._owner = ConnectionOwner(binding=self._binding, opener=self._open, storage_identity=identity)
+        self.changes = self._owner.changes
 
     def _binding(self):
         credential = self._destination.password()

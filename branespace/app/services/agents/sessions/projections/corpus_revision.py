@@ -124,12 +124,19 @@ def agent_session_corpus_revision_details(conversations) -> tuple[int, int]:
 class AgentSessionCorpusRevisionWait:
     """Request-local committed-change hint; never a disclosure or authority cache.
 
-    Capture the first pulse before reading the authorized watermark. Every pulse
-    releases native custody before waiting. The caller still reads current
-    authorized facts on change and immediately before its final response.
+    Capture the selected owner's pulse before reading the watermark. Local
+    commits and the shared reconciliation advance it without request-local
+    storage polling. A changed hint still requires an authorized watermark read.
     """
 
     def __init__(self, provider):
+        self._changes = (provider.local_changes
+            if hasattr(type(provider), "local_changes") else None)
+        self._closed = False
+        if self._changes is not None:
+            self._cursor = self._changes.sequence
+            self._reader = None
+            return
         try:
             self._reader = provider.preparation_reader()
         except (
@@ -168,7 +175,9 @@ class AgentSessionCorpusRevisionWait:
             raise AgentSessionUnavailable("Agent session corpus revision is unavailable.") from exc
 
     def changed(self) -> bool:
-        cursor = self._observe()
+        if self._closed:
+            raise AgentSessionUnavailable("Agent session corpus revision is unavailable.")
+        cursor = self._observe() if self._changes is None else self._changes.sequence
         changed = cursor != self._cursor
         self._cursor = cursor
         return changed
@@ -176,4 +185,5 @@ class AgentSessionCorpusRevisionWait:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            self._reader.close()
+            if self._reader is not None:
+                self._reader.close()

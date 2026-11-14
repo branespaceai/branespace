@@ -532,6 +532,125 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
         validator.side_effect = None
         self.assertIsNone(registry.resolve_active_successor(**surface))
 
+    def test_binding_reader_wait_does_not_block_a_storage_owners_presenter_lookup(self):
+        for method in ("resolve_session", "resolve_active_successor"):
+            with self.subTest(method=method):
+                self._assert_waiting_lookup(method)
+
+    def _assert_waiting_lookup(self, method):
+        entered, release, writer_done = (threading.Event() for _ in range(3))
+        results, errors = {}, []
+
+        def validator(_binding_id):
+            if threading.current_thread().name == "waiting-binding-reader":
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test reader timed out")
+            return True
+
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID, shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID, authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False, binding_authority_validator=validator,
+        )
+        session = registry.issue_binding_session(
+            binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+        )
+        surface = dict(
+            presenter_session_id=session.presenter_session_id,
+            shell_origin=SHELL_ORIGIN, actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE, host_generation_id=HOST_GENERATION_ID,
+        )
+
+        def resolve(label):
+            try:
+                results[label] = getattr(registry, method)(**surface)
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                if label == "writer":
+                    writer_done.set()
+
+        reader = threading.Thread(target=resolve, args=("reader",), name="waiting-binding-reader")
+        writer = threading.Thread(target=resolve, args=("writer",))
+        try:
+            reader.start()
+            self.assertTrue(entered.wait(1))
+            writer.start()
+            # The writer owns the capacity that the other canonical read
+            # needs. Its local presenter lookup must finish before that
+            # capacity is released, without skipping its own validator.
+            self.assertTrue(writer_done.wait(0.5), "registry lock spans a waiting read")
+        finally:
+            release.set()
+            reader.join(2)
+            if writer.ident is not None:
+                writer.join(2)
+            registry.close()
+        self.assertFalse(errors)
+        self.assertEqual(results["reader"], results["writer"])
+        self.assertIsNotNone(results["writer"])
+
+    def test_presenter_changed_during_binding_read_cannot_be_released(self):
+        for method in ("resolve_session", "resolve_active_successor"):
+            for change in ("close", "retire", "replace", "expire"):
+                with self.subTest(method=method, change=change):
+                    self._assert_invalidated_lookup(method, change)
+
+    def _assert_invalidated_lookup(self, method, change):
+        entered, release = threading.Event(), threading.Event()
+        clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
+        results, errors = [], []
+
+        def validator(_binding_id):
+            if threading.current_thread().name == "binding-reader":
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test reader timed out")
+            return True
+
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID, shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID, authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False, binding_authority_validator=validator,
+            utc_now=clock,
+        )
+        session = registry.issue_binding_session(
+            binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+        )
+
+        def resolve():
+            try:
+                results.append(getattr(registry, method)(
+                    presenter_session_id=session.presenter_session_id,
+                    shell_origin=SHELL_ORIGIN, actor_id=ACTOR_ID,
+                    authority_scope=AUTHORITY_SCOPE,
+                    host_generation_id=HOST_GENERATION_ID,
+                ))
+            except BaseException as error:
+                errors.append(error)
+
+        reader = threading.Thread(target=resolve, name="binding-reader")
+        try:
+            reader.start()
+            self.assertTrue(entered.wait(1))
+            if change == "close":
+                registry.close()
+            elif change == "retire":
+                registry.retire_binding(binding_id=BROWSER_BINDING_ID)
+            elif change == "replace":
+                registry.issue_binding_session(
+                    binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID,
+                )
+            else:
+                clock.value += timedelta(hours=8)
+        finally:
+            release.set()
+            reader.join(2)
+            registry.close()
+        self.assertFalse(errors)
+        self.assertEqual(results, [None])
+
     def test_close_cannot_invalidate_generation_between_verification_and_approval_cas(
         self,
     ) -> None:

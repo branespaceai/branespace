@@ -10,6 +10,7 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
 
+from .diagnostics import report_invocation_failure
 from .dtos import CapabilityProviderInvocationResult, PreparedCapabilityProviderInvocation
 
 
@@ -21,13 +22,21 @@ def _pre_handler_revalidation_result(
 ) -> CapabilityProviderInvocationResult | None:
     if pre_handler_check is None:
         return None
+    error = None
     try:
         pre_handler_failure = pre_handler_check()
-    except Exception:
+    except Exception as caught:
+        error = caught
         pre_handler_failure = "unavailable"
     if pre_handler_failure is None:
         return None
     authority_denied = pre_handler_failure == "authority_denied"
+    report_invocation_failure(
+        invocation_id=request_envelope.invocation_id,
+        phase="pre_handler",
+        outcome="admission_denied" if authority_denied else "unavailable",
+        error=error,
+    )
     return CapabilityProviderInvocationResult(
         app_home=preparation.app_home,
         command_name=preparation.command_name,

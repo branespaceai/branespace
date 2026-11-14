@@ -148,6 +148,10 @@ class MySQLPluginConfigurationProofProvider:
     expected_history: CoreHistoryAdmission | None = None
     resources: object = field(default=None, repr=False, compare=False)
 
+    @property
+    def local_changes(self):
+        return None if self.resources is None else self.resources.changes
+
     def preparation_reader(self):
         return MySQLProfilePreparationChangeReader(
             self.destination,

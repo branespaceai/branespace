@@ -503,7 +503,7 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
             ("feedback.commands", "LocalFeedbackCommands", "storage_provider"),
             (
                 "governance.notifications.completions",
-                "publish_index_completion",
+                "publish_agent_turn_completion",
                 "storage_provider",
             ),
         ):

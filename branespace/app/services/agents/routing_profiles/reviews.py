@@ -46,8 +46,9 @@ class RoutingProfileReviews:
         if record.revision != expected_revision:
             raise RoutingProfileConflict("routing_profile_revision_changed")
         binding = self._profiles.binding(record.document.router_provider_id)
-        binding.require_runtime_current(self._profiles.home, self._profiles.roots)
         with self._profiles.read() as session:
+            binding.require_runtime_current(self._profiles.home, self._profiles.roots,
+                                            storage_session=session)
             if self._profiles.get(profile_id, session=session) != record:
                 raise RoutingProfileConflict("routing_profile_revision_changed")
             binding.require_session_current(session)
@@ -120,9 +121,9 @@ class RoutingProfileReviews:
                     raise RoutingProfileConflict("routing_permission_receipt_unavailable")
                 duplicate = True
             else:
-                self._presenter(mutation=True, **surface)
+                self._presenter(mutation=True, _storage_session=session, **surface)
                 if require_review_current is not None:
-                    require_review_current()
+                    require_review_current(storage_session=session)
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
                 if self._profiles.get(profile_id, session=session) != review.record:
@@ -161,12 +162,12 @@ class RoutingProfileReviews:
                 committed_states = routing_grant_states(session.scoped_permissions, requests)
                 if any(row is None or row.status.value != "active" for row, _ in committed_states):
                     raise RoutingProfileUnavailable("routing_permission_unconfirmed")
-                self._presenter(mutation=True, **surface)
+                self._presenter(mutation=True, _storage_session=session, **surface)
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
                 command.complete(session.idempotency, reservation)
                 if require_review_current is not None:
-                    require_review_current()
+                    require_review_current(storage_session=session)
         try:
             with self._profiles.read() as session:
                 if command.completed(session.idempotency) is None:

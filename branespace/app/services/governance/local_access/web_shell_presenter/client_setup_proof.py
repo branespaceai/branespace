@@ -21,7 +21,7 @@ def apply_client_setup_proof(registry, *, proof, setup, shell_origin, approval_c
         v, a = exact.payload, setup.payload
         with registry._lock:
             now = time.time_ns() // 1_000_000
-            item = registry._active_record(v["presenter_session_id"], now=registry._utc_snapshot())
+            item = registry._live_record(v["presenter_session_id"], now=registry._utc_snapshot())
             nonce = SETUP_PROOF + ":" + v["nonce"]
             if (
                 item is None

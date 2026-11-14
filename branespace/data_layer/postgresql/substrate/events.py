@@ -60,6 +60,12 @@ class PostgreSQLEventStore(ObservedEventCommands):
         self._connection = connection
         self._transactions = transactions
 
+    def read_context_record_window(self, *, namespace, event_type, before_sequence=None):
+        from branespace.data_layer.agent_custody.context_journal.records import read_record_window
+
+        return read_record_window(self._connection, namespace=namespace, event_type=event_type,
+                                  before_sequence=before_sequence, dialect="postgresql", decode=_event)
+
     def head_sequence(self) -> int:
         row = self._connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events"
@@ -151,6 +157,11 @@ class PostgreSQLEventStore(ObservedEventCommands):
                     "event_recipient_projection_rollback_unknown"
                 ) from None
             raise
+
+    def read_agent_relation_events(self, targets):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_agent_relation_events
+
+        return read_agent_relation_events(self._connection, targets, dialect="postgresql", decode=_event)
 
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows

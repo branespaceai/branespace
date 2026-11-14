@@ -46,7 +46,7 @@ describe("Agentic Core HTTP adapter", () => {
   test("creates, submits, and restores a durable Agentic session through Core", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
       if (path === "/api/v1/agent-sessions?limit=100") {
-        return { sessions: [sessionSummaryResponse()] };
+        return { sessions: [sessionSummaryResponse()], corpus_revision: 17 };
       }
       if (
         path ===
@@ -93,6 +93,7 @@ describe("Agentic Core HTTP adapter", () => {
       sessionId: SESSION_ID,
       activeTurnState: "running",
     });
+    expect(catalog?.corpusRevision).toBe(17);
     expect(created?.session.sessionId).toBe(SESSION_ID);
     expect(restored?.turns[0]).toMatchObject({
       turnId: TURN_ID,
@@ -739,7 +740,7 @@ describe("Agentic Core HTTP adapter", () => {
     });
 
     expect(stream.mock.calls[0]?.[0]).toBe(
-      `/api/v1/agent-sessions/${SESSION_ID}/stream?limit=100&activity_after=${encodeURIComponent(`${TURN_ID}:4`)}`,
+      `/api/v1/agent-sessions/${SESSION_ID}/stream?limit=1&activity_after=${encodeURIComponent(`${TURN_ID}:4`)}`,
     );
     expect(stream.mock.calls[0]?.[1].headers).toEqual({ "X-Branespace-Activity-Features": "output_text_snapshot" });
     expect(onSnapshot).not.toHaveBeenCalled();

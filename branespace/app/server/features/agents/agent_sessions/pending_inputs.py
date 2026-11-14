@@ -2,7 +2,7 @@
 
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from threading import Condition, Event, Thread
 
@@ -36,6 +36,7 @@ class AppPendingInputEndpoint:
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pending-input")
         self._futures = {}
         self._thread = None
+        self._retry_offered_work = False
 
     def start(self):
         with self._condition:
@@ -92,19 +93,20 @@ class AppPendingInputEndpoint:
     def require_surface(self, **surface):
         return self.tools.require_surface(**surface)
 
-    def snapshot(self, *, session_id):
-        return self.service.snapshot(session_id)
+    def snapshot(self, *, session_id, surface=None):
+        return self.service.snapshot(session_id, require_surface=None if surface is None else
+            lambda session: self.tools.require_surface(**surface, _storage_session=session))
 
     def enqueue(self, *, session_id, input_id, mode, family, submission, target_turn_id, surface):
         surface = self.require_surface(**surface)
-        self.service.enqueue(
+        return self.service.enqueue(
             session_id=session_id,
             input_id=input_id,
             mode=mode,
             target_turn_id=target_turn_id,
             command=dict(family=family, submission=submission, surface=surface),
+            _return_snapshot=True,
         )
-        return self.snapshot(session_id=session_id)
 
     def edit(self, **kwargs):
         self.service.edit(**kwargs)
@@ -129,6 +131,11 @@ class AppPendingInputEndpoint:
                 return
             self._polling = True
         try:
+            # Update draining retains settlement custody even while the shared
+            # observation owner is paused. It cannot admit another handoff.
+            observed = (None if self._work_poll is None or self._update_pause is not None
+                        or self._retry_offered_work
+                        else self._work_poll.read())
             with self._condition:
                 completed = tuple(
                     (key, future) for key, future in self._futures.items() if future.done()
@@ -138,31 +145,31 @@ class AppPendingInputEndpoint:
             for _, future in completed:
                 with suppress(Exception):
                     future.result()
-            self._settle_owned_handoffs()
             with self._condition:
-                if self._stop.is_set() or self._update_pause is not None:
-                    return
-            if self._work_poll is None:
-                sessions = self.service.poll_sessions()
-            else:
-                sessions = self.service.sessions() if self._work_poll.read().pending_inputs else ()
+                draining = self._stop.is_set() or self._update_pause is not None
+            if draining:
+                self._settle_owned_handoffs()
+                return
+            available = (self.service.execution.provider.pending_input_work_available()
+                         if self._work_poll is None else self._retry_offered_work or observed.pending_inputs)
+            if not available:
+                self._settle_owned_handoffs()
+                return
+            self._retry_offered_work = False
+            try:
+                sessions, first, first_claim = self._claim_inventory()
+            except Exception:
+                self._retry_offered_work = True
+                raise
             for session_id in sessions:
-                with self._condition:
-                    if (
-                        self._stop.is_set()
-                        or self._update_pause is not None
-                        or len(self._futures) >= 4
-                    ):
-                        break
-                    if session_id in self._futures or session_id in self._owned_sessions:
-                        continue
-                    # Take custody before a claim can persist or lose its acknowledgement.
-                    self._owned_sessions.add(session_id)
+                if session_id != first and not self._take_custody(session_id):
+                    continue
                 try:
-                    self._settle_routing(session_id)
-                    item = self.service.claim(session_id)
-                    if item is not None:
-                        future = self._executor.submit(self._dispatch, item)
+                    claimed = (first_claim if session_id == first
+                               else self._settle_routing(session_id, claim=True))
+                    if claimed is not None:
+                        item, command = claimed
+                        future = self._executor.submit(self._dispatch, item, command=command)
                         with self._condition:
                             self._futures[session_id] = future
                     else:
@@ -171,6 +178,7 @@ class AppPendingInputEndpoint:
                 except Exception:
                     # Independent conversations can proceed. This claim remains
                     # owned until durable readback confirms it is settled.
+                    self._retry_offered_work = True
                     continue
         except Exception:
             # Storage unavailability admits no new effects. Polling reads may
@@ -181,16 +189,91 @@ class AppPendingInputEndpoint:
                 self._polling = False
                 self._condition.notify_all()
 
+    def _take_custody(self, session_id, *, settled_in_writer=()):
+        with self._condition:
+            if (self._stop.is_set() or self._update_pause is not None
+                    or len(self._futures) >= 4 or session_id in self._futures
+                    or session_id in self._owned_sessions and session_id not in settled_in_writer):
+                return False
+            # Keep custody even if the claim's commit acknowledgement is lost.
+            self._owned_sessions.add(session_id)
+            return True
+
+    def _claim_inventory(self):
+        """Warm the immutable prefix; select and claim in one current writer.
+
+        The readonly inventory can publish its verified immutable prefix after
+        cleanup. Claims never inherit its authority or retain writer observations.
+        Dispatch receives results only after commit/cleanup acknowledges them.
+        """
+        sessions = ()
+        try:
+            try:
+                with self.service.content_transaction(readonly=True) as current:
+                    observed = current[1].sessions()
+                    with self._condition:
+                        owned = self._owned_sessions.difference(self._futures)
+                        candidates = (() if len(self._futures) >= 4 else tuple(
+                            key for key in observed
+                            if key not in self._futures and key not in self._owned_sessions
+                        ))
+                    settling = any(self._settlement_needed(key, current) for key in owned)
+                    candidate = any(self.service.claim_work_available(key, store=current[1])
+                                    for key in candidates)
+            except Exception:
+                # Managed origin classification still requires its ordinary
+                # writer. An incomplete read retires the prefix; the writer
+                # performs the original inventory and decides authority.
+                pass
+            else:
+                if not settling and not candidate:
+                    # A clean read may avoid a writer with no possible effect.
+                    # New work retains its ordinary revision wake; claims and
+                    # custody release still require the current writer.
+                    return (), None, None
+            with self.service.content_transaction(wait_for_locks=False) as current:
+                with self._condition:
+                    owned = tuple(key for key in self._owned_sessions if key not in self._futures)
+                settled = tuple(key for key in owned
+                    if not self._settle_routing(key, _current=current))
+                sessions = current[1].sessions()
+                first = next((key for key in sessions
+                              if self._take_custody(key, settled_in_writer=settled)), None)
+                claimed = (None if first is None else
+                           self._settle_routing(first, claim=True, _current=current))
+        except Exception:
+            if not sessions:
+                raise
+            # The first claim retains custody, including an uncertain commit.
+            # This inventory is only a hint for other independent conversations;
+            # each still claims in its own new writer, never from these facts.
+            self._retry_offered_work = True
+            return sessions, None, None
+        with self._condition:
+            # Release settlement custody only after this writer acknowledges it.
+            # A failed/unknown commit leaves every handoff owned and unreplayed.
+            self._owned_sessions.difference_update(
+                key for key in settled if key != first or claimed is None
+            )
+        return sessions, first, claimed
+
     def _settle_owned_handoffs(self):
         with self._condition:
             sessions = tuple(
                 session for session in self._owned_sessions if session not in self._futures
             )
+        if not sessions:
+            return
+        try:
+            with self.service.content_transaction(readonly=True) as current:
+                sessions = tuple(key for key in sessions if self._settlement_needed(key, current))
+        except Exception:
+            # A failed hint never releases custody or suppresses the ordinary
+            # writer's readback, including after an uncertain handoff.
+            pass
         for session_id in sessions:
             try:
-                self._settle_routing(session_id)
-                with self.service.transaction(readonly=True) as store:
-                    pending = any(item.state == "dispatching" for item in store.list(session_id))
+                pending = self._settle_routing(session_id)
                 if not pending:
                     with self._condition:
                         self._owned_sessions.discard(session_id)
@@ -199,9 +282,27 @@ class AppPendingInputEndpoint:
                 # Keep uncertain handoffs busy without retrying their effects.
                 continue
 
-    def _dispatch(self, item):
+    def _settlement_needed(self, session_id, current):
+        """Skip a no-op writer while retaining custody of an active handoff."""
+        context, store = current
+        pending = tuple(item for item in store.list(session_id) if item.state == "dispatching")
+        if not pending:
+            # Only the writer's confirmed readback can release owned custody.
+            return True
+        for item in pending:
+            command = self.service.command(item, store=store, content=context.session.structured_content)
+            if command["family"] != "routing":
+                continue
+            digest = "sha256:" + hashlib.sha256(canonical_json_bytes("pending-input-" + item.input_id)).hexdigest()
+            route = store.route_by_request(digest)
+            if route is not None and route.state in {"submitted", "failed", "cancelled", "outcome_unknown"}:
+                return True
+        return False
+
+    def _dispatch(self, item, *, command=None):
         try:
-            command = self.service.command(item)
+            if command is None:
+                command = self.service.command(item)
             if not selected_text_command(command):
                 self.service.execution.require_legacy()
             surface = self.require_surface(**command["surface"])
@@ -232,7 +333,7 @@ class AppPendingInputEndpoint:
                         PersonalPendingInputAdmission(
                             self.service.execution,
                             item,
-                            lambda: self.require_surface(**command["surface"]),
+                            lambda storage: self.require_surface(**command["surface"], _storage_session=storage),
                         )
                         if selected_text_command(command)
                         else None
@@ -252,8 +353,12 @@ class AppPendingInputEndpoint:
             # by the ordinary admission transaction. Never replay an uncertain call.
             self.service.hold(item, "handoff_needs_review")
 
-    def _settle_routing(self, session_id):
-        with self.service.content_transaction() as (context, store):
+    def _settle_routing(self, session_id, *, claim=False, _current=None):
+        # A poll may defer before admission. Waiting on the writer while owning
+        # a scarce storage slot can otherwise starve the active turn's reads.
+        # Existing custody/readback keeps an uncertain handoff from replaying.
+        with (self.service.content_transaction(wait_for_locks=False) if _current is None
+              else nullcontext(_current)) as (context, store):
             items = store.list(session_id)
             for item in items:
                 if (
@@ -282,6 +387,15 @@ class AppPendingInputEndpoint:
                         store.set_control(
                             session_id, expected_revision=control["revision"], paused=True
                         )
+            if claim:
+                item = self.service.claim(session_id, store=store)
+                # Carry detached intent after this writer acknowledges the claim.
+                # The accepting owner still rereads its exact claim and command
+                # in its own fresh admission; this is never effect authority.
+                return None if item is None else (item, self.service.command(
+                    item, store=store, content=context.session.structured_content,
+                ))
+            return any(item.state == "dispatching" for item in store.list(session_id))
 
     def close(self):
         with self._condition:

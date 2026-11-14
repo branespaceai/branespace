@@ -7,6 +7,7 @@ all execution, private-vector changes, checkpoints and cutover.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -73,6 +74,27 @@ def changed_embedding_target(
 def inspect_indexes(
     service: RelevanceHostProjectionMaintenanceService,
 ) -> tuple[RelevanceIndexInspection, ...]:
+    configuration = getattr(service._planner, "_inspection_configuration", None)
+    if configuration is not None:
+        # Retained planning is host-only. A cold or changed recipe is prepared
+        # below, after this shared snapshot has closed; no provider runs here.
+        values, cold = [], []
+        with service._read_storage() as storage, configuration(storage) as observed:
+            sources, records = service._planner.source_catalogs(
+                storage=storage, configuration_reader=observed.read_configuration)
+            for source in sources:
+                if not any(route.kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+                           for route in source.relevance_routes):
+                    continue
+                selected_records = records.get(source.source_plugin_id, ())
+                value, _ = _inspect_source(service, source, selected_records,
+                                           selected_storage=storage, configuration=observed)
+                if value is None:
+                    cold.append((len(values), source, selected_records))
+                values.append(value)
+        for index, source, selected_records in cold:
+            values[index], _ = _inspect_source(service, source, selected_records)
+        return tuple(values)
     sources, records = service._planner.source_catalogs()
     values = []
     for source in sources:
@@ -86,23 +108,31 @@ def inspect_indexes(
     return tuple(values)
 
 
-def _inspect_source(service, source, records):
+def _inspect_source(service, source, records, *, selected_storage=None, configuration=None):
+    def read():
+        return service._read_storage() if selected_storage is None else nullcontext(selected_storage)
+
     value = RelevanceIndexInspection(source_plugin_id=source.source_plugin_id)
     # Even if the current route loses permission, retain the exact saved Job status.
-    with service._read_storage() as storage:
+    with read() as storage:
         latest = storage.projections.get_latest_for_source(
             source_plugin_id=source.source_plugin_id,
         )
     if latest is not None:
         value = replace(value, owner_plugin_id=latest.authorization.payload["provider_plugin_id"])
     try:
-        authorization = service._planner.prepare_authorization_route(
-            source=source,
-            records=records,
-            generation=None,
-        )
+        if configuration is None:
+            authorization = service._planner.prepare_authorization_route(
+                source=source, records=records, generation=None)
+        else:
+            inputs = service._planner._authorization_inputs(
+                source=source, records=records, generation=None, storage=selected_storage)
+            authorization = service._planner._authorization_from_inputs(
+                source=source, records=records, inputs=inputs, configuration=configuration)
+            if authorization is None:
+                return None, None
         coordinate = authorization.source_coordinate
-        with service._read_storage() as storage:
+        with read() as storage:
             store = storage.projections
             identity = dict(
                 source_plugin_id=source.source_plugin_id,
@@ -161,7 +191,7 @@ def _inspect_source(service, source, records):
             if build.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
                 return progress, authorization
             try:
-                service._require_authorization(authorization.maintenance_authority_scope)
+                service._require_authorization(authorization.maintenance_authority_scope, storage=selected_storage)
             except RelevanceHostProjectionMaintenanceUnavailable:
                 return replace(progress, state="permission_needed"), authorization
             if build.lifecycle_state is not Lifecycle.OUTCOME_UNKNOWN and changed_embedding_target(
@@ -172,7 +202,7 @@ def _inspect_source(service, source, records):
                 )
             return progress, authorization
         try:
-            service._require_authorization(authorization.maintenance_authority_scope)
+            service._require_authorization(authorization.maintenance_authority_scope, storage=selected_storage)
         except RelevanceHostProjectionMaintenanceUnavailable:
             return replace(value, state="permission_needed"), authorization
         return replace(
@@ -184,7 +214,7 @@ def _inspect_source(service, source, records):
         retained = permission.compatible_promoted_generation
         compatible_index = False
         if retained is not None:
-            with service._read_storage() as storage:
+            with read() as storage:
                 previous = storage.projections.get(retained.job_id)
             compatible_index = (
                 matches_promoted_vector_generation(
@@ -213,7 +243,7 @@ def _inspect_source(service, source, records):
         pass
     # A frozen attempt must never be mistaken for a simple missing permission.
     if latest is not None and latest.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
-        with service._read_storage() as storage:
+        with read() as storage:
             frozen = storage.projections.get_outcome_unknown_for_source(
                 source_plugin_id=source.source_plugin_id,
                 source_authority_id=latest.authorization.payload["source_authority_id"],

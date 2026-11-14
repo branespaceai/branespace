@@ -7,6 +7,7 @@ import sqlite3
 
 from branespace.data_layer.agent_custody.inputs.context_operations import (
     context_operation_parameters,
+    summary_candidate_predicate,
 )
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
@@ -61,9 +62,10 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
 
     def read_context_operation_candidates(self, **values):
         parameters = context_operation_parameters(**values)
+        summaries = parameters.pop("context_summaries")
         cursor = " AND sequence < :context_before" if parameters["context_before"] else ""
         rows = self._connection.execute(
-            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events "
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events context_operation "
             "WHERE event_type='kernel.context.operation.started' "
             "AND json_extract(payload_json,'$.conversation_id')=:context_conversation "
             "AND json_extract(payload_json,'$.model_target.provider_id')=:context_provider "
@@ -73,6 +75,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
             "AND json_extract(payload_json,'$.compaction_provider_id')=:context_compactor "
             "AND json_extract(payload_json,'$.compaction_revision') IS :context_compaction_revision "
             "AND json_extract(payload_json,'$.profile_revision')=:context_profile"
+            + (" AND " + summary_candidate_predicate("sqlite") if summaries else "")
             + cursor
             + " ORDER BY sequence DESC LIMIT :context_limit",
             parameters,

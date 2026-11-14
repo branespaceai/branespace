@@ -3,7 +3,7 @@
 import re
 
 from branespace.data_layer.sqlserver.database.statements import rows
-from branespace.data_layer.sqlserver.substrate.events import _event
+from branespace.data_layer.sqlserver.substrate.events import _correlation, _event
 
 
 def _path(field):
@@ -40,6 +40,10 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
     parameters = {f"kind{i}": kind for i, kind in enumerate(kinds)}
     placeholders = ",".join(f"%({key})s" for key in parameters)
     order = "ASC" if first else "DESC"
+    # Nested paths keep their original typed predicate; execution keys use the
+    # same indexed locator as the event-window reader.
+    match = (identity_match(field, "identity") if "." in field else
+             _correlation(field).replace(f"%({field})s", "%(identity)s"))
     return tuple(
         _event(record)
         for record in rows(
@@ -48,7 +52,7 @@ def identity_facts(connection, kinds, field, identity, *, first, limit=2):
                 f"SELECT * FROM events WHERE event_type IN ("
                 f"{placeholders}"
                 f") AND "
-                f"{identity_match(field, 'identity')}"
+                f"{match}"
                 f" ORDER BY sequence "
                 f"{order}"
                 f" OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY"

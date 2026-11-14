@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.governance.capabilities.invocations.diagnostics import (
@@ -58,3 +59,53 @@ class InvocationDiagnosticsTests(unittest.TestCase):
             report_invocation_failure(
                 invocation_id=_INVOCATION_ID, phase="context_setup", outcome="provider_failed"
             )
+
+    def test_pre_handler_exception_is_observable_without_private_exception_content(self):
+        from branespace.app.services.governance.capabilities.invocations.prepared_checks import (
+            _pre_handler_revalidation_result,
+        )
+
+        def refused():
+            raise ValueError(_PRIVATE)
+
+        preparation = SimpleNamespace(**dict.fromkeys((
+            "app_home", "command_name", "command_origin", "command_allowed", "command_reason",
+            "caller_plugin_id", "capability_name", "requested_provider_id",
+        )))
+        with self.assertLogs(_LOGGER, level="WARNING") as logs:
+            result = _pre_handler_revalidation_result(
+                preparation=preparation,
+                request_envelope=SimpleNamespace(invocation_id=_INVOCATION_ID),
+                pre_handler_check=refused,
+            )
+        self.assertEqual(result.invocation_state, "unavailable")
+        self.assertIn("phase=pre_handler outcome=unavailable", logs.output[0])
+        self.assertIn("exception_families=ValueError", logs.output[1])
+        self.assertIn("invocations.prepared_checks:", logs.output[1])
+        self.assertNotIn(_PRIVATE, repr([record.__dict__ for record in logs.records]))
+        self.assertTrue(all(record.exc_info is None for record in logs.records))
+
+    def test_scoped_authority_exception_remains_refused_and_is_content_free(self):
+        from branespace.app.services.governance.connection_context.queries import (
+            RuntimeConnectionResolutionError,
+            _OperationScope,
+        )
+
+        def failed_guard():
+            raise ValueError(_PRIVATE)
+
+        scope = _OperationScope(authority_guard=failed_guard)
+        calls = []
+        callback = scope.register(calls.append, unavailable_message="test scope unavailable")
+        with (
+            self.assertLogs(_LOGGER, level="WARNING") as logs,
+            self.assertRaises(RuntimeConnectionResolutionError) as caught,
+        ):
+            callback("private payload")
+        self.assertEqual(str(caught.exception), "test scope unavailable")
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertEqual(calls, [])
+        self.assertIn("phase=operation_authority", logs.output[0])
+        self.assertIn("exception_families=ValueError", logs.output[1])
+        self.assertNotIn(_PRIVATE, repr([record.__dict__ for record in logs.records]))
+        scope.invalidate()

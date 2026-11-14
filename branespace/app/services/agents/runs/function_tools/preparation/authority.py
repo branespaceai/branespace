@@ -65,6 +65,10 @@ def _capture(prepared):
     profile, readiness = prepared.profile, []
     history = profile.agent.generation._publication_metadata.history
     with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
+        profile._require_captured_binding(
+            prepared.binding, computer=prepared.computer, memory=prepared.memory,
+            storage_session=phase.session,
+        )
         authority = FunctionToolProfileAuthority.from_initial_consent(
             prepared, _storage_session=phase.session, _readiness=readiness,
         )
@@ -75,6 +79,7 @@ def _capture(prepared):
                 raise ValueError
             captured = _capture_facts(
                 prepared, authority, provider, phase, storage_session=phase.session, readiness=readiness,
+                **_memory_expectations(prepared),
             )
             prepared.require_current(_storage_session=phase.session, _readiness=readiness)
             if (_consumption_provider(prepared) is not provider
@@ -91,6 +96,9 @@ def _capture(prepared):
 
 
 def _capture_separately(prepared):
+    prepared.profile._require_captured_binding(
+        prepared.binding, computer=prepared.computer, memory=prepared.memory,
+    )
     authority = FunctionToolProfileAuthority.from_initial_consent(prepared)
     try:
         if authority._binding != prepared.binding:
@@ -109,9 +117,13 @@ def _capture_separately(prepared):
             )
         provider = runtime_storage_provider(prepared.profile.home, prepared.profile.agent.generation)
         history = prepared.profile.agent.generation._publication_metadata.history
+        # These may be supplied readers. Finish their own admission/cleanup
+        # before the fixed Core snapshot; no callback borrows its SQL lifetime.
+        participants = _participants(prepared)
         with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
             captured = _capture_facts(
                 prepared, authority, provider, phase,
+                participant_activations=participants,
                 memory_activations=memory_activations, memory_grants=memory_grants,
             )
         prepared.require_current()
@@ -120,19 +132,33 @@ def _capture_separately(prepared):
         authority.close()
 
 
+def _memory_expectations(prepared):
+    if prepared.memory_owner is None:
+        return {}
+    recall, observe = prepared.memory_owner._exact_plans_for_consumption_fence(
+        prepare_result=prepared.prepare_result, binding=prepared.binding,
+        authority_scope=prepared.authority,
+    )
+    activations, grants = _memory_authority_expectations(
+        recall=recall, observe=observe,
+        invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
+    )
+    return {"memory_activations": activations, "memory_grants": grants}
+
+
 def _capture_facts(
     prepared, authority, provider, phase, *, storage_session=None, readiness=None,
-    memory_activations=(), memory_grants=(),
+    memory_activations=(), memory_grants=(), participant_activations=None,
 ):
     code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+    if participant_activations is None:
+        participant_activations = _participants(prepared, **({} if storage_session is None else {
+            "storage_session": storage_session, "readiness": readiness,
+        }))
     return _capture_sequential_run_consumption_authority_snapshot(
         app_home=prepared.profile.home,
         storage_provider=provider, storage_phase=phase,
-        activations=(
-            *_participants(prepared, **({} if storage_session is None else {
-                "storage_session": storage_session, "readiness": readiness,
-            })), *memory_activations,
-        ),
+        activations=(*participant_activations, *memory_activations),
         grants=tuple(
             _SequentialConsumptionGrantExpectation(
                 grant=item.request.grant,

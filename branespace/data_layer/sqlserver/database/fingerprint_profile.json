@@ -1,9 +1,11 @@
 {
-  "catalog_digest": "2dfc684e4ad737d5bb05f98bef355cfa52541f8776042390333b64ac55a9b2f6",
-  "migration_digest": "1bf27bf655b1b657ec28b88937a390436b44065a5f417bfe4865dc0c4bd216e9",
   "schema_version": 1,
   "sqlserver_major": 17,
+  "migration_digest": "6f8f3ced8a78841826db1cd5c4a2fe6fefbbe0de7e8c1372355056be903b271a",
+  "catalog_digest": "95b4d2d6c64039d787b81e9c482e7d7404a342b7a8c776f5e67a798bc646c8ee",
   "tables": [
+    "agent_job_invocations",
+    "agent_relation_targets",
     "agent_run_function_tool_preset_bindings",
     "agent_run_model_only_composition_preset_default",
     "agent_run_model_only_composition_presets",
@@ -41,6 +43,7 @@
     "conversation_relevance_messages",
     "conversation_relevance_state",
     "conversation_routing_attempts",
+    "conversation_turn_heads",
     "core_history_deletion_exclusions",
     "core_initialization_intent",
     "core_schema_current",
@@ -50,11 +53,14 @@
     "core_write_serialization",
     "enrolled_node_credentials",
     "enrolled_nodes",
+    "event_type_heads",
     "events",
     "external_authorization_registration_selection_slots",
     "external_authorization_registration_slots",
     "feedback_assessments",
     "feedback_command_receipts",
+    "input_projection_changes",
+    "job_event_heads",
     "jobs",
     "local_identity_bindings",
     "local_identity_fact_state",
@@ -183,6 +189,8 @@
     "settings_fact_state",
     "sqlserver_storage_changes",
     "structured_content_objects",
-    "structured_content_references"
+    "structured_content_references",
+    "turn_projection_changes",
+    "worker_wake_state"
   ]
 }

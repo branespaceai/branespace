@@ -43,6 +43,8 @@ from branespace.app.services.agents.tools.preparation.agent import (
 from branespace.app.services.agents.tools.preparation.configuration import (
     FunctionToolProfileConfigurationChanged,
     FunctionToolProfileUnavailable,
+    _configuration_dependencies,
+    _initial_profile_sources,
     _PreparedFunctionToolConfiguration,
     _UncachedProfileMetadata,
 )
@@ -56,6 +58,7 @@ from branespace.app.services.agents.tools.preparation.model import (
 )
 from branespace.app.services.agents.tools.preparation.services import (
     ToolHostServiceBindingChanged,
+    _require_typed_authorizations,
 )
 from branespace.app.services.agents.tools.preparation.snapshot import (
     _ProfileMetadataCacheIneligible,
@@ -66,11 +69,11 @@ from branespace.app.services.agents.tools.preparation.storage import (
     profile_read_session,
     read_active_profile,
     read_worker_settings,
+    require_profile_readiness_after_read,
     runtime_storage_provider,
 )
 from branespace.app.services.agents.tools.preparation.tools import (
     ResolvedTypedToolProjection,
-    _current_contributions,
     resolve_typed_tool_projection,
 )
 from branespace.app.services.computer_executions.direct.queries import (
@@ -86,7 +89,6 @@ from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolCatalogChanged,
     RemoteFunctionToolPreparationExpired,
-    RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
@@ -207,15 +209,47 @@ class PreparedFunctionToolProfile:
 
     def require_current(self) -> None:
         """Check immutable configuration and retained remote readiness, never recompile."""
-        self._require_configuration_current()
-        _require_typed_authorizations(self)
-        observations = {}
+        readiness = []
         try:
-            for tool in self.remote_tools:
-                tool._require_current_with_observations(observations)
-        except RemoteFunctionToolUnavailable:
+            provider = runtime_storage_provider(self.home, self.agent.generation)
+            if not _initial_profile_sources(self, provider, native_metadata=True):
+                # Replaceable metadata callbacks retain their ordinary owner.
+                # Do not hand them a joined snapshot merely because their caller
+                # is a Profile check. Recheck configuration after they return.
+                self._require_configuration_current()
+                _require_typed_authorizations(self)
+                observations = {}
+                for tool in self.remote_tools:
+                    tool._require_current_with_observations(observations)
+                self._require_configuration_current()
+                require_profile_readiness_after_read(self, observations.values())
+                return
+            with (
+                profile_read_session(self.home, self.agent.generation) as session,
+                self._current_in_storage(session, readiness=readiness),
+            ):
+                pass
+            require_profile_readiness_after_read(self, readiness)
+        except FunctionToolProfileUnavailable:
+            raise
+        except Exception:
             raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
-        self._require_configuration_current()
+
+    @contextmanager
+    def _current_in_storage(self, session, *, scope=None, readiness=None):
+        """Join current facts in the caller's snapshot; retain no read authority."""
+        with self._configuration_in_storage(session, scope=scope):
+            _require_typed_authorizations(
+                self, storage_session=session, transaction_scope=scope,
+            )
+            observations = {}
+            for tool in self.remote_tools:
+                tool._require_current_with_observations(
+                    observations, _storage_session=session, _transaction_scope=scope,
+                )
+            if readiness is not None:
+                readiness.extend(observations.values())
+            yield
 
     def bind_memory_disabled(
         self, *, computer: SequentialRunComputerResourcePreparation
@@ -240,7 +274,7 @@ class PreparedFunctionToolProfile:
 
     def require_binding_current(
         self, binding, *, computer, memory=None, storage_session=None, transaction_scope=None,
-        _readiness=None,
+        _readiness=None, _preliminary=False,
     ):
         """Recheck live inputs against existing facts without reconstructing the binding."""
         if type(binding) is not SequentialAgentRunBinding:
@@ -249,27 +283,22 @@ class PreparedFunctionToolProfile:
             def require():
                 if storage_session is None:
                     return self._binding(computer, memory, expected=binding)
-                with self._configuration_in_storage(storage_session, scope=transaction_scope):
-                    _require_typed_authorizations(
-                        self, storage_session=storage_session, transaction_scope=transaction_scope,
-                    )
-                    observations = {}
-                    for tool in self.remote_tools:
-                        tool._require_current_with_observations(
-                            observations, _storage_session=storage_session, _transaction_scope=transaction_scope,
-                        )
-                    if _readiness is not None:
-                        _readiness.extend(observations.values())
-                    self._require_captured_binding(binding, computer=computer, memory=memory)
+                with self._current_in_storage(
+                    storage_session, scope=transaction_scope, readiness=_readiness,
+                ):
+                    self._require_captured_binding(binding, computer=computer, memory=memory,
+                                                   _preliminary=_preliminary, storage_session=storage_session)
                     _require_computer_source(
                         self, computer, storage_session=storage_session,
-                        transaction_scope=transaction_scope,
+                        transaction_scope=transaction_scope, preliminary=_preliminary,
                     )
             operation._run_while_active(require)
 
     def _binding(self, computer, memory, *, expected=None):
         self.require_current()
         memory_fields = self._binding_fields(computer, memory)
+        # Presenter authority owns a separate canonical read. Do not keep the
+        # Profile snapshot open across that owner, especially inside a writer.
         _require_computer_source(self, computer)
         payload = function_tool_profile_binding_payload(self, computer, memory_fields)
         if expected is None:
@@ -277,15 +306,24 @@ class PreparedFunctionToolProfile:
         self._require_binding_payload(expected, payload)
         return expected
 
-    def _require_captured_binding(self, binding, *, computer, memory=None):
+    def _require_captured_binding(self, binding, *, computer, memory=None, _preliminary=False, storage_session=None):
         """Check local handoff identity; the initial disclosure owns live facts."""
         if self.owner_thread != get_ident():
             raise FunctionToolProfileUnavailable("function_tool_profile_stale")
         self._require_configuration_identity()
         memory_fields = self._binding_fields(computer, memory)
-        _require_computer_custody(self, computer)
+        _require_computer_custody(self, computer, preliminary=_preliminary, storage_session=storage_session)
         self._require_binding_payload(binding,
             function_tool_profile_binding_payload(self, computer, memory_fields))
+
+    def _capture_review_binding(self, *, computer, memory=None, _preliminary=False, storage_session=None):
+        """Construct local review facts; inspection owns the fresh authority read."""
+        binding = SequentialAgentRunBinding(function_tool_profile_binding_payload(
+            self, computer, self._binding_fields(computer, memory)
+        ))
+        self._require_captured_binding(binding, computer=computer, memory=memory,
+                                       _preliminary=_preliminary, storage_session=storage_session)
+        return binding
 
     @staticmethod
     def _require_binding_payload(binding, payload):
@@ -340,6 +378,7 @@ def prepare_function_tool_profile(
     remote_catalog: RemoteCatalogDiscovery | None = None,
     _retained_remote_tools: tuple[PreparedRemoteFunctionTool, ...] | None = None,
     _retained_model: PreparedFunctionToolModel | None = None,
+    _read_cancellation=None,
 ) -> PreparedFunctionToolProfile:
     try:
         validate_preset_id(preset_id)
@@ -367,6 +406,7 @@ def prepare_function_tool_profile(
                     remote_catalog,
                     _retained_remote_tools,
                     _retained_model,
+                    _read_cancellation,
                 )
             )
     except (
@@ -383,7 +423,7 @@ def prepare_function_tool_profile(
 
 
 def warm_function_tool_profile_configuration(
-    *, home, plugin_source_roots, mounted_runtime, preset_id, expected_revision
+    *, home, plugin_source_roots, mounted_runtime, preset_id, expected_revision, _read_cancellation=None
 ):
     """Compile local configuration after Save/startup without preparing a Run."""
     home = resolve_home(home)
@@ -398,7 +438,7 @@ def warm_function_tool_profile_configuration(
                 preset_id,
                 expected_revision,
                 lambda lease: _compile_configuration(
-                    home, roots, mounted_runtime, preset_id, expected_revision, lease
+                    home, roots, mounted_runtime, preset_id, expected_revision, lease, _read_cancellation
                 ),
             )
         )
@@ -413,37 +453,45 @@ def _prepare(
     remote_catalog,
     retained_remote_tools,
     retained_model=None,
+    read_cancellation=None,
 ):
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        original_profile_configuration,
+    )
+
+    from .services import original_service_preparation
+
+    candidate = mounted.profile_preparations.configuration_candidate(preset_id, revision)
+    if candidate is not None and candidate.cacheable and original_service_preparation():
+        profile = _materialize_profile(home, roots, mounted, candidate, read_cancellation)
+        if original_profile_configuration(profile):
+            profile = _prepare_profile_current(
+                profile, remote_catalog, retained_remote_tools, rebuild_stale=True, read_cancellation=read_cancellation,
+            )
+            if profile is not None:
+                return profile
+    # A miss or changed configuration recompiles only after the old read has
+    # closed. No option resolver or provider callback runs inside that read.
     configuration = warm_function_tool_profile_configuration(
         home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted,
         preset_id=preset_id,
         expected_revision=revision,
+        _read_cancellation=read_cancellation,
     )
-    values = configuration.metadata.materialize()
+    return _prepare_profile_current(
+        _materialize_profile(home, roots, mounted, configuration, read_cancellation),
+        remote_catalog, retained_remote_tools, read_cancellation=read_cancellation,
+    )
+
+
+def _materialize_profile(home, roots, mounted, configuration, read_cancellation=None):
+    values = (configuration.metadata.materialize() if configuration.cacheable else
+              configuration.metadata.materialize(read_cancellation=read_cancellation))
     record, agent, settings, computer, image, web, projections, manifests = values
     metadata = None if configuration.cacheable else capture_profile_metadata(*values, retained=False)
-    current_computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
-        selection_id=record.document.computer_selection_id,
-        durable_quarantined_physical_resource_lock_ids=(
-            durable_quarantined_computer_resource_lock_ids(
-                home=home,
-                storage_provider=runtime_storage_provider(home, agent.generation),
-            )
-        ),
-    )
-    if current_computer != computer:
-        raise FunctionToolProfileUnavailable("function_tool_profile_computer_changed")
-    remote_tools = prepare_remote_function_tools(
-        catalog=remote_catalog,
-        bindings=record.document.function_tool_bindings,
-        home=home,
-        roots=roots,
-        mounted=mounted,
-        _retained=retained_remote_tools,
-    )
-    profile = PreparedFunctionToolProfile(
+    return PreparedFunctionToolProfile(
         home,
         roots,
         record,
@@ -455,22 +503,61 @@ def _prepare(
         projections,
         mounted,
         get_ident(),
-        remote_tools,
+        (),
         configuration,
         manifests,
         _metadata=metadata,
     )
-    profile._require_configuration_current()
-    from .services import prepare_profile_tool_services
 
-    profile = replace(profile, _host_tool_services=prepare_profile_tool_services(profile))
-    _require_typed_authorizations(profile)
-    profile._require_configuration_current()
+
+def _prepare_profile_current(
+    profile, remote_catalog, retained_remote_tools, *, rebuild_stale=False, read_cancellation=None,
+):
+    from .services import original_service_preparation, prepare_profile_tool_services
+
+    home, roots, mounted = profile.home, profile.source_roots, profile.mounted_runtime
+    record, agent = profile.record, profile.agent
+    join_services = original_service_preparation()
+    if not join_services:
+        if read_cancellation is not None:
+            with profile_read_session(home, agent.generation) as session:
+                read_cancellation(session)
+        profile = replace(profile, _host_tool_services=prepare_profile_tool_services(profile))
+    with profile_read_session(home, agent.generation) as session:
+        if read_cancellation is not None:
+            read_cancellation(session)
+        try:
+            with profile._configuration_in_storage(session, scope=None):
+                if join_services:
+                    profile = replace(profile, _host_tool_services=prepare_profile_tool_services(
+                        profile, storage_session=session))
+                    if not original_service_preparation():
+                        raise FunctionToolProfileUnavailable("function_tool_profile_service_changed")
+                _require_typed_authorizations(profile, storage_session=session)
+        except FunctionToolProfileConfigurationChanged:
+            if rebuild_stale:
+                return None
+            raise
+        current_computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=record.document.computer_selection_id,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantined_computer_resource_lock_ids(
+                home=home, storage_provider=runtime_storage_provider(home, agent.generation),
+                storage_session=session,
+            ),
+        )
+        if current_computer != profile.computer_resource_reference:
+            raise FunctionToolProfileUnavailable("function_tool_profile_computer_changed")
+        profile = replace(profile, remote_tools=prepare_remote_function_tools(
+            catalog=remote_catalog, bindings=record.document.function_tool_bindings,
+            home=home, roots=roots, mounted=mounted, _retained=retained_remote_tools,
+            _storage_session=session,
+        ))
+    require_profile_readiness_after_read(profile, ())
     return profile
 
 
-def _compile_configuration(home, roots, mounted, preset_id, revision, lease):
-    values, dependencies = _configuration_values(home, roots, mounted, preset_id, revision)
+def _compile_configuration(home, roots, mounted, preset_id, revision, lease, read_cancellation=None):
+    values, dependencies = _configuration_values(home, roots, mounted, preset_id, revision, read_cancellation)
     try:
         metadata = capture_profile_metadata(*values)
     except _ProfileMetadataCacheIneligible:
@@ -481,9 +568,24 @@ def _compile_configuration(home, roots, mounted, preset_id, revision, lease):
     return _PreparedFunctionToolConfiguration(metadata, dependencies, lease)
 
 
-def _configuration_values(home, roots, mounted, preset_id, revision):
+def _configuration_values(home, roots, mounted, preset_id, revision, read_cancellation=None):
+    from .observations import PreparationObservations
+
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
-    record = read_active_profile(home, generation, preset_id, revision)
+    def local():
+        if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
+            raise ValueError("profile_runtime_publication_changed")
+    with PreparationObservations(provider=runtime_storage_provider(home, generation),
+            history=generation._publication_metadata.history, require_local=local,
+            read_cancellation=read_cancellation) as observations:
+        return _compile_values(home, roots, mounted, preset_id, revision, generation, observations)
+
+
+def _compile_values(home, roots, mounted, preset_id, revision, generation, observations):
+    with observations.stage() as stage:
+        record = read_active_profile(home, generation, preset_id, revision, storage_session=stage.session)
+        fresh = stage.runtime(home=home, roots=roots, mounted=mounted, generation=generation,
+                              plugins=(record.document.model_provider_plugin_id,))
     document = record.document
     discovery = generation._published_source_discovery
     activation_candidates = generation._published_activation_candidates
@@ -494,26 +596,24 @@ def _configuration_values(home, roots, mounted, preset_id, revision):
         document=document,
         _source_discovery=discovery,
         _activation_candidates=activation_candidates,
+        _fresh_runtime=fresh,
     )
-    agent = prepare_function_tool_agent(
-        home=home,
-        plugin_source_roots=roots,
-        mounted_runtime=mounted,
-        document=document,
-        model=model,
-        _configured_model=True,
-        _source_discovery=discovery,
-    )
-    settings = read_worker_settings(home, generation, agent)
-    computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
-        selection_id=document.computer_selection_id,
-        durable_quarantined_physical_resource_lock_ids=(
-            durable_quarantined_computer_resource_lock_ids(
-                home=home,
-                storage_provider=runtime_storage_provider(home, generation),
-            )
-        ),
-    )
+    with observations.stage() as stage:
+        fresh = stage.runtime(home=home, roots=roots, mounted=mounted, generation=generation,
+                              plugins=(document.agent_provider_plugin_id, *(
+                                  item.provider_plugin_id for item in model.binding_context.bindings)))
+        agent = prepare_function_tool_agent(
+            home=home, plugin_source_roots=roots, mounted_runtime=mounted, document=document,
+            model=model, _configured_model=True, _source_discovery=discovery, _fresh_runtime=fresh,
+        )
+        settings = read_worker_settings(home, generation, agent, storage_session=stage.session)
+        computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=document.computer_selection_id,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantined_computer_resource_lock_ids(
+                home=home, storage_provider=runtime_storage_provider(home, generation),
+                storage_session=stage.session,
+            ),
+        )
     image = _native(
         home,
         roots,
@@ -544,153 +644,21 @@ def _configuration_values(home, roots, mounted, preset_id, revision):
         _source_discovery=discovery,
         _dependencies=dependencies,
     )
-    dependencies, manifests = _configuration_dependencies(
-        home,
-        roots,
-        generation,
-        record,
-        model,
-        image,
-        web,
-        projections,
-        dependencies,
-        discovery,
-    )
-    if (
-        read_active_profile(home, generation, preset_id, revision) != record
-        or read_worker_settings(home, generation, agent) != settings
-        or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
-    ):
-        raise ValueError
+    with profile_read_session(home, generation) as session:
+        dependencies, manifests = _configuration_dependencies(
+            home, roots, generation, record, model, image, web, projections,
+            dependencies, discovery, session,
+        )
+        if (
+            read_active_profile(home, generation, preset_id, revision, storage_session=session) != record
+            or read_worker_settings(home, generation, agent, storage_session=session) != settings
+            or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
+        ):
+            raise ValueError
     return (
         (record, agent, settings, computer, image, web, projections, manifests),
         frozenset(dependencies),
     )
-
-
-def _configuration_dependencies(
-    home, roots, generation, record, model, image, web, projections, dependencies, discovery
-):
-    from branespace.app.services.agents.tools.preparation.selection import (
-        saved_tool_connection_ids,
-    )
-
-    document = record.document
-    plugin_ids = {
-        document.agent_provider_plugin_id,
-        document.model_provider_plugin_id,
-        "ai.branespace.core.agent_runtime",
-        "ai.branespace.core.models",
-    }
-    if document.memory_plugin_id is not None:
-        plugin_ids.add(document.memory_plugin_id)
-    if document.compaction_provider_plugin_id is not None:
-        plugin_ids.update(
-            (document.compaction_provider_plugin_id, "ai.branespace.core.context_assembly")
-        )
-    plugin_ids.update(item.provider_plugin_id for item in model.binding_context.bindings)
-    connection_types = set()
-    model_type = model.authority_scope.payload["connection"]["connection_type_id"]
-    if model_type is not None:
-        connection_types.add(model_type)
-    for native in (image, web):
-        if native is not None:
-            plugin_ids.update(
-                (
-                    native.resolved.provider.provider_plugin_id,
-                    native.resolved.contract.steward_plugin_id,
-                )
-            )
-            if native.resolved.authority.connection_type_id is not None:
-                connection_types.add(native.resolved.authority.connection_type_id)
-    for binding in document.function_tool_bindings.bindings:
-        value = binding.payload
-        plugin_ids.update((value["provider_plugin_id"], value["contract_steward_plugin_id"]))
-    remote_sources = {
-        item.payload["source_id"]
-        for item in document.function_tool_bindings.bindings
-        if item.payload["source_class"] == "remote_mcp"
-    }
-    for contribution in _current_contributions(generation):
-        for source in contribution.remote_sources:
-            if source.payload["source_id"] in remote_sources:
-                plugin_ids.add(contribution.plugin_id)
-    connection_ids = set(
-        saved_tool_connection_ids(
-            home=home,
-            bindings=tuple(item.payload for item in document.function_tool_bindings.bindings),
-            storage_provider=runtime_storage_provider(home, generation),
-        ).values()
-    )
-    with profile_read_session(home, generation) as session:
-        store = session.connections
-        for connection_type in connection_types:
-            default = store.get_global_default(connection_type)
-            if default is not None:
-                connection_ids.add(default.connection_id)
-        for connection_id in connection_ids:
-            connection = store.get(connection_id)
-            if connection is None:
-                raise ValueError
-            plugin_ids.add(connection.declaring_plugin_id)
-    dependencies.update(("connection", item) for item in connection_ids)
-    dependencies.update(("connection_type", item) for item in connection_types)
-    dependencies.update(("plugin", item) for item in plugin_ids)
-    source = _source_evidence(
-        app_home=home,
-        source_roots=roots,
-        selected_plugin_ids=tuple(sorted(plugin_ids)),
-        _source_discovery=discovery,
-    )
-    manifests = []
-    for activation in generation.activated_manifest_digests:
-        if activation.plugin_id not in plugin_ids:
-            continue
-        item = _require_source_activation(source=source, activation=activation)
-        manifests.append(
-            ActivatedPluginManifest(
-                plugin_id=item.manifest.id,
-                manifest=item.manifest,
-                name=item.manifest.name,
-                version=item.manifest.version,
-                manifest_path=item.manifest_path,
-                manifest_digest=activation.manifest_digest,
-                runtime_artifact_revision=activation.runtime_artifact_revision,
-            )
-        )
-    return dependencies, tuple(manifests)
-
-
-def _require_typed_authorizations(
-    profile, *, selected=None, storage_session=None, transaction_scope=None,
-):
-    from branespace.app.services.agents.tools.preparation.services import (
-        require_profile_tool_services,
-    )
-    from branespace.app.services.governance.authorizations.lifecycle.readiness import (
-        resolve_oauth_typed_binding_authorization,
-    )
-
-    require_profile_tool_services(
-        profile, selected=selected, storage_session=storage_session,
-        transaction_scope=transaction_scope,
-    )
-    for binding in profile.record.document.function_tool_bindings.bindings:
-        if (
-            binding.payload["source_class"] == "typed_capability"
-            and binding.payload["authentication_class"] == "oauth_bearer"
-            and (selected is None or binding.digest in selected)
-        ):
-            resolve_oauth_typed_binding_authorization(
-                home=profile.home,
-                plugin_source_roots=profile.source_roots,
-                mounted_runtime=profile.mounted_runtime,
-                binding=binding,
-                maintenance=True,
-                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
-                storage_session=storage_session,
-                transaction_scope=transaction_scope,
-            )
 
 
 def _native(
@@ -782,7 +750,7 @@ def _require_steward_package(source, sidecar):
         raise ValueError
 
 
-def _require_computer_custody(profile, computer):
+def _require_computer_custody(profile, computer, *, preliminary=False, storage_session=None):
     """Validate the retained resource, presenter and storage pins locally."""
     catalog = computer._catalog
     with catalog._lock:
@@ -798,6 +766,8 @@ def _require_computer_custody(profile, computer):
     if (
         context is not None
         and context.registry.resolve_active_successor(
+            preliminary=preliminary,
+            storage_session=storage_session,
             presenter_session_id=context.session.presenter_session_id,
             shell_origin=context.shell_origin,
             actor_id="local.node.operator",
@@ -820,9 +790,9 @@ def _require_computer_custody(profile, computer):
     return resource
 
 
-def _require_computer_source(profile, computer, *, storage_session=None, transaction_scope=None):
+def _require_computer_source(profile, computer, *, storage_session=None, transaction_scope=None, preliminary=False):
     """Use the retained computer preparation's exact catalog and current source."""
-    resource = _require_computer_custody(profile, computer)
+    resource = _require_computer_custody(profile, computer, preliminary=preliminary, storage_session=storage_session)
     runtime = profile.agent.generation
     published = runtime._publication_metadata is not None
     discovery = None if published else discover_source_plugins(profile.source_roots)

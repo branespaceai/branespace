@@ -4,8 +4,8 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+    _retain_published_runtime_participant,
 )
 from branespace.app.services.governance.permissions.storage import (
     permission_read_session,
@@ -116,7 +116,9 @@ def model_options_inputs(home, runtime_snapshot, storage_provider=None, **inputs
 
 
 def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted_runtime=None):
-    publication = _capture_published_runtime_participant(
+    # These are inert route inputs. model_options_storage owns the fresh
+    # admission before any resolver, connection or credential access.
+    publication = _retain_published_runtime_participant(
         home=app_home,
         plugin_source_roots=source_roots,
         runtime_snapshot=runtime,
@@ -125,7 +127,7 @@ def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted
     )
     if publication is None:
         return {}
-    discovery, candidates = publication._source_inputs()
+    discovery, candidates = publication._connection_inputs(selected.authority.connection_type_id)
     return {
         "_source_discovery": discovery,
         "_activation_candidates": candidates,

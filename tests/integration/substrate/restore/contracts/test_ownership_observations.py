@@ -8,7 +8,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
@@ -44,6 +47,41 @@ class OwnershipObservationContract:
         else:
             module = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
             module.execute(session._connection, sql, {"resource_id": resource_id})
+
+    def test_recovery_locator_keeps_canonical_resource_and_rejects_extra_claims(self):
+        turn = self.create()
+        with self.storage.session() as session, session.transaction() as scope:
+            ownership = session.ownership.get_owned(turn.conversation_id, self.principal)
+            original = session.events.get_event(ownership.source_event_id)
+            store = session.personal_inputs.bound(self.principal, scope)
+            self.assertEqual(store._recovery_owner(turn.conversation_id), self.principal)
+            bind = ":event" if self.dialect in ("sqlite", "oracle") else "%(event)s"
+            sql = f"SELECT {recovery_locator(self.dialect)} AS candidate FROM events WHERE id={bind}"
+            if self.dialect in ("sqlite", "postgresql"):
+                row = session._connection.execute(sql, {"event": original.id}).fetchone()
+            else:
+                module = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
+                row = module.row(session._connection, sql, {"event": original.id})
+            self.assertEqual(row["candidate"], turn.conversation_id)
+        for shape in ("duplicate", "second_resource", "extra_resource_after_null", "reordered"):
+            with (self.subTest(shape=shape), self.assertRaises(_RollbackFixture),
+                  self.storage.session() as session, session.transaction() as scope):
+                payload = to_json_compatible(original.payload)
+                payload["relation_id"] = str(uuid4())
+                resource = dict(payload["participants"][0])
+                if shape == "second_resource":
+                    payload["participants"][0]["target_id"] = str(uuid4())
+                    payload["participants"][1] = resource
+                elif shape == "extra_resource_after_null":
+                    payload["participants"][0]["target_id"] = str(uuid4())
+                    payload["participants"].extend((None, resource))
+                elif shape == "reordered":
+                    payload["participants"].reverse()
+                session.events.append(event_type=original.event_type, source=original.source,
+                    actor_id=original.actor_id, payload=payload)
+                with self.assertRaises(PendingInputConflict):
+                    session.personal_inputs.bound(self.principal, scope)._recovery_owner(turn.conversation_id)
+                raise _RollbackFixture
 
     def test_scalar_ownership_acquires_projection_and_canonical_graph_together(self):
         turn = self.create()
@@ -309,6 +347,38 @@ class SQLiteOwnershipObservationTests(OwnershipObservationContract, TestCase):
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
+    def test_recovery_owner_work_does_not_grow_with_unrelated_ownerships(self):
+        from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
+        turn = self.create()
+        with self.storage.session() as session, session.transaction() as scope:
+            ownership = session.ownership.get_owned(turn.conversation_id, self.principal)
+            original = session.events.get_event(ownership.source_event_id)
+            native = native_sqlite_connection(session._connection)
+            store = session.personal_inputs.bound(self.principal, scope)
+
+            def measure():
+                steps = []
+                native.set_progress_handler(lambda: steps.append(1) or 0, 1)
+                try:
+                    self.assertEqual(store._recovery_owner(turn.conversation_id), self.principal)
+                finally:
+                    native.set_progress_handler(None, 0)
+                return len(steps)
+
+            payload = to_json_compatible(original.payload)
+            for count in (100, 900):
+                for _ in range(count):
+                    payload["relation_id"] = str(uuid4())
+                    payload["participants"][0]["target_id"] = str(uuid4())
+                    session.events.append(event_type=original.event_type, source=original.source,
+                        actor_id=original.actor_id, payload=payload)
+                if count == 100:
+                    before = measure()
+            after = measure()
+            self.assertLessEqual(after, before * 1.1, (before, after))
+            self.assertGreater(before, 0)
+
 
 class PostgreSQLOwnershipObservationTests(OwnershipObservationContract, PostgreSQLRestoreFixture):
     dialect = "postgresql"
@@ -320,6 +390,56 @@ class MySQLOwnershipObservationTests(OwnershipObservationContract, MySQLRestoreF
 
 class OracleOwnershipObservationTests(OwnershipObservationContract, OracleRestoreFixture):
     dialect = "oracle"
+
+    def test_recovery_and_private_ownership_plans_use_indexed_candidates(self):
+        from branespace.data_layer.agent_custody.currentness.invocation_private import (
+            private_ownership_parts,
+        )
+        from branespace.data_layer.oracle.database.statements import rows
+        from branespace.data_layer.oracle.governance.identity.ownership import _FACT_COLUMNS
+        from branespace.data_layer.transactions.query_parts import statement
+
+        turn = self.create()
+        with self.storage.session() as session, session.transaction() as scope:
+            store = session.personal_inputs.bound(self.principal, scope)
+            self.assertEqual(store._recovery_owner(turn.conversation_id), self.principal)
+            session.ownership.get_owned(turn.conversation_id, self.principal)
+            sql, values = statement(private_ownership_parts(turn.conversation_id,
+                dialect="oracle", ownership_columns=_FACT_COLUMNS), dialect="oracle", maximum_rows=20)
+            self.assertTrue(rows(session._connection, sql, values))
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner AND (s.sql_text LIKE :recovery "
+                "OR s.sql_text LIKE :scalar OR s.sql_text LIKE :private)",
+                owner=self.operator.namespace, recovery="SELECT /*+ INDEX(events events_ownership_resource)%",
+                scalar="WITH ownership_candidates AS (%", private="WITH iv_ownership AS (%",
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(any(name == "EVENTS_OWNERSHIP_RESOURCE" for _, _, name in plan), plan)
+        self.assertFalse(any("FULL" in (options or "") and name in {
+            "EVENTS", "BRANES", "RELATIONS", "EVENTS_OWNERSHIP_RESOURCE", "RELATION_PARTICIPANTS_TARGET_IDX"
+        } for _, options, name in plan), plan)
+
+    def test_bounded_ownership_batch_seeks_graph_rows(self):
+        turns = (self.create(), self.create())
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            owners = tuple(session.ownership.get_owned(turn.conversation_id, self.principal)
+                           for turn in turns)
+            session.ownership._require_ownership_facts(owners)
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                "WHERE s.parsing_schema_name=:owner AND s.sql_text LIKE :prefix",
+                owner=self.operator.namespace, prefix="WITH wanted AS (%",
+            )
+            plan = cursor.fetchall()
+        self.assertTrue(plan)
+        self.assertFalse(any(operation == "TABLE ACCESS" and options == "FULL"
+                             and name in {"BRANES", "EVENTS", "RELATIONS"}
+                             for operation, options, name in plan), plan)
 
 
 class SQLServerOwnershipObservationTests(OwnershipObservationContract, SQLServerRestoreFixture):

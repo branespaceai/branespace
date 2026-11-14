@@ -13,13 +13,18 @@ from . import readback
 from .journal import ContextJournal
 
 
-def reusable_context(owner, units, *, target, compactor, profile_revision):
+def reusable_context(owner, units, *, target, compactor, profile_revision, inspect_cache=True):
     """A cache miss changes cost, never coverage. Corrupt evidence is an error."""
-    if not units:
+    if not units and compactor._selection is not None:
         return units, {}
     before = None
     with readback._context_read_session(owner.storage_provider) as session:
-        owner.require_in_session(session)
+        # A warm model-fact hit has not called the provider preparer, whose
+        # guard used to select compaction settings incidentally. Select them
+        # explicitly in this host stage's read, before consulting its revision.
+        compactor.require_in_session(session, scope=None)
+        if not units or not inspect_cache:
+            return units, {}
         while True:
             page = session.conversations.read_context_operation_candidates(
                 conversation_id=owner.conversation_id,
@@ -29,6 +34,7 @@ def reusable_context(owner, units, *, target, compactor, profile_revision):
                 profile_revision=profile_revision,
                 limit=100,
                 before_sequence=before,
+                prefer_summary_candidates=True,
             )
             if not page:
                 return units, {}

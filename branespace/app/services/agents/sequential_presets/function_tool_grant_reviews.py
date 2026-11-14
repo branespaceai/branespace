@@ -16,6 +16,7 @@ from queue import Empty, Queue
 from threading import Event, Lock, Thread, current_thread
 
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolAuthorityCatalogExpired,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityToolsChanged,
     FunctionToolAuthorityUnavailable,
@@ -24,6 +25,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     _DetachedFunctionToolGrantReview,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    FunctionToolRunRolesCatalogExpired,
     FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
@@ -65,7 +67,7 @@ class _Call:
 
 
 class FunctionToolGrantReviews:
-    """At most one active request and sixteen bounded detached review snapshots."""
+    """One active request, one waiting read, and sixteen detached review snapshots."""
 
     def __init__(
         self,
@@ -85,10 +87,10 @@ class FunctionToolGrantReviews:
         self._catalog = remote_catalog
         self._presenters, self._origin = presenter_registry, shell_origin
         self._reviews: dict[str, _Review] = {}
-        self._queue: Queue[_Call] = Queue(maxsize=1)
+        self._queue: Queue[_Call] = Queue(maxsize=2)
         self._lock, self._stopping, self._stopped = Lock(), Event(), Event()
         self._thread: Thread | None = None
-        self._busy = False
+        self._pending = 0
         self._cleanup_failed = False
 
     def inspect(self, **values) -> FunctionToolGrantReview:
@@ -112,12 +114,12 @@ class FunctionToolGrantReviews:
         with self._lock:
             if (
                 self._stopping.is_set()
-                or self._busy
+                or self._pending >= (2 if action in {"inspect", "inspect_status"} else 1)
                 or type(self._presenters) is not InMemoryWebShellPresenterRegistry
                 or type(self._origin) is not str
             ):
                 raise FunctionToolAuthorityUnavailable(_UNAVAILABLE)
-            self._busy = True
+            self._pending += 1
             try:
                 if self._thread is None:
                     thread = Thread(
@@ -130,14 +132,14 @@ class FunctionToolGrantReviews:
                 call = _Call(action, dict(values), Future())
                 self._queue.put_nowait(call)
             except BaseException:
-                self._busy = False
+                self._pending -= 1
                 self._stopping.set()
                 raise FunctionToolAuthorityUnavailable(_UNAVAILABLE) from None
         try:
             return call.reply.result()
         finally:
             with self._lock:
-                self._busy = False
+                self._pending -= 1
 
     def _serve(self):
         try:
@@ -155,6 +157,8 @@ class FunctionToolGrantReviews:
                     call.reply.set_exception(
                         FunctionToolAuthorityToolsChanged("profile_tools_changed")
                         if isinstance(error, FunctionToolRunRolesToolsChanged)
+                        else FunctionToolAuthorityCatalogExpired("profile_catalog_expired")
+                        if isinstance(error, FunctionToolRunRolesCatalogExpired)
                         else error
                         if isinstance(error, FunctionToolAuthorityUnavailable)
                         else FunctionToolAuthorityUnavailable(_UNAVAILABLE)
@@ -168,11 +172,11 @@ class FunctionToolGrantReviews:
         finally:
             self._stopping.set()
             self._reviews.clear()
-            try:
-                call = self._queue.get_nowait()
-            except Empty:
-                pass
-            else:
+            while True:
+                try:
+                    call = self._queue.get_nowait()
+                except Empty:
+                    break
                 call.reply.set_exception(FunctionToolAuthorityUnavailable(_UNAVAILABLE))
             self._stopped.set()
 
@@ -318,6 +322,7 @@ class FunctionToolGrantReviews:
                     shell_origin=self._origin,
                     presenter_registry=self._presenters,
                     presenter_session_id=presenter,
+                    _grant_review_only=True,
                 )
             )
             authority = FunctionToolProfileAuthority.from_prepared_roles(

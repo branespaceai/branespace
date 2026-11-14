@@ -56,12 +56,20 @@ def list_activated_domain_record_types(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     storage_session=None,
+    publication=None,
 ) -> tuple[ActivatedDomainRecordType, ...]:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
-    discovery = discover_source_plugins(source_roots)
+    if publication is None:
+        discovery = discover_source_plugins(source_roots)
+        candidates = discover_activation_manifest_candidates(discovery)
+    else:
+        if (publication.home != app_home or storage_session is None
+                or publication.history != storage_session.admitted_history):
+            raise DomainRecordCatalogUnavailable("Domain-record publication owner changed.")
+        candidates = publication.materialize_activation_candidates()
     return _list_activated_domain_record_types_from_sources(
         app_home=app_home,
-        activation_candidates=discover_activation_manifest_candidates(discovery),
+        activation_candidates=candidates,
         storage_session=storage_session,
     )
 

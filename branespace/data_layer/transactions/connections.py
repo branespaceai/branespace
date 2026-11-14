@@ -7,11 +7,12 @@ failed entry must clean up its own partially opened resource or raise
 ConnectionOpenCleanupError when a known open cannot be closed. Its context is
 never asked to interpret a caller transaction exception.
 
-The small initial profile reserves two root chains, one additional readonly
+The default profile reserves two root chains; an adapter may admit up to four.
+Each root reserves one additional readonly
 lease per root, and one independent confirmation for a live chain. A standalone
 confirmation reader uses root capacity and cannot borrow recursively. Only a
 dependent confirmation uses reserved capacity. Idle transports count against
-the five-resource limit.
+the profile's limit of twice its root capacity plus one (at most nine resources).
 At most eighteen ordinary roots and two confirmations may be outstanding, counting
 both active and queued requests. Vacant slots do not let newer callers pass an
 older FIFO ticket, and queued requests cannot enter after their wait deadline.
@@ -26,12 +27,15 @@ reports the latched failure. A failed one-shot opener exit remains owned and
 failed; retrying its exhausted generator cannot establish a successful close.
 """
 
-from collections import deque
-from contextlib import contextmanager
+import sys
+from collections import Counter, deque
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
-from threading import Condition, get_ident
+from functools import wraps
+from threading import Condition, Lock, get_ident
 from time import monotonic
+from weakref import WeakValueDictionary
 
 from branespace.data_layer.transactions.fact_retention import SelectedFactRetention
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -39,6 +43,257 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionScopeError,
 )
+
+_visit_capture = ContextVar("selected_storage_visit_capture", default=None)
+_change_owners = WeakValueDictionary()
+_change_owners_lock = Lock()
+
+
+class LocalStorageChanges:
+    """Selected-owner invalidation versions and wake hints, never current facts.
+
+    Pending writers fence publication until settlement. Their serial also rejects
+    a reader that started after invalidation but before the database commit.
+    Unknown/undeclared mutations invalidate all; precise declarations only narrow
+    invalidation. Callback failure cannot change an acknowledged commit.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._all = self._serial = self._sequence = 0
+        self._versions, self._writers, self._listeners = {}, set(), set()
+        self._reconciliation_listeners = set()
+        self._reconciled_clock = None
+
+    def capture(self, dependencies=()):
+        keys = None if dependencies is None else frozenset(dependencies)
+        with self._lock:
+            if self._writers:
+                return None
+            return (self, self._all, self._serial,
+                    tuple(self._versions.items()) if keys is None else
+                    tuple((key, self._versions.get(key, 0)) for key in keys))
+
+    def narrow(self, stamp, dependencies):
+        """Select dependencies from versions captured before the read opened."""
+        if stamp is None or stamp[0] is not self:
+            return None
+        versions = dict(stamp[3])
+        return (*stamp[:3], tuple((key, versions.get(key, 0)) for key in frozenset(dependencies)))
+
+    def current(self, stamp, *, publishing=False):
+        with self._lock:
+            return (stamp is not None and stamp[0] is self and not self._writers
+                    and stamp[1] == self._all and (not publishing or stamp[2] == self._serial)
+                    and all(self._versions.get(key, 0) == version for key, version in stamp[3]))
+
+    def begin(self):
+        with self._lock:
+            token = object()
+            self._writers.add(token)
+            self._serial += 1
+            return token
+
+    def settle(self, token, *, outcome, dependencies=None, changed=True):
+        with self._lock:
+            if token not in self._writers:
+                raise RuntimeError("Storage mutation signal lost its owner.")
+            self._writers.remove(token)
+            self._serial += 1
+            changed = changed and outcome != "rolled_back"
+            if changed:
+                if dependencies is None or outcome != "committed":
+                    self._all += 1
+                    self._versions.clear()
+                else:
+                    for key in dependencies:
+                        self._versions[key] = self._versions.get(key, 0) + 1
+                    if len(self._versions) > 4096:
+                        self._all += 1
+                        self._versions.clear()
+                self._sequence += 1
+            callbacks = tuple(self._listeners) if changed else ()
+        self._notify(callbacks)
+
+    @staticmethod
+    def _notify(callbacks):
+        for callback in callbacks:
+            # Shared reconciliation repairs a missed wake; callback errors must
+            # not relabel an acknowledged storage commit.
+            with suppress(Exception):
+                callback()
+
+    def subscribe(self, callback):
+        with self._lock:
+            self._listeners.add(callback)
+
+        def remove():
+            with self._lock:
+                self._listeners.discard(callback)
+        return remove
+
+    def subscribe_reconciliation(self, callback):
+        with self._lock:
+            self._reconciliation_listeners.add(callback)
+
+        def remove():
+            with self._lock:
+                self._reconciliation_listeners.discard(callback)
+        return remove
+
+    @property
+    def sequence(self):
+        with self._lock:
+            return self._sequence
+
+    def reconcile(self, clock):
+        with self._lock:
+            changed = clock is None or clock != self._reconciled_clock
+            if changed:
+                self._reconciled_clock = clock
+                self._all += 1
+                self._serial += 1
+                self._sequence += 1
+            callbacks = tuple(self._reconciliation_listeners)
+        self._notify(lambda callback=callback: callback(changed) for callback in callbacks)
+        return changed
+
+
+def local_storage_changes(identity):
+    """Share only invalidations among live selections of one canonical store.
+
+    No facts, permissions, connections or credentials enter this registry. A
+    clone of the same store may cause an extra invalidation, never a stale hit.
+    Weak ownership ends with the last selected service; unidentified fixtures
+    receive their own channel. Other processes retain bounded reconciliation.
+    """
+    from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
+
+    if type(identity) is not CoreStoreIdentity:
+        return LocalStorageChanges()
+    identity.__post_init__()
+    with _change_owners_lock:
+        changes = _change_owners.get(identity)
+        if changes is None:
+            changes = LocalStorageChanges()
+            _change_owners[identity] = changes
+        return changes
+
+
+@contextmanager
+def fence_local_storage_mutation(identity):
+    """Fence raw maintenance/DDL writers through their complete native custody.
+
+    These owners may commit several steps or use auto-committing DDL. This is
+    only invalidation, never a transaction receipt: conservatively invalidate
+    every observation on exit, including failure and uncertain completion.
+    """
+    changes = local_storage_changes(identity)
+    token = changes.begin()
+    try:
+        yield
+    finally:
+        changes.settle(token, outcome="unknown")
+
+
+def publishes_storage_changes(transaction):
+    """Fence the selected physical owner's reuse through native settlement."""
+    @wraps(transaction)
+    @contextmanager
+    def observed(manager, *args, **kwargs):
+        lease = getattr(manager._connection, "_lease", None)
+        changes = getattr(manager, "_local_changes", None) if lease is None else lease._owner.changes
+        if changes is None:
+            with transaction(manager, *args, **kwargs) as scope:
+                yield scope
+            return
+        token, scope = changes.begin(), None
+        try:
+            with transaction(manager, *args, **kwargs) as scope:
+                yield scope
+        finally:
+            outcome = ("unknown" if scope is None else
+                       getattr(scope, "outcome", getattr(scope, "_outcome", "unknown")))
+            changed = True
+            if outcome == "committed" and scope is not None:
+                # Cleanup can already have retired a native handle. Failure to
+                # prove a no-op invalidates all, without relabelling its commit.
+                with suppress(Exception):
+                    initial = getattr(scope, "_initial_changes", None)
+                    if type(initial) is int:
+                        changed = manager._connection.total_changes != initial
+                    elif getattr(scope, "_storage_changed", None) is False:
+                        changed = False
+            changes.settle(token, outcome=outcome, changed=changed)
+    return observed
+
+
+class StorageVisitCounter:
+    """Opt-in, content-free acquisition counts; no SQL, arguments or local paths.
+
+    A visit starts only after successful checkout. Failed admission is separate;
+    contextmanager entry/exit therefore cannot double-count a native lease.
+    Attach explicitly to a selected owner when observing its worker threads.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._counts = Counter()
+        self._elapsed = Counter()
+
+    @staticmethod
+    def _location():
+        frame = sys._getframe(2)
+        entry, stage = "unclassified", "unclassified"
+        try:
+            while frame is not None:
+                module = frame.f_globals.get("__name__", "")
+                if module.startswith("branespace.") and not module.startswith("branespace.data_layer."):
+                    name = module + ":" + frame.f_code.co_name
+                    if entry == "unclassified":
+                        entry = name
+                    if stage == "unclassified":
+                        for marker, label in (
+                            (".routing.", "routing"),
+                            (".models.context.", "context_build"),
+                            (".memory.", "memory_preparation"),
+                            (".tools.preparation.", "tool_preparation"),
+                            (".runs.function_tools.preparation.", "run_creation"),
+                            (".sessions.lifecycle.submission", "acceptance"),
+                            (".sessions.inputs.", "pending_input"),
+                            (".server.features.", "server"),
+                        ):
+                            if marker in module:
+                                stage = label
+                                break
+                frame = frame.f_back
+            return entry, stage
+        finally:
+            del frame
+
+    def _record(self, location, role, outcome, seconds):
+        with self._lock:
+            key = (*location, role, outcome)
+            self._counts[key] += 1
+            self._elapsed[key] += seconds
+
+    def snapshot(self):
+        with self._lock:
+            rows = [dict(entry_point=key[0], stage=key[1], role=key[2], outcome=key[3],
+                         count=count, acquisition_ms=round(self._elapsed[key] * 1000, 3))
+                    for key, count in sorted(self._counts.items())]
+        return dict(visits=sum(row["count"] for row in rows if row["outcome"] == "acquired"),
+                    failed_acquisitions=sum(row["count"] for row in rows
+                                            if row["outcome"] == "failed"), rows=rows)
+
+    @contextmanager
+    def capture(self):
+        """Capture this execution context, including ordinary async handoffs."""
+        token = _visit_capture.set(self)
+        try:
+            yield self
+        finally:
+            _visit_capture.reset(token)
 
 
 class ConnectionOpenCleanupError(CoreStorageUnavailable):
@@ -140,15 +395,19 @@ class ConnectionLease:
 class ConnectionOwner:
     """One lazy, bounded owner for all ordinary facets of selected storage."""
 
-    def __init__(self, *, binding, opener, wait_timeout=2.0):
+    def __init__(self, *, binding, opener, wait_timeout=2.0, root_capacity=2, storage_identity=None):
         if not callable(binding) or not callable(opener):
             raise TypeError("Physical resource binding and opener must be callable.")
+        if type(root_capacity) is not int or not 1 <= root_capacity <= 4:
+            raise ValueError("Physical root capacity must be between one and four.")
         if type(wait_timeout) not in (int, float) or not 0 < wait_timeout <= 2.0:
             raise ValueError(
                 "Physical resource wait timeout must be positive and at most two seconds."
             )
         self._binding, self._opener = binding, opener
         self._wait_timeout = float(wait_timeout)
+        self._root_capacity = root_capacity
+        self._physical_capacity = 2 * root_capacity + 1
         self._condition = Condition()
         self._context = ContextVar("selected_storage_physical_lease", default=None)
         self._roots = set()
@@ -158,6 +417,8 @@ class ConnectionOwner:
         self._closing, self._closed = False, False
         self._cleanup_failures = 0
         self.fact_retention = SelectedFactRetention()
+        self.visit_counter = None
+        self.changes = local_storage_changes(storage_identity)
 
     def state(self):
         """Content-free lifecycle evidence; never expose profiles or bindings."""
@@ -231,7 +492,7 @@ class ConnectionOwner:
                         raise TransactionAdmissionBusy("Physical resource admission wait expired.")
                     available = (
                         self._confirmation is None
-                        if dependent_confirmation else len(self._roots) < 2
+                        if dependent_confirmation else len(self._roots) < self._root_capacity
                     )
                     if available and (not queue or queue[0] is ticket):
                         if queued:
@@ -316,11 +577,13 @@ class ConnectionOwner:
                     return transport
             idle = [item for item in self._transports if item.state == "idle"]
             stale = next((item for item in idle if item.binding != binding), None)
-            retiring = stale or (idle[0] if len(self._transports) == 5 and idle else None)
+            retiring = stale or (
+                idle[0] if len(self._transports) == self._physical_capacity and idle else None
+            )
             transport = _Transport(profile, binding)
             if retiring is not None:
                 retiring.state = "closing"
-            elif len(self._transports) >= 5:
+            elif len(self._transports) >= self._physical_capacity:
                 raise CoreStorageUnavailable("Physical resource reservations are inconsistent.")
             else:
                 self._transports.append(transport)
@@ -379,9 +642,18 @@ class ConnectionOwner:
         """Exclusively borrow a native object under one bounded reservation."""
         if any(type(value) is not bool for value in (readonly, confirmation, nonblocking)):
             raise TypeError("Physical resource admission modes must be booleans.")
-        reservation = self._reserve(
-            readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
-        )
+        counter = self.visit_counter or _visit_capture.get()
+        location = counter._location() if counter is not None else None
+        started = monotonic() if counter is not None else None
+        try:
+            reservation = self._reserve(
+                readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
+            )
+        except BaseException:
+            if counter is not None:
+                counter._record(location, "confirmation" if confirmation else "root", "failed",
+                                monotonic() - started)
+            raise
         token = self._context.set(reservation)
         lease = None
         failed = False
@@ -389,8 +661,12 @@ class ConnectionOwner:
             # Binding freshness is checked after bounded admission, never before waiting.
             transport = self._checkout(profile, self._binding())
             lease = ConnectionLease(self, reservation, transport)
+            if counter is not None:
+                counter._record(location, reservation.role, "acquired", monotonic() - started)
             yield lease
         except BaseException:
+            if counter is not None and lease is None:
+                counter._record(location, reservation.role, "failed", monotonic() - started)
             failed = True
             raise
         finally:

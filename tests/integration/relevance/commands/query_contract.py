@@ -160,10 +160,22 @@ def assert_fixed_query_commands(case):
         case.storage.execute_relevance_query_command(command)
     case.assertIsNone(case.current(record))
 
-    created = case.storage.execute_relevance_query_command(command)
-    case.assertEqual(created, record)
-    bound = case.storage.execute_relevance_query_command(QueryAuthorityBinding(
-        history, case.principal, created, "sha256:" + "d" * 64, "bound"))
+    native = type(case.storage)
+    original_phase = native.phase_session
+    phases = []
+
+    @contextmanager
+    def observe_phase(provider, **options):
+        phases.append(options.get("readonly", False))
+        with original_phase(provider, **options) as owner:
+            yield owner
+
+    with patch.object(native, "phase_session", observe_phase):
+        created = case.storage.execute_relevance_query_command(command)
+        case.assertEqual(created, record)
+        bound = case.storage.execute_relevance_query_command(QueryAuthorityBinding(
+            history, case.principal, created, "sha256:" + "d" * 64, "bound"))
+    case.assertEqual(phases, [False, False], "Each audit writer owns its receipt validation")
     case.assertEqual(bound, replace(created, authority_scope_digest="sha256:" + "d" * 64, updated_at="bound"))
     consume = QueryNonceConsumption(history, case.principal, bound, bound.authority_scope_digest, "consumed")
     dispatched = case.storage.execute_relevance_query_command(consume)
@@ -183,8 +195,6 @@ def assert_fixed_query_commands(case):
             route_key_digest="sha256:" + route * 64)
         return replace(command, record=value)
 
-    native = type(case.storage)
-    original_phase = native.phase_session
     committed = fresh("e")
 
     @contextmanager
@@ -209,26 +219,36 @@ def assert_fixed_query_commands(case):
 
     with (
         patch.object(QueryCommandComponents, "read", missing_receipt),
-        case.assertRaises(TransactionOutcomeUnknownError),
+        case.assertRaises(RelevanceQueryOperationConflict),
     ):
         case.storage.execute_relevance_query_command(missing)
     case.assertEqual(acknowledgements, [True])
-    case.assertEqual(case.current(missing.record), missing.record)
-    with case.assertRaises(RelevanceQueryOperationConflict):
-        case.storage.execute_relevance_query_command(missing)
+    case.assertIsNone(case.current(missing.record))
 
     read_cleanup = fresh("0")
 
     @contextmanager
-    def false_read_cleanup(provider, **options):
+    def absent_cleanup(provider, **options):
         with original_phase(provider, **options) as owner:
             yield owner
-        if options.get("readonly", False):
-            owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+        owner._session._fact_cleanup_receipt = None
 
-    with patch.object(native, "phase_session", false_read_cleanup), case.assertRaises(TransactionOutcomeUnknownError):
+    with patch.object(native, "phase_session", absent_cleanup), case.assertRaises(TransactionOutcomeUnknownError):
         case.storage.execute_relevance_query_command(read_cleanup)
     case.assertEqual(case.current(read_cleanup.record), read_cleanup.record)
+
+    mutated = fresh("2")
+
+    def mutated_receipt(reader, session, value, **options):
+        result = read(reader, session, value, **options)
+        if options.get("receipt", False):
+            session.events.append(event_type="synthetic.query.unowned", source="synthetic.test",
+                actor_id="synthetic.operator", payload={"schema_version": 1})
+        return result
+
+    with patch.object(QueryCommandComponents, "read", mutated_receipt), case.assertRaises(TransactionScopeError):
+        case.storage.execute_relevance_query_command(mutated)
+    case.assertIsNone(case.current(mutated.record))
 
     archived = fresh("1")
     changed = []

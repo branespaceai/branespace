@@ -47,12 +47,17 @@ from tests.integration.agents.function_tool_preparation.storage import test_live
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 WORKER = """
 def handle(request, context):
     base = context.seal_base_blocks(tuple(request['goal']))
-    answer = context.invoke_bound_tool_model_inference(layout=base, generation={})
+    answer = context.invoke_bound_tool_model_inference(
+        layout=(*context.conversation_history_handles, *base), generation={})
     return {'schema_version': 1, 'output': [{'type': 'text', 'text': answer.result.text}]}
 """
 
@@ -91,12 +96,21 @@ class SelectedContextualContract(SelectedWorkerFixture):
         self.intake.update(attachments=(self.attachment,), attachment_egress_confirmed=True)
 
     def setup_contextual(self, setup):
-        harness = test_preparation.FunctionToolProfilePreparationTests.harness
+        harness = with_context_profile(test_preparation.FunctionToolProfilePreparationTests.harness)
 
         def contextual(owner, **values):
             return harness(owner, **(values | {"profile": self.execution_profile}))
 
         with (
+            patch.object(
+                test_preparation.options_fixture,
+                "_install",
+                with_context_install(
+                    test_preparation.options_fixture._install,
+                    expand_tool_result=False,
+                    context_limit=65536,
+                ),
+            ),
             patch.object(
                 test_preparation.FunctionToolProfilePreparationTests, "harness", contextual
             ),

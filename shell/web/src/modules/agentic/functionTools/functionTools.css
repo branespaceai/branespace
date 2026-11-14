@@ -54,26 +54,11 @@
 }
 .agentic-function-profile__reads input { max-width: 10rem; }
 .agentic-function-profile__reads textarea { resize: vertical; }
-.agentic-operation-approval-dock:has(> .agentic-tool-consent:not([hidden])) {
-  pointer-events: auto;
-  background: color-mix(in srgb, var(--br-canvas) 52%, transparent);
-}
-.product-shell .agentic-card.agentic-tool-consent,
 .agentic-tool-consent {
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
-  gap: 10px;
-  width: min(780px, 100%);
-  max-height: calc(100dvh - 48px);
+  width: 100%;
   box-sizing: border-box;
-  padding: 18px;
   margin: 0;
-  overflow: hidden;
   pointer-events: auto;
-  color: var(--br-text);
-  background: var(--br-surface);
-  border: 1px solid var(--br-warning);
-  border-radius: var(--br-radius-panel);
 }
 .agentic-tool-consent h3,
 .agentic-tool-consent p {
@@ -81,14 +66,12 @@
 }
 .agentic-tool-consent pre {
   min-height: 0;
-  max-height: 58dvh;
   margin: 0;
-  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 0.8rem;
+  font-size: 0.73rem;
   border: 1px solid var(--br-border);
-  padding: 12px;
+  padding: 8px;
 }
 .agentic-tool-consent__actions {
   display: flex;

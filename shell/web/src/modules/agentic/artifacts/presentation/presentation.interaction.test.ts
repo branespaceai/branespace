@@ -80,7 +80,7 @@ describe("view-local artifact presentation ownership", () => {
 
     await owner.openPreview(trigger(second));
     expect(document.destroy).toHaveBeenCalledOnce();
-    painting.resolve({ pageNumber: 1, cssWidth: 10, cssHeight: 10, pixelWidth: 10, pixelHeight: 10 });
+    painting.resolve({ pageNumber: 1, cssWidth: 10, cssHeight: 10, pixelWidth: 10, pixelHeight: 10, scale: 1, maxScale: 4 });
     await opening;
 
     expect(elements.artifactDialogTitle.textContent).toBe("second.txt");
@@ -88,6 +88,44 @@ describe("view-local artifact presentation ownership", () => {
     expect(elements.artifactDialogPdf.hidden).toBe(true);
     expect(elements.artifactDialogStatus.hidden).toBe(true);
     expect(elements.artifactDialogBody.hasAttribute("aria-busy")).toBe(false);
+  });
+
+  test("refits resized previews, preserves manual zoom, and resets after closing", async () => {
+    let resized!: () => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resized = callback; }
+      observe = vi.fn();
+      disconnect = disconnect;
+    });
+    const renderPage = vi.fn<LocalPdfPreviewDocument["renderPage"]>(async options => ({
+      pageNumber: options.pageNumber, cssWidth: 600, cssHeight: 800,
+      pixelWidth: 600, pixelHeight: 800, scale: options.scale ?? options.maxCssWidth / 600, maxScale: 4,
+    }));
+    pdf.openLocalPdfPreview.mockImplementation(async () => ({ pageCount: 1, renderPage, destroy: vi.fn(async () => {}) }));
+    const file = artifact("document.pdf", "application/pdf");
+    const { owner, elements, trigger } = fixture([file], async () => new Blob(["%PDF-1.7\n"]));
+    let width = 624;
+    Object.defineProperty(elements.artifactDialogPdfViewport, "clientWidth", { get: () => width });
+    await owner.openPreview(trigger(file));
+    expect(elements.artifactDialogPdfZoom.textContent).toBe("100%");
+    width = 824;
+    resized();
+    await vi.waitFor(() => expect(elements.artifactDialogPdfZoom.textContent).toBe("133%"));
+    resized();
+    expect(renderPage).toHaveBeenCalledTimes(2);
+    elements.artifactDialogPdfZoomIn.click();
+    await vi.waitFor(() => expect(elements.artifactDialogPdfZoom.textContent).toBe("150%"));
+    width = 424;
+    resized();
+    expect(renderPage).toHaveBeenCalledTimes(3);
+    expect(elements.artifactDialogPdfZoom.textContent).toBe("150%");
+    elements.artifactDialog.events.dispatchEvent(new Event("close"));
+    expect(disconnect).toHaveBeenCalledOnce();
+    await owner.openPreview(trigger(file));
+    expect(renderPage.mock.calls.at(-1)?.[0].scale).toBeUndefined();
+    expect(elements.artifactDialogPdfFit.getAttribute("aria-pressed")).toBe("true");
+    expect(elements.artifactDialogPdfZoom.textContent).toBe("67%");
   });
 
   test("restores the exact replacement trigger after transcript rerender", async () => {

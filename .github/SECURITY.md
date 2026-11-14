@@ -1245,7 +1245,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   exact Origin, proxy-validated Host, an active binding, and a fresh one-use
   signature before Core returns the current process bearer plus a new
   binding-proven presenter. Ordinary open never mints authority. Revocation
-  immediately denies binding-derived presenters, challenges, and pairing, but
+  immediately denies binding-derived authority, challenges and pairing. Only
+  preliminary host-only observations have ADR-162’s two-second cross-process
+  allowance; local revocation fences them through settlement. However,
   the current shared bearer cannot retroactively identify or terminate an
   ordinary command already admitted solely by that bearer. Non-extractability
   prevents key export, not same-origin use by compromised Shell code, and plain
@@ -1696,6 +1698,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   labels, never conversation titles, request contents, output, or tool arguments.
   Browser permission and a local preference enable presentation only. Clicking
   navigates to the local view; it grants no approval and changes no inbox state.
+- Operational reporting may retain bounded host code locations, closed error
+  families, an opaque operation reference and report digest in a private negative marker; never exception
+  messages, credentials or operation contents. An authorized local operator may
+  explicitly acknowledge an exact historical coverage gap after canonical audit
+  and existing owner reconciliation. Its brane/event is bound to selected history
+  and never resolves a failure, settles an unknown effect or authorizes replay.
+  The marker remains; later gaps cannot borrow the old acknowledgement. Current
+  corrupt, unreadable or pending reporting still withholds complete status.
 - An activated plugin may separately declare an ADR-153 sandboxed application
   view backed by exact verified local JavaScript and optional CSS. Before any
   v1/v2 byte executes, host-owned UI requires memory-only consent bound to the
@@ -1832,3 +1842,13 @@ model boundary. These are labelled user context with separate content-free
 lineage, never Engine instructions, tool results or approval evidence. Existing
 model disclosure checks still apply. In-flight tool operations are not interrupted
 or retrospectively authorized. The same-user trusted-host limitations remain.
+
+### Bounded host-only preparation observations
+
+Under the owner-approved 2026-11-12 ADR-175/159/160/162 amendments, host-only
+preparation may reuse explicitly owned observations for at most ten seconds,
+and preliminary browser pairing observations for at most two seconds. Local
+mutations invalidate through commit settlement; cross-process changes can remain
+unseen within those bounds. Effect/disclosure checks, proof consumption and
+session issuance always read fresh facts. No cached observation authorizes an
+effect, and unknown outcomes never permit automatic retry.

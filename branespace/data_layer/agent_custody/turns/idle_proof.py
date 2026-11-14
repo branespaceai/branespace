@@ -17,18 +17,23 @@ class NoWorkWitness:
 @dataclass(frozen=True, slots=True)
 class _Slot:
     witness: NoWorkWitness | None = None
+    frontier: tuple | None = None
 
 
 class NoWorkProof:
     """A constant-size slot with identity-CAS publication, not a turn cache."""
 
-    def __init__(self):
+    def __init__(self, *, _include_inputs=True):
         self._lock = Lock()
         self._slot = _Slot()
+        # Independent queue prefix: a new turn must not retire an unchanged
+        # input prefix. Both leases settle at the same native session exits.
+        self._inputs = NoWorkProof(_include_inputs=False) if _include_inputs else None
 
     def lease(self, *, readonly):
+        inputs = None if self._inputs is None else self._inputs.lease(readonly=readonly)
         with self._lock:
-            return NoWorkLease(self, self._slot, readonly=readonly)
+            return NoWorkLease(self, self._slot, readonly=readonly, inputs=inputs)
 
     def _matches(self, observed, witness):
         with self._lock:
@@ -41,19 +46,21 @@ class NoWorkProof:
             self._slot = _Slot()
             return self._slot
 
-    def _publish(self, observed, witness):
+    def _publish(self, observed, witness, frontier=None):
         with self._lock:
             if self._slot is observed:
-                self._slot = _Slot(witness)
+                self._slot = _Slot(witness, frontier)
 
 
 class NoWorkLease:
     """One native session's read proof, settled at two distinct lifetime exits."""
 
-    def __init__(self, owner, observed, *, readonly):
+    def __init__(self, owner, observed, *, readonly, inputs=None):
         self._owner, self._observed, self._readonly = owner, observed, readonly
+        self.inputs = inputs
         self._active_snapshot = False
         self._pending = self._settled = None
+        self._pending_frontier = self._settled_frontier = None
         self._failed = False
 
     def eligible(self, scope):
@@ -92,28 +99,53 @@ class NoWorkLease:
         return False
 
     def begin_snapshot(self):
+        if self.inputs is not None:
+            self.inputs.begin_snapshot()
         self._pending = self._settled = None
+        self._pending_frontier = self._settled_frontier = None
         self._active_snapshot = True
 
     def settle_snapshot(self):
+        if self.inputs is not None:
+            self.inputs.settle_snapshot()
         self._active_snapshot = False
         self._settled, self._pending = self._pending, None
+        self._settled_frontier, self._pending_frontier = self._pending_frontier, None
+
+    def frontier(self):
+        # A newer session or a failed owner retires this observation. It cannot
+        # be rebased onto the replacement slot.
+        with self._owner._lock:
+            return (self._observed.frontier if self._observed is not None
+                    and self._owner._slot is self._observed and not self._failed else None)
+
+    def stage_frontier(self, value):
+        if self.can_stage:
+            self._pending_frontier = value
 
     def stage(self, witness):
         if self.can_stage:
             self._pending = witness
 
     def fail(self):
+        if self.inputs is not None:
+            self.inputs.fail()
         self._failed = True
         self._active_snapshot = False
         self._pending = self._settled = None
+        self._pending_frontier = self._settled_frontier = None
         if self._observed is not None:
             self._owner._invalidate(self._observed)
             self._observed = None
 
     def finish_session(self, *, clean):
+        if self.inputs is not None:
+            self.inputs.finish_session(clean=clean)
         if not clean:
             self.fail()
-        elif self._readonly and not self._failed and self._settled is not None:
-            self._owner._publish(self._observed, self._settled)
+        elif self._readonly and not self._failed and (
+            self._settled is not None or self._settled_frontier is not None
+        ):
+            self._owner._publish(self._observed, self._settled, self._settled_frontier)
         self._pending = self._settled = None
+        self._pending_frontier = self._settled_frontier = None

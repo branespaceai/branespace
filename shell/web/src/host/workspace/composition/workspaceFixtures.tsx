@@ -619,6 +619,7 @@ export function setupWorkspaceFixtures(): void {
       ),
       listAgentSessions: vi.fn(async () => ({
         sessions: [spatialAgentSession().summary],
+        corpusRevision: 1,
       })),
       createAgentSession: vi.fn(async () => {
         createdCount += 1;

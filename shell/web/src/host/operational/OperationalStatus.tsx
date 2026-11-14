@@ -1,16 +1,21 @@
 import { Button, Icon } from "@brane-uikit";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 import { UiAlert, UiTooltip } from "../ui/UiPrimitives";
 import { FailureRow } from "./FailureRow";
-import { FailureHistory, formatObservationTime } from "./FailureHistory";
+import { FailureHistory } from "./FailureHistory";
+import { StatusReadNotice, statusReadProblem, type StatusReadProblem } from "./StatusReadProblem";
+import { ReportingCoverageNotice } from "./ReportingCoverageNotice";
+import { attentionCount, completePageIndex, currentAttentionIndex, dismissalKey, readAttentionIndex,
+  readDismissedWarnings, saveDismissedWarnings, type AttentionIndex, type DismissedWarnings } from "./attention";
 import "./operational.css";
 
 export interface OperationalStatusControl {
   readonly label: string;
   readonly issueCount: number;
+  readonly attentionCount: number;
   readonly unavailable: boolean;
   open(): void;
 }
@@ -24,14 +29,16 @@ export function OperationalStatus(props: {
   const [open, setOpen] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [unavailable, setUnavailable] = createSignal(true);
+  const [readProblem, setReadProblem] = createSignal<StatusReadProblem>();
   const [cursor, setCursor] = createSignal<string>();
   const [busy, setBusy] = createSignal<ReadonlyMap<string, { revision: number; inFlight: boolean }>>(new Map());
   const [messages, setMessages] = createSignal<ReadonlyMap<string, string>>(new Map());
   const [toast, setToast] = createSignal<string>();
   const [dialogToastMount, setDialogToastMount] = createSignal<HTMLElement>();
   const [dismissed, setDismissed] = createSignal<ReadonlyMap<string, number>>(new Map());
+  const [attentionIndex, setAttentionIndex] = createSignal<AttentionIndex>();
   const [showDismissed, setShowDismissed] = createSignal(false);
-  const [dismissReview, setDismissReview] = createSignal<ReadonlyMap<string, number>>();
+  const [dismissReview, setDismissReview] = createSignal<{ index: AttentionIndex; sequence: number }>();
   const [readingWarnings, setReadingWarnings] = createSignal(false);
   const [dismissError, setDismissError] = createSignal<string>();
   const [historyFailure, setHistoryFailure] = createSignal<OperationalFailure>();
@@ -42,22 +49,34 @@ export function OperationalStatus(props: {
   let controller: AbortController | undefined;
   let dismissController: AbortController | undefined;
   let disposed = false;
+  let dismissalHistory: string | undefined;
   // A paged dismissal review can observe a newer revision than the visible list.
   const isDismissed = (failure: OperationalFailure) => (dismissed().get(failure.id) ?? 0) >= failure.revision;
   const visibleFailures = createMemo(() => snapshot()?.failures.filter(failure => showDismissed() || !isDismissed(failure)) ?? []);
+  const needingAttention = createMemo(() => {
+    const page = snapshot();
+    return page ? attentionCount(page, dismissed(), attentionIndex()) : 0;
+  });
   const label = createMemo(() => {
     if (loading() && snapshot() === undefined) return "Checking status";
     if (unavailable()) return "Status unavailable";
     const current = snapshot();
+    if (current?.mode === "incomplete") return "Report incomplete";
     return current?.mode === "normal" ? "Normal" : `Alternate · ${current?.unresolvedCount ?? 0}`;
   });
 
+  function rememberDismissed(next: DismissedWarnings): void {
+    setDismissed(next);
+    if (dismissalHistory && !saveDismissedWarnings(dismissalHistory, next))
+      setDismissError("The browser could not save this choice. Warnings are dismissed in this window only.");
+  }
+
   function dismissWarning(failure: OperationalFailure): void {
-    setDismissed(current => new Map(current).set(failure.id, failure.revision));
+    rememberDismissed(new Map(dismissed()).set(failure.id, failure.revision));
   }
 
   function restoreWarning(failure: OperationalFailure): void {
-    setDismissed(current => { const next = new Map(current); next.delete(failure.id); return next; });
+    const next = new Map(dismissed()); next.delete(failure.id); rememberDismissed(next);
   }
 
   function cancelDismissReview(): void {
@@ -75,24 +94,17 @@ export function OperationalStatus(props: {
 
   async function reviewDismissAll(): Promise<void> {
     const operations = props.operations;
-    if (operations === undefined || readingWarnings()) return;
+    if (operations === undefined || unavailable() || readingWarnings()) return;
     const request = new AbortController();
     dismissController = request;
     setReadingWarnings(true);
     setDismissError(undefined);
-    const captured = new Map<string, number>();
-    const cursors = new Set<string>();
-    let after: string | undefined;
+    const capturedSequence = sequence;
     try {
-      do {
-        const page = await operations.readOperationalStatus(after, request.signal);
-        if (disposed || request.signal.aborted || operations !== props.operations) return;
-        for (const failure of page.failures) captured.set(failure.id, failure.revision);
-        after = page.nextCursor ?? undefined;
-        if (after !== undefined && cursors.has(after)) throw new Error("Repeated status page");
-        if (after !== undefined) cursors.add(after);
-      } while (after !== undefined);
-      setDismissReview(captured);
+      const index = await readAttentionIndex(operations, undefined, undefined, request.signal);
+      if (disposed || request.signal.aborted || operations !== props.operations) return;
+      if (index.firstPage.projection?.historyId !== dismissalHistory) throw new Error("Operational history changed.");
+      setDismissReview({ index, sequence: capturedSequence });
     } catch {
       if (!disposed && !request.signal.aborted && operations === props.operations) {
         setDismissError("All warnings could not be read. Nothing was dismissed. Try again, or dismiss individual warnings shown below.");
@@ -105,9 +117,19 @@ export function OperationalStatus(props: {
   function confirmDismissAll(): void {
     const captured = dismissReview();
     if (captured === undefined) return;
-    setDismissed(current => new Map([...current, ...captured]));
-    setShowDismissed(false);
-    setDismissReview(undefined);
+    if (captured.index.firstPage.projection?.historyId !== dismissalHistory) {
+      setDismissReview(undefined); setDismissError("The connected Core changed. Review the current warnings before dismissing them."); return;
+    }
+    batch(() => {
+      if (captured.sequence === sequence) {
+        setSnapshot(captured.index.firstPage); setCursor(undefined); setAttentionIndex(captured.index);
+      }
+      const next = new Map(dismissed());
+      for (const [id, revision] of captured.index.revisions) next.set(id, Math.max(next.get(id) ?? 0, revision));
+      rememberDismissed(next);
+      setShowDismissed(false); setDismissReview(undefined);
+    });
+    if (!attentionIndex()) void refresh(cursor());
   }
 
   async function refresh(after?: string): Promise<void> {
@@ -115,26 +137,50 @@ export function OperationalStatus(props: {
     const current = ++sequence;
     controller?.abort();
     controller = new AbortController();
-    if (operations === undefined) { setUnavailable(true); setLoading(false); return; }
+    if (operations === undefined) {
+      setReadProblem(statusReadProblem()); setUnavailable(true); setLoading(false); return;
+    }
     setLoading(true);
     try {
       const result = await operations.readOperationalStatus(after, controller.signal);
       if (disposed || current !== sequence || operations !== props.operations) return;
+      const history = result.projection?.historyId;
+      let nextDismissed = history === dismissalHistory ? dismissed() : history ? readDismissedWarnings(history) : new Map<string, number>();
+      let index = completePageIndex(result);
+      if (!index && currentAttentionIndex(attentionIndex(), result)) index = attentionIndex();
+      if (!index && nextDismissed.size) index = await readAttentionIndex(operations, result, after, controller.signal);
+      if (disposed || current !== sequence || operations !== props.operations) return;
+      // A later page must not overwrite choices made while that page was loading.
+      if (history === dismissalHistory) nextDismissed = dismissed();
+      // A complete current projection can retire preferences for resolved episodes.
+      if (index) {
+        const revisions = index.revisions;
+        nextDismissed = new Map([...nextDismissed].filter(([id]) => revisions.has(id)));
+      }
       // Keep unchanged rows mounted, so a projection refresh cannot close a row's confirmation.
       const previous = new Map(snapshot()?.failures.map((failure) => [failure.id, failure]));
-      setSnapshot({ ...result, failures: result.failures.map((failure) => {
-        const old = previous.get(failure.id);
-        return old !== undefined && JSON.stringify(old) === JSON.stringify(failure) ? old : failure;
-      }) });
+      batch(() => {
+        if (history !== dismissalHistory) setShowDismissed(false);
+        dismissalHistory = history;
+        setDismissed(nextDismissed); setAttentionIndex(index);
+        setSnapshot({ ...result, failures: result.failures.map((failure) => {
+          const old = previous.get(failure.id);
+          return old !== undefined && JSON.stringify(old) === JSON.stringify(failure) ? old : failure;
+        }) });
+      });
       setCursor(after);
       setUnavailable(false);
+      setReadProblem(undefined);
       setBusy((pending) => new Map([...pending].filter(([id, request]) => {
         const failure = result.failures.find((item) => item.id === id);
         // A lost command response stays fenced until Core provides a newer fact.
         return request.inFlight || failure === undefined || failure.revision <= request.revision || failure.status === "recovering";
       })));
-    } catch {
-      if (!disposed && current === sequence) setUnavailable(true);
+    } catch (error) {
+      if (!disposed && current === sequence && operations === props.operations) {
+        setReadProblem(statusReadProblem(error));
+        setUnavailable(true);
+      }
     } finally {
       if (!disposed && current === sequence) setLoading(false);
     }
@@ -203,19 +249,27 @@ export function OperationalStatus(props: {
     cancelDismissReview();
     setDismissError(undefined);
     setUnavailable(true);
+    setReadProblem(undefined);
     void operations; // This effect follows command-authority availability only.
     void refresh(undefined);
   });
 
   onMount(() => {
+    const preferencesChanged = (event: StorageEvent) => {
+      if (!dismissalHistory || (event.key !== null && event.key !== dismissalKey(dismissalHistory))) return;
+      setDismissed(readDismissedWarnings(dismissalHistory));
+      if (!attentionIndex() && dismissed().size) void refresh(cursor());
+    };
     const readVisible = () => {
       if (!document.hidden && !loading()) void refresh(cursor());
     };
     window.addEventListener("focus", readVisible);
+    window.addEventListener("storage", preferencesChanged);
     document.addEventListener("visibilitychange", readVisible);
     const timer = window.setInterval(readVisible, 15_000);
     onCleanup(() => {
       window.removeEventListener("focus", readVisible);
+      window.removeEventListener("storage", preferencesChanged);
       document.removeEventListener("visibilitychange", readVisible);
       window.clearInterval(timer);
     });
@@ -226,7 +280,8 @@ export function OperationalStatus(props: {
     <>
       {props.children({
         get label() { return label(); },
-        get issueCount() { return snapshot()?.mode === "alternate" ? snapshot()!.unresolvedCount : 0; },
+        get issueCount() { return snapshot()?.unresolvedCount ?? 0; },
+        get attentionCount() { return needingAttention(); },
         get unavailable() { return unavailable(); },
         open() { setOpen(true); void refresh(undefined); },
       })}
@@ -234,9 +289,10 @@ export function OperationalStatus(props: {
         <SystemAgendaDialog
           title="Operational status"
           titleInfo="Inspired by Airbus fly-by-wire control laws, this panel shows observed failures and recovery options. Normal means no unresolved observed failures; Alternate means some operations need attention while unaffected features remain available. Local installation checks are shown separately in Settings → Health."
-          description={unavailable() ? "Current status could not be confirmed." :
+          description={loading() && !snapshot() && !readProblem() ? "Checking operational status…" : unavailable() ? "Current status could not be confirmed." :
+            snapshot()?.mode === "incomplete" ? "Current issues are available; an earlier reporting gap needs review." :
             snapshot()?.mode === "normal" ? "No unresolved observed failures." :
-              "Some operations need attention. Unaffected features remain available."}
+              "Some operations have unresolved issues. Unaffected features remain available."}
           closeLabel="Close operational status"
           onClose={closeStatus}
           headerActions={<UiTooltip label="Refresh status">{id =>
@@ -244,14 +300,15 @@ export function OperationalStatus(props: {
               disabled={loading()} onClick={() => void refresh(cursor())}><Icon name="reset" /></Button>
           }</UiTooltip>}
           footer={<div class="operational-footer">
-            <p class="operational-footer__note">Dismissed warnings stay unresolved. Updated warnings appear again.</p>
+            <p class="operational-footer__note">{unavailable() ? "Status is unconfirmed. Refreshing checks reports; it does not repeat operations."
+              : `${needingAttention()} need attention · ${(snapshot()?.unresolvedCount ?? 0) - needingAttention()} dismissed. Dismissal does not resolve an issue.`}</p>
             <div class="br-dialog__actions">
               <Show when={dismissed().size > 0}>
                 <Button variant="secondary" aria-pressed={showDismissed()} onClick={() => setShowDismissed(value => !value)}>
                   {showDismissed() ? "Hide dismissed" : "Show dismissed"}
                 </Button>
               </Show>
-              <Button variant="secondary" disabled={readingWarnings() || props.operations === undefined || snapshot()?.unresolvedCount === 0}
+              <Button variant="secondary" disabled={unavailable() || readingWarnings() || props.operations === undefined || !needingAttention()}
                 onClick={() => void reviewDismissAll()}>{readingWarnings() ? "Reading warnings…" : "Dismiss all"}</Button>
               <Button variant="secondary" type="button" onClick={closeStatus}>Continue</Button>
             </div>
@@ -259,17 +316,18 @@ export function OperationalStatus(props: {
         >
           <div class="operational-status-panel" aria-busy={loading()}>
             <div class="operational-toast-mount" ref={setDialogToastMount} />
-            <Show when={unavailable()}>
-              <UiAlert severity="warning" role="alert" title="Status unavailable">
-                Continue using unaffected features.
-                <Show when={snapshot()}>{(last) => (
-                  <span class="operational-status__stale">Last known status · {formatObservationTime(last().observedAt)} · stale</span>
-                )}</Show>
-              </UiAlert>
-            </Show>
+            <Show when={unavailable() && readProblem()}>{problem =>
+              <StatusReadNotice problem={problem()} loading={loading()} canRetry={props.operations !== undefined}
+                lastObservedAt={snapshot()?.observedAt} onRetry={() => void refresh(undefined)} />
+            }</Show>
+            <Show when={loading() && !snapshot() && !readProblem()}><p role="status">Checking operational status…</p></Show>
+            <Show when={snapshot()?.reportingCoverage}>{coverage =>
+              <ReportingCoverageNotice coverage={coverage()} operations={props.operations}
+                disabled={unavailable() || loading()} onRefresh={() => refresh(undefined)} />
+            }</Show>
             <Show when={dismissError()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
-            <Show when={visibleFailures().length > 0} fallback={<Show when={!loading() && snapshot()}>
-              <p class="operational-empty">{snapshot()?.failures.length ? "All warnings on this page are dismissed. They remain unresolved." : "No warnings on this page."}</p>
+            <Show when={visibleFailures().length > 0} fallback={<Show when={!loading() && !unavailable() && snapshot()}>
+              <p class="operational-empty">{snapshot()?.failures.length ? "All warnings on this page are dismissed. They remain unresolved and are available under Show dismissed." : "No warnings on this page."}</p>
             </Show>}>
               <div class="system-inventory__scroll" tabIndex={0} aria-label="Operational warnings table">
                 <table class="system-inventory__table operational-table" aria-label="Operational warnings">
@@ -303,15 +361,15 @@ export function OperationalStatus(props: {
       )}</Show>
       <Show when={open() && dismissReview()}>{captured => (
         <SystemAgendaDialog title="Dismiss all warnings?" size="small"
-          description={`Hide ${captured().size} ${captured().size === 1 ? "warning" : "warnings"} in this tab until it is reloaded.`}
+          description={`Dismiss ${captured().index.revisions.size} ${captured().index.revisions.size === 1 ? "warning" : "warnings"}${dismissalHistory ? " in this browser, including after reload" : " in this window"}.`}
           closeLabel="Cancel dismissing warnings" onClose={() => setDismissReview(undefined)}
           footer={<div class="br-dialog__actions">
             <Button variant="secondary" onClick={() => setDismissReview(undefined)}>Cancel</Button>
             <Button variant="primary" onClick={confirmDismissAll}>Dismiss warnings</Button>
           </div>}>
           <div class="operational-confirm">
-            <p>The issues remain unresolved and Operational status will not change. No operation will be retried.</p>
-            <p>You can show dismissed warnings again. New or changed warnings will remain visible.</p>
+            <p>These warnings will stop contributing to the System badge. The issues remain unresolved. No operation will be retried.</p>
+            <p>Use Show dismissed to inspect or restore them. New or updated issues appear again.</p>
           </div>
         </SystemAgendaDialog>
       )}</Show>

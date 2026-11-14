@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn, Protocol
@@ -313,11 +314,44 @@ class _MemoryProfileAdmissionFence:
     admission_lease: _MemoryRecallProfilePlanAdmissionLease | (
         _MemoryObserveProfilePlanAdmissionLease
     ) = field(repr=False)
+    host_observations: object | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return "<Memory profile admission fence>"
 
-    def revalidate(self) -> None:
+    def revalidate_host(self):
+        """Preparation-only caller; provider/corpus admission uses revalidate."""
+        if self.host_observations is None:
+            return self.revalidate()
+        with self.host_observations.host_runtime(self.admission_lease._runtime_publications()) as observed:
+            return self.revalidate(runtime_observation=observed)
+
+    def host_runtime(self, publications=()):
+        """Hand only the preparation's bounded observation to host validators."""
+        return (nullcontext(None) if self.host_observations is None else
+                self.host_observations.host_runtime(
+                    (*self.admission_lease._runtime_publications(), *publications)))
+
+    @contextmanager
+    def host_read(self, publications):
+        """One admitted snapshot for pure preparation and its settings reads."""
+        from branespace.app.services.extensions.runtime.mounted.observations import (
+            observe_runtime_publications,
+        )
+
+        publication = self.runtime._publication_metadata
+        if publication is None:
+            with observe_runtime_publications(tuple(publications)) as observed:
+                yield None, observed
+            return
+        with (
+            publication.storage_provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+            owner.admitted_read() as (session, _),
+            observe_runtime_publications(tuple(publications), storage_session=session) as observed,
+        ):
+            yield session, observed
+
+    def revalidate(self, *, runtime_observation=None) -> None:
         try:
             if (
                 type(self.mounted_runtime) is not MountedPluginRuntime
@@ -334,6 +368,7 @@ class _MemoryProfileAdmissionFence:
                 mounted_runtime=self.mounted_runtime,
                 app_home=self.app_home,
                 source_roots=self.plugin_source_roots,
+                runtime_observation=runtime_observation,
             )
             if (
                 current is not self.caller_activation

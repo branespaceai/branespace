@@ -9,6 +9,9 @@ Custom metadata dispatch and other intake owners keep their ordinary path.
 from contextlib import contextmanager
 from threading import get_ident
 
+from branespace.app.runtime.storage.selection import (
+    initial_preparation_provider_original,
+)
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
@@ -29,9 +32,6 @@ from branespace.app.services.agents.tools.preparation.storage import (
 )
 from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteFunctionToolUnavailable,
-)
-from branespace.data_layer.agent_custody.currentness.read import (
-    initial_preparation_provider_original,
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,

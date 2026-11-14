@@ -2,7 +2,7 @@ import { ApprovalObservation } from "./approvalObservation";
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
 import type { ComputerArtifactConsentReview, FunctionToolConversationOperations } from "../../../contracts/functionTools/functionToolRuns";
-import { UiAlert } from "../../../host/ui/UiPrimitives";
+import { UiApprovalDetails, UiApprovalPanel } from "../../../host/ui/UiPrimitives";
 import type { WorkspaceElements } from "../workspace/view";
 
 /** Read consent and model disclosure are separate exact, one-use reviews. */
@@ -12,6 +12,8 @@ export class ComputerArtifactApprovalControls {
   readonly #copy = document.createElement("p");
   readonly #request = document.createElement("pre");
   readonly #fingerprint = document.createElement("p");
+  readonly #details = document.createElement("div");
+  readonly #disposeDetails: () => void;
   readonly #status = document.createElement("p");
   readonly #approve = document.createElement("button");
   readonly #deny = document.createElement("button");
@@ -41,8 +43,6 @@ export class ComputerArtifactApprovalControls {
     this.root.tabIndex = -1;
     this.root.setAttribute("role", "region");
     this.root.setAttribute("aria-label", "Review file access");
-    const content = document.createElement("div");
-    content.className = "agentic-operation-approval__content";
     this.#title.className = "ui-alert__title";
     this.#copy.className = this.#fingerprint.className = "agentic-operation-approval__copy";
     this.#request.className = "agentic-operation-approval__command";
@@ -50,7 +50,6 @@ export class ComputerArtifactApprovalControls {
     this.#request.setAttribute("aria-label", "Complete file request from Core");
     this.#status.className = "agentic-operation-approval__status";
     this.#status.setAttribute("role", "status");
-    content.append(this.#title, this.#copy, this.#request, this.#fingerprint, this.#status);
     const actions = document.createElement("div");
     actions.className = "agentic-operation-approval__actions";
     for (const [button, label] of [[this.#approve, "Allow once"], [this.#deny, "Deny"], [this.#refresh, "Refresh status"]] as const) {
@@ -58,6 +57,7 @@ export class ComputerArtifactApprovalControls {
       button.textContent = label;
       button.className = "br-button ui-action";
       button.dataset.variant = "secondary";
+      button.dataset.size = "small";
       actions.append(button);
     }
     this.#approve.classList.add("ui-action--primary");
@@ -65,8 +65,11 @@ export class ComputerArtifactApprovalControls {
     this.#approve.addEventListener("click", () => void this.decide("approve"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
     this.#refresh.addEventListener("click", () => void this.refresh());
-    this.#disposeAlert = render(() => createComponent(UiAlert, {
-      severity: "warning", role: "status", children: content, actions,
+    this.#details.hidden = true;
+    this.#disposeDetails = render(() => createComponent(UiApprovalDetails, { children: this.#fingerprint }), this.#details);
+    this.#disposeAlert = render(() => createComponent(UiApprovalPanel, {
+      heading: this.#title, description: this.#copy, actions,
+      children: [this.#request, this.#details, this.#status],
     }), this.root);
     elements.operationApprovalDock.append(this.root);
   }
@@ -163,11 +166,12 @@ export class ComputerArtifactApprovalControls {
     this.#request.textContent = review.rendering;
     this.#fingerprint.textContent = `Fingerprint ${review.fingerprint} · Expires ${review.expiresAt}`;
     this.#request.hidden = this.#fingerprint.hidden = false;
+    this.#details.hidden = false;
     this.#approve.textContent = reading ? "Read file once" : "Send file once";
     this.#approve.hidden = this.#deny.hidden = false;
     this.#approve.disabled = this.#deny.disabled = false;
     this.#refresh.hidden = true;
-    this.#status.textContent = "Waiting for your decision.";
+    this.#status.textContent = "";
     this.root.hidden = false;
     this.attention(true);
     if (this.#active) this.root.focus({ preventScroll: true });
@@ -215,6 +219,7 @@ export class ComputerArtifactApprovalControls {
     clearTimeout(this.#expiry);
     this.#review = undefined;
     this.#request.textContent = this.#fingerprint.textContent = "";
+    this.#details.hidden = true;
     this.#approve.disabled = this.#deny.disabled = true;
   }
   private hide(): void {
@@ -226,6 +231,7 @@ export class ComputerArtifactApprovalControls {
   dispose(): void {
     this.#disposed = true;
     this.stop();
+    this.#disposeDetails();
     this.#disposeAlert();
     this.root.remove();
   }

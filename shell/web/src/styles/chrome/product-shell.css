@@ -9,9 +9,6 @@
   .product-toolbar { position: relative; z-index: 80; display: flex; flex: none; align-items: center; gap: var(--br-space-3); min-width: 0; padding: var(--br-space-2) var(--br-space-3); border-bottom: 1px solid var(--br-border); background: var(--br-surface); }
   .product-brand { display: flex; flex: none; align-items: center; gap: var(--br-space-2); min-width: 0; }
   .product-brand__mark { width: 2rem; height: 2rem; border-radius: var(--br-radius-control); object-fit: cover; }
-  .product-brand__copy { display: grid; line-height: 1.2; }
-  .product-brand__copy strong { font-size: .82rem; }
-  .product-brand__copy small { font-size: .6rem; color: var(--br-text-muted); }
   .product-toolbar-tabs { display: flex; flex: 1 1 auto; min-width: 0; align-self: stretch; align-items: center; }
   /* The portal flex item leaves horizontal scrolling to the tab list. */
   .product-toolbar-tabs > div { display: flex; min-width: 0; max-width: 100%; flex: 1 1 0; }
@@ -28,16 +25,16 @@
   .system-menu__content .br-menu-item { overflow-wrap: anywhere; }
   .system-menu__label { padding: .35rem .625rem; color: var(--br-text-muted); font-size: .7rem; }
   .system-menu__submenu-hint { display: flex; align-items: center; gap: .75rem; color: var(--br-text-muted); font-size: .7rem; }
-  .about-dialog { display: grid; gap: 1rem; }
-  .about-dialog__logo { display: block; width: 18rem; max-width: 100%; height: auto; justify-self: center; border-radius: var(--br-radius-control); }
-  .about-dialog__description { margin: 0; color: var(--br-text-secondary); font-size: .85rem; line-height: 1.6; }
-  .about-dialog__details { margin: 0; font-size: .8rem; }
-  .about-dialog__details > div { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--br-border); }
-  .about-dialog__details dt { color: var(--br-text-muted); }
-  .about-dialog__details dd { margin: 0; }
-  .about-dialog__links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .8rem; }
-  .about-dialog__coming-soon { margin: 0 0 .5rem; color: var(--br-text-muted); font-size: .7rem; }
-  .about-dialog a { color: var(--br-text); text-underline-offset: .2em; }
+  .about-dialog { display: grid; gap: .875rem; }
+  /* Both logo files share one cell; light-dark() masks out the one drawn for the other color scheme. */
+  .about-dialog__logo { display: grid; justify-self: center; width: 13.5rem; max-width: 100%; margin-block: .25rem; }
+  .about-dialog__logo > img { grid-area: 1 / 1; display: block; width: 100%; height: auto; }
+  .about-dialog__logo > img:first-child { mask: linear-gradient(light-dark(transparent, #000) 0 0); }
+  .about-dialog__logo > img:last-child { mask: linear-gradient(light-dark(#000, transparent) 0 0); }
+  .about-dialog__description { margin: 0; color: var(--br-text-secondary); font-size: .8rem; line-height: 1.55; text-wrap: pretty; }
+  .about-dialog__links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+  .about-dialog a { color: var(--br-accent); text-decoration-thickness: 1px; text-underline-offset: .18em; }
+  .about-dialog a:is(:hover, :focus-visible) { text-decoration-line: underline; }
   .product-toolbar__action--active { outline: 1px solid var(--br-accent); }
   .product-view--workspace .contribution-workspace { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; margin: 0; overflow: hidden; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .product-view--workspace .workspace-header { position: absolute; z-index: 70; top: .75rem; right: .75rem; min-height: 0; padding: 0; border: 0; background: transparent; }
@@ -70,7 +67,6 @@
   .product-toolbar-tabs .workspace-view-menu--toolbar { flex: none; }
   @media (max-width: 720px) {
     .product-toolbar { flex-wrap: wrap; gap: var(--br-space-1); }
-    .product-brand__copy small { display: none; }
     .product-toolbar-tabs { order: 3; flex-basis: 100%; overflow: visible; }
     .product-toolbar__actions { min-width: 0; }
   }
