@@ -29,7 +29,6 @@ from branespace.app.services.governance.connections.lifecycle.storage import (
     connection_read_session,
     connection_storage,
 )
-from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
@@ -115,7 +114,7 @@ def resolve_oauth_mcp_authorization(
 
         def read():
             runtime = mounted_runtime.loading_result_for_host(
-                app_home=resolve_home(home), source_roots=plugin_source_roots
+                app_home=home, source_roots=plugin_source_roots
             )
             # The independent frontier reader must precede and follow this
             # snapshot, never wait for a writer while this reader blocks it.
@@ -160,7 +159,7 @@ def ready_oauth_typed_authorizations(
 
         def read():
             runtime = mounted_runtime.loading_result_for_host(
-                app_home=resolve_home(home), source_roots=plugin_source_roots
+                app_home=home, source_roots=plugin_source_roots
             )
             if not runtime.authorization_resources:
                 return ()
@@ -253,7 +252,7 @@ def resolve_oauth_typed_authorization(
 
         def read():
             runtime = mounted_runtime.loading_result_for_host(
-                app_home=resolve_home(home), source_roots=plugin_source_roots
+                app_home=home, source_roots=plugin_source_roots
             )
             with (
                 _borrow_published_runtime_sources(
@@ -581,7 +580,7 @@ def _resolve_resource_inputs(
         and e.record.kind == "code_exchange"
     )
     pending = effect.pending
-    runtime = mounted.loading_result_for_host(app_home=resolve_home(home), source_roots=roots)
+    runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     route = _seal_exact_provider_runtime_route(
         runtime_snapshot=runtime,
         require_context=True,

@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 import shutil
+import tempfile
 import time
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage import selection as provider_selection
@@ -137,6 +139,24 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
         )
         self.addCleanup(result.close)
         return result
+
+    def test_oauth_readiness_keeps_fresh_home_identity_after_path_retargeting(self):
+        with self.authorized():
+            selection = self.authority._require(self.review.authority_requirement_id).selection
+            directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            alias = directory / "readiness-home-alias"
+            alias.symlink_to(self.home, target_is_directory=True)
+            args = dict(home=alias, plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted, storage_provider=self.reopen(), selection=selection)
+            current = readiness.resolve_oauth_mcp_authorization(**args)
+            self.assertEqual(current.snapshot.binding, self.authorization.binding)
+            other = directory / "different-home"
+            other.mkdir()
+            alias.unlink()
+            alias.symlink_to(other, target_is_directory=True)
+            with (patch.object(self.vault, "read_secret", side_effect=AssertionError("metadata egress")),
+                  self.assertRaises(ValueError)):
+                readiness.resolve_oauth_mcp_authorization(**args)
 
     def discover(self):
         return self.catalog.discover(
