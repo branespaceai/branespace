@@ -8,7 +8,6 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from uuid import uuid4
@@ -40,6 +39,7 @@ from .dtos import (
 from .oauth_proof import apply_oauth_proof
 from .recipient_proof import apply_recipient_proof
 from .resolution import resolve_binding
+from .session_records import _PresenterHandoff, _PresenterSessionRecord
 from .tool_operation_proof import (
     MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
     ToolOperationPresenterProof,
@@ -57,33 +57,6 @@ class WebShellPresenterUnavailableError(RuntimeError):
 
 class WebShellPresenterProofRejectedError(RuntimeError):
     """Raised without presenter material when an exact proof cannot be established."""
-
-
-@dataclass(slots=True, repr=False)
-class _PresenterSessionRecord:
-    binding: WebShellPresenterSessionBinding
-    key: bytearray
-    expires_at: datetime
-    used_tool_nonces: set[str] = field(default_factory=set)
-
-    def wipe(self) -> None:
-        for index in range(len(self.key)):
-            self.key[index] = 0
-        self.key.clear()
-        self.used_tool_nonces.clear()
-
-    def __repr__(self) -> str:
-        return "<_PresenterSessionRecord key=redacted>"
-
-
-@dataclass(slots=True, repr=False)
-class _PresenterHandoff:
-    code: bytearray
-    expires_at: float
-    consumed: bool = False
-
-    def wipe(self) -> None:
-        _wipe(self.code)
 
 
 class InMemoryWebShellPresenterRegistry:
@@ -109,6 +82,28 @@ class InMemoryWebShellPresenterRegistry:
         "_authority_scope",
         "_utc_now",
     )
+
+    def subscribe_retirement(self, presenter_session_id, callback):
+        """Wake a live owner on custody loss; this grants no read or proof authority."""
+        with self._lock:
+            record = self._sessions.get(presenter_session_id)
+            child = self._tool_presenters._records.get(presenter_session_id)
+            records = [record] if record is not None else []
+            if child is not None:
+                records.append(child)
+                parent = self._sessions.get(child.parent.presenter_session_id)
+                if parent is not None:
+                    records.append(parent)
+            for record in records:
+                record.retirement_listeners.add(callback)
+            if not records or self._closed:
+                callback()
+
+        def remove():
+            with self._lock:
+                for record in records:
+                    record.retirement_listeners.discard(callback)
+        return remove
 
     def __init__(
         self,

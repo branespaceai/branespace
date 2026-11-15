@@ -8,6 +8,7 @@ from branespace.app.services.agents.sessions.contracts.errors import AgentSessio
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
+from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_EVENT
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_DELETED_EVENT_TYPE,
@@ -22,6 +23,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_FAILED_EVENT_TYPE,
     AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE,
 )
+from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_EVENT
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -37,6 +39,12 @@ from branespace.kernel.domain.extensions.preparation_changes import (
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.tools.agent.execution.operations import (
+    TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_RESERVED_EVENT,
+    TOOL_INVOCATION_SETTLED_EVENT,
+    TOOL_PROPOSAL_REJECTED_EVENT,
+)
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.transactions import TransactionError
@@ -44,6 +52,9 @@ from branespace.kernel.ports.substrate.transactions import TransactionError
 # Disposable presentation invalidation. Provider interpretation remains in
 # plugins; this cursor contains no transcript, identities, or assessment values.
 AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES = (
+    INPUT_EVENT, PLUGIN_VIEW_RESULT_EVENT,
+    TOOL_INVOCATION_RESERVED_EVENT, TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_SETTLED_EVENT, TOOL_PROPOSAL_REJECTED_EVENT,
     AGENT_SESSION_RENAMED_EVENT_TYPE,
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_RESTORED_EVENT_TYPE,

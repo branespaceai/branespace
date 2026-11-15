@@ -126,6 +126,11 @@ class _RemoteTurnAuthority:
         )
         return self.presenter
 
+    def notify_cancellation(self):
+        self.cancelled.set()
+        if self.presenter is not None:
+            self.presenter.notify_cancellation()
+
     def close(self):
         self._closed.set()
         if self.presenter is not None:

@@ -13,6 +13,10 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter.artifact_proof import (
     ComputerArtifactPresenterProof,
 )
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import (
+    ReviewWake,
+    review_deadline,
+)
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 
@@ -57,6 +61,10 @@ class ComputerArtifactApprovalPresenter:
         owner._check()
         self._owner, self._thread = owner, current_thread()
         self._condition = Condition()
+        self._wake = ReviewWake(
+            self._condition, changes=getattr(owner._storage.provider, "local_changes", None),
+        )
+        self._wake.observe_retirement(owner._presenters, owner._presenter_id)
         self._snapshot = ComputerArtifactApprovalSnapshot(0, "idle", None)
         self._closed_receipt: ComputerArtifactApprovalSnapshot | None = None
         self._commands, self._queued = {}, None
@@ -74,6 +82,7 @@ class ComputerArtifactApprovalPresenter:
             review = self._owner.prepare(**request)
             self._publish("pending", review.approval.payload["approval_id"], review)
             while True:
+                observed = self._wake.checkpoint()
                 with self._condition:
                     if self._closed:
                         self._unavailable()
@@ -91,9 +100,8 @@ class ComputerArtifactApprovalPresenter:
                 except ComputerArtifactApprovalObservationUnavailable:
                     if command is not None:
                         self._complete(command, "unavailable")
-                    with self._condition:
-                        if self._queued is None and not self._closed:
-                            self._condition.wait(timeout=1)
+                    self._wake.failed()
+                    self._wake.wait(observed, self._review_deadline())
                     continue
                 except ComputerArtifactApprovalOutcomeUnknown:
                     self._publish("outcome_unknown", review.approval.payload["approval_id"])
@@ -112,9 +120,7 @@ class ComputerArtifactApprovalPresenter:
                     if state != "approved":
                         self._unavailable()
                     return identity
-                with self._condition:
-                    if self._queued is None and not self._closed:
-                        self._condition.wait(timeout=1)
+                self._wake.wait(observed, self._review_deadline())
         finally:
             with self._condition:
                 self._running = self._in_flight = False
@@ -128,6 +134,17 @@ class ComputerArtifactApprovalPresenter:
                 # A known interrupted review may be invalidated. Unknown commit
                 # custody is closed and is never retried, even for cleanup.
                 self._owner.invalidate_pending()
+
+    def notify_cancellation(self):
+        self._wake.signal("cancellation")
+
+    def _review_deadline(self):
+        owner = self._owner
+        return review_deadline(
+            now=owner._now(),
+            expires=(owner._pending.payload["deadline"], owner._presenter.expires_at),
+            monotonic_remaining=owner._deadline_monotonic - owner._monotonic_now(),
+        )
 
     def wait_for_approval(
         self,
@@ -150,6 +167,7 @@ class ComputerArtifactApprovalPresenter:
         admitted = False
         try:
             while True:
+                observed = self._wake.version()
                 try:
                     snapshot = self._owner._active(lambda: self._read(after_revision), preliminary=True)
                 except ComputerArtifactApprovalUnavailable:
@@ -164,9 +182,7 @@ class ComputerArtifactApprovalPresenter:
                     or snapshot.state == "closed"
                 ):
                     return self._deliver_snapshot(snapshot, after_revision)
-                with self._condition:
-                    if self._snapshot.approval_revision == snapshot.approval_revision:
-                        self._condition.wait(timeout=max(0, min(1, deadline - time.monotonic())))
+                self._wake.wait(observed, deadline)
         finally:
             self._leave_waiter()
 
@@ -264,7 +280,7 @@ class ComputerArtifactApprovalPresenter:
                 self._unavailable()
             command = _Decision(digest, proof, proof.payload["approval_id"])
             self._commands[key] = self._queued = command
-            self._condition.notify_all()
+            self._wake.signal("decision")
             return command
 
     def _publish(self, state, approval_id, review=None):
@@ -280,7 +296,7 @@ class ComputerArtifactApprovalPresenter:
             approval_id,
             review,
         )
-        self._condition.notify_all()
+        self._wake.signal("publication")
 
     def _complete(self, command, state):
         with self._condition:
@@ -327,6 +343,7 @@ class ComputerArtifactApprovalPresenter:
                 self._owner._active(lambda: self._close_delivery(deliver_receipt=True))
         finally:
             self._close_delivery(deliver_receipt=False)
+            self._wake.close()
 
     def _close_delivery(self, *, deliver_receipt):
         with self._condition:

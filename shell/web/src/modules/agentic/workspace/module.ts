@@ -172,6 +172,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   #queue: PromptQueueController | undefined;
   #runControlsSubscription: Disposable | undefined;
   #sessionSummarySubscription: Disposable | undefined;
+  #workObservationSubscription: Disposable | undefined;
   #coreConfigurationSubscription: Disposable | undefined;
   #semanticNavigationSubscription: Disposable | undefined;
   #disposed = false;
@@ -228,7 +229,10 @@ class AgenticWorkspaceController implements FrontendViewController {
         this.#projection?.applySessionActivity(activity);
         // Tool observations are rare and change the spatial run projection;
         // text deltas stream far too often to republish the scene for each.
-        if (activity.kind.startsWith("tool_")) this.#spatialSurface.notify();
+        if (activity.kind.startsWith("tool_")) {
+          this.#spatialSurface.notify();
+          this.#functionToolReceipts?.refresh(activity.turnId);
+        }
       },
       activityCursors: () => this.#projection?.activityCursors ?? new Map(),
       recoverSubmission: async () => { await Promise.all([this.#turns?.recoverSubmission(), this.#routingTurn?.recover()]); },
@@ -373,6 +377,11 @@ class AgenticWorkspaceController implements FrontendViewController {
           this.#resizeComposer?.();
         }
       },
+    });
+    this.#workObservationSubscription = this.bindings.subscribeSpatialCandidateCorpusInvalidation?.(observation => {
+      if (observation === "feedback_changed") return;
+      this.#queue?.invalidate();
+      this.#functionToolReceipts?.refresh();
     });
     this.#routingProvenance = new RoutingProvenance({ operations: this.#operations?.routing, viewId: this.context.view.id,
       sessionId: this.#sessionId, request: (deadline) => this.#requests.request(deadline),
@@ -609,6 +618,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#tooltipBindings.splice(0).forEach(binding => binding.dispose());
     this.#neighborhood.dispose();
     this.#sessionSummarySubscription?.dispose();
+    this.#workObservationSubscription?.dispose();
     this.#coreConfigurationSubscription?.dispose();
     this.#semanticNavigationSubscription?.dispose();
     this.#semanticNavigationSubscription = undefined;
@@ -635,6 +645,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   private applySessionProjection(selected: AgentSessionView): void {
     const elements = this.#elements;
     if (!elements) return;
+    if (this.#renderedSession?.summary.revision !== selected.summary.revision) this.#queue?.invalidate();
     this.#projection?.acceptSnapshot(selected);
     this.#turns?.reconcileSnapshot(selected);
     this.#artifacts.syncDefaultArtifactContext(selected);

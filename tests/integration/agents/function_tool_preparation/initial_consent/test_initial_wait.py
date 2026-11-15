@@ -120,13 +120,15 @@ class FunctionToolInitialWaitTests(unittest.TestCase):
                 wakeups.append(timeout)
                 if len(wakeups) == 3:
                     hosted._stop.set()
+                hosted._wake.signal("cancellation" if len(wakeups) == 3 else "publication")
 
             with (
                 patch.object(hosted._condition, "wait", side_effect=wake),
                 self.assertRaises(web.FunctionToolWebTurnUnavailable),
             ):
                 hosted._await_initial(owner, current.f.sessions, current.turn)
-            self.assertEqual(wakeups, [1.0, 1.0, 1.0])
+            self.assertEqual(len(wakeups), 3)
+            self.assertTrue(all(1 < deadline <= 300 for deadline in wakeups))
             full.assert_not_called()
             bind.assert_not_called()
             catalog_read.assert_not_called()

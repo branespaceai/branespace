@@ -364,7 +364,7 @@ class ComputerArtifactApprovalOwner:
         if record is None:
             self._unavailable()
         try:
-            with self._storage.write("artifact_approval_refresh") as phase:
+            with self._storage.read("artifact_approval_refresh") as phase:
                 scope = phase.scope
                 store = self._require_storage(phase, scope)
                 self._require_current(scope, phase=phase)
@@ -378,8 +378,6 @@ class ComputerArtifactApprovalOwner:
             ) from None
         except (
             ComputerArtifactApprovalUnavailable,
-            CoreStorageUnavailable,
-            TransactionScopeError,
             ValueError,
             TypeError,
         ) as error:
@@ -387,7 +385,8 @@ class ComputerArtifactApprovalOwner:
                 challenge_id=self._challenge_id, stage="artifact_approval", error=error
             )
             return self.invalidate_pending()
-        except WebShellPresenterVerificationUnavailableError:
+        except (WebShellPresenterVerificationUnavailableError, CoreStorageUnavailable,
+                TransactionScopeError):
             self._observation_unavailable(record)
         except Exception:
             self._observation_unavailable(record)

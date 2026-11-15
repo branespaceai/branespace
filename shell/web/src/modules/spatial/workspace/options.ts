@@ -11,6 +11,7 @@ export interface SpatialModuleOptions {
   readonly pluginViews?: () => PluginViewOperations | undefined;
   readonly semanticRecords?: () => SpatialSemanticRecordOperations | undefined;
   readonly feedback?: () => FeedbackOperations | undefined;
+  readonly subscribeSessionChanges?: (listener: () => void) => Disposable;
   readonly subscribeFeedbackInvalidation?: (listener: () => void) => Disposable;
   readonly catalogRevision?: () => number;
   readonly sourceName?: (pluginId: string) => string | undefined;

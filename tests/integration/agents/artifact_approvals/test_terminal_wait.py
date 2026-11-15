@@ -1,7 +1,9 @@
 """File-approval observation must finish quietly on proved normal owner closure."""
 
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Event
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from branespace.app.services.agents.tools.artifact_approvals.owner import (
 from branespace.app.services.agents.tools.artifact_approvals.presenter import (
     ComputerArtifactApprovalPresenter,
 )
+from branespace.data_layer.transactions.connections import LocalStorageChanges
 from tests.integration.agents.artifact_approvals import test_approvals as fixture
 
 
@@ -21,6 +24,7 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
     storage_arguments = fixture.ArtifactApprovalTests.storage_arguments
     require_current = fixture.ArtifactApprovalTests.require_current
     make_owner = fixture.ArtifactApprovalTests.make_owner
+    read_approval = fixture.ArtifactApprovalTests.read_approval
 
     def setUp(self):
         fixture.ArtifactApprovalTests.setUp(self)
@@ -130,3 +134,69 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         self.presenter.close()
         self.assertIsNone(self.presenter._snapshot.approval_id)
         self.assertIsNone(self.presenter._snapshot.review)
+
+    def parked_owner(self, action):
+        review = fixture.ArtifactApprovalTests.prepare(self)
+        parked = Event()
+        original = self.presenter._condition.wait
+
+        def wait(*args, **kwargs):
+            parked.set()
+            return original(*args, **kwargs)
+
+        def browser():
+            self.assertTrue(parked.wait(2))
+            action()
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(LocalStorageChanges, "_notify"),
+              patch.object(self.presenter._condition, "wait", wait),
+              patch.object(self.owner, "prepare", return_value=review),
+              patch.object(self.owner, "refresh", wraps=self.owner.refresh) as reads):
+            future = pool.submit(browser)
+            with self.assertRaises(ComputerArtifactApprovalUnavailable):
+                self.presenter.present()
+            future.result(timeout=2)
+        return review, reads.call_count
+
+    def test_cancellation_wakes_parked_owner_without_a_commit_notification(self):
+        def cancel():
+            self.current = False
+            self.presenter.notify_cancellation()
+
+        review, count = self.parked_owner(cancel)
+        self.assertEqual(count, 2)
+        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
+                         "invalidated")
+
+    def test_page_retirement_wakes_parked_owner_without_a_commit_notification(self):
+        _, count = self.parked_owner(self.retire)
+        self.assertEqual(count, 2)
+
+    def test_run_lifetime_wakes_parked_owner_without_a_commit_notification(self):
+        original = self.owner.prepare
+        self.owner._monotonic_now = time.monotonic
+
+        def prepare(**request):
+            review = original(**request)
+            self.owner._deadline_monotonic = time.monotonic() + 0.03
+            return review
+
+        with patch.object(self.owner, "prepare", prepare):
+            _, count = self.parked_owner(lambda: None)
+        self.assertEqual(count, 2)
+
+    def test_approval_expiry_wakes_parked_owner_without_a_commit_notification(self):
+        original = self.owner.prepare
+
+        def prepare(**request):
+            review = original(**request)
+            now, started = self.now, time.monotonic()
+            self.owner._utc_now = lambda: now + timedelta(seconds=299.99 + time.monotonic() - started)
+            return review
+
+        with patch.object(self.owner, "prepare", prepare):
+            review, count = self.parked_owner(lambda: None)
+        self.assertEqual(count, 2)
+        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
+                         "expired")

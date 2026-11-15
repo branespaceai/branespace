@@ -262,6 +262,10 @@ class ChannelConversationHost:
                     return
             try:
                 result = cancel_channel_turn(self.transport, message, turn_id=claimed.turn_id)
+                with self._lock:
+                    remote = self._remote
+                if remote is not None:
+                    remote.notify_cancellation()
                 if not result.duplicate and live is not None:
                     live.cancel(reason_code="operator_cancelled")
                 self._notice(

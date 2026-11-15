@@ -13,6 +13,7 @@ from math import ceil
 from queue import Empty, Full, Queue
 from threading import Condition
 
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_RECEIVER_CONTEXT_ID,
     ChannelIncomingText,
@@ -47,6 +48,7 @@ class RemoteApprovalRendezvous:
         self._route = route
         self._clock = clock
         self._condition = Condition()
+        self._wake = ReviewWake(self._condition)
         self._pending: _Pending | None = None
         self._revoked = False
 
@@ -128,11 +130,11 @@ class RemoteApprovalRendezvous:
                 return False
             if not secrets.compare_digest(code.encode("utf-8"), pending.code.encode("ascii")):
                 pending.failed_attempts += 1
-                self._condition.notify_all()
+                self._wake.signal("decision")
                 return False
             pending.candidate = decision
             pending.message_id = message_id
-            self._condition.notify_all()
+            self._wake.signal("decision")
             return True
 
     def take(
@@ -171,13 +173,13 @@ class RemoteApprovalRendezvous:
         with self._condition:
             if self._pending is not None and self._pending.binding == binding:
                 self._pending = None
-                self._condition.notify_all()
+                self._wake.signal("decision")
 
     def revoke(self) -> None:
         with self._condition:
             self._revoked = True
             self._pending = None
-            self._condition.notify_all()
+            self._wake.signal("decision")
 
     def _current(self, binding):
         pending = self._pending

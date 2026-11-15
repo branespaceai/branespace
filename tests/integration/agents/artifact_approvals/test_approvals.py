@@ -212,6 +212,28 @@ class ArtifactApprovalTests(unittest.TestCase):
             rendering="Exact private file review",
         )
 
+    def test_unchanged_refresh_opens_no_writer_and_decision_rechecks_changed_facts(self):
+        review = self.prepare()
+        with patch.object(type(self.run_storage), "write", side_effect=AssertionError("refresh wrote")):
+            self.assertEqual(self.owner.refresh(), review.approval)
+        self.current = False
+        result = self.owner.decide(self.proof(review))
+        self.assertEqual(result.payload["state"], "invalidated")
+        self.assertEqual(self.owner._acknowledged, {})
+
+    def test_failed_refresh_read_remains_pending_for_a_later_observation(self):
+        from branespace.app.services.agents.tools.artifact_approvals.owner import (
+            ComputerArtifactApprovalObservationUnavailable,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        review = self.prepare()
+        with (patch.object(type(self.run_storage), "read", side_effect=CoreStorageUnavailable("fixture")),
+              self.assertRaises(ComputerArtifactApprovalObservationUnavailable)):
+            self.owner.refresh()
+        self.assertFalse(self.owner._closed.is_set())
+        self.assertEqual(self.owner.refresh(), review.approval)
+
     def test_currentness_failure_is_diagnosed_without_private_review_or_error(self):
         self.prepare()
         with (
@@ -410,15 +432,12 @@ class ArtifactApprovalTests(unittest.TestCase):
         review = self.prepare()
         manager_type = type(self.transactions)
         original = manager_type.transaction
-        transaction_count = 0
-
         @contextmanager
         def uncertain(manager, **options):
-            nonlocal transaction_count
-            transaction_count += 1
             with original(manager, **options) as scope:
                 yield scope
-            if transaction_count == 2:
+                decision = self.run_storage._phase.operation == "artifact_approval_decide"
+            if decision:
                 raise TransactionCommitOutcomeUnknownError("fixture lost acknowledgement")
 
         with (

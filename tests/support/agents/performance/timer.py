@@ -150,6 +150,7 @@ class StageTimer:
                 "branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery",
                 "branespace.app.services.agents.tools.artifact_approvals.presenter",
                 "branespace.app.services.agents.sessions.runtime.function_tool_web",
+                "branespace.app.services.agents.sessions.runtime.function_tool_wait",
                 "branespace.app.services.governance.remote_channels.presenter",
             }:
                 return
@@ -277,7 +278,9 @@ class StageTimer:
                     self._cursor_statements[id(result)] = statement
             if not failed:
                 if kind == "wait":
-                    self._wait_wakes.append((now, thread, label, "signal" if result else "timeout"))
+                    causes = result if type(result) is tuple else ("signal" if result else "timeout",)
+                    for cause in causes:
+                        self._wait_wakes.append((now, thread, label, cause))
                 count = 0
                 if kind == "cursor_next" or kind == "statement" and label == "fetchone":
                     count = int(result is not None)

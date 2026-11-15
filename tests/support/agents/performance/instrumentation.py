@@ -102,7 +102,11 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="ful
     timer.model_ports((model_port,))
     if mode == "minimal":
         return timer
+    from branespace.app.services.governance.local_access.web_shell_presenter.waiting import (
+        ReviewWake,
+    )
     timer.watch(Condition.wait, kind="wait", label="approval_wait")
+    timer.watch(ReviewWake.wait, kind="wait", label="approval_change_wait")
     for module, attribute, label in (
         ("branespace.app.services.extensions.runtime.mounted.publication_metadata",
          "_PublicationManifests.host_inputs", "publication_witness"),

@@ -70,6 +70,7 @@ export class SpatialRecordNeighborhood {
   readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
   #authorizationSubscription: Disposable | undefined;
   #feedbackSubscription: Disposable | undefined;
+  #sessionSubscription: Disposable | undefined;
   #automaticOfferPending = false;
 
   constructor(
@@ -107,6 +108,7 @@ export class SpatialRecordNeighborhood {
         this.invalidateDomainRecordProjection();
       }
     );
+    this.#sessionSubscription = this.options.subscribeSessionChanges?.(() => this.#contextualViewHost?.refreshToolResults());
     this.#feedbackSubscription = this.options.subscribeFeedbackInvalidation?.(() => {
       this.#feedbackRefreshPending = true;
       this.refreshAfterFeedback();
@@ -220,6 +222,7 @@ export class SpatialRecordNeighborhood {
     this.#authorizationSubscription?.dispose();
     this.#authorizationSubscription = undefined;
     this.#feedbackSubscription?.dispose();
+    this.#sessionSubscription?.dispose();
     this.#feedbackSubscription = undefined;
     this.#domainRecordTargetById.clear();
   }

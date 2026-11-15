@@ -166,7 +166,7 @@ describe("Core-owned prompt queue", () => {
     queue!.setActive(true); await queue!.refresh();
     expect(ops.read).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(ops.read).toHaveBeenCalledTimes(3);
+    expect(ops.read).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -183,13 +183,13 @@ describe("Core-owned prompt queue", () => {
     await queue!.refresh();
     queue!.setActive(false); await queue!.refresh();
     expect(ops.read).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(ops.read).toHaveBeenCalledTimes(3);
-    set({ ...initial, revision: 2, items: [] });
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(ops.read).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(ops.read).toHaveBeenCalledTimes(4);
+    expect(ops.read).toHaveBeenCalledTimes(2);
+    set({ ...initial, revision: 2, items: [] });
+    queue!.invalidate(); await queue!.refresh();
+    expect(ops.read).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(3);
   });
 
   it("observes a lost acknowledgement while inactive without resubmitting", async () => {
@@ -203,7 +203,9 @@ describe("Core-owned prompt queue", () => {
     expect(queue!.uncertain).toBe(true);
     set({ ...empty, revision: 1, items: [{ ...item, inputId: "new-input", state: "held" }] });
     const reads = vi.mocked(ops.read).mock.calls.length;
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(reads);
+    queue!.invalidate(); await queue!.refresh();
     expect(ops.read).toHaveBeenCalledTimes(reads + 1);
     expect(queue!.uncertain).toBe(false);
     expect(accepted).toHaveBeenCalledWith("Follow up", false);
@@ -224,11 +226,11 @@ describe("Core-owned prompt queue", () => {
     hidden.mockReturnValue(false); document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus")); await queue!.refresh();
     expect(ops.read).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(ops.read).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledTimes(3);
   });
 
-  it("backs off an empty queue and resumes promptly when the browser becomes visible", async () => {
+  it("keeps an empty queue quiet and resumes promptly when the browser becomes visible", async () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const { ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [] });
@@ -242,7 +244,7 @@ describe("Core-owned prompt queue", () => {
     window.dispatchEvent(new Event("focus"));
     await queue!.refresh(); expect(ops.read).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(ops.read).toHaveBeenCalledTimes(3);
+    expect(ops.read).toHaveBeenCalledTimes(2);
   });
   it("keeps a rejected command visible while readback refreshes successfully", async () => {
     const { ops, elements } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [] });
@@ -254,7 +256,7 @@ describe("Core-owned prompt queue", () => {
     expect(elements.goal.value).toBe("A draft that needs correction");
   });
 
-  it("keeps an inline edit through polling, then saves the captured revision", async () => {
+  it("keeps an inline edit through change observations, then saves the captured revision", async () => {
     const initial = { revision: 1, paused: false, steeringTurnId: null, items: [item] };
     const { ops, set } = setup(initial); await tick();
     button(queue!.panel, "Edit queued prompt").click();

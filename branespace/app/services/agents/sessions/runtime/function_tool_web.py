@@ -18,7 +18,6 @@ from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
-    FunctionToolInitialWebDecisionRejected,
     function_tool_initial_preparation_transition,
     prepare_function_tool_web_initial_run,
 )
@@ -73,6 +72,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterProof,
 )
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
@@ -228,6 +228,8 @@ class FunctionToolWebTurn:
         )
         self._origin = shell_origin
         self._condition, self._stop, self._finished = Condition(), Event(), Event()
+        self._wake = ReviewWake(self._condition)
+        self._observation_links = []
         self._thread = None
         self._waiters = 0
         self._submitted = Future()
@@ -298,6 +300,8 @@ class FunctionToolWebTurn:
             )
         except Exception:
             raise FunctionToolWebTurnUnavailable() from None
+
+        self._wake.observe_retirement(self._presenters, presenter_session_id)
 
     def submit(self, **surface):
         """Start at most once; an acknowledgement timeout never authorizes replay."""
@@ -423,7 +427,7 @@ class FunctionToolWebTurn:
                 reply = Future()
                 self._decisions[key] = (digest, reply)
                 self._pending = _InitialDecision(challenge_packet, decision, presenter_proof, reply)
-                self._condition.notify_all()
+                self._wake.signal("publication")
             self._waiters += 1
         try:
             try:
@@ -711,7 +715,11 @@ class FunctionToolWebTurn:
                     if not reply.done():
                         reply.set_exception(FunctionToolWebTurnOutcomeUnknown())
                 self._finished.set()
-                self._condition.notify_all()
+                self._wake.signal("publication")
+            for remove in self._observation_links:
+                remove()
+            self._observation_links.clear()
+            self._wake.close()
 
     def _submission_key_is_unreserved(self):
         """Inspect the existing submission scope only on a known preparation failure."""
@@ -735,46 +743,9 @@ class FunctionToolWebTurn:
             return False
 
     def _await_initial(self, owner, service, claimed):
-        while not self._stop.is_set():
-            settled = service.settle_requested_cancellation(
-                claimed=claimed, generation_id=claimed.claimed_generation_id
-            )
-            if settled is not None:
-                self._publish("finished")
-                return None
-            with self._condition:
-                command, self._pending = self._pending, None
-                self._deciding = command is not None
-            if command is None:
-                self._require_initial_wait_current(owner)
-                with self._condition:
-                    if self._pending is None and not self._stop.is_set():
-                        self._condition.wait(timeout=1.0)
-                continue
-            try:
-                result = owner.decide_web_and_consume(
-                    challenge_packet=command.packet,
-                    decision=command.decision,
-                    presenter_proof=command.proof,
-                )
-            except FunctionToolInitialWebDecisionRejected:
-                with self._condition:
-                    self._deciding = False
-                command.reply.set_result(
-                    FunctionToolWebInitialDecisionReceipt("rejected", command.packet.challenge_id)
-                )
-                continue
-            challenge = result.challenge
-            command.reply.set_result(
-                FunctionToolWebInitialDecisionReceipt(
-                    result.state.value,
-                    command.packet.challenge_id,
-                    None if challenge is None else challenge.payload["job_id"],
-                    None if challenge is None else challenge.payload["run_id"],
-                )
-            )
-            return result
-        raise FunctionToolWebTurnUnavailable()
+        from .function_tool_wait import await_initial
+
+        return await_initial(self, owner, service, claimed)
 
     def _require_initial_wait_current(self, owner):
         # Waiting admits no action. The decision and consumption paths retain
@@ -805,13 +776,17 @@ class FunctionToolWebTurn:
             ):
                 raise FunctionToolWebTurnUnavailable()
             self._live_control = control
-            self._condition.notify_all()
+            self._wake.signal("publication")
 
     def notify_durable_cancellation_request(self):
         """The existing cancellation broker rechecks the canonical turn before CAS."""
         with self._condition:
             control, presenter = self._live_control, self._computer_presenter
-            self._condition.notify_all()
+            approvals = (self._presenter, self._artifact_presenter)
+            self._wake.signal("cancellation")
+        for approval in approvals:
+            if approval is not None:
+                approval.notify_cancellation()
         if control is None:
             return
         result = control.cancel(reason_code="operator_cancelled")
@@ -850,6 +825,10 @@ class FunctionToolWebTurn:
             if self._stop.is_set() or self._artifact_presenter is not None:
                 raise FunctionToolWebTurnUnavailable()
             self._artifact_presenter = presenter
+        self._observation_links.append(presenter._wake.subscribe(
+            lambda: self._wake.signal("publication"),
+        ))
+        self._wake.signal("publication")
 
     def artifact_presentation(self, *, job_id, **surface):
         _, session = self.tool_presentation(job_id=job_id, **surface)
@@ -863,6 +842,9 @@ class FunctionToolWebTurn:
             if self._stop.is_set() or self._presenter is not None:
                 raise FunctionToolWebTurnUnavailable()
             self._presenter, self._tool_session = presenter, session
+        self._observation_links.append(presenter._wake.subscribe(
+            lambda: self._wake.signal("publication"),
+        ))
         self._publish("running")
 
     def _fail_unpublished_turn(
@@ -908,7 +890,7 @@ class FunctionToolWebTurn:
                 None if turn is None else turn.run_id,
                 state == "running" and self._tool_session is not None,
             )
-            self._condition.notify_all()
+            self._wake.signal("publication")
 
     def _require_surface(self, *, authority_scope, shell_origin, presenter_session_id, preliminary=False):
         try:
@@ -958,7 +940,9 @@ class FunctionToolWebTurn:
             if self._thread is None:
                 self._blocks = None
                 self._finished.set()
-            self._condition.notify_all()
+            self._wake.signal("publication")
+        if self._thread is None:
+            self._wake.close()
         # This revokes local custody; it does not assert cancellation or undo
         # an already-dispatched external effect. The worker records its result.
         if presenter is not None:

@@ -19,6 +19,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebInitialSnapshot,
     FunctionToolWebTurn,
 )
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.artifact_approvals import test_terminal_wait as fixture
 from tests.integration.agents.function_tools.profiles.test_http_presets import (
@@ -222,6 +223,26 @@ class ApprovalHttpObservationTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_unchanged_http_wait_does_not_reenter_core_on_a_timer(self):
+        async def scenario():
+            async with self.client() as client:
+                with patch.object(self.presenter, "wait_for_approval", wraps=self.presenter.wait_for_approval) as reads:
+                    task = asyncio.create_task(client.get(self.path, headers=self.headers, params=self.query))
+                    try:
+                        await self.wait_for_calls(reads, 1)
+                        await asyncio.sleep(1.1)
+                        self.assertEqual(reads.call_count, 1)
+                        self.presenter._publish("unavailable", None)
+                        result = await asyncio.wait_for(task, timeout=0.5)
+                        self.assertEqual(result.status_code, 200)
+                        self.assertEqual(result.json()["state"], "unavailable")
+                        self.assertEqual(reads.call_count, 2)
+                    finally:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                self.assertEqual(self.presenter._wake._listeners, set())
+        asyncio.run(scenario())
+
     def test_nonholding_artifact_and_initial_snapshots_ignore_full_waiter_slots(self):
         self.presenter._waiters = 16
         try:
@@ -232,6 +253,7 @@ class ApprovalHttpObservationTests(unittest.TestCase):
             self.presenter._waiters = 0
         owner = object.__new__(FunctionToolWebTurn)
         owner._condition, owner._finished = Condition(), Event()
+        owner._wake = ReviewWake(owner._condition)
         owner._waiters = 16
         owner._snapshot = FunctionToolWebInitialSnapshot(1, "preparing", str(uuid4()))
         owner._require_surface = lambda **_: None
@@ -248,6 +270,7 @@ class ApprovalHttpObservationTests(unittest.TestCase):
             presenter_session_id=self.parent_session.presenter_session_id,
         )
         owner._condition, owner._finished = Condition(), Event()
+        owner._wake = ReviewWake(owner._condition)
         owner._waiters = 0
         turn_id, session_id = str(uuid4()), str(uuid4())
         owner._snapshot = FunctionToolWebInitialSnapshot(1, "preparing", turn_id)
@@ -279,6 +302,7 @@ class ApprovalHttpObservationTests(unittest.TestCase):
                     await self.wait_for_calls(reads, 2)
                     owner._snapshot = FunctionToolWebInitialSnapshot(2, "finished", turn_id)
                     owner._finished.set()
+                    owner._wake.signal("publication")
                     result = await asyncio.wait_for(task, timeout=2)
                     self.assertEqual(result.status_code, 200, result.text)
                     self.assertEqual(

@@ -207,6 +207,8 @@ async def initial_function_tool_consent(
     response = await _observe(
         request,
         endpoint.initial,
+        subscribe=endpoint.subscribe_observation,
+        observation="initial",
         schema=FunctionToolInitialResponse,
         revision_field="revision",
         terminal_states=("finished", "unavailable", "outcome_unknown"),
@@ -316,6 +318,8 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
     response = await _observe(
         request,
         endpoint.tool_approval,
+        subscribe=endpoint.subscribe_observation,
+        observation="tool",
         schema=FunctionToolApprovalResponse,
         **surface,
         job_id=job_id,
@@ -373,6 +377,8 @@ async def computer_artifact_approval(job_id: str, request: Request, controls: Co
     response = await _observe(
         request,
         endpoint.artifact_approval,
+        subscribe=endpoint.subscribe_observation,
+        observation="artifact",
         schema=ComputerArtifactApprovalResponse,
         **surface,
         job_id=job_id,
@@ -420,6 +426,8 @@ async def _observe(
     operation,
     *,
     schema,
+    subscribe,
+    observation,
     after_revision,
     wait_ms,
     revision_field="approval_revision",
@@ -433,8 +441,18 @@ async def _observe(
     """
     deadline = time.monotonic() + wait_ms / 1000
     disconnected = asyncio.create_task(_wait_for_disconnect(request))
+    changed, loop = asyncio.Event(), asyncio.get_running_loop()
+    remove, waiting = None, None
     try:
+        if wait_ms:
+            # Subscribe before the first read. Clear before each fresh snapshot,
+            # never after it: a publication during that read must not be lost.
+            remove = await _subscribe(
+                subscribe, callback=lambda: loop.call_soon_threadsafe(changed.set),
+                observation=observation, **inputs,
+            )
         while True:
+            changed.clear()
             value = _response(
                 schema,
                 await _call(operation, after_revision=after_revision, wait_ms=0, **inputs),
@@ -447,12 +465,38 @@ async def _observe(
                 or disconnected.done()
             ):
                 return value
-            done, _ = await asyncio.wait((disconnected,), timeout=min(1.0, remaining))
-            if done:
+            waiting = asyncio.create_task(changed.wait())
+            done, _ = await asyncio.wait(
+                (disconnected, waiting), timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+            waiting = None
+            if disconnected in done:
                 return value
     finally:
+        if remove is not None:
+            remove()
+        if waiting is not None:
+            waiting.cancel()
         disconnected.cancel()
-        await asyncio.gather(disconnected, return_exceptions=True)
+        await asyncio.gather(disconnected, *(() if waiting is None else (waiting,)),
+                             return_exceptions=True)
+
+
+async def _subscribe(operation, **inputs):
+    pending = asyncio.create_task(_call(operation, **inputs))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        # Thread-pool setup can finish after the HTTP task disconnects. Dispose
+        # its eventual subscription without retaining a request or retrying it.
+        def dispose(completed):
+            if not completed.cancelled() and completed.exception() is None:
+                completed.result()()
+        pending.add_done_callback(dispose)
+        raise
 
 
 async def _wait_for_disconnect(request):

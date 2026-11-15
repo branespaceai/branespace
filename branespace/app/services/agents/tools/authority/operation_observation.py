@@ -30,13 +30,32 @@ def refresh_approval(owner):
 
 def require_pending_observation(owner, *, phase=None):
     """Observe the exact review; a CLI decision may own the complete read and CAS."""
+    from .operation_approval import (
+        FunctionToolOperationApprovalOutcomeUnknown,
+        FunctionToolOperationApprovalUnavailable,
+    )
+
+    try:
+        with (owner._journal._storage.read("tool_approval_observation")
+              if phase is None else nullcontext(phase)) as observed:
+            return _observe_pending(owner, observed)
+    except (_ApprovalObservationInvalidated, FunctionToolOperationApprovalUnavailable,
+            FunctionToolOperationApprovalOutcomeUnknown, FunctionToolApprovalObservationUnavailable):
+        raise
+    except TransactionOutcomeUnknownError:
+        owner._uncertain()
+    except Exception:
+        _observation_unavailable(owner, owner._pending)
+
+
+def _observe_pending(owner, phase):
     from .operation_approval import FunctionToolOperationApprovalUnavailable
 
     pending = owner._pending
     approval = pending.review.approval
     try:
         current = owner._read_approval(
-            approval.payload["approval_id"], **({} if phase is None else {"phase": phase})
+            approval.payload["approval_id"], phase=phase
         )
     except TransactionOutcomeUnknownError:
         owner._uncertain()
@@ -54,8 +73,7 @@ def require_pending_observation(owner, *, phase=None):
     if expiry := owner._pending_expiry(pending):
         raise _ApprovalObservationInvalidated(expiry, "approval_expired")
     try:
-        with owner._journal._transaction() if phase is None else nullcontext(phase) as current:
-            owner._require_pending(pending, phase=current, scope=current.scope)
+        owner._require_pending(pending, phase=phase, scope=phase.scope)
     except FunctionToolAdmissionError:
         # Revalidation can cross the original deadline. Keep that distinct
         # from a changed binding; neither outcome permits dispatch.

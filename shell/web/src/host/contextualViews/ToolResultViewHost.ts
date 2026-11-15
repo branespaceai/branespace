@@ -39,7 +39,7 @@ export class ToolResultViewHost implements Disposable {
   #conversation: string | undefined;
   #epoch = 0;
   #refresh: Promise<void> | undefined;
-  #timer: number | undefined;
+  #refreshAgain = false;
   #disposed = false;
 
   constructor(readonly options: {
@@ -60,8 +60,14 @@ export class ToolResultViewHost implements Disposable {
     if (conversationId) void this.refresh();
   }
 
+  invalidateResults(): void {
+    if (this.#refresh) this.#refreshAgain = true;
+    else void this.refresh();
+  }
+
   async refresh(): Promise<void> {
-    if (this.#disposed || !this.#conversation || this.#refresh) return;
+    if (this.#disposed || !this.#conversation) return;
+    if (this.#refresh) return;
     const operations = this.options.pluginViews();
     if (!operations?.listPluginViewToolResults || !operations.readPluginViewToolResult) return;
     const conversationId = this.#conversation, epoch = this.#epoch;
@@ -94,9 +100,9 @@ export class ToolResultViewHost implements Disposable {
     try { await this.#refresh; }
     finally {
       this.#refresh = undefined;
-      if (!this.#disposed && this.#conversation) {
-        window.clearTimeout(this.#timer);
-        this.#timer = window.setTimeout(() => { this.#timer = undefined; void this.refresh(); }, 5000);
+      if (this.#refreshAgain) {
+        this.#refreshAgain = false;
+        void this.refresh();
       }
     }
   }
@@ -271,7 +277,6 @@ export class ToolResultViewHost implements Disposable {
 
   invalidate(): void {
     this.#epoch++; this.#conversation = undefined;
-    window.clearTimeout(this.#timer); this.#timer = undefined;
     for (const key of [...this.#instances.keys()]) this.remove(key);
     this.publishSubjects();
   }

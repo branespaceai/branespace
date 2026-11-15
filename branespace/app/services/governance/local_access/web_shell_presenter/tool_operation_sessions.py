@@ -21,6 +21,7 @@ from .dtos import (
     _timestamp,
     _uuid,
 )
+from .session_records import notify_retirement
 from .tool_operation_proof import MAX_TOOL_OPERATION_PRESENTER_DECISIONS
 
 MAX_TOOL_OPERATION_PRESENTER_SESSIONS = 32
@@ -42,12 +43,14 @@ class _ToolPresenter:
     deadline: float
     last_monotonic: float
     used_nonces: set[str] = field(default_factory=set)
+    retirement_listeners: set = field(default_factory=set)
 
     def wipe(self):
         for index in range(len(self.key)):
             self.key[index] = 0
         self.key.clear()
         self.used_nonces.clear()
+        notify_retirement(self.retirement_listeners)
 
 
 class _ToolOperationPresenterSessions:

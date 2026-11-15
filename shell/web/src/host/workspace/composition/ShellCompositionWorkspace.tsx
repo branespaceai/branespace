@@ -150,6 +150,9 @@ export function ShellCompositionWorkspace(
           pluginViews: () => safeMode() ? undefined : props.pluginViews,
           semanticRecords: () => props.spatialSemanticRecords,
           feedback: () => props.feedback,
+          subscribeSessionChanges: listener => spatialCandidateCorpus.subscribe(observation => {
+            if (observation !== "feedback_changed") listener();
+          }),
           subscribeFeedbackInvalidation: listener => spatialCandidateCorpus.subscribe(observation => {
             if (observation === "feedback_changed") listener();
           }),

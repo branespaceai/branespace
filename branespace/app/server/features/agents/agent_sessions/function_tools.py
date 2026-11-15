@@ -297,6 +297,25 @@ class AppFunctionToolWebEndpoint:
                 job_id=job_id, presenter_session_id=tool_presenter_session_id, retired=retired
             )
 
+    def subscribe_observation(self, callback, *, observation, session_id=None,
+                              turn_id=None, job_id=None, tool_presenter_session_id=None,
+                              **surface):
+        """Subscribe to hints only; every delivered snapshot checks authority afresh."""
+        with _errors():
+            surface = self.require_surface(**surface)
+            owner = self._owner(session_id=session_id, turn_id=turn_id, job_id=job_id)
+            if observation == "initial":
+                wake = owner._wake
+            elif observation in ("tool", "artifact"):
+                presenter = (self._tool_presenter if observation == "tool"
+                             else self._artifact_presenter)(
+                    job_id, tool_presenter_session_id, surface,
+                )
+                wake = owner._wake if presenter is None else presenter._wake
+            else:
+                raise FunctionToolWebEndpointUnavailable()
+            return wake.subscribe(callback)
+
     def tool_approval(
         self, *, job_id, tool_presenter_session_id, after_revision, wait_ms, **surface
     ):

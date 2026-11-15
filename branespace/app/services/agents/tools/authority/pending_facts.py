@@ -90,6 +90,10 @@ def _capture(owner, pending):
 
 @contextmanager
 def pending_review_inputs(owner, pending, phase, scope):
+    # The bounded writer program cannot lend facts to an independent read.
+    if scope is None:
+        yield None
+        return
     captured = _capture(owner, pending)
     if captured is None:
         yield None

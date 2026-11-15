@@ -24,7 +24,6 @@ interface Entry extends FunctionToolActivityElements {
   more: HTMLButtonElement;
   page?: FunctionToolReceiptPage;
   request?: AbortController;
-  timer?: ReturnType<typeof setTimeout>;
   after: number;
   queued: boolean;
 }
@@ -44,7 +43,6 @@ export class FunctionToolReceiptControls {
     for (const [id, entry] of this.#entries) {
       if (!ids.has(id)) {
         entry.request?.abort();
-        clearTimeout(entry.timer);
         this.#entries.delete(id);
       }
     }
@@ -61,6 +59,12 @@ export class FunctionToolReceiptControls {
     }
   }
 
+  refresh(turnId?: string): void {
+    for (const entry of this.#entries.values()) {
+      if (running(entry.turn) && (turnId === undefined || entry.turn.turnId === turnId)) this.queue(entry);
+    }
+  }
+
   activityFor(turn: AgentSessionTurn): FunctionToolActivityElements | undefined {
     const entry = this.#entries.get(turn.turnId);
     return entry && { root: entry.root, summary: entry.summary };
@@ -69,7 +73,6 @@ export class FunctionToolReceiptControls {
   setActive(active: boolean): void {
     this.#active = active;
     for (const entry of this.#entries.values()) {
-      clearTimeout(entry.timer);
       if (active && (!entry.page || running(entry.turn))) this.queue(entry);
     }
     this.drain();
@@ -125,7 +128,6 @@ export class FunctionToolReceiptControls {
 
   private queue(entry: Entry): void {
     if (this.#disposed) return;
-    clearTimeout(entry.timer);
     // A preparing turn cannot have tool activity before its Run exists.
     // Canonical session updates start discovery; uncertain recovery stays live.
     if (!entry.page && entry.turn.runId === null &&
@@ -209,9 +211,6 @@ export class FunctionToolReceiptControls {
       if (this.current(entry, request)) {
         entry.request = undefined;
         this.busy(entry, false);
-        if (this.#active && running(entry.turn) && !entry.queued) {
-          entry.timer = setTimeout(() => this.queue(entry), 3000);
-        }
       }
       this.drain();
     }
@@ -279,7 +278,6 @@ export class FunctionToolReceiptControls {
   dispose(): void {
     this.#disposed = true;
     for (const entry of this.#entries.values()) {
-      clearTimeout(entry.timer);
       entry.request?.abort();
       entry.root.remove();
       entry.summary.remove();

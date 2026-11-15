@@ -16,7 +16,7 @@ export class PromptQueueController {
   #active = true;
   #reading: Promise<void> | undefined;
   #readAbort: AbortController | undefined;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #refreshAgain = false;
   #abort = new AbortController();
   #pending: { command: PendingInputCommand; draft: string } | undefined;
   #editing: string | undefined;
@@ -58,7 +58,6 @@ export class PromptQueueController {
     this.steer.hidden = true;
     this.panel.hidden = true;
     const returned = () => {
-      clearTimeout(this.#timer);
       void this.refresh();
     };
     document.addEventListener("visibilitychange", returned, { signal: this.#abort.signal });
@@ -82,11 +81,13 @@ export class PromptQueueController {
   setActive(active: boolean): void {
     if (this.#active === active || this.#disposed) return;
     this.#active = active;
-    clearTimeout(this.#timer);
     void this.refresh();
   }
+  invalidate(): void {
+    if (this.#reading) this.#refreshAgain = true;
+    else void this.refresh();
+  }
   refresh(): Promise<void> {
-    clearTimeout(this.#timer);
     if (this.#disposed || this.#busy || !this.observing) return Promise.resolve();
     if (this.#reading) return this.#reading;
     const sequence = ++this.#readSequence;
@@ -95,8 +96,10 @@ export class PromptQueueController {
     const pending = this.read(sequence, controller).finally(() => {
       if (this.#reading !== pending) return;
       this.#reading = undefined; this.#readAbort = undefined;
-      if (!this.#disposed && this.observing && sequence === this.#readSequence)
-        this.#timer = setTimeout(() => void this.refresh(), this.hasLiveWork ? 2_000 : 15_000);
+      if (this.#refreshAgain) {
+        this.#refreshAgain = false;
+        void this.refresh();
+      }
     });
     this.#reading = pending;
     return pending;
@@ -192,7 +195,7 @@ export class PromptQueueController {
     this.renderDetails();
     this.options.onChange();
     // A turn-scoped stream can end before Core hands off the next prompt.
-    // Queue transitions invalidate the transcript; unchanged polls do not.
+    // Queue transitions invalidate the transcript; unchanged observations do not.
     // Acceptance still invalidates when a very fast turn has already left
     // the queue and the returned projection is identical to its previous state.
     if (progressed || accepted) this.options.onProgress?.();
@@ -322,7 +325,7 @@ export class PromptQueueController {
   private beginMutation(): void {
     // A read begun before this command cannot undo its acknowledged projection.
     // Pause polling while preparation/admission is in flight; refresh afterward.
-    this.#readSequence++; clearTimeout(this.#timer);
+    this.#readSequence++;
     this.#readAbort?.abort(); this.#readAbort = undefined; this.#reading = undefined;
     this.#feedback = undefined;
     this.#busy = true; this.options.onChange();
@@ -339,7 +342,7 @@ export class PromptQueueController {
     button.replaceChildren(createIconElement(icon)); return button;
   }
   dispose(): void {
-    this.#disposed = true; this.#abort.abort(); clearTimeout(this.#timer);
+    this.#disposed = true; this.#abort.abort();
     this.#details?.dispose();
     this.panel.remove(); this.steer.remove();
   }

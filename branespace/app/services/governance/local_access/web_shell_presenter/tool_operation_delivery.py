@@ -36,10 +36,11 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import ToolInv
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
+from .waiting import ReviewWake, review_deadline
+
 MAX_PRESENTER_WAIT_MS = 30_000
 MAX_PRESENTER_WAITERS = 16
 MAX_PRESENTER_COMMANDS = 128
-OWNER_RECHECK_SECONDS = 1.0
 
 
 class FunctionToolPresenterUnavailable(RuntimeError):
@@ -89,6 +90,13 @@ class FunctionToolOperationPresenter:
             )
         )
         self._condition = Condition()
+        # All canonical review facts are dependencies: these validators also
+        # inspect provenance and authority outside the selected tool's rows.
+        self._wake = ReviewWake(
+            self._condition, changes=getattr(approvals._journal._storage.provider,
+                                            "local_changes", None),
+        )
+        self._wake.observe_retirement(approvals._presenters, approvals._presenter_id)
         self._snapshot = FunctionToolApprovalSnapshot(0, "idle", None, None)
         self._closed_receipt: FunctionToolApprovalSnapshot | None = None
         self._commands: dict[str, _Decision] = {}
@@ -118,6 +126,7 @@ class FunctionToolOperationPresenter:
             review = result
             self._publish("pending", review.approval.payload["approval_id"], review)
             while True:
+                observed = self._wake.checkpoint()
                 with self._condition:
                     if self._closed:
                         raise FunctionToolPresenterUnavailable("tool_presenter_closed")
@@ -144,9 +153,8 @@ class FunctionToolOperationPresenter:
                     try:
                         result = self._owner.refresh()
                     except FunctionToolApprovalObservationUnavailable:
-                        with self._condition:
-                            if self._queued is None and not self._closed:
-                                self._condition.wait(timeout=OWNER_RECHECK_SECONDS)
+                        self._wake.failed()
+                        self._wake.wait(observed, self._review_deadline())
                         continue
                 if type(result) is ToolOperationApproval or type(result) is ToolInvocationResult:
                     record = self._owner._last_acknowledged
@@ -163,9 +171,7 @@ class FunctionToolOperationPresenter:
                     if command is not None:
                         self._complete(command, record.payload["state"])
                     return result
-                with self._condition:
-                    if self._queued is None and not self._closed:
-                        self._condition.wait(timeout=OWNER_RECHECK_SECONDS)
+                self._wake.wait(observed, self._review_deadline())
         except FunctionToolOperationApprovalOutcomeUnknown:
             with self._condition:
                 if not self._closed and self._snapshot.state != "outcome_unknown":
@@ -190,6 +196,18 @@ class FunctionToolOperationPresenter:
             if closed:
                 self._owner.close()
 
+    def notify_cancellation(self):
+        self._wake.signal("cancellation")
+
+    def _review_deadline(self):
+        pending, journal = self._owner._pending, self._owner._journal
+        return review_deadline(
+            now=journal._now(),
+            expires=(pending.review.approval.payload["deadline"],
+                     self._owner._presenter.expires_at),
+            monotonic_remaining=pending.deadline_monotonic - journal._monotonic_time(),
+        )
+
     def wait_for_approval(
         self,
         *,
@@ -211,6 +229,7 @@ class FunctionToolOperationPresenter:
         admitted = False
         try:
             while True:
+                observed = self._wake.version()
                 try:
                     snapshot = self._active_call(lambda: self._read_snapshot(revision), preliminary=True)
                 except FunctionToolPresenterUnavailable:
@@ -225,11 +244,7 @@ class FunctionToolOperationPresenter:
                     or snapshot.state == "closed"
                 ):
                     return self._deliver_snapshot(snapshot, revision)
-                with self._condition:
-                    if self._snapshot.approval_revision == snapshot.approval_revision:
-                        self._condition.wait(
-                            timeout=max(0, min(OWNER_RECHECK_SECONDS, cutoff - time.monotonic()))
-                        )
+                self._wake.wait(observed, cutoff)
         finally:
             self._leave_waiter()
 
@@ -366,7 +381,7 @@ class FunctionToolOperationPresenter:
                 raise FunctionToolPresenterUnavailable("tool_presenter_decision_unavailable")
             command = _Decision(digest, proof, snapshot.approval_id)
             self._commands[key] = self._queued = command
-            self._condition.notify_all()
+            self._wake.signal("decision")
             return command
 
     def _publish(self, state, approval_id, review=None):
@@ -382,7 +397,7 @@ class FunctionToolOperationPresenter:
             approval_id,
             review,
         )
-        self._condition.notify_all()
+        self._wake.signal("publication")
 
     def _complete(self, command, state):
         with self._condition:
@@ -430,6 +445,7 @@ class FunctionToolOperationPresenter:
         finally:
             self._close_delivery(deliver_receipt=False)
             self._owner.close()
+            self._wake.close()
 
     def _close_delivery(self, *, deliver_receipt):
         with self._condition:

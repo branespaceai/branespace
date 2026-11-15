@@ -4,11 +4,13 @@ The transport never receives this owner. Its result is useful only to the
 original pending action owner, on that owner's thread and selected storage transaction.
 """
 
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Event, RLock, current_thread
 from uuid import uuid4
 
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_RECEIVE_CAPABILITY,
     CHANNEL_SEND_CAPABILITY,
@@ -101,6 +103,13 @@ class _RemoteRunPresenter:
         self._cancelled, self._closed = cancelled, Event()
         self._action = self._decision = None
         self.require_current()
+        self._wake = ReviewWake(
+            controls.approvals._condition,
+            changes=getattr(self._storage_provider, "local_changes", None),
+        )
+        self._remove_wait = controls.approvals._wake.subscribe(
+            lambda: self._wake.signal("decision"),
+        )
 
     def require_current(self):
         if (
@@ -150,13 +159,20 @@ class _RemoteRunPresenter:
                 raise RemoteChannelUnavailable("remote_review_delivery_unknown")
             self.require_current()
             holder.delivered(action)
+            cutoff = time.monotonic() + max(0, min(
+                remaining,
+                (datetime.fromisoformat(deadline) - datetime.now(UTC)).total_seconds(),
+                holder._pending.deadline - holder._clock(),
+            ))
             while True:
+                observed = self._wake.checkpoint()
                 self.require_current()
-                decision = holder.take(action, timeout=0.25)
+                decision = holder.take(action)
                 if decision is not None:
                     with self._lock:
                         self._decision = decision
                     return decision
+                self._wake.wait(observed, cutoff)
         finally:
             holder.finish(action)
 
@@ -262,8 +278,13 @@ class _RemoteRunPresenter:
             raise RemoteChannelUnavailable("remote_computer_decision_unavailable")
         return proof
 
+    def notify_cancellation(self):
+        self._wake.signal("cancellation")
+
     def close(self):
         self._closed.set()
+        self._wake.close()
+        self._remove_wait()
         with self._lock:
             if self._action is not None:
                 self.controls.approvals.finish(self._action)

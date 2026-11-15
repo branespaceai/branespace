@@ -87,6 +87,8 @@ export class ContextualPluginViewHost implements Disposable {
     this.#operationHost = new PluginOperationHost({ authority: options.pluginViews, onPendingChanged: () => this.showOutstandingActions() });
   }
 
+  refreshToolResults(): void { this.#toolResults.invalidateResults(); }
+
   refreshFeedbackVisibility(): void { this.#toolResults.refreshFeedbackVisibility(); }
 
   setConversation(conversationId: string | undefined): void {
