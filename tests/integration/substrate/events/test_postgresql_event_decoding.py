@@ -3,12 +3,15 @@
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.postgresql.substrate import events
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.transactions import event_commands
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.storage import CORE_STORE_INITIALIZED_EVENT
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -41,6 +44,78 @@ def unsafe_payloads():
 
 
 class EventMaterializerParityTests(unittest.TestCase):
+    @staticmethod
+    def readers():
+        return (event_from_row, *(import_module(
+            f"branespace.data_layer.{dialect}.substrate.events"
+        )._event for dialect in ("postgresql", "mysql", "oracle", "sqlserver")))
+
+    @contextmanager
+    def decoding_phase(self):
+        owner = event_commands.begin_stored_event_decoding()
+        try:
+            yield owner
+        finally:
+            owner.close()
+
+    def test_all_adapters_share_one_parse_and_secret_scan_of_each_exact_phase_row(self):
+        record = row('{"nested":[{"label":"valid"}],"label":"valid"}')
+        decode = event_commands._decode_stored_event
+        classify = event_commands.is_secret_key
+        with (self.decoding_phase() as owner,
+                patch.object(event_commands, "_decode_stored_event", wraps=decode) as scans,
+                patch.object(event_commands, "is_secret_key", wraps=classify) as keys):
+            for read in self.readers():
+                self.assertEqual(read(record), event_from_row(record))
+            self.assertEqual(scans.call_count, 1)
+            self.assertEqual([call.args[0] for call in keys.call_args_list], ["nested", "label"])
+            self.assertTrue(owner._rows._entries)
+        self.assertFalse(owner._rows._entries)
+        self.assertFalse(owner._keys)
+        self.assertIsNone(event_commands._event_decoding.get())
+
+    def test_every_consumed_column_is_part_of_the_exact_row_key(self):
+        record = row('{"nested":["original"]}')
+        changed = dict(sequence=2, id="other-id", event_type="other.type", actor_id="other-actor",
+                       source="other-source", payload_json='{"nested":["replacement"]}',
+                       created_at="2026-11-15T00:00:00Z")
+        with self.decoding_phase():
+            original = event_from_row(record)
+            for name, value in changed.items():
+                with self.subTest(column=name):
+                    fresh = event_from_row(record | {name: value})
+                    self.assertNotEqual(fresh, original)
+            # A bool and an int must not alias through Python's ordinary equality.
+            with self.assertRaises(EventValidationError):
+                event_from_row(record | {"sequence": True})
+            with self.assertRaises(EventValidationError):
+                event_from_row(record | {"payload_json": '{"access_token":"fixture-raw-value"}'})
+
+    def test_returned_frozen_array_backing_cannot_poison_another_read(self):
+        record = row('{"nested":["original"]}')
+        with self.decoding_phase():
+            first = event_from_row(record)
+            first.payload["nested"]._values = ("tampered",)
+            self.assertEqual(event_from_row(record).payload["nested"], ["original"])
+        with self.decoding_phase():
+            self.assertEqual(event_from_row(record).payload["nested"], ["original"])
+
+    def test_malformed_rows_and_raw_secrets_are_rejected_on_every_adapter_read(self):
+        for read in self.readers():
+            for payload in (*unsafe_payloads(), '{"client_secret":"fixture-raw-value"}',
+                            '{"url":"https://example.invalid/?token=fixture-raw-value"}'):
+                with (self.subTest(reader=read.__module__, payload=payload[:16]),
+                        self.decoding_phase(), self.assertRaises(EventValidationError)):
+                    read(row(payload))
+
+    def test_phase_key_classification_is_bounded(self):
+        with self.decoding_phase() as owner:
+            for index in range(3000):
+                key = f"fixture_field_{index}"
+                self.assertEqual(owner.classify_key(key), event_commands.is_secret_key(key))
+            self.assertLessEqual(len(owner._keys), 1024)
+            self.assertLessEqual(owner._key_characters, 16_384)
+
     def test_rejected_payloads_have_one_canonical_and_diagnostic_meaning(self):
         impossible_native_payloads = (
             "[]",

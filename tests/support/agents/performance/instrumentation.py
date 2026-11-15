@@ -113,6 +113,7 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="ful
         ("branespace.app.services.agents.sessions.context.history",
          "materialize_turn_history", "whole_history_build"),
         ("branespace.kernel.domain.substrate.events", "Event.__post_init__", "event_validation"),
+        ("branespace.data_layer.transactions.event_commands", "_decode_stored_event", "stored_event_validation"),
         ("branespace.data_layer.transactions.phase", "read_observed_record", "fact_acquisition"),
         ("posixpath", "realpath", "path_resolution"),
     ):

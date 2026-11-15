@@ -29,19 +29,20 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
 )
 from branespace.data_layer.postgresql.extensions.plugins import project_activation_event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.event_commands import ObservedEventCommands
+from branespace.data_layer.transactions.event_commands import (
+    ObservedEventCommands,
+    read_stored_event,
+)
 from branespace.data_layer.transactions.fact_retention import retain_event_read
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
     require_non_empty,
-    validate_decoded_payload,
     validate_event_payload,
     validate_optional_actor_id,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
     to_json_compatible,
 )
 from branespace.kernel.ports.substrate.events import (
@@ -314,27 +315,7 @@ class PostgreSQLEventStore(ObservedEventCommands):
 
 
 def _event(row) -> Event:
-    return Event(
-        sequence=row["sequence"],
-        id=row["id"],
-        event_type=row["event_type"],
-        actor_id=row["actor_id"],
-        source=row["source"],
-        payload=_decoded_event_payload(row["payload_json"]),
-        created_at=row["created_at"],
-    )
-
-
-def _decoded_event_payload(value_json):
-    try:
-        payload = json.loads(value_json, object_pairs_hook=json_object_without_duplicate_keys)
-        payload = to_json_compatible(payload)
-    except TypeError, ValueError, RecursionError:
-        pass
-    else:
-        return validate_decoded_payload(payload)
-    # Raise outside the parser's handler: its exception may retain private bytes.
-    raise EventValidationError("payload must decode from valid JSON.")
+    return read_stored_event(row)
 
 
 def _event_read_result(row) -> EventReadResult:

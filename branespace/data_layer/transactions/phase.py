@@ -770,6 +770,8 @@ class StorageObservationPhase:
             self._require_lifetime(scope)
             self._accepted = self, _acquired_witness
         self._initial = self._accepted
+        from .event_commands import begin_stored_event_decoding
+        self._event_decoding = begin_stored_event_decoding()
 
     def _require_lifetime(self, scope):
         if self._closed or get_ident() != self._thread or scope is not self.scope:
@@ -838,6 +840,7 @@ class StorageObservationPhase:
     def close(self):
         self._closed = True
         self._read_records.invalidate()
+        self._event_decoding.close()
 
 
 @contextmanager

@@ -35,7 +35,10 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.substrate.events.projection import event_projection_boundary
-from branespace.data_layer.transactions.event_commands import ObservedEventCommands
+from branespace.data_layer.transactions.event_commands import (
+    ObservedEventCommands,
+    read_stored_event,
+)
 from branespace.data_layer.transactions.fact_retention import retain_event_read
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
@@ -43,7 +46,6 @@ from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
     require_non_empty,
-    validate_decoded_payload,
     validate_event_payload,
     validate_optional_actor_id,
 )
@@ -900,24 +902,11 @@ def read_distinct_plugin_runtime_fallback_events(
 
 
 def event_from_row(row: sqlite3.Row) -> Event:
-    # Generic event payloads can contain prompt text; retain them only inside
-    # the caller-owned phase, never in a process-wide decoder memo.
-    return _decode_event_row(row)
+    return read_stored_event(row)
+
 
 def _decode_event_row(row) -> Event:
-    try:
-        payload = validate_decoded_payload(decode_json(row["payload_json"]))
-    except JsonCodecError as exc:
-        raise EventValidationError("payload must decode from valid JSON.") from exc
-    return Event(
-        sequence=row["sequence"],
-        id=row["id"],
-        event_type=row["event_type"],
-        actor_id=row["actor_id"],
-        source=row["source"],
-        payload=payload,
-        created_at=row["created_at"],
-    )
+    return read_stored_event(row)
 
 
 def _event_read_result_from_row(row: sqlite3.Row) -> EventReadResult:

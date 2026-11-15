@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.transactions import event_commands
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.events import CanonicalEventAppend
 from branespace.kernel.ports.substrate.transactions import (
@@ -25,6 +26,53 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 
 class CanonicalEventCommandContract:
+    def test_stored_event_decode_reuse_ends_with_the_selected_native_phase(self):
+        provider, history = self.selected()
+        event = provider.append_canonical_event(CanonicalEventAppend(
+            history, "fixture.canonical.append", None, "fixture.canonical", {"items": ["safe"]}
+        ))
+        decode = event_commands._decode_stored_event
+        seen = []
+
+        def counted(columns, classifier):
+            if columns[1] == event.id:
+                seen.append(columns)
+            return decode(columns, classifier)
+
+        with patch.object(event_commands, "_decode_stored_event", counted):
+            for _ in range(2):
+                with (provider.phase_session(readonly=True, expected_history=history) as owner,
+                        owner.admitted_read() as (session, _)):
+                    phase_decode = event_commands._event_decoding.get()
+                    self.assertIsNotNone(phase_decode)
+                    acquired = len(seen)  # Admission itself has a separate, fresh decode lifetime.
+                    # Set reads fetch current bytes even if an event-id getter
+                    # has another, canonical immutable-prefix optimization.
+                    first = session.events.list_events_by_type(event_types=(event.event_type,))
+                    first[0].payload["items"]._values = ("changed-by-consumer",)
+                    fresh = session.events.list_events_by_type(event_types=(event.event_type,))
+                    self.assertEqual(fresh, (event,))
+                    self.assertEqual(len(seen), acquired + 1)
+                self.assertTrue(phase_decode._closed)
+                self.assertFalse(phase_decode._rows._entries)
+                self.assertIsNone(event_commands._event_decoding.get())
+
+    def test_every_append_and_caller_event_still_rejects_raw_secret_payloads(self):
+        provider, history = self.selected()
+        fields = dict(event_type="fixture.canonical.append", actor_id=None,
+                      source="fixture.canonical", payload={"access_token": "fixture-raw-value"})
+        with self.assertRaises(EventValidationError):
+            Event(sequence=1, id=str(uuid4()), created_at="2026-11-15T00:00:00Z", **fields)
+        with self.assertRaises(EventValidationError):
+            CanonicalEventAppend(history, **fields)
+        with (provider.phase_session(expected_history=history) as owner,
+                owner.admitted_transaction() as (session, scope, _)):
+            with self.assertRaises(EventValidationError):
+                session.events.append(**fields)
+            with self.assertRaises(EventValidationError):
+                session.events.append_in_current_transaction(scope=scope, **fields)
+        self.assertEqual(self.events(provider), ())
+
     def selected(self):
         provider = self.provider()
         with provider.session(readonly=True) as session, session.read_snapshot():

@@ -250,6 +250,11 @@ def validate_secret_value_for_key(key: str, value: Any) -> None:
 
 
 def validate_no_raw_secret_values(value: Any) -> None:
+    _validate_no_raw_secret_values(value, is_secret_key)
+
+
+def _validate_no_raw_secret_values(value: Any, classify_key) -> None:
+    """The same scan with a caller-owned, pure key classifier for stored rows."""
     if is_secret_ref_value(value):
         return
 
@@ -262,24 +267,24 @@ def validate_no_raw_secret_values(value: Any) -> None:
             if str(nested_key) == "secret_refs":
                 require_secret_ref_mapping(nested_value)
                 continue
-            if is_secret_key(str(nested_key)):
+            if classify_key(str(nested_key)):
                 if is_non_secret_metadata_value(str(nested_key), nested_value):
                     continue
                 require_secret_ref_value(nested_value)
                 continue
-            validate_no_raw_secret_values(nested_value)
+            _validate_no_raw_secret_values(nested_value, classify_key)
         return
 
     if isinstance(value, str):
         if is_raw_secret_shaped_scalar(value):
             raise SecretValueValidationError("value must not look like raw secret material.")
-        if is_secret_bearing_url(value):
+        if _is_secret_bearing_url(value, classify_key):
             raise SecretValueValidationError("URL values must not embed credential material.")
         return
 
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         for nested_value in value:
-            validate_no_raw_secret_values(nested_value)
+            _validate_no_raw_secret_values(nested_value, classify_key)
 
 
 def require_secret_ref_value(value: Any) -> None:
@@ -601,6 +606,10 @@ def is_raw_secret_shaped_scalar(value: str) -> bool:
 
 
 def is_secret_bearing_url(value: str) -> bool:
+    return _is_secret_bearing_url(value, is_secret_key)
+
+
+def _is_secret_bearing_url(value: str, classify_key) -> bool:
     if type(value) is not str or "://" not in value:
         return False
     try:
@@ -611,18 +620,18 @@ def is_secret_bearing_url(value: str) -> bool:
         return False
     if parsed.username is not None or parsed.password is not None:
         return True
-    return _url_component_contains_secret_key(parsed.query) or _url_component_contains_secret_key(
-        parsed.fragment
+    return _url_component_contains_secret_key(parsed.query, classify_key) or _url_component_contains_secret_key(
+        parsed.fragment, classify_key
     )
 
 
-def _url_component_contains_secret_key(value: str) -> bool:
+def _url_component_contains_secret_key(value: str, classify_key=is_secret_key) -> bool:
     for field in value.split("&"):
         if not field:
             continue
         key = unquote_plus(field.partition("=")[0])
         normalized = normalize_secret_key(key)
-        if is_secret_key(key) or any(
+        if classify_key(key) or any(
             normalized == suffix or normalized.endswith(f"_{suffix}")
             for suffix in SECRET_URL_QUERY_KEYS
         ):

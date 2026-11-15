@@ -72,6 +72,11 @@ class ContentDecodeMemo:
         self._lock, self._entries = Lock(), OrderedDict()
         self._capacity, self._maximum, self._bytes = maximum_entries, maximum_bytes, 0
 
+    def clear(self):
+        with self._lock:
+            self._entries.clear()
+            self._bytes = 0
+
     def read(self, content, decode):
         try:
             key = _content_key(content, [100_000])

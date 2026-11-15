@@ -30,19 +30,20 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.extensions.plugins import project_activation_event
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.event_commands import ObservedEventCommands
+from branespace.data_layer.transactions.event_commands import (
+    ObservedEventCommands,
+    read_stored_event,
+)
 from branespace.data_layer.transactions.fact_retention import retain_event_read
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
     require_non_empty,
-    validate_decoded_payload,
     validate_event_payload,
     validate_optional_actor_id,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
     to_json_compatible,
 )
 from branespace.kernel.ports.substrate.events import (
@@ -357,24 +358,7 @@ def _boundary(sequence: int) -> None:
 
 
 def _event(record: dict) -> Event:
-    try:
-        payload = json.loads(
-            record["payload_json"], object_pairs_hook=json_object_without_duplicate_keys
-        )
-        payload = to_json_compatible(payload)
-    except TypeError, ValueError, RecursionError:
-        pass
-    else:
-        return Event(
-            sequence=record["sequence"],
-            id=record["id"],
-            event_type=record["event_type"],
-            actor_id=record["actor_id"],
-            source=record["source"],
-            payload=validate_decoded_payload(payload),
-            created_at=record["created_at"],
-        )
-    raise EventValidationError("payload must decode from valid JSON.")
+    return read_stored_event(record)
 
 
 def _read_result(record: dict) -> EventReadResult:

@@ -1,16 +1,32 @@
-"""Fixed canonical event appends under the selected native owner."""
+"""Canonical event reads and appends under the selected native owner."""
 
+import json
+import math
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from threading import get_ident
 
 from branespace.kernel.domain.substrate.events import (
+    SECRET_LIFECYCLE_PAYLOAD_PARSERS,
     Event,
+    EventValidationError,
     require_non_empty,
     validate_event_payload,
     validate_optional_actor_id,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    json_object_without_duplicate_keys,
+    to_json_compatible,
+)
+from branespace.kernel.domain.substrate.secrets import (
+    SECRET_EVENT_SOURCE,
+    SecretLifecycleValidationError,
+    SecretValueValidationError,
+    _validate_no_raw_secret_values,
+    is_secret_key,
+)
 from branespace.kernel.ports.substrate.events import CanonicalEventAppend
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
@@ -18,6 +34,7 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 from .admission import read_history_pin
+from .observations import ContentDecodeMemo
 from .phase import (
     DeferredStorageSession,
     _ClosedCommandPhase,
@@ -25,6 +42,117 @@ from .phase import (
     repository_write,
     require_observation,
 )
+
+_event_decoding = ContextVar("stored_event_decoding", default=None)
+_EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+
+
+class _StoredEventDecoding:
+    """Only exact bytes, bounded by one storage phase; never an authority cache.
+
+    Adapters also call standalone row decoders from set queries and graph
+    readers. The phase lends this pure decoder to those synchronous calls; no
+    connection, event selector or permission result is retained in it.
+    """
+
+    def __init__(self):
+        self._thread, self._closed = get_ident(), False
+        self._rows = ContentDecodeMemo(maximum_entries=2048)
+        self._keys, self._key_characters = {}, 0
+        self._token = _event_decoding.set(self)
+
+    def classify_key(self, key):
+        found = self._keys.get(key)
+        if found is not None:
+            return found
+        found = is_secret_key(key)
+        if len(self._keys) < 1024 and self._key_characters + len(key) <= 16_384:
+            self._keys[key] = found
+            self._key_characters += len(key)
+        return found
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._rows.clear()
+        self._keys.clear()
+        self._key_characters = 0
+        _event_decoding.reset(self._token)
+
+
+def begin_stored_event_decoding():
+    return _StoredEventDecoding()
+
+
+def read_stored_event(row):
+    """Decode all seven freshly fetched columns, once in the owning phase."""
+    columns = tuple(row[name] for name in _EVENT_COLUMNS)
+    owner = _event_decoding.get()
+    if owner is None or owner._closed or owner._thread != get_ident():
+        return _decode_stored_event(columns, is_secret_key)
+    return owner._rows.read(columns, lambda: _decode_stored_event(columns, owner.classify_key))
+
+
+def _finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError
+
+
+def _stored_payload(value):
+    try:
+        # JSON supplies only inert scalar/container types. Strict parsing and
+        # the single freeze walk establish finite numbers, unique string keys
+        # and the same depth limit as ordinary Event construction.
+        parsed = json.loads(value, object_pairs_hook=json_object_without_duplicate_keys,
+                            parse_float=_finite_float, parse_constant=_reject_constant)
+        frozen = freeze_json_like(parsed)
+    except TypeError, ValueError, RecursionError:
+        pass
+    else:
+        if not isinstance(parsed, dict):
+            raise EventValidationError("payload must decode to a JSON object.")
+        return frozen
+    # Parser exceptions can retain private bytes; never chain them to a caller.
+    raise EventValidationError("payload must decode from valid JSON.")
+
+
+def _decode_stored_event(columns, classify_key):
+    sequence, identity, kind, actor, source, encoded, created = columns
+    payload = _stored_payload(encoded)
+    if isinstance(sequence, bool) or not isinstance(sequence, int):
+        raise EventValidationError("sequence must be an integer.")
+    if sequence < 1:
+        raise EventValidationError("sequence must be positive.")
+    identity = require_non_empty("id", identity)
+    kind = require_non_empty("event_type", kind)
+    actor = validate_optional_actor_id(actor)
+    source = require_non_empty("source", source)
+    created = require_non_empty("created_at", created)
+    parser = SECRET_LIFECYCLE_PAYLOAD_PARSERS.get(kind)
+    if source == SECRET_EVENT_SOURCE and parser is not None:
+        try:
+            parser(payload)
+        except SecretLifecycleValidationError as exc:
+            raise EventValidationError("secret lifecycle payload is invalid.") from exc
+    else:
+        try:
+            _validate_no_raw_secret_values(payload, classify_key)
+        except SecretValueValidationError as exc:
+            raise EventValidationError("payload must not contain raw secret values.") from exc
+    # Only stored-row readers reach this constructor. Caller Event construction
+    # and every append still execute the complete public validation path.
+    event = object.__new__(Event)
+    for name, value in zip(("sequence", "id", "event_type", "actor_id", "source", "payload", "created_at"),
+                           (sequence, identity, kind, actor, source, payload, created), strict=True):
+        object.__setattr__(event, name, value)
+    return event
 
 
 class ObservedEventCommands:
