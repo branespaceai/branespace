@@ -21,6 +21,10 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
@@ -114,6 +118,14 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
 
     def get_selection(self, selection_id):
         identity(selection_id)
+        return read_graph_observation(
+            self, ("selection", selection_id), lambda: self._read_selection(selection_id),
+            participant=None, implementations=_GRAPH_READERS,
+            additional_readers=(self._registrations, self._registrations._events,
+                                self._registrations._branes, self._registrations._relations),
+        )
+
+    def _read_selection(self, selection_id):
         with self._snapshot():
             event = self._publication(selection_id)
             if event is None:
@@ -184,6 +196,14 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        return read_graph_observation(
+            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
+            participant=None, implementations=_GRAPH_READERS,
+            additional_readers=(self._registrations, self._registrations._events,
+                                self._registrations._branes, self._registrations._relations),
+        )
+
+    def _read_phase_slot(self, slot_digest):
         observations = getattr(self._transactions, "observations", None)
         if (
             observations is not None
@@ -655,3 +675,10 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                         "registration_selection_rollback_unknown"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    PostgreSQLAuthorizationRegistrationSelectionStore, PostgreSQLEventStore,
+    PostgreSQLBraneStore, PostgreSQLRelationStore,
+    PostgreSQLAuthorizationRegistrationStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+)

@@ -150,3 +150,38 @@ def ordinary_projection(journal, *, dialect, event, _history=False):
             "_graph": graph,
         }
     )
+
+
+def current_records(projection, authorization_id, operation_id, **selectors):
+    """Acquire canonical rows once in an unchanged owned phase, not a decision.
+
+    Every consumer still decodes the projection and runs its graph/reducer
+    validators. This is not available to command reducers or closed resource
+    proofs; they retain their own exact read and mutation protocol.
+    """
+    from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    def read():
+        return current.load(authorization_id, operation_id,
+            read=projection._read, event=projection._event, bind=projection._bind,
+            dialect=projection._dialect, **selectors)
+
+    if any(value is not None and type(value) is not str
+           for value in (authorization_id, operation_id, *selectors.values())):
+        # Invalid public selectors must reach the original validator, not a
+        # dictionary-key error or a permissive Python equality comparison.
+        return read()
+    journal = projection._journal
+    phase = journal._transactions._storage_phase
+    if type(phase) is not StorageObservationPhase or not ordinary_projection(
+        journal, dialect=projection._dialect, event=projection._event,
+    ):
+        return read()
+    if (phase.session.transactions is not journal._transactions
+            or phase.session._connection is not journal._db):
+        raise TransactionScopeError("Ceremony rows belong to another storage owner.")
+    phase.require_scope(phase.scope)
+    return phase._read_records.read(("ceremony_current_rows", projection._dialect,
+        projection._event, authorization_id, operation_id, tuple(sorted(selectors.items()))), read)

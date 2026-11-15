@@ -15,6 +15,13 @@ def selected_readers(catalog, connect):
 
     class Readers:
         @contextmanager
+        def phase_session(self, **kwargs):
+            with ExitStack() as cleanup:
+                with patch.object(manager, "connect_readonly_database", connect):
+                    phase = cleanup.enter_context(provider.phase_session(**kwargs))
+                yield phase
+
+        @contextmanager
         def session(self, **kwargs):
             with ExitStack() as cleanup:
                 # Only this owner's session creation uses the concrete fixture.

@@ -22,6 +22,8 @@ from branespace.kernel.domain.substrate.connections import connection_binding_di
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 
+from .runtime_observation import _catalog_read_session
+
 
 class RemoteCatalogOAuthRecoveryRequired(RuntimeError):
     """Credential renewal is uncertain; this catalog request was not dispatched."""
@@ -115,7 +117,7 @@ def require_catalog_bearer_current(context):
     if context._record.payload["credential_fences"]["credential_revision"] is not None:
         return _require_oauth_bearer_current(context)
     context._owner._require_current(context)
-    with context._owner._provider.session(readonly=True) as storage, storage.read_snapshot():
+    with _catalog_read_session(context._owner) as storage:
         store = storage.catalog_operations
         current = store.get(context._record.payload["operation_id"])
         if current is None or current.record != context._record:
@@ -151,8 +153,7 @@ def _require_oauth_bearer_current(context):
                     mounted_runtime=authority._mounted,
                     runtime=requirement.generation,
                 ) as source_inputs,
-                owner._provider.session(readonly=True) as storage,
-                storage.read_snapshot(),
+                _catalog_read_session(owner) as storage,
             ):
                 current = storage.catalog_operations.get(context._record.payload["operation_id"])
                 if current is None or current.record != context._record:
@@ -220,7 +221,7 @@ def _coherent_oauth_bearer_current(context):
     ):
         if observed.source_inputs is None:
             return NotImplemented
-        with owner._provider.session(readonly=True) as storage, storage.read_snapshot():
+        with _catalog_read_session(owner) as storage:
             storage.require_observed_history(observed.history)
             changes = storage.preparation_changes.read(cursor=observed.cursor, runtime_only=True)
             authority._options._revalidate_selection(
@@ -274,7 +275,7 @@ def _read_bearer(context):
             return material.take_access_token()
         finally:
             material.close()
-    with context._owner._provider.session(readonly=True) as storage, storage.read_snapshot():
+    with _catalog_read_session(context._owner) as storage:
         connection, revision = storage.connections.get_active_with_event_revision(
             selected.connection_id
         )
@@ -324,7 +325,7 @@ def _persist_invalidation(context):
             rejected = operations.reject(
                 scope=scope, expected=current, diagnostic_code="credential_reflection_blocked"
             )
-    with context._owner._provider.session(readonly=True) as storage, storage.read_snapshot():
+    with _catalog_read_session(context._owner) as storage:
         if (
             expected is not None
             and storage.recipient_acceptance.get(expected.payload["acceptance_id"]) != invalidated

@@ -26,6 +26,7 @@ from branespace.kernel.ports.tools.catalog_operations import (
 from . import authority as _preparation_authority
 from . import client_options as _preparation_options
 from . import participants as _preparation_participants
+from .runtime_observation import _catalog_read_session
 
 
 def saved_binding_observation(
@@ -478,11 +479,10 @@ def _selected_reader(owner, storage_session):
     """Join the admitted Run's exact writer, or own a short metadata snapshot."""
     with (
         (
-            owner._provider.session(readonly=True)
+            _catalog_read_session(owner)
             if storage_session is None
             else nullcontext(storage_session)
         ) as storage,
-        storage.read_snapshot() if storage_session is None else nullcontext(),
     ):
         yield storage
 

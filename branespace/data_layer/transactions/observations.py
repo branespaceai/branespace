@@ -490,7 +490,8 @@ def native_readers_match(owners, implementations, connection):
     return True
 
 
-def read_graph_observation(store, key, read, *, participant, implementations, retain_writer=True):
+def read_graph_observation(store, key, read, *, participant, implementations, retain_writer=True,
+                           additional_readers=()):
     """Reuse canonical graph facts only in the original unchanged native phase.
 
     This retains no current authority result. Writes, savepoint rollback,
@@ -504,18 +505,26 @@ def read_graph_observation(store, key, read, *, participant, implementations, re
     phase = transactions._storage_phase
     if type(phase) is not StorageObservationPhase:
         return read()
-    owners = (store, store._events, store._branes, store._relations)
+    owners = (store, store._events, store._branes, store._relations, *additional_readers)
     if not native_readers_match(owners, implementations, store._connection):
         return read()
-    if (getattr(phase.session, participant) is not store
+    if (any(getattr(reader, "_transactions", None) is not None
+                   and reader._transactions is not transactions for reader in owners)
             or phase.session.transactions is not transactions
             or phase.session._connection is not store._connection):
         raise TransactionScopeError("Graph facts belong to another native owner.")
     phase.require_scope(phase.scope)
+    if participant is not None and getattr(phase.session, participant) is not store:
+        # An ordinary nested reader may reconstruct this same native graph.
+        # Only the registered participant may reuse its retained records.
+        return read()
     if phase.scope is not None and not retain_writer:
         return read()
     records = phase._read_records if phase.scope is None else transactions.observations
-    return records.read((participant, key), read)
+    # Factory-created registration readers have no retained session attribute.
+    # Their pinned native implementations and exact connection/transaction owner
+    # establish the same phase; callbacks only run on their uncached write paths.
+    return records.read((participant or type(store), key), read)
 
 
 def _fact_value(value):

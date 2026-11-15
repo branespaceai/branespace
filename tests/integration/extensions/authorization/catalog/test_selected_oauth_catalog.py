@@ -443,6 +443,10 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
         provider, lost = self.catalog._provider, []
 
         class FaultedProvider:
+            def phase_session(inner, **kwargs):
+                # Read phases never own the commit acknowledgement under test.
+                return provider.phase_session(**kwargs)
+
             @contextmanager
             def session(inner, **kwargs):
                 with provider.session(**kwargs) as session:

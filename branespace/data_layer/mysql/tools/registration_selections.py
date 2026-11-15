@@ -18,6 +18,10 @@ from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.mysql.tools.registrations import MySQLAuthorizationRegistrationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
@@ -107,6 +111,14 @@ class MySQLAuthorizationRegistrationSelectionStore:
 
     def get_selection(self, selection_id):
         identity(selection_id)
+        return read_graph_observation(
+            self, ("selection", selection_id), lambda: self._read_selection(selection_id),
+            participant=None, implementations=_GRAPH_READERS,
+            additional_readers=(self._registrations, self._registrations._events,
+                                self._registrations._branes, self._registrations._relations),
+        )
+
+    def _read_selection(self, selection_id):
         with self._snapshot():
             event = self._publication(selection_id)
             if event is None:
@@ -184,6 +196,14 @@ class MySQLAuthorizationRegistrationSelectionStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        return read_graph_observation(
+            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
+            participant=None, implementations=_GRAPH_READERS,
+            additional_readers=(self._registrations, self._registrations._events,
+                                self._registrations._branes, self._registrations._relations),
+        )
+
+    def _read_phase_slot(self, slot_digest):
         observations = getattr(self._transactions, "observations", None)
         if (
             observations is not None
@@ -667,3 +687,9 @@ class MySQLAuthorizationRegistrationSelectionStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._boundary(), self._transactions.savepoint():
             yield
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    MySQLAuthorizationRegistrationSelectionStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+    MySQLAuthorizationRegistrationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+)

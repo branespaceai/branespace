@@ -14,6 +14,11 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+)
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
@@ -58,7 +63,18 @@ class SQLiteConnectionStore:
         self._connection = connection
         self._transactions = transactions
 
-    def get_active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
+    def get_active_with_event_revision(self, connection_id):
+        connection_id = validate_connection_id(connection_id)
+        def read():
+            return self._read_active_with_event_revision(connection_id)
+
+        if not native_readers_match((self,), _CONNECTION_READERS, self._connection):
+            return read()
+        return read_observed_record(
+            self, participant="connections", key=("active_revision", connection_id), read=read,
+        )
+
+    def _read_active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
         """Read one active projection against its latest canonical lifecycle fact.
 
         The event sequence fences updates even when SQLite timestamps coincide.
@@ -491,3 +507,6 @@ def _active_record(record, row):
             "connection projection does not match its current event."
         )
     return record, event.sequence
+
+
+_CONNECTION_READERS = graph_reader_implementations(SQLiteConnectionStore)

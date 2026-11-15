@@ -75,6 +75,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         active_sessions = None
         provider_type = type(self.authority._provider)
         original_session = provider_type.session
+        original_phase = provider_type.phase_session
 
         @contextmanager
         def session(provider, **kwargs):
@@ -82,6 +83,13 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
                 active_sessions.append(kwargs.get("readonly", False))
             with original_session(provider, **kwargs) as storage:
                 yield storage
+
+        @contextmanager
+        def phase(provider, **kwargs):
+            if active_sessions is not None:
+                active_sessions.append(kwargs.get("readonly", False))
+            with original_phase(provider, **kwargs) as owner:
+                yield owner
 
         def join(store, *args, **kwargs):
             if active_joins is not None:
@@ -120,6 +128,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
             patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", join),
             patch.object(self.f.vault, "read_secret", read_vault),
             patch.object(provider_type, "session", session),
+            patch.object(provider_type, "phase_session", phase),
             fault_server(self.f.http, respond) as requests,
         ):
             result = self.f.discover()

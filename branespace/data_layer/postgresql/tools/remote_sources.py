@@ -22,6 +22,10 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -70,6 +74,12 @@ class PostgreSQLRemoteSourceStore:
 
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
+        return read_graph_observation(
+            self, ("source", source_brane_id), lambda: self._read_current(source_brane_id),
+            participant="remote_sources", implementations=_GRAPH_READERS,
+        )
+
+    def _read_current(self, source_brane_id):
         with self._read_boundary():
             row = self._connection.execute(
                 "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = %s",
@@ -384,3 +394,8 @@ class PostgreSQLRemoteSourceStore:
                         "remote_source_rollback_uncertain"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    PostgreSQLRemoteSourceStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+)

@@ -40,6 +40,16 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 
 
 class CeremonyStoreContract:
+    def owned_read_phase(self):
+        from dataclasses import replace
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        options = {"expected_history": history}
+        if hasattr(self.provider, "expected_identity"):
+            options["expected_identity"] = history.identity
+        return replace(self.provider, **options).phase_session(readonly=True)
+
     def arrange(self):
         clock = patch(
             "branespace.data_layer.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
@@ -197,6 +207,45 @@ class CeremonyStoreContract:
         self.assertEqual(result.lifecycle.state, "absent")
         self.assertEqual(result.operations[0].state.outcome, "no_effect")
         self.assert_current_matches_history(self.read(), result)
+
+    def test_current_rows_are_shared_only_until_the_owned_phase_ends(self):
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+
+        expected = self.prepare()
+        with patch.object(current, "load", wraps=current.load) as acquired:
+            with self.owned_read_phase() as owner, owner.admitted_read() as (session, _):
+                first = self.store(session, historical=True).get_current(uid(2))
+                before = acquired.call_count
+                self.assertGreater(before, 0)
+                second = self.store(session, historical=True).get_current(uid(2))
+                self.assertEqual(acquired.call_count, before)
+                self.assertEqual(first, expected)
+                self.assertEqual(second, expected)
+                object.__setattr__(first, "authorization_id", "mutated return")
+                self.assertEqual(self.store(session, historical=True).get_current(uid(2)), expected)
+                for invalid in ({}, [], True):
+                    with self.subTest(selector=invalid), self.assertRaises(AuthorizationCeremonyUnavailable):
+                        self.store(session, historical=True)._projection.current(binding_digest=invalid)
+            changed = self.decide()
+            with self.owned_read_phase() as owner, owner.admitted_read() as (session, _):
+                self.assertEqual(self.store(session, historical=True).get_current(uid(2)), changed)
+                self.assertGreater(acquired.call_count, before)
+
+    def test_current_rows_revalidate_graph_after_a_different_writer_changes_it(self):
+        from uuid import UUID, uuid5
+
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+            OAUTH_OPERATION_RELATION,
+        )
+
+        expected = self.prepare()
+        with self.owned_read_phase() as owner, owner.admitted_read() as (session, _):
+            self.assertEqual(self.store(session, historical=True).get_current(uid(2)), expected)
+        with self.provider.session() as session, session.transaction():
+            self.erase_projection(session, str(uuid5(UUID(uid(1)), OAUTH_OPERATION_RELATION)))
+        with (self.owned_read_phase() as owner, owner.admitted_read() as (session, _),
+              self.assertRaises(AuthorizationCeremonyUnavailable)):
+            self.store(session, historical=True).get_current(uid(2))
 
     def test_failed_admission_and_expired_approval_preserve_exact_history(self):
         before = self.prepare()

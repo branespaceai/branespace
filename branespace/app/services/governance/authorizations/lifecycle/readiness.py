@@ -25,7 +25,10 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     resolve_oauth_source_origin,
 )
 from branespace.app.services.governance.connections.lifecycle.queries import list_connections
-from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
+from branespace.app.services.governance.connections.lifecycle.storage import (
+    connection_read_session,
+    connection_storage,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
@@ -125,9 +128,8 @@ def resolve_oauth_mcp_authorization(
                     storage_session=storage_session,
                     transaction_scope=transaction_scope,
                 ) as source_inputs,
-                (provider.session(readonly=True) if storage_session is None
+                (connection_read_session(provider) if storage_session is None
                  else nullcontext(storage_session)) as storage,
-                storage.read_snapshot() if storage_session is None else nullcontext(),
             ):
                 return _resolve(
                     storage=storage,
@@ -211,8 +213,8 @@ def resolve_oauth_typed_binding_authorization(
     provider = connection_storage(storage_provider)
     with (
         nullcontext(storage_session) if storage_session is not None
-        else provider.session(readonly=True)
-    ) as storage, (nullcontext() if storage_session is not None else storage.read_snapshot()):
+        else connection_read_session(provider)
+    ) as storage:
         snapshot = _journal(storage).get_for_binding_digest(
             binding.payload["authorization_binding_digest"]
         )
@@ -263,8 +265,7 @@ def resolve_oauth_typed_authorization(
                     transaction_scope=transaction_scope,
                 ) as source_inputs,
                 (nullcontext(storage_session) if storage_session is not None
-                 else provider.session(readonly=True)) as storage,
-                nullcontext() if storage_session is not None else storage.read_snapshot(),
+                 else connection_read_session(provider)) as storage,
             ):
                 origin = resolve_oauth_source_origin(
                     storage_session=storage,

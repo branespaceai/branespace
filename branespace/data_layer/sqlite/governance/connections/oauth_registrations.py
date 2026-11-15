@@ -16,6 +16,10 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph impor
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
@@ -72,6 +76,12 @@ class SQLiteAuthorizationRegistrationStore:
 
     def get_registration(self, registration_id):
         identity(registration_id)
+        return read_graph_observation(
+            self, ("registration", registration_id), lambda: self._read_registration(registration_id),
+            participant=None, implementations=_GRAPH_READERS,
+        )
+
+    def _read_registration(self, registration_id):
         with self._snapshot():
             event = self._publication(registration_id)
             if event is None:
@@ -145,6 +155,12 @@ class SQLiteAuthorizationRegistrationStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        return read_graph_observation(
+            self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
+            participant=None, implementations=_GRAPH_READERS,
+        )
+
+    def _read_phase_slot(self, slot_digest):
         observations = getattr(self._transactions, "observations", None)
         if (
             observations is not None
@@ -507,3 +523,8 @@ class SQLiteAuthorizationRegistrationStore:
                         "registration_rollback_unknown"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    SQLiteAuthorizationRegistrationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+)

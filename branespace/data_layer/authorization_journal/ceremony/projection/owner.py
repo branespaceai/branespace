@@ -13,6 +13,7 @@ from branespace.data_layer.authorization_journal.ceremony.commands.disconnect im
     REQUESTED,
 )
 from branespace.data_layer.authorization_journal.ceremony.projection import codec, schema
+from branespace.data_layer.authorization_journal.ceremony.projection.access import current_records
 from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_records import (
     AuthorizationCurrentFacts,
 )
@@ -324,13 +325,10 @@ class CurrentCeremonyProjection:
             # A phase has a closed exact closure. A miss is not permission to
             # query another head or silently reconstruct older state.
             raise AuthorizationCeremonyUnavailable
-        rows, events, graph_facts = queries.load(
+        rows, events, graph_facts = current_records(
+            self,
             authorization_id,
             operation_id,
-            read=self._read,
-            event=self._event,
-            bind=self._bind,
-            dialect=self._dialect,
             **selectors,
         )
         if not rows[schema.HEAD]:

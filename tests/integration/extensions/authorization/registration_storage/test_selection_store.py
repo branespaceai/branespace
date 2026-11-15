@@ -25,6 +25,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
 )
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
+    REVIEW,
     SelectionFixture,
 )
 
@@ -56,6 +57,55 @@ class SelectionStoreContract(SelectionFixture):
                 require_choice_current=(lambda *_: None) if admit is None else admit
             )
             return store.publish(scope=scope, expected=predecessor, selection=candidate)
+
+    def test_phase_source_facts_are_detached_and_changed_graph_is_rechecked(self):
+        commands, query, arguments = self.custom()
+        with patch(REVIEW, return_value=True):
+            registration = commands.register_from_controlling_terminal(**arguments)
+        selected = self.select(query=query)
+        registration_id = registration.payload["registration_id"]
+        selection_id = selected.payload["selection_id"]
+        source_id = query["source_id"]
+
+        def read(session):
+            return (
+                session.remote_sources.get(source_id),
+                session.connections.get_active_with_event_revision(self.connection.connection_id),
+                session.registration_store(require_origin_current=self.deny_admission)
+                .get_registration(registration_id),
+                self.inspect(session).get_selection(selection_id),
+            )
+
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            expected = read(session)
+            returned = read(session)
+            self.assertEqual(returned, expected)
+            object.__setattr__(returned[0], "revision", 999)
+            object.__setattr__(returned[1][0], "display_name", "changed by reader")
+            self.assertEqual(read(session), expected)
+            # An externally substituted reader cannot consume the native
+            # memo, even when an identical factory already populated it.
+            store = self.inspect(session)
+            with (patch.object(store, "_read_selection", side_effect=RuntimeError("replacement")),
+                  self.assertRaisesRegex(RuntimeError, "replacement")):
+                store.get_selection(selection_id)
+
+        with self.provider.session() as session, session.transaction():
+            self.fixture_execute(session, "DELETE FROM relations WHERE relation_type="
+                "'connection.authorization.oauth.client_registration_selection.registration.v1'")
+        with (self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _),
+              self.assertRaises(RegistrationSelectionUnavailable)):
+            read(session)
+
+    def test_writer_phase_does_not_reuse_selection_after_graph_mutation(self):
+        selected = self.select()
+        with self.provider.phase_session() as owner, owner.transaction() as (session, _):
+            store = self.inspect(session)
+            self.assertEqual(store.get_selection(selected.payload["selection_id"]), selected)
+            self.fixture_execute(session, "DELETE FROM relations WHERE relation_type="
+                "'connection.authorization.oauth.client_registration_selection.registration.v1'")
+            with self.assertRaises(RegistrationSelectionUnavailable):
+                store.get_selection(selected.payload["selection_id"])
 
     def test_replacement_clear_and_historical_replay_preserve_empty_slot_and_ancestry(self):
         first = self.select()
