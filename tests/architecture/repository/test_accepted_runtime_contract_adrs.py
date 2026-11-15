@@ -155,7 +155,7 @@ class ProjectMetadataTests(unittest.TestCase):
             "ADR-071 owns effective model-budget facts and configured fallback precedence",
             "No old grant implicitly authorizes a new compaction provider or summarizer destination",
             "The current selection identity is `conversation.turn.context_selection.v3`",
-            "storage page sizes are I/O batching, never history selection policy",
+            "Storage page sizes remain I/O batching, never history selection policy",
             "The old bounded selection identities cannot authorize this disclosure after "
             "the pre-public cutover",
         ):

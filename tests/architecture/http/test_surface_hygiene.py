@@ -52,6 +52,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
+            (
+                "features/operational/routes.py",
+                "/operational-status/reporting-gap/acknowledge",
+                "post",
+            ): 1,
             ("features/extensions/update_setup/routes.py", "/permissions/review", "post"): 1,
             ("features/extensions/update_setup/routes.py", "/permissions/authorize", "post"): 1,
             ("features/governance/computer_delegation_policy/routes.py", "", "put"): 1,
@@ -807,8 +812,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            368,  # Closed setup, managed artifacts/queues, registry, attention/permission review
-            # and the bound plugin preview read.
+            369,  # Closed setup, managed artifacts/queues, registry, attention/permission review
+            # the bound plugin preview read, and exact reporting-gap acknowledgement.
         )
         self.assertEqual(
             tuple(

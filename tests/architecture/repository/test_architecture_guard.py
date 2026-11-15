@@ -389,8 +389,8 @@ class ArchitectureGuardTests(unittest.TestCase):
         for today, expected_rules in (
             (date(2026, 9, 17), ["directory_shape"]),
             (date(2026, 9, 18), []),
-            (date(2026, 10, 31), []),
-            (date(2026, 11, 1), ["directory_shape"]),
+            (date(2026, 12, 15), []),
+            (date(2026, 12, 16), ["directory_shape"]),
         ):
             with self.subTest(today=today):
                 report = evaluate_architecture(self.root, CONFIG, (), paths, today=today)
@@ -426,12 +426,13 @@ class ArchitectureGuardTests(unittest.TestCase):
             self.write_source(f"{root}/__init__.py"),
             self.write_source(f"{root}/homebrew/__init__.py"),
         )
-        exception = self.exception("directory_entries", root, 16, review_by=date(2026, 11, 1))
+        exception = self.exception("directory_entries", root, 16, review_by=date(2026, 12, 15))
 
         def evaluate(extra=(), today=date(2026, 10, 26), exceptions=(exception,)):
             return evaluate_architecture(self.root, CONFIG, exceptions, paths + extra, today=today)
 
         self.assertFalse(evaluate().errors)
+        self.assertFalse(evaluate(today=date(2026, 12, 15)).errors)
         self.assertEqual(
             {item.rule for item in evaluate(exceptions=()).errors}, {"directory_entries"}
         )
@@ -440,7 +441,7 @@ class ArchitectureGuardTests(unittest.TestCase):
                 added = (self.write_source(f"{root}/{extra}"),)
                 rules = {item.rule for item in evaluate(added).errors}
                 self.assertTrue({"directory_shape", "package_shape", "directory_entries"} <= rules)
-        for today in (date(2026, 10, 25), date(2026, 11, 2)):
+        for today in (date(2026, 10, 25), date(2026, 12, 16)):
             with self.subTest(today=today):
                 rules = {item.rule for item in evaluate(today=today).errors}
                 self.assertTrue({"directory_shape", "package_shape"} <= rules)

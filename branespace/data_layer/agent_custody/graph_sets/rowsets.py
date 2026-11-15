@@ -74,7 +74,7 @@ def event_decoder(dialect):
     Only decoder functions are retained. No event, payload or decision survives
     the caller's set acquisition. Scalar readers keep their existing behavior.
     """
-    module = import_module("branespace.data_layer." + dialect + ".substrate.events"
+    module = import_module(f"branespace.data_layer.{dialect}.substrate.events"
                            + (".store" if dialect == "sqlite" else ""))
     return getattr(module, "_decode_event_row" if dialect == "sqlite" else
                    "_decode_event_record" if dialect == "oracle" else "_event")

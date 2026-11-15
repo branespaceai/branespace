@@ -193,6 +193,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
+                "reporting.py",
                 "native_cleanup.py",
                 "storage.py",
                 "fallback.py",
@@ -496,6 +497,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "provider_options.py",
             },
             "agents/tools/preparation": {
+                "observations.py",
                 "configuration.py",
                 "storage.py",
                 "services.py",
@@ -863,20 +865,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         active_generation_root = memory_root / "operation_coordination" / "active_generation"
         active_generation_fragment_classes = {
-            "lane_claims.py": "_MemoryProfileLaneClaimsMixin",
-            "lane_database.py": "_MemoryProfileLaneDatabaseMixin",
-            "lane_state.py": "_MemoryProfileLaneStateMixin",
-            "profile_binding.py": "_MemoryProfileBindingMixin",
-            "profile_database_admission.py": "_MemoryProfileDatabaseAdmissionMixin",
-            "profile_database_cleanup.py": "_MemoryProfileDatabaseCleanupMixin",
-            "profile_validation.py": "_MemoryProfileValidationMixin",
+            "lane_claims.py": ("_MemoryProfileLaneClaimsMixin",),
+            "lane_database.py": ("_MemoryProfileLaneDatabaseMixin",),
+            "lane_state.py": ("_MemoryProfileLaneStateMixin",),
+            "profile_binding.py": ("_MemoryProfileBindingMixin",),
+            "profile_database_admission.py": ("_MemoryProfileDatabaseAdmissionMixin",),
+            "profile_database_cleanup.py": (
+                "_MemoryProfileDatabaseCleanupMixin",
+                "_MemoryProfileSelectedCleanupMixin",
+            ),
+            "profile_validation.py": ("_MemoryProfileValidationMixin",),
         }
-        for module_name, expected_class_name in active_generation_fragment_classes.items():
+        for module_name, expected_class_names in active_generation_fragment_classes.items():
             tree = ast.parse((active_generation_root / module_name).read_text(encoding="utf-8"))
             with self.subTest(active_generation_fragment=module_name):
                 self.assertEqual(
                     tuple(node.name for node in tree.body if isinstance(node, ast.ClassDef)),
-                    (expected_class_name,),
+                    expected_class_names,
                 )
         for module_name, expected_function_name in (
             (

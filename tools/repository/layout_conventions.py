@@ -11,7 +11,8 @@ from typing import Final
 
 APPROVED_BY: Final = "repository owner (explicit approval in the development task)"
 APPROVED_ON: Final = date(2026, 9, 18)
-REVIEW_ON: Final = date(2026, 10, 31)
+# Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.
+REVIEW_ON: Final = date(2026, 12, 15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,9 +116,10 @@ def reviewed_mixed_layout(path, files, directories, today):
     Matching source modules and the single child are exact. Width and source-line
     checks still apply independently; unrelated names acquire no exception.
     """
+    # Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.
     return (
         path == "branespace/app/runtime/custody"
-        and date(2026, 10, 26) <= today <= date(2026, 11, 1)
+        and date(2026, 10, 26) <= today <= date(2026, 12, 15)
         and set(directories) == {"homebrew"}
         and set(files) - {"__init__.py"}
         <= {

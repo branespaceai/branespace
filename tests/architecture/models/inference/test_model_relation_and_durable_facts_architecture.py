@@ -271,16 +271,32 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 ):
                     node.body = node.body[1:]
             source = ast.unparse(tree)
-        if not any(term in source.lower() for term in model_terms):
+        # A standalone JSON correlation field is not a model store declaration.
+        # Keep SQL strings and identifiers containing these names fully checked.
+        detection = source
+        if tree is not None:
+            for field in ("child_model_invocation_id", "correlation_child_model_invocation_id"):
+                detection = detection.replace(repr(field), "''")
+        if not any(term in detection.lower() for term in model_terms):
             return []
         # Baselines also contain unrelated DDL. Model facts must remain event indexes.
         lineage_indexes = {
             Path("data_layer/sqlite/migrations/baseline/0001_substrate.sql"),
             Path("data_layer/postgresql/migrations/baseline/0003_execution.sql"),
             Path("data_layer/postgresql/migrations/baseline/0001_substrate.sql"),
+            *(Path(f"data_layer/{engine}/migrations/substrate/{revision}_event_correlations.sql")
+              for engine, revision in (("sqlite", "0045"), ("postgresql", "0039"),
+                  ("mysql", "0039"), ("oracle", "0047"), ("sqlserver", "0048"))),
         }
         if relative_path in lineage_indexes:
-            statements = re.sub(r"--[^\n]*", "", source).split(";")
+            statements = re.split(r";|^\s*/\s*$", re.sub(r"--[^\n]*", "", source), flags=re.M)
+            # The two engines index a generated locator on canonical events;
+            # no independently writable model facts or model table is admitted.
+            generated = {
+                "mysql": r"ADD\s+COLUMN\s+correlation_child_model_invocation_id\s+BINARY\(32\)"
+                    r"\s+GENERATED\s+ALWAYS\s+AS\s*\(.+\)\s+STORED",
+                "sqlserver": r"ADD\s+correlation_child_model_invocation_id\s+AS\s*\(.+\)\s+PERSISTED",
+            }.get(relative_path.parts[1]) if "_event_correlations.sql" in relative_path.name else None
             return [
                 f"{relative_path}: model lineage may only index canonical events"
                 for statement in statements
@@ -300,6 +316,9 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                     re.IGNORECASE | re.DOTALL,
                 )
                 is None
+                and not (generated and re.fullmatch(
+                    r"\s*ALTER\s+TABLE\s+events\s+" + generated + r"\s*", statement, re.I | re.S
+                ) and not re.search(r"\b(?:DELETE|DROP|INSERT|MERGE|TRUNCATE|UPDATE)\s", statement, re.I))
             ]
 
         # ADR-168/175 permit read projections over canonical model facts in each
@@ -419,6 +438,23 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 path, prose + '\nQUERY = "SELECT * FROM model_invocations"\n'
             )
         )
+
+    def test_correlation_fields_and_generated_locators_do_not_admit_model_tables(self):
+        path = Path("data_layer/example/correlations.py")
+        source = "FIELDS = ('child_model_invocation_id', 'correlation_child_model_invocation_id')"
+        self.assertEqual(self._model_storage_reference_findings(path, source), [])
+        self.assertTrue(self._model_storage_reference_findings(
+            path, source + "\nQUERY = 'SELECT * FROM child_model_invocation_id'"))
+        for engine, revision in (("sqlite", "0045"), ("postgresql", "0039"),
+                ("mysql", "0039"), ("oracle", "0047"), ("sqlserver", "0048")):
+            path = Path(f"data_layer/{engine}/migrations/substrate/{revision}_event_correlations.sql")
+            with self.subTest(engine=engine):
+                self.assertEqual(self._model_storage_reference_findings(
+                    path, (PACKAGE_ROOT / path).read_text()), [])
+                for sql in ("CREATE TABLE model_invocations(id TEXT)", "DELETE FROM events",
+                            "CREATE INDEX model_invocation_idx ON other_facts(id)"):
+                    self.assertTrue(self._model_storage_reference_findings(path,
+                        "CREATE INDEX model_invocation_idx ON events(id);" + sql))
 
     def test_native_model_read_projections_reject_mutating_sql(self) -> None:
         for engine in ("mysql", "oracle", "sqlserver"):

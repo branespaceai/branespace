@@ -175,15 +175,7 @@ class _OperationScope:
             if authority_guard is not None:
                 try:
                     authorized = authority_guard()
-                except BaseException as error:
-                    from branespace.app.services.governance.capabilities.invocations.diagnostics import (
-                        report_invocation_failure,
-                    )
-
-                    report_invocation_failure(
-                        invocation_id=None, phase="operation_authority",
-                        outcome="unavailable", error=error,
-                    )
+                except BaseException:
                     authorized = False
                 if authorized is not True:
                     raise RuntimeConnectionResolutionError(unavailable_message) from None

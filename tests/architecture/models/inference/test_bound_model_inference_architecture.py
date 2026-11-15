@@ -308,7 +308,10 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
             {
                 "native_model_request": "None if native is None else native.native_request",
                 "operation_authority_guard": "native_current if native is not None else None",
-                "connection_record_validator": "validate_connection",
+                "connection_record_validator": (
+                    "validate_connection if native is None else "
+                    "native.connection_validator(native_current, fallback=validate_connection)"
+                ),
             },
         )
 

@@ -117,23 +117,23 @@
       "path": "branespace/kernel/domain",
       "rule": "max-entries",
       "limit": 18,
-      "reason": "Owner-approved bounded compaction addition: 17 existing entries plus model_context; no unrelated reorganization or other exception.",
+      "reason": "Owner-approved bounded compaction addition: 17 existing entries plus model_context; no unrelated reorganization or other exception. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
       "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
-      "review_on": "2026-11-01"
+      "review_on": "2026-12-15"
     },
     {
       "path": "branespace/app/runtime/custody",
-      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization.",
+      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
       "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
-      "review_on": "2026-11-01",
+      "review_on": "2026-12-15",
       "rule": "max-entries",
       "limit": 16
     },
     {
       "path": "branespace/app/runtime/custody",
-      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization.",
+      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
       "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
-      "review_on": "2026-11-01",
+      "review_on": "2026-12-15",
       "rule": "mixed-content",
       "allowed_files": [
         "adoption.py",

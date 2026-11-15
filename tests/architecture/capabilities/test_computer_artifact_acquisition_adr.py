@@ -21,7 +21,7 @@ class ComputerArtifactAcquisitionAdrTests(unittest.TestCase):
             text = next(ADR_DIRECTORY.rglob(f"ADR-{number}-*.md")).read_text()
             self.assertEqual(adr_status(text), "Accepted")
             self.assertIn("2026-09-26", text)
-        owner = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
+        owner = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
         self.assertIn("Two separate trusted one-use reviews", owner)
         self.assertIn("Unknown dispatch or settlement stops without replay", owner)
         self.assertIn("historical selection digests and grants remain immutable", owner)

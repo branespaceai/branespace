@@ -458,7 +458,7 @@ was not isolated, so 727 is not an exact production-only execution count or a
 measurement of the token-refresh routine alone. These qualifications correct the
 earlier abbreviated OAuth labels; the recorded captures are unchanged.
 
-A subsequent [direct Python execution audit](oauth-python-execute-audit-2026-10-31.md)
+A subsequent [direct Python execution audit](oauth-call-reduction-2026-10-31.md#before-change-sqlite-oauth-execution-audit)
 isolates the refresh scenario: 1,226 product `execute()` calls, including 710
 reads, plus four `executemany()` calls. The excluded fixture contributes 22
 `execute()` calls, including 17 reads, reconciling the 727 read trace events.

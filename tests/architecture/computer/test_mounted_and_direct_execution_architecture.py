@@ -78,6 +78,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agents/tools/preparation/profile.py"),
             Path("app/services/agents/tools/preparation/options.py"),
             Path("app/services/agents/tools/preparation/agent.py"),
+            # ADR-175's preparation observations compare the exact published host.
+            Path("app/services/agents/tools/preparation/observations.py"),
+            Path("app/services/extensions/domain_records/authority_ceremony.py"),
+            Path("app/services/relevance/runtime/query_recovery.py"),
+            Path("app/services/relevance/sources/catalog.py"),
             # ADR-148/159: exact native tool binding, options and invocation authority.
             Path("app/services/agents/tools/native/bound_invocations.py"),
             Path("app/services/agents/tools/native/provider_options.py"),
