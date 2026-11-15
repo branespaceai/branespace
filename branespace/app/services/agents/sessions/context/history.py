@@ -8,7 +8,6 @@ selection events or changing turn state.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from hashlib import sha256
 from typing import Any
 
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -160,23 +159,19 @@ def _materialize_bounded_conversation_history(
                 ):
                     content = _read_history_content(reader, object_id)
                     turn_object_bytes += len(content)
-                    blocks = decoded.blocks(content)
-                    text = "\n\n".join(blocks)
-                    encoded = text.encode("utf-8")
-                    turn_text_characters += sum(map(len, blocks))
+                    blocks, text_metadata, characters = decoded.summary(content)
+                    turn_text_characters += characters
                     messages.append(
                         AgentRunConversationHistorySourceMessage(
                             message_id=message_ids[index],
                             role="user" if index == 0 else "assistant",
                             text_blocks=() if defer_bodies else blocks,
                             content_object_id=str(object_id),
-                            text_metadata=(len(text), len(encoded), sha256(encoded).hexdigest())
-                            if defer_bodies
-                            else None,
+                            text_metadata=text_metadata if defer_bodies else None,
                         )
                     )
                     # The next source may be large; do not retain its predecessor.
-                    del content, blocks, text, encoded
+                    del content, blocks, text_metadata
             except AgentSessionError:
                 raise
             except (

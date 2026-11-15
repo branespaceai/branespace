@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from hashlib import sha256
 
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
@@ -79,6 +80,7 @@ class MessageContentDecode:
 
     def __init__(self):
         self._blocks, self._bytes = {}, 0
+        self._summaries = {}
 
     def blocks(self, content):
         if content in self._blocks:
@@ -88,6 +90,19 @@ class MessageContentDecode:
             self._blocks[content] = blocks
             self._bytes += len(content)
         return blocks
+
+    def summary(self, content):
+        """Derive text evidence once per exact body in this one authorized walk."""
+        previous = self._summaries.get(content)
+        if previous is not None:
+            return previous
+        blocks = self.blocks(content)
+        text = "\n\n".join(blocks)
+        encoded = text.encode("utf-8")
+        value = blocks, (len(text), len(encoded), sha256(encoded).hexdigest()), sum(map(len, blocks))
+        if content in self._blocks:
+            self._summaries[content] = value
+        return value
 
 
 _SCALAR_MESSAGE_READ = MessageContentReader.get_bounded
