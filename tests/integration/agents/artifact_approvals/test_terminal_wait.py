@@ -139,8 +139,16 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         review = fixture.ArtifactApprovalTests.prepare(self)
         parked = Event()
         original = self.presenter._condition.wait
+        refresh, states = self.owner.refresh, []
+
+        def checked():
+            states.append(self.presenter._snapshot.state)
+            return refresh()
 
         def wait(*args, **kwargs):
+            if not parked.is_set():
+                self.assertEqual(states, ["idle"])
+                self.assertEqual(self.presenter._snapshot.state, "pending")
             parked.set()
             return original(*args, **kwargs)
 
@@ -152,7 +160,7 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
               patch.object(LocalStorageChanges, "_notify"),
               patch.object(self.presenter._condition, "wait", wait),
               patch.object(self.owner, "prepare", return_value=review),
-              patch.object(self.owner, "refresh", wraps=self.owner.refresh) as reads):
+              patch.object(self.owner, "refresh", side_effect=checked) as reads):
             future = pool.submit(browser)
             with self.assertRaises(ComputerArtifactApprovalUnavailable):
                 self.presenter.present()

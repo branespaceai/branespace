@@ -183,6 +183,14 @@ def _eligible(owner, boundary, selected, result_release):
 
 @contextmanager
 def binding_observation_transfer(owner, boundary, phase, scope, selected, *, result_release, pending_sources=None):
+    if scope is None:
+        # Approval refresh owns a read-only phase. The transfer below proves
+        # equality inside a pristine writer and cannot authorize that read.
+        # Keep every ordinary boundary validator on its fresh read path.
+        owner._storage.require_phase(phase, scope=None)
+        yield None
+        owner._storage.require_phase(phase, scope=None)
+        return
     eligible = _eligible(owner, boundary, selected, result_release)
     if eligible is None:
         yield None

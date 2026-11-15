@@ -7,7 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
-from threading import Condition, Event
+from threading import Condition, Event, current_thread
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -31,6 +31,7 @@ from branespace.app.services.agents.tools.artifact_approvals.presenter import (
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
 )
+from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tool_approval.review import test_presenter_bridge as fixture
 from tests.integration.agents.function_tools.profiles.test_http_presets import (
@@ -43,6 +44,42 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
     setUp = fixture.FunctionToolOperationPresenterTests.setUp
+
+    def test_published_review_parks_until_decision_without_another_read(self):
+        parked, reads = Event(), []
+        refresh, wait = self.f.owner.refresh, self.presenter._wake.wait
+
+        def checked():
+            reads.append(self.presenter._snapshot.state)
+            return refresh()
+
+        def waiting(checkpoint, deadline):
+            if current_thread() is self.presenter._thread:
+                self.assertEqual(reads, ["idle"])
+                self.assertEqual(self.presenter._snapshot.state, "pending")
+                self.assertEqual(checkpoint, self.presenter._wake.version())
+                parked.set()
+            return wait(checkpoint, deadline)
+
+        def browser():
+            self.assertTrue(parked.wait(timeout=5))
+            snapshot = fixture.FunctionToolOperationPresenterTests.pending(self)
+            command = fixture.FunctionToolOperationPresenterTests.command(
+                self, snapshot, decision="deny"
+            )
+            return self.presenter.submit_decision(**command)
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(self.f.owner, "refresh", side_effect=checked),
+              patch.object(self.presenter._wake, "wait", side_effect=waiting)):
+            response = pool.submit(
+                fixture.FunctionToolOperationPresenterTests.browser, self, browser
+            )
+            result = self.presenter.present(**self.f.command)
+            self.assertEqual(response.result(timeout=5).state, "denied")
+        self.assertEqual(reads, ["idle"])
+        self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
+        self.f.assert_no_tool_move()
 
     def test_nonholding_snapshot_does_not_compete_with_waiters(self):
         self.presenter._waiters = 16
@@ -471,6 +508,11 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
             )
         )
         owner._condition, owner._stop, owner._finished = Condition(), Event(), Event()
+        owner._wake = ReviewWake(owner._condition)
+        self.addCleanup(owner._wake.close)
+        self.addCleanup(self.presenter._wake.subscribe(
+            lambda: owner._wake.signal("publication"),
+        ))
         owner._turn = SimpleNamespace(job_id=self.f.h.job.id, run_id=self.f.h.run.id)
         owner._presenter, owner._tool_session = self.presenter, self.f.session
         owner._artifact_presenter = None

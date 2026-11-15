@@ -80,7 +80,7 @@ class ComputerArtifactApprovalPresenter:
             self._running = True
         try:
             review = self._owner.prepare(**request)
-            self._publish("pending", review.approval.payload["approval_id"], review)
+            published = False
             while True:
                 observed = self._wake.checkpoint()
                 with self._condition:
@@ -120,6 +120,12 @@ class ComputerArtifactApprovalPresenter:
                     if state != "approved":
                         self._unavailable()
                     return identity
+                if not published:
+                    with self._condition:
+                        self._publish("pending", review.approval.payload["approval_id"], review)
+                        if self._wake.version() == observed + 1:
+                            observed += 1
+                    published = True
                 self._wake.wait(observed, self._review_deadline())
         finally:
             with self._condition:

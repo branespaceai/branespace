@@ -124,7 +124,7 @@ class FunctionToolOperationPresenter:
             if type(result) is not FunctionToolOperationReview:
                 raise FunctionToolPresenterUnavailable("tool_presenter_review_invalid")
             review = result
-            self._publish("pending", review.approval.payload["approval_id"], review)
+            published = False
             while True:
                 observed = self._wake.checkpoint()
                 with self._condition:
@@ -171,6 +171,15 @@ class FunctionToolOperationPresenter:
                     if command is not None:
                         self._complete(command, record.payload["state"])
                     return result
+                if not published:
+                    with self._condition:
+                        self._publish("pending", review.approval.payload["approval_id"], review)
+                        # The delivery's own notification is for observers. Do
+                        # not immediately repeat its fresh read. Any other
+                        # wake since the checkpoint must still be consumed.
+                        if self._wake.version() == observed + 1:
+                            observed += 1
+                    published = True
                 self._wake.wait(observed, self._review_deadline())
         except FunctionToolOperationApprovalOutcomeUnknown:
             with self._condition:
