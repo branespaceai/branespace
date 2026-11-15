@@ -56,6 +56,68 @@ def observation(source, *, writer=False):
 
 
 class MessageSourceObservationTests(unittest.TestCase):
+    def test_exclusion_set_is_read_once_in_phase_and_mutation_never_reuses_it(self):
+        from branespace.data_layer.sqlite.runtime.exclusions import current_exclusions
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        self.db.executescript("CREATE TABLE events(event_type TEXT); "
+                              "CREATE TABLE core_history_deletion_exclusions(conversation_id TEXT);")
+        transactions = SimpleNamespace(_connection=self.db, _closed_writer_lifetime=None,
+                                       witness_revision=0)
+        reader = SQLiteHistoryReader(self.db, transactions)
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        with patch.object(SQLiteHistoryReader, "current", return_value=SimpleNamespace(
+            transition_event_id=None,
+        )), observation(reader) as phase:
+            phase.session.history = reader
+            self.assertEqual(current_exclusions(self.db, transactions), ())
+            self.assertEqual(current_exclusions(self.db, transactions), ())
+            self.assertEqual(len(statements), 1)
+            self.db.execute("INSERT INTO core_history_deletion_exclusions VALUES ('orphan')")
+            transactions.witness_revision += 1
+            phase.checkpoint(None)
+            with self.assertRaises(CoreStorageUnavailable):
+                current_exclusions(self.db, transactions)
+            with self.assertRaises(TransactionScopeError):
+                phase.finish()
+        # Another phase starts with a real read and must also reject the orphan.
+        with patch.object(SQLiteHistoryReader, "current", return_value=SimpleNamespace(
+            transition_event_id=None,
+        )), observation(reader) as phase:
+            phase.session.history = reader
+            with self.assertRaises(CoreStorageUnavailable):
+                current_exclusions(self.db, transactions)
+
+    def test_native_fact_comparison_preserves_canonical_json_decisions(self):
+        import json
+        from dataclasses import dataclass
+        from types import MappingProxyType
+
+        from branespace.data_layer.transactions.observations import (
+            _fact_value,
+            same_canonical_facts,
+        )
+
+        @dataclass(frozen=True)
+        class Record:
+            values: object
+
+        values = [None, False, True, 0, 1, 0.0, -0.0, 1.0, 1e-20, "1", "é", [], {},
+                  {"a": [True, 1, 1.0]}, {"b": 2, "a": 1}, {"a": 1, "b": 2},
+                  MappingProxyType({"a": 1}), (1, 2), [1, 2], Record((1, 2))]
+        for left in values:
+            for right in values:
+                with self.subTest(left=repr(left), right=repr(right)):
+                    expected = (json.dumps(_fact_value(left), sort_keys=True, allow_nan=False)
+                                == json.dumps(_fact_value(right), sort_keys=True, allow_nan=False))
+                    self.assertEqual(same_canonical_facts(left, right), expected)
+        for bad in (float("nan"), float("inf"), {1: "non-string key"}, object()):
+            for left, right in (([0, bad], [1]), ([1], [0, bad])):
+                with self.assertRaises((ValueError, TypeError)):
+                    same_canonical_facts(left, right)
+
     def setUp(self):
         self.db = sqlite3.connect(":memory:", isolation_level=None)
         self.db.row_factory = sqlite3.Row

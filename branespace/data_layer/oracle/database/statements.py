@@ -116,8 +116,11 @@ def iter_rows(
             statement, _read_parameters(connection, parameters, clob_parameters), fetch_lobs=False
         )
         names = tuple(column.name.lower() for column in cursor.description)
-        for values in cursor:
-            yield dict(zip(names, values, strict=True))
+        # Keep the bounded stream, but cross the native lease once per batch.
+        # Per-row __next__ repeated custody bookkeeping for every graph fact.
+        while batch := cursor.fetchmany(64):
+            for values in batch:
+                yield dict(zip(names, values, strict=True))
 
 
 def ordered_text_keys(

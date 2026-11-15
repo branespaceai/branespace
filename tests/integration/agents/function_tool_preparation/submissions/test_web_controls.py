@@ -49,6 +49,32 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
 
     expect_answer_snapshot = True
 
+    def test_timer_send_preparation_uses_real_profile_and_catalog_http_routes(self):
+        from types import SimpleNamespace
+
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
+            AppFunctionToolPresetEndpoint,
+        )
+        from tests.support.agents.performance.preparation import prepare_send
+
+        profile = self.f.roles.profile
+        endpoint = AppFunctionToolPresetEndpoint(
+            storage_provider=profile.agent.generation._publication_metadata.storage_provider,
+            app_home=self.h.home, plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime, presenter_registry=self.f.registry,
+            shell_origin=self.surface["shell_origin"],
+        )
+        self.addCleanup(endpoint.close)
+        client = self.enterContext(TestClient(create_asgi_app(services=replace(
+            services(endpoint, verifier=FakeAuthorityVerifier(
+                authority_scope=self.surface["authority_scope"],
+            )), remote_tool_endpoint=endpoint.remote_tools,
+        ))))
+        metadata = dict(scenarios=dict(tool_preset_id=profile.record.preset_id,
+                                       tool_revision=profile.record.revision))
+        prepare_send(SimpleNamespace(client=client), metadata,
+                     scenario="fixed_tools", headers=AUTHORIZATION | {"Idempotency-Key": "queued-turn-key"})
+
     def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         super().setUp(with_memory=with_memory, tool_names=tool_names)
         self.client = TestClient(

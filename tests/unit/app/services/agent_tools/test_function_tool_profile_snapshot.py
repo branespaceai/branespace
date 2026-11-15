@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
@@ -10,6 +11,61 @@ from unittest.mock import patch
 
 from branespace.app.services.agents.tools.preparation import snapshot as subject
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+
+
+class CurrentMetadataReadTests(unittest.TestCase):
+    def test_selected_phase_failure_never_falls_back_to_unpinned_session(self):
+        from branespace.app.services.governance.connections.lifecycle.storage import (
+            connection_read_session,
+        )
+
+        calls = []
+
+        @contextmanager
+        def failed_phase(**options):
+            calls.append(options)
+            raise RuntimeError("selection_changed")
+            yield
+
+        def forbidden_session(**options):
+            self.fail("A failed selected read must not reopen without its pin.")
+
+        for coordinate in ("expected_identity", "expected_revision", "expected_history"):
+            provider = SimpleNamespace(**{coordinate: object()}, phase_session=failed_phase,
+                                       session=forbidden_session)
+            with self.subTest(coordinate=coordinate), self.assertRaisesRegex(
+                RuntimeError, "selection_changed"
+            ), connection_read_session(provider):
+                self.fail("Changed selection released metadata.")
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(call["readonly"] for call in calls))
+
+    def test_previously_captured_history_is_passed_to_selected_owner(self):
+        from branespace.app.services.governance.connections.lifecycle.storage import (
+            connection_read_session,
+        )
+
+        history, storage, calls = object(), object(), []
+
+        @contextmanager
+        def admitted_read():
+            calls.append("admitted")
+            try:
+                yield storage, object()
+            finally:
+                calls.append("confirmed")
+
+        @contextmanager
+        def phase(**options):
+            self.assertIs(options["expected_history"], history)
+            self.assertTrue(options["readonly"])
+            yield SimpleNamespace(admitted_read=admitted_read)
+
+        with connection_read_session(SimpleNamespace(phase_session=phase),
+                                     expected_history=history) as actual:
+            self.assertIs(actual, storage)
+            self.assertEqual(calls, ["admitted"])
+        self.assertEqual(calls, ["admitted", "confirmed"])
 
 
 def _dto(cls, **values):

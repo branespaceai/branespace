@@ -302,17 +302,18 @@ def _prepare_roles(
             expires = datetime.now(UTC) + timedelta(
                 seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS
             )
-            presenter = _resolve_presenter_session(
-                surface,
-                preliminary=True,
-                mounted_runtime=mounted_runtime,
-                challenge_expires=expires,
-                delegation_lifetime_seconds=delegation_lifetime_seconds,
-            )
             catalog = mounted_runtime.computer_resources
             with (profile_read_session(profile.home, profile.agent.generation)
                   if surface.remote is None and channel_grant_review is None
                   else nullcontext()) as computer_read:
+                presenter = _resolve_presenter_session(
+                    surface,
+                    preliminary=True,
+                    mounted_runtime=mounted_runtime,
+                    challenge_expires=expires,
+                    delegation_lifetime_seconds=delegation_lifetime_seconds,
+                    storage_session=computer_read,
+                )
                 if _read_cancellation is not None:
                     if computer_read is None:
                         raise ValueError("preparation_cancellation_reader_unavailable")

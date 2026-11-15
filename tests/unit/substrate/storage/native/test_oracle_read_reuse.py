@@ -8,6 +8,30 @@ from unittest.mock import Mock, patch
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleTextParameterTests(unittest.TestCase):
+    def test_bounded_stream_fetches_batches_and_closes_on_partial_consumption(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from branespace.data_layer.oracle.database.statements import iter_rows
+
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.description = (SimpleNamespace(name="POSITION"),)
+        cursor.fetchmany.side_effect = [[(i,) for i in range(64)], [(64,)], []]
+        connection = Mock(cursor=Mock(return_value=cursor))
+        stream = iter_rows(connection, "SELECT fixture")
+        self.assertEqual(next(stream), {"position": 0})
+        cursor.fetchmany.assert_called_once_with(64)
+        stream.close()
+        cursor.__exit__.assert_called_once()
+        cursor.__iter__.assert_not_called()
+        cursor.reset_mock()
+        cursor.fetchmany.side_effect = [[(i,) for i in range(64)], [(64,)], []]
+        self.assertEqual(tuple(iter_rows(connection, "SELECT fixture")),
+                         tuple({"position": i} for i in range(65)))
+        self.assertEqual(cursor.fetchmany.call_count, 3)
+        cursor.__exit__.assert_called_once()
+
     def test_short_nonempty_text_uses_value_binds_without_mutating_parameters(self):
         from branespace.data_layer.oracle.database.statements import _read_parameters
 

@@ -4,6 +4,7 @@ from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets.read import relation_selection_parts
 from branespace.data_layer.agent_custody.graph_sets.rowsets import (
     event_decoder,
+    packed_array,
     packed_rows,
     selector_table,
     unpack,
@@ -95,16 +96,29 @@ def read_source_graphs(session, sources, *, conversation_id, adapter):
             ("participant_rows", members),
         ]
     )
-    graphs = packed_rows(
-        tuple(graph_fields),
-        (
-            "source_links s "
-            + ("CROSS JOIN" if dialect == "sqlite" else "JOIN")
-            + " relations r ON r.id=s.id LEFT JOIN events e ON e.id=r.source_event_id"
-        ),
-        "b.brane_type='core.message' AND s.source_index=i.selector_index",
-        dialect=dialect,
+    graph_source = (
+        "source_links s "
+        + ("CROSS JOIN" if dialect == "sqlite" else "JOIN")
+        + " relations r ON r.id=s.id LEFT JOIN events e ON e.id=r.source_event_id"
     )
+    graph_join = ""
+    if dialect in ("sqlite", "oracle"):
+        # Pack the entire selected graph set once, keyed by source. A scalar
+        # subquery per message let Oracle re-expand the complete selector join
+        # for every source; SQLite also repeated its per-source aggregate.
+        # Join the message type here to keep malformed/non-message behavior
+        # identical. Missing relations remain an empty set in the decoder.
+        ctes.append("source_graphs AS " + materialized + "(SELECT s.source_index,"
+            + packed_array(tuple(graph_fields), dialect=dialect)
+            + " AS source_relations FROM " + graph_source
+            + " JOIN rel_set_sources selected_source ON selected_source.selector_index=s.source_index"
+            + " JOIN branes selected_message ON selected_message.id=selected_source.source_id"
+            + " AND selected_message.brane_type='core.message' GROUP BY s.source_index)")
+        graphs = "g.source_relations"
+        graph_join = " LEFT JOIN source_graphs g ON g.source_index=i.selector_index"
+    else:
+        graphs = packed_rows(tuple(graph_fields), graph_source,
+            "b.brane_type='core.message' AND s.source_index=i.selector_index", dialect=dialect)
     query = (
         "WITH "
         + ",".join(ctes)
@@ -116,8 +130,8 @@ def read_source_graphs(session, sources, *, conversation_id, adapter):
         + graphs
         + " AS source_relations FROM rel_set_sources i "
         "LEFT JOIN branes b ON b.id=i.source_id "
-        "LEFT JOIN events e ON e.id=b.source_event_id AND b.brane_type='core.message' "
-        "ORDER BY i.selector_index"
+        "LEFT JOIN events e ON e.id=b.source_event_id AND b.brane_type='core.message'"
+        + graph_join + " ORDER BY i.selector_index"
     )
     records = _read(session._connection, query, parameters, dialect=dialect, bound=len(sources))
     if len(records) != len(sources):

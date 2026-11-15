@@ -113,15 +113,15 @@ def _acquire_parents(session, request, *, dialect, include_moves):
         query, parameters = statement(
             _parts(request, dialect, include_moves=include_moves), dialect=dialect, maximum_rows=bound,
         )
-        return _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+        records = _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+        return decode_parents(records, request, dialect=dialect, include_moves=include_moves)
     # Closed model-start fragments have their own native witness and read
     # contract. Only an ordinary admitted phase owns this observation cache.
-    records = (read_observed_record(session.runtime, participant="runtime", key=(
+    return (read_observed_record(session.runtime, participant="runtime", key=(
         "parent_facts", dialect, include_moves, request.job_id, request.run_id,
         request.delegation_id, request.prefix_read_limit if include_moves else None,
     ), read=acquire) if type(session.transactions._storage_phase) is StorageObservationPhase
         else acquire())
-    return decode_parents(records, request, dialect=dialect, include_moves=include_moves)
 
 
 def decode_parents(records, request, *, dialect, include_moves):

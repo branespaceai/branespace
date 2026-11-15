@@ -109,7 +109,8 @@ class StageTimer:
 
     def mark(self, name):
         if name not in {"request_received", "model_claim", "provider_request_sent", "classifier_request_sent",
-                        "job_terminal", "turn_completed"}:
+                        "job_terminal", "turn_completed", "send_preparation_started",
+                        "send_preparation_completed"}:
             raise ValueError("Unknown timing marker.")
         with self._lock:
             self._marks.setdefault(name, self._clock())
@@ -387,7 +388,8 @@ class StageTimer:
             "kernel.agent_tool.invocation.dispatch_started": "tool_dispatch",
             "kernel.agent_tool.invocation.settled": "tool_settled",
         }
-        points = [(self._start, "request_received")]
+        preparation = "send_preparation_started" in self._marks
+        points = [(self._start, "send_preparation_started" if preparation else "request_received")]
         seen = set()
         for event in milestones:
             name = ("job_terminal" if event.get("job_terminal") is True
@@ -399,7 +401,8 @@ class StageTimer:
                 points.append((min(self._stop, max(self._start, point)), name))
                 seen.add(name)
         points.extend((value, name) for name, value in self._marks.items()
-                      if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"})
+                      if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"}
+                      or preparation and name in {"send_preparation_completed", "request_received"})
         points.append((self._stop, "finished"))
         points.sort()
         samples = sorted(self._cpu_samples)

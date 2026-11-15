@@ -654,6 +654,23 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
 
 class InvocationRowsContract:
+    def test_read_phase_shares_detached_invocation_facts_but_next_phase_reads_again(self):
+        from branespace.data_layer.agent_custody.currentness import invocation_graph
+
+        self.arrange()
+        request = self.invocation_request()
+        with patch.object(invocation_graph, "_read", wraps=invocation_graph._read) as acquire:
+            for index in range(2):
+                with self.storage.read("fixture_same_phase_graph") as phase:
+                    read = phase.session.read_function_tool_invocation_currentness
+                    first = read(request, scope=None)
+                    payload = dict(first.job.payload)
+                    object.__setattr__(first.job, "payload", {"consumer": "changed"})
+                    second = read(request, scope=None)
+                    self.assertEqual(second.job.payload, payload)
+                    self.assertEqual(acquire.call_count, index + 1)
+                    self.assertIsNot(first.turn, second.turn)
+
     def test_invocation_facts_match_original_writer_and_readback_without_reopening(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             invocation_parent_rows,

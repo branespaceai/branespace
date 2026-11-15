@@ -184,6 +184,48 @@ class ContextSourceObservationContract:
                 finally:
                     setattr(phase, attribute, original)
 
+    def test_source_graph_set_preserves_repeated_missing_and_non_message_sources(self):
+        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+        from branespace.kernel.domain.substrate.branes import RelationParticipant
+        from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
+
+        owner, journal, sources = self.local_message_sources()
+        selectors = (*sources, sources[0], replace(sources[0], source_id=str(uuid4())),
+                     replace(sources[0], source_id=owner.conversation_id),
+                     replace(sources[0], source_revision=sources[1].source_revision))
+        with (journal.provider.phase_session(readonly=True) as phase,
+              phase.admitted_read() as (session, _)):
+            expected = []
+            for source in selectors:
+                message = session.branes.get_brane(source.source_id)
+                creation, parents, contents = None, (), ()
+                if message is not None and message.brane_type == "core.message":
+                    creation = session.events.get_event(message.source_event_id)
+                    parents = session.relations.list_relations_for_target_by_types(
+                        target_type="brane", target_id=source.source_id,
+                        relation_types=("core.conversation.has_message",), limit=2)
+                    content = session.relations.find_relation_by_type_and_participants(
+                        relation_type="core.message.has_content_object", participants=(
+                            RelationParticipant("message", "brane", source.source_id, 1),
+                            RelationParticipant("content", "object", source.source_revision, 2),
+                        ))
+                    contents = () if content is None else (content,)
+                expected.append(ContextMessageGraphFacts(message, creation, *(
+                    tuple((relation, session.events.get_event(relation.source_event_id))
+                          for relation in rows) for rows in (parents, contents))))
+            with patch.object(graph_read, "_read", wraps=graph_read._read) as acquired:
+                actual = session.context_message_graphs(selectors * 40,
+                                                       conversation_id=owner.conversation_id)
+            self.assertEqual(actual, tuple(expected) * 40)
+            self.assertEqual(acquired.call_count, 1)
+            if self.dialect == "sqlite":
+                sql, parameters = acquired.call_args.args[1:3]
+                plan = session._connection.execute("EXPLAIN QUERY PLAN " + sql, parameters).fetchall()
+                # The complete source set is materialized before the output
+                # join. No per-source scalar re-runs the selected graph set.
+                grouped = next(row for row in plan if row["detail"] == "MATERIALIZE source_graphs")
+                self.assertEqual(grouped["parent"], 0)
+
     def selected_provider(self):
         history = self.enroll()
         provider = self.provider(history)

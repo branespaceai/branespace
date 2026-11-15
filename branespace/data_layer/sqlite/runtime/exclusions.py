@@ -9,6 +9,7 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row as _event
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.deletion import (
     RESTORED_DELETION_BRANE,
     RESTORED_DELETION_EVENT,
@@ -43,7 +44,7 @@ def _participants(history_id, brane_id):
     )
 
 
-def current_exclusions(connection, transactions):
+def _read_exclusions(connection, transactions):
     """Validate the entire bounded set, including absent/corrupt projection rows.
 
     Reading a resource cannot turn a missing exclusion index into permission.
@@ -122,6 +123,16 @@ def current_exclusions(connection, transactions):
     if permanent_exclusions_digest(result) != transition.payload["exclusions_digest"]:
         raise CoreStorageUnavailable("Permanent exclusion inventory is incomplete.")
     return tuple(sorted(result, key=lambda value: value.deletion.conversation_id))
+
+
+def current_exclusions(connection, transactions):
+    """Share canonical exclusions only within the exact unchanged native phase."""
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is not None and phase.scope is not None:
+        return _read_exclusions(connection, transactions)
+    reader = SQLiteHistoryReader(connection, transactions)
+    return read_observed_record(reader, participant="history", key="permanent_exclusions",
+                                read=lambda: _read_exclusions(connection, transactions))
 
 
 def excluded_conversation_ids(connection, transactions):

@@ -105,8 +105,18 @@ class SQLServerRestoreFixture(unittest.TestCase):
             )
 
     def transition(self, history, departed):
-        with self.provider(history).session() as session, session.read_snapshot():
-            head = session.events.get_event_at_sequence(session.events.head_sequence())
+        from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
+
+        # Draining closes ordinary runtime admission. Read the transition head
+        # through the existing operator capture lease, which owns that namespace.
+        with (
+            self.bound_namespace(history).capture(
+                expected_history=history, departed=departed
+            ) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            events = SQLServerEventStore(snapshot._connection, snapshot._transactions)
+            head = events.get_event_at_sequence(events.head_sequence())
         return CoreHistoryTransition(
             self.identity,
             str(uuid4()),
@@ -135,4 +145,13 @@ class SQLServerRestoreFixture(unittest.TestCase):
             namespace.restoration(expected_history=history, departed=departed) as lease,
             lease.transaction() as (_session, scope),
         ):
-            return lease.publish_history(transition, scope=scope)
+            current = lease.publish_history(transition, scope=scope)
+        # History contracts exercise the replacement as a usable runtime. A
+        # published restore is still closed until normal maintenance settles it.
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.assertRaises(TransactionScopeError), self.provider(current).session(readonly=True):
+            self.fail("A recovery namespace admitted an ordinary runtime reader.")
+        with self.bound_namespace(current).maintenance(repair=True):
+            pass
+        return current

@@ -20,7 +20,10 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
+from branespace.app.services.governance.connections.lifecycle.storage import (
+    connection_read_session,
+    connection_storage,
+)
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
@@ -49,6 +52,19 @@ def report_catalog_review_failure(error, *, phase):
             sites,
             database_errors,
         )
+
+
+def _catalog_read_session(owner):
+    """Use the mounted publication's prior history pin for this metadata phase.
+
+    Initial unenrolled providers may carry only their storage revision. Their
+    publication already captured the complete history; readers must receive
+    that expectation, rather than adopting the history from their own query.
+    Namespace and generation currentness remain with the catalog operation.
+    """
+    publication = owner._mounted.loading_result._publication_metadata
+    return connection_read_session(owner._provider,
+        expected_history=None if publication is None else publication.history)
 
 
 class _CatalogRuntimeObservation:

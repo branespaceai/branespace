@@ -525,9 +525,28 @@ def _fact_value(value):
 
 def same_canonical_facts(actual, expected):
     """Compare inert native records without Python's bool/numeric aliasing."""
-    return json.dumps(_fact_value(actual), sort_keys=True, allow_nan=False) == json.dumps(
-        _fact_value(expected), sort_keys=True, allow_nan=False,
-    )
+    # Validate/detach both inputs exactly as before, including values beyond an
+    # early mismatch. Encoding and sorting two complete JSON strings adds no
+    # evidence: the typed comparison preserves the same finite JSON equality,
+    # including integer/float distinctions and the sign of floating-point zero.
+    return _same_json_facts(_fact_value(actual), _fact_value(expected))
+
+
+def _same_json_facts(left, right):
+    kind = type(left)
+    if kind is not type(right):
+        return False
+    if kind is dict:
+        return left.keys() == right.keys() and all(
+            _same_json_facts(value, right[key]) for key, value in left.items()
+        )
+    if kind is list:
+        return len(left) == len(right) and all(
+            _same_json_facts(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if kind is float:
+        return left.hex() == right.hex()
+    return left == right
 
 
 def clock_components(session, *, dialect):

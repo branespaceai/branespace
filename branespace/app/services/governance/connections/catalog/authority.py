@@ -31,7 +31,12 @@ from branespace.app.services.governance.connections.catalog.recipient_review imp
     prepare_static_recipient,
     recipient_review,
 )
-from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
+from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    _catalog_read_session,
+)
+from branespace.app.services.governance.connections.lifecycle.storage import (
+    connection_storage,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
 )
@@ -245,7 +250,7 @@ class RemoteCatalogAuthority:
                         option_id=option_id,
                     )
                 )
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 record, revision = storage.scoped_permissions.get_current_with_event_revision(
                     **asdict(requirement.grant)
                 )
@@ -278,7 +283,7 @@ class RemoteCatalogAuthority:
         """Read exact grant metadata without requiring a still-current provider."""
         with self._lock, _boundary():
             requirement = self._require(authority_requirement_id)
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 record, revision = storage.scoped_permissions.get_current_with_event_revision(
                     **asdict(requirement.grant)
                 )
@@ -425,7 +430,7 @@ class RemoteCatalogAuthority:
         return scope, command_idempotency_request_digest(scope=scope, payload=payload)
 
     def _completed(self, scope, digest, key):
-        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+        with _catalog_read_session(self) as storage:
             record = storage.idempotency.get(scope=scope, idempotency_key=key)
         if record is None:
             return False
@@ -551,7 +556,7 @@ class RemoteCatalogAuthority:
         _transaction_scope=None, **query
     ):
         if _storage_session is None and _runtime_observation is None:
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 return self._derive(maintenance=maintenance, _storage_session=storage, **query)
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
@@ -769,7 +774,7 @@ class RemoteCatalogAuthority:
                                    _transaction_scope=None):
         """Read-only currentness for a separately sealed live discovery operation."""
         if _storage_session is None:
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 return self._require_operation_current(requirement, maintenance=maintenance,
                     _storage_session=storage)
         if self._closed:

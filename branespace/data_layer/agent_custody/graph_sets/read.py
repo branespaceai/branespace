@@ -11,7 +11,7 @@ from importlib import import_module
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
-from .rowsets import oracle_packed_array, packed_rows, selector_table, unpack
+from .rowsets import packed_array, packed_rows, selector_table, unpack
 
 _CHUNK_SIZE = 64
 _BIND_LIMIT = 900
@@ -241,19 +241,20 @@ def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered
     if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
         participants = packed_rows(tuple((name, "p." + name) for name in _PARTICIPANTS),
                                    "relation_participants p", "p.relation_id=r.id", dialect=dialect)
-        if dialect == "oracle":
-            # A correlated scalar over rel_set_selected makes Oracle re-run
-            # the whole selector graph for each result relation. Aggregate the
-            # same ordinal references once, then probe only the selected IDs.
-            references = oracle_packed_array((("selector_index", "x.selector_index"),
-                                               ("ordinal", "x.ordinal")))
+        if dialect in ("sqlite", "oracle"):
+            # Aggregate ordinal references once, then probe only selected IDs.
+            # A correlated scalar may re-expand the graph for every relation.
+            references = packed_array((("selector_index", "x.selector_index"),
+                                       ("ordinal", "x.ordinal")), dialect=dialect)
             ctes.append("rel_set_references AS (SELECT x.id," + references
                         + " AS selector_refs FROM rel_set_selected x GROUP BY x.id)")
+            hint = "/*+ LEADING(s r) USE_NL(r) INDEX(r (id)) */ " if dialect == "oracle" else ""
+            join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
             return ("WITH " + ",".join(ctes)
-                    + " SELECT /*+ LEADING(s r) USE_NL(r) INDEX(r (id)) */ "
+                    + " SELECT " + hint
                     + ",".join("r." + field for field in _FIELDS)
                     + ",s.selector_refs," + participants + " AS participant_rows "
-                    + "FROM rel_set_references s JOIN relations r ON r.id=s.id"), parameters
+                    + "FROM rel_set_references s " + join + " relations r ON r.id=s.id"), parameters
         references = packed_rows((("selector_index", "x.selector_index"), ("ordinal", "x.ordinal")),
                                  "rel_set_selected x", "x.id=r.id", dialect=dialect)
         sql = ("WITH " + ",".join(ctes) + " SELECT " + ",".join("r." + field for field in _FIELDS)

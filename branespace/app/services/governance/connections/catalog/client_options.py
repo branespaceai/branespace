@@ -32,12 +32,15 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _require_mounted_runtime_current,
 )
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    _catalog_read_session,
     _CatalogRuntimeObservation,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     resolve_activated_connection_type_in_session,
 )
-from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
+from branespace.app.services.governance.connections.lifecycle.storage import (
+    connection_storage,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.command_idempotency import (
@@ -250,11 +253,10 @@ class RemoteToolClientOptionsCatalog:
             identity = remote_client_selection_id(connection_id=connection_id, source_id=source_id)
             with (
                 (
-                    self._provider.session(readonly=True)
+                    _catalog_read_session(self)
                     if _storage_session is None
                     else nullcontext(_storage_session)
                 ) as storage,
-                storage.read_snapshot() if _storage_session is None else nullcontext(),
             ):
                 return storage.remote_client_selections.get(identity)
         except Exception:
@@ -358,7 +360,7 @@ class RemoteToolClientOptionsCatalog:
 
     def _completed_selection(self, action, origin, key, payload):
         scope, digest = self._selection_intent(action, origin, payload)
-        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+        with _catalog_read_session(self) as storage:
             record = storage.idempotency.get(scope=scope, idempotency_key=key)
             if record is None:
                 return None
@@ -565,7 +567,7 @@ class RemoteToolClientOptionsCatalog:
         source_inputs=None, transaction_scope=None,
     ):
         if storage_session is None:
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 return self._capture_active(identity, source_id, connection_id,
                     runtime_observation, storage, source_inputs)
         generation = self._mounted.loading_result_for_host(
@@ -588,11 +590,10 @@ class RemoteToolClientOptionsCatalog:
         with (
             sources as published_inputs,
             (
-                self._provider.session(readonly=True)
+                _catalog_read_session(self)
                 if storage_session is None
                 else nullcontext(storage_session)
             ) as storage,
-            storage.read_snapshot() if storage_session is None else nullcontext(),
         ):
             metadata = generation._publication_metadata
             history = None if metadata is None else metadata.history

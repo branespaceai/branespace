@@ -113,7 +113,7 @@ def measure_child(
             fixture.service.prepare_worker_inventory()
 
         def run():
-            return execute_hosted(fixture, metadata, scenario=scenario)
+            return execute_hosted(fixture, metadata, scenario=scenario, timer=timer)
 
         expected_paths = {
             "fixed_basic": ["/infer"],
@@ -143,7 +143,7 @@ def measure_child(
             if network_counter is not None:
                 network_counter.begin()
             with timer:
-                timer.mark("request_received")
+                timer.mark("send_preparation_started")
                 try:
                     run()
                 finally:
@@ -159,7 +159,7 @@ def measure_child(
                 network_counter.finish()
         mcp_methods = [call[2]["method"] for call in mcp_calls]
         expected_mcp = (
-            ["tools/list"] if catalog_state == "restored" and scenario == "routed_mcp" else []
+            ["tools/list"] if catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp") else []
         ) + (["tools/call"] if scenario == "routed_mcp" else [])
         if server.paths != expected_paths or mcp_methods != expected_mcp:
             (homes.root / "last-request-sequence.json").write_text(
@@ -206,6 +206,7 @@ def measure_child(
             catalog_state=catalog_state,
             scenario=scenario,
             role_set=role_set,
+            send_preparation="shell_http_no_recent_ui_hint",
             profile_features=metadata["scenarios"]["profile_features"],
             timer=result,
             durable_milestones=milestones,

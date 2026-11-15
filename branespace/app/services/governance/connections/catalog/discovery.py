@@ -32,6 +32,7 @@ from branespace.app.services.governance.connections.catalog.credentials import (
     prepare_catalog_credentials,
 )
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    _catalog_read_session,
     _CatalogRuntimeObservation,
     report_catalog_review_failure,
 )
@@ -376,7 +377,7 @@ class RemoteCatalogDiscovery:
                     requirement, maintenance=True, _runtime_observation=observation
                 )
                 route = self._route(requirement)
-                with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                with _catalog_read_session(self) as storage:
                     grant, revision = storage.scoped_permissions.get_current_with_event_revision(
                         **asdict(requirement.grant)
                     )
@@ -664,7 +665,7 @@ class RemoteCatalogDiscovery:
             return result
 
     def _duplicate(self, command):
-        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+        with _catalog_read_session(self) as storage:
             entry = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
             if entry is None:
                 return None
@@ -729,7 +730,7 @@ class RemoteCatalogDiscovery:
                         trace_event_sequence=None,
                         now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     )
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 after = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
             if after != completed:
                 raise ValueError
@@ -742,7 +743,7 @@ class RemoteCatalogDiscovery:
             ) from None
 
     def _read(self, identity):
-        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+        with _catalog_read_session(self) as storage:
             return storage.catalog_operations.get(identity)
 
     def _failed(self, operation_id, diagnostic):
@@ -789,7 +790,7 @@ class RemoteCatalogDiscovery:
                         runtime_snapshot=item.requirement.generation,
                         seal=item.route,
                     )
-                    with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                    with _catalog_read_session(self) as storage:
                         revision = storage.catalog_operations.require_observation_current(
                             item.journal
                         )
@@ -899,7 +900,7 @@ class RemoteCatalogDiscovery:
     def inspect_latest(self, *, source_id: str, connection_id: str):
         """Find durable state after response or page loss without live custody."""
         try:
-            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            with _catalog_read_session(self) as storage:
                 current = storage.catalog_operations.latest_for_source(
                     source_id=source_id, connection_id=connection_id
                 )

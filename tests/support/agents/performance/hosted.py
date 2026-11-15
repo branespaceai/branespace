@@ -49,7 +49,9 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 
 @contextmanager
 def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
-    from .scenarios import _catalog
+    from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
+        AppFunctionToolPresetEndpoint,
+    )
 
     work = Path(work)
     home, roots = work / metadata["home"], (work / "plugins",)
@@ -63,8 +65,6 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
             stack.callback(lambda: asyncio.run(mounted.stop()))
         runtime = mounted.loading_result
         provider = runtime._publication_metadata.storage_provider
-        if catalog is None:
-            catalog, _ = _catalog(stack, home, roots[0], mounted)
         scope, origin = f"app_home:{home}", "http://127.0.0.1:18873"
         registry = InMemoryWebShellPresenterRegistry(
             host_generation_id=mounted.computer_resources.host_generation_id,
@@ -85,6 +85,15 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
             shell_origin=origin,
             presenter_session_id=presenter.presenter_session_id,
         )
+        profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=provider, app_home=home, plugin_source_roots=roots,
+            mounted_runtime=mounted, presenter_registry=registry, shell_origin=origin,
+        )
+        stack.callback(profiles.close)
+        if catalog is None:
+            # Match server composition: preparation, refresh and execution use
+            # the same mounted catalog owner and its ephemeral observations.
+            catalog = profiles.remote_tools.catalog
         service = AgentSessionService(
             app_home=home, plugin_source_roots=roots, storage_provider=provider,
             execution_storage=(personal_execution_storage_from_selection(runtime._owned_storage)
@@ -135,7 +144,8 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
             lifecycle = QueuedWorkers(provider=provider, home=home, sessions=sessions,
                                       tools=tools, routing=routing, worker=worker)
         routes = replace(
-            services(None, verifier=FakeAuthorityVerifier(authority_scope=scope)),
+            services(profiles, verifier=FakeAuthorityVerifier(authority_scope=scope)),
+            remote_tool_endpoint=profiles.remote_tools,
             function_tool_web_endpoint=tools,
             agent_session_endpoint=sessions,
             routing_submission_endpoint=routing,
@@ -166,7 +176,7 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
         )
 
 
-def execute(fixture, metadata, *, scenario):
+def execute(fixture, metadata, *, scenario, timer=None):
     """Submit actual ASGI commands; wait on owners and long-poll existing controls."""
     from tools.development.prompt_visit_rehearsal import approve_tool
 
@@ -180,6 +190,14 @@ def execute(fixture, metadata, *, scenario):
             "Idempotency-Key": "measured-fixed-prompt",
         },
     )
+    from .preparation import prepare_send
+
+    if timer is not None:
+        timer.mark("send_preparation_started")
+    prepare_send(fixture, metadata, scenario=scenario, headers=headers)
+    if timer is not None:
+        timer.mark("send_preparation_completed")
+        timer.mark("request_received")
     if fixture.lifecycle is not None:
         from .queued import submit
 

@@ -10,6 +10,22 @@ from tests.support.agents.performance.timer import StageTimer, _duration
 
 
 class PromptStageTimerTests(unittest.TestCase):
+    def test_send_preparation_is_a_separate_window_before_the_submission(self):
+        now = [0]
+        timer = StageTimer(clock=lambda: now[0])
+        with timer:
+            timer.mark("send_preparation_started")
+            now[0] = 10_000_000
+            timer.mark("send_preparation_completed")
+            now[0] = 11_000_000
+            timer.mark("request_received")
+            now[0] = 15_000_000
+            timer.mark("provider_request_sent")
+        windows = timer.windows([])
+        self.assertEqual(windows[0]["stage"], "send_preparation_started_to_send_preparation_completed")
+        self.assertEqual(windows[0]["wall_ms"], 10)
+        self.assertEqual(sum(row["wall_ms"] for row in windows), 15)
+
     def test_parallel_cpu_cannot_erase_another_threads_wait(self):
         from tests.support.agents.performance.timer import _cpu_duration
 
@@ -267,7 +283,87 @@ class PromptStageTimerTests(unittest.TestCase):
         self.assertTrue(all(item is not proxy for item in found))
 
 
+class SendPreparationTests(unittest.TestCase):
+    def run_preparation(self, *, latest, response=None):
+        from unittest.mock import Mock
+
+        from tests.support.agents.performance.preparation import prepare_send
+
+        profile = dict(preset_id="fixture", revision="revision", status="active",
+                       function_tool_binding_set_digest="digest", function_tool_bindings=[
+                           dict(source_id="source", connection_id="connection", source_class="remote_mcp"),
+                       ])
+        calls = []
+
+        def get(path, **kwargs):
+            self.assertNotIn("idempotency-key", {key.lower() for key in kwargs["headers"]})
+            calls.append(("get", path))
+            body = (dict(operation=latest) if path.endswith("catalog-operations") else
+                    dict(authority_requirement_id="review", selection_revision=1,
+                         grant_revision=2, grant_status="active", expires_in_seconds=60)
+                    if path.endswith("catalog-authority") else profile)
+            return SimpleNamespace(status_code=200, json=lambda: body)
+
+        def post(path, **kwargs):
+            self.assertNotIn("idempotency-key", {key.lower() for key in kwargs["headers"]})
+            self.assertNotEqual(kwargs["json"]["idempotency_key"], "queued-turn-key")
+            calls.append(("post", path))
+            return SimpleNamespace(status_code=200, json=lambda: response)
+
+        client = Mock(get=get, post=post)
+        metadata = dict(scenarios=dict(tool_preset_id="fixture", tool_revision="revision"))
+        return lambda: prepare_send(SimpleNamespace(client=client), metadata,
+                                    scenario="fixed_tools",
+                                    headers={"Idempotency-Key": "queued-turn-key"}), calls
+
+    def test_fresh_catalog_uses_the_shell_profile_latest_profile_sequence(self):
+        from time import time_ns
+
+        run, calls = self.run_preparation(latest=dict(
+            status="observed", dispatch_status="started", catalog_available=False,
+            expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000,
+        ))
+        run()
+        self.assertEqual([(method, path.rsplit("/", 1)[-1]) for method, path in calls],
+                         [("get", "fixture"), ("get", "catalog-operations"), ("get", "fixture")])
+
+    def test_expired_catalog_refreshes_existing_authority_once_before_submission(self):
+        from time import time_ns
+
+        run, calls = self.run_preparation(latest=dict(
+            status="observed", dispatch_status="started", catalog_available=True,
+            diagnostic_code=None, expires_at_epoch_ms=1,
+        ), response=dict(status="observed", dispatch_status="started", catalog_available=True,
+                         expires_at_epoch_ms=time_ns() // 1_000_000 + 120_000))
+        run()
+        self.assertEqual([(method, path.rsplit("/", 1)[-1]) for method, path in calls],
+                         [("get", "fixture"), ("get", "catalog-operations"),
+                          ("get", "catalog-authority"), ("get", "fixture"),
+                          ("post", "catalog-operations"), ("get", "fixture")])
+
+    def test_uncertain_catalog_preparation_cannot_issue_or_retry_a_refresh(self):
+        run, calls = self.run_preparation(latest=dict(
+            status="dispatch_started", dispatch_status="unknown", catalog_available=False,
+            expires_at_epoch_ms=None,
+        ))
+        with self.assertRaises(RuntimeError):
+            run()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(method == "get" for method, _ in calls))
+
+
 class PromptBudgetTests(unittest.TestCase):
+    def test_send_preparation_cannot_be_subtracted_from_the_budget(self):
+        from tests.support.agents.performance.budgets import sample_counts
+
+        sample = self.sample(send_ms=20)
+        timeline = sample["timer"]["timeline"]
+        timeline["markers_ns"].update(send_preparation_started=0, request_received=10_000_000)
+        counts = sample_counts(sample)
+        self.assertEqual(counts["local_send_ms"], 20)
+        self.assertEqual(counts["before_send_executions"], 1)
+        self.assertEqual(counts["rows"], 1)
+
     def sample(self, scenario="routed_mcp", *, send_ms=1, executions=1, rows=1, events=1):
         return dict(
             scenario=scenario,

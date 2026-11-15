@@ -12,6 +12,13 @@ from branespace.data_layer.transactions.observations import ContentDecodeMemo
 from tests.support.agents.performance.timer import StageTimer
 
 _STAGES = (
+    ("tests.support.agents.performance.preparation", "prepare_send", "send_preparation"),
+    ("branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools",
+     "AppFunctionToolPresetEndpoint.get_preset", "send_profile_read"),
+    ("branespace.app.server.features.governance.connections.remote_tools",
+     "AppRemoteToolEndpoint.latest_catalog", "send_catalog_read"),
+    ("branespace.app.server.features.governance.connections.remote_tools",
+     "AppRemoteToolEndpoint.catalog_grant_requirement", "send_catalog_authority"),
     ("branespace.app.services.agents.sessions.inputs.service", "PendingInputs.enqueue", "input_admission"),
     ("branespace.app.server.features.agents.agent_sessions.pending_inputs",
      "AppPendingInputEndpoint._dispatch", "input_dispatch"),

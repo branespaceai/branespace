@@ -26,6 +26,10 @@ SCENARIOS = {
 SHORT_SEND_MS = dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000)
 
 STAGE_EXECUTIONS = {
+    "send_preparation": 10,
+    "send_profile_read": 30,
+    "send_catalog_read": 15,
+    "send_catalog_authority": 30,
     "input_admission": 40,
     "input_claim": 35,
     "input_dispatch": 10,
@@ -69,7 +73,7 @@ def sample_counts(sample):
     timer = sample["timer"]
     timeline = timer["timeline"]
     markers = timeline["markers_ns"]
-    start = markers["request_received"]
+    start = markers.get("send_preparation_started", markers["request_received"])
     sent, end = markers["provider_request_sent"], markers["turn_completed"]
     executions = [row for row in timeline["executions_ns"] if start <= row[0] <= end]
     return dict(

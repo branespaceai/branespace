@@ -240,22 +240,39 @@ class InvocationGraphAdapter:
             != history.identity.store_id
         ):
             raise TransactionScopeError("Invocation graph has another admitted history.")
-        parts = invocation_parts(
-            request,
-            dialect=self.dialect,
-            identity_parts=self.identity.current_identity_query_parts,
-            challenge_fields=self.challenges.CHALLENGE_COLUMNS,
-            ownership_columns=self.ownership._FACT_COLUMNS,
-            parents_request=parents_request,
-        )
-        maximum = MAXIMUM_ROWS + (
-            0 if parents_request is None else parents_request.prefix_read_limit + 1
-        )
-        sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
-        records = _read(
-            session._connection, sql, parameters, dialect=self.dialect, bound=maximum
-        )
-        return self._decode(records, request, history, session.ownership, parents_request)
+        def acquire():
+            parts = invocation_parts(
+                request,
+                dialect=self.dialect,
+                identity_parts=self.identity.current_identity_query_parts,
+                challenge_fields=self.challenges.CHALLENGE_COLUMNS,
+                ownership_columns=self.ownership._FACT_COLUMNS,
+                parents_request=parents_request,
+            )
+            maximum = MAXIMUM_ROWS + (
+                0 if parents_request is None else parents_request.prefix_read_limit + 1
+            )
+            sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
+            records = _read(
+                session._connection, sql, parameters, dialect=self.dialect, bound=maximum
+            )
+            return self._decode(records, request, history, session.ownership, parents_request)
+
+        if phase is None or scope is not None:
+            return acquire()
+        from branespace.data_layer.transactions.phase import read_observed_record
+
+        # These are canonical native facts, never an invocation admission. Each
+        # caller still checks its request and its own fresh boundary. An owned
+        # callback mutation retires the phase's observation segment. Writers
+        # retain their caller's existing acquisition and checkpoint pairing.
+        # Replaced native readers took the ordinary path above on every access.
+        return read_observed_record(function, participant="function_tool_turns", key=(
+            "invocation_graph", self.dialect, request.history, request.job_id, request.run_id,
+            request.delegation_id, request.turn_id, request.conversation_id,
+            request.accepted_event_sequence, request.execution_profile,
+            None if parents_request is None else parents_request.prefix_read_limit,
+        ), read=acquire)
 
     def _decode(self, records, request, history, ownership_reader, parents_request=None):
         def rows(role):

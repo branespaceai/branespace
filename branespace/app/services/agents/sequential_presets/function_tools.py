@@ -504,7 +504,11 @@ class FunctionToolPresetService:
 
     @contextmanager
     def _read(self):
-        with self._storage.session(readonly=True) as storage, storage.read_snapshot():
+        from branespace.app.services.governance.connections.lifecycle.storage import (
+            connection_read_session,
+        )
+
+        with connection_read_session(self._storage, expected_history=self._history) as storage:
             history = storage.history.require_current(self._history)
             yield storage
             storage.history.require_current(history)

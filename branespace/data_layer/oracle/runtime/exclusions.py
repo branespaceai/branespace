@@ -9,6 +9,7 @@ from branespace.data_layer.oracle.runtime.history import (
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.deletion import (
     RESTORED_DELETION_BRANE,
     RESTORED_DELETION_EVENT,
@@ -135,7 +136,12 @@ def _read_exclusions(connection, transactions):
 
 def current_exclusions(connection, transactions):
     with transactions.coherent_read():
-        return _read_exclusions(connection, transactions)
+        phase = getattr(transactions, "_storage_phase", None)
+        if phase is not None and phase.scope is not None:
+            return _read_exclusions(connection, transactions)
+        reader = OracleHistoryReader(connection, transactions)
+        return read_observed_record(reader, participant="history", key="permanent_exclusions",
+                                    read=lambda: _read_exclusions(connection, transactions))
 
 
 def excluded_conversation_ids(connection, transactions):

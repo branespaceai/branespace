@@ -49,18 +49,22 @@ def oracle_packed_array(fields):
     return "JSON_ARRAYAGG(" + item + " RETURNING CLOB)"
 
 
+def packed_array(fields, *, dialect):
+    """Group a native rowset once without a correlated read of that same set."""
+    if dialect == "oracle":
+        return oracle_packed_array(fields)
+    object_name, array_name = {"sqlite": ("json_object", "json_group_array"),
+        "postgresql": ("json_build_object", "json_agg"),
+        "mysql": ("JSON_OBJECT", "JSON_ARRAYAGG")}[dialect]
+    item = object_name + "(" + ",".join(f"'{key}',{value}" for key, value in fields) + ")"
+    return array_name + "(" + item + ")"
+
+
 def packed_rows(fields, source, predicate, *, dialect):
     if dialect == "sqlserver":
         return "(SELECT " + ",".join(f"{value} AS {key}" for key, value in fields) + (
             f" FROM {source} WHERE {predicate} FOR JSON PATH, INCLUDE_NULL_VALUES)")
-    if dialect == "oracle":
-        aggregate = oracle_packed_array(fields)
-    else:
-        object_name, array_name = {"sqlite": ("json_object", "json_group_array"),
-            "postgresql": ("json_build_object", "json_agg"), "mysql": ("JSON_OBJECT", "JSON_ARRAYAGG")}[dialect]
-        item = object_name + "(" + ",".join(f"'{key}',{value}" for key, value in fields) + ")"
-        aggregate = array_name + "(" + item + ")"
-    return f"(SELECT {aggregate} FROM {source} WHERE {predicate})"
+    return f"(SELECT {packed_array(fields, dialect=dialect)} FROM {source} WHERE {predicate})"
 
 
 def unpack(value):
