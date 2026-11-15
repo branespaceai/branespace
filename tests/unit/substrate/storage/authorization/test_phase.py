@@ -655,6 +655,7 @@ class ObservedHistorySessionTests(unittest.TestCase):
             active=active,
         )
         session.transactions._storage_phase = phase
+        self.addCleanup(phase.close)
         return phase
 
     def test_outside_phase_delegates_and_preserves_rejection(self):
@@ -789,6 +790,7 @@ class NativePhaseWitnessTests(unittest.TestCase):
         phase = StorageObservationPhase(
             session=None, scope=None, observation=None, observe=witness, active=lambda: True
         )
+        self.addCleanup(phase.close)
         witness.return_value = None
         with self.assertRaises(TransactionScopeError):
             phase.require_unchanged(None, (phase, None))
@@ -862,13 +864,14 @@ class NativePhaseWitnessTests(unittest.TestCase):
             self.assertEqual(self.witness.call_count, 2)
         self.assertEqual(self.witness.call_count, 3)
         self.witness.reset_mock()
-        StorageObservationPhase(
+        phase = StorageObservationPhase(
             session=self.session,
             scope=self.scope,
             observation=self.observation,
             observe=self.witness,
             active=lambda: True,
         )
+        self.addCleanup(phase.close)
         self.witness.assert_called_once_with()
 
     def test_acquisition_mutation_and_later_unacknowledged_write_still_fail(self):

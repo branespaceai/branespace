@@ -438,6 +438,7 @@ class NativeTerminalCommandOwnershipTests(unittest.TestCase):
             session=session, scope=manager._scope, observation=None,
             observe=manager.observe, active=lambda: True,
         )
+        self.addCleanup(phase.close)
         command = SimpleNamespace(
             job=job, run=run, delegation=SimpleNamespace(revision=1, state="active"),
             replacement=object(), run_state=RunState.COMPLETED, job_state=JobState.COMPLETED,

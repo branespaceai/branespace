@@ -263,6 +263,7 @@ class WriterStageFactsTests(unittest.TestCase):
         )
         transactions._storage_phase = phase
         transactions.accept_phase_owned_writes = phase.accept_owned_writes
+        self.addCleanup(phase.close)
         transactions._closed_writer_lifetime = None
 
         def acquire():
