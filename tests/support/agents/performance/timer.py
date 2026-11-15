@@ -69,6 +69,10 @@ class StageTimer:
         self._statement_sites = {}
         self._statement_intervals = []
         self._execution_receipts = []
+        self._thread_executions, self._thread_statements = [], []
+        self._event_marks = []
+        self._wait_wakes = []
+        self._fact_acquisitions = Counter()
         self._tool = None
         self._start = self._stop = None
         self._overflow = False
@@ -93,7 +97,8 @@ class StageTimer:
     def watch(self, function, *, kind, label):
         if self._tool is not None:
             raise RuntimeError("Register timer boundaries before starting it.")
-        if kind not in {"stage", "decode", "statement", "native_statement", "cursor_next", "child", "send", "network"}:
+        if kind not in {"stage", "decode", "statement", "native_statement", "cursor_next", "child",
+                        "send", "network", "marker", "count", "wait"}:
             raise ValueError("Unknown diagnostic interval kind.")
         if re.fullmatch(r"[a-z][a-z0-9_.-]{0,99}", label) is None:
             raise ValueError("Diagnostic labels must be fixed content-free names.")
@@ -110,11 +115,14 @@ class StageTimer:
     def mark(self, name):
         if name not in {"request_received", "model_claim", "provider_request_sent", "classifier_request_sent",
                         "job_terminal", "turn_completed", "send_preparation_started",
-                        "send_preparation_completed"}:
+                        "send_preparation_completed", "approval_requested", "approval_received",
+                        "approval_submitted", "final_answer"}:
             raise ValueError("Unknown timing marker.")
         with self._lock:
             self._marks.setdefault(name, self._clock())
             self._cpu_marks.setdefault(name, self._process_clock())
+            if name in {"approval_requested", "approval_received", "approval_submitted", "final_answer"}:
+                self._event_marks.append((self._clock(), get_ident(), name))
 
     def _enter(self, code, offset):
         watch = self._watches.get(code)
@@ -124,6 +132,32 @@ class StageTimer:
         if frame.f_code is not code:
             raise RuntimeError("Monitoring did not expose the observed frame.")
         kind, label, statement = watch.kind, watch.label, None
+        if kind == "count":
+            stack = self._stacks[get_ident()]
+            parents = [self._active[item][2] for item in stack if self._active[item][1] == "stage"]
+            self._calls[(parents[-1] if parents else "unattributed", kind, label)] += 1
+            if label == "fact_acquisition":
+                participant = frame.f_locals.get("participant")
+                # Registered repository names only; selectors and keys are never recorded.
+                if participant in {"personal_turns", "history", "scoped_permissions", "events",
+                                   "connections", "runtime", "relations", "context_sources"}:
+                    self._fact_acquisitions[participant] += 1
+            return
+        if kind == "wait":
+            caller = frame.f_back
+            module = caller.f_globals.get("__name__", "")
+            if module not in {
+                "branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery",
+                "branespace.app.services.agents.tools.artifact_approvals.presenter",
+                "branespace.app.services.agents.sessions.runtime.function_tool_web",
+                "branespace.app.services.governance.remote_channels.presenter",
+            }:
+                return
+            label = module.rsplit(".", 1)[-1] + "." + caller.f_code.co_name
+        if kind == "marker":
+            if label != "approval_requested" or frame.f_locals.get("state") == "pending":
+                self.mark(label)
+            return
         native_cursor = None
         if kind == "native_statement":
             # Oracle admission/cleanup also execute on the private native
@@ -233,13 +267,17 @@ class StageTimer:
             if statement is not None:
                 if not self._overflow:
                     self._statement_intervals.append((start, now, stage, statement))
+                    self._thread_statements.append((start, now, thread, stage, statement, label))
                 self._statement_time[(stage, statement)] += now - start
                 self._statements[(stage, statement)] += int(label in {"execute", "executemany"})
                 if label in {"execute", "executemany"} and not self._overflow:
                     self._execution_receipts.append((start, stage, statement))
+                    self._thread_executions.append((start, thread, stage, statement))
                 if not failed and label == "execute" and result is not None:
                     self._cursor_statements[id(result)] = statement
             if not failed:
+                if kind == "wait":
+                    self._wait_wakes.append((now, thread, label, "signal" if result else "timeout"))
                 count = 0
                 if kind == "cursor_next" or kind == "statement" and label == "fetchone":
                     count = int(result is not None)
@@ -257,6 +295,7 @@ class StageTimer:
                     marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
                     self._marks.setdefault(marker, now)
                     self._cpu_marks.setdefault(marker, process_cpu)
+                    self._event_marks.append((now, thread, marker))
                 if kind == "stage" and label == "turn_completion":
                     self._marks.setdefault("turn_completed", now)
                     self._cpu_marks.setdefault("turn_completed", process_cpu)
@@ -334,6 +373,11 @@ class StageTimer:
                 remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3), rows_fetched=self._rows[stage]))
         result = dict(schema_version=1, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
             wall_started_at=self._wall_start.isoformat(), failures=list(self._failures),
+            event_markers=[dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, event=name)
+                           for point, thread, name in self._event_marks],
+            wakes=[dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, owner=owner, cause=cause)
+                   for point, thread, owner, cause in self._wait_wakes],
+            fact_acquisitions=dict(self._fact_acquisitions),
             computing_ms=round((self._cpu_stop - self._cpu_start) / 1e6, 3),
             waiting_lower_bound_ms=round(max(0, self._stop - self._start - self._cpu_stop + self._cpu_start) / 1e6, 3),
             cpu_attribution=("Stage computing/waiting sum per-thread interval unions and may exceed elapsed "
@@ -365,6 +409,10 @@ class StageTimer:
                                for low, high, stage, digest in self._statement_intervals],
                 executions_ns=[(point - self._start, stage, digest)
                                for point, stage, digest in self._execution_receipts],
+                thread_executions_ns=[(point-self._start, thread, stage, digest)
+                                     for point, thread, stage, digest in self._thread_executions],
+                thread_statements_ns=[(low-self._start, high-self._start, thread, stage, digest, label)
+                                      for low, high, thread, stage, digest, label in self._thread_statements],
             )
         return result
 
@@ -432,6 +480,38 @@ class StageTimer:
                 remainder_ms=round(max(0, stop - start - accounted) / 1e6, 3),
                 rows_fetched=sum(n for point, n in self._row_receipts if start < point <= stop)))
         return rows
+
+    def tool_cycles(self, milestones):
+        """All dispatches and settlements, without invocation ids or arguments."""
+        self.snapshot()
+        names = {
+            "kernel.agent_tool.invocation.dispatch_started": "tool_dispatch",
+            "kernel.agent_tool.invocation.settled": "tool_settled",
+        }
+        points = [(point, thread, name) for point, thread, name in self._event_marks]
+        for event in milestones:
+            name = names.get(event["event_type"])
+            if name:
+                delta = datetime.fromisoformat(event["created_at"]) - self._wall_start
+                points.append((self._start + int(delta.total_seconds() * 1e9), None, name))
+        return [dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, event=name)
+                for point, thread, name in sorted(points, key=lambda value: value[0])]
+
+    def approval_waits(self):
+        """Per-thread executions between delivery and the synthetic decision."""
+        requested, waits = None, []
+        for point, thread, name in self._event_marks:
+            if name == "approval_requested":
+                requested = (point, thread)
+            elif name == "approval_submitted" and requested is not None:
+                start, owner = requested
+                counts = Counter(t for at, t, *_ in self._thread_executions
+                                 if start <= at < point)
+                waits.append(dict(wall_ms=(point-start)/1e6, waiting_thread=owner,
+                                  executions_by_thread=dict(counts),
+                                  waiting_thread_executions=counts[owner]))
+                requested = None
+        return waits
 
 def retained_mcp_modules():
     """One diagnostic discovery, including private modules absent from sys.modules.

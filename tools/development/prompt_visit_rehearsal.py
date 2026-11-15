@@ -23,7 +23,7 @@ from tests.integration.agents.function_tool_preparation.submissions.test_submiss
 )
 
 
-def approve_tool(fixture, current):
+def approve_tool(fixture, current, *, before_decision=None):
     """Approve only this generated fixture's local metadata tool proposal."""
     from branespace.app.services.agents.tools.authority.operation_approval import (
         FunctionToolOperationReview,
@@ -48,6 +48,8 @@ def approve_tool(fixture, current):
     pending = fixture.endpoint.tool_approval(**surface, after_revision=0, wait_ms=30_000)
     if pending["state"] != "pending":
         return False
+    if before_decision is not None:
+        before_decision()
     review = FunctionToolOperationReview(ToolOperationApproval(pending["approval"]), pending["rendering"])
     signer = run_fixture.approval_fixture.RemoteToolOperationReviewTests()
     signer.session = session

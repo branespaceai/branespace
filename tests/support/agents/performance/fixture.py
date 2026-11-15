@@ -30,6 +30,104 @@ from tests.support.plugins.lifecycle import (
 )
 
 
+def oauth_source(root):
+    """Generate inert OAuth declaration source; never transplant fixture history."""
+    import shutil
+    from unittest import TestCase
+
+    from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
+        SelectionFixture,
+    )
+    from tests.integration.substrate.persistence.test_runtime_storage import (
+        SQLiteRuntimeStorageTests,
+    )
+
+    class Source(SelectionFixture, TestCase):
+        reopen = SQLiteRuntimeStorageTests.reopen
+
+    fixture = Source()
+    try:
+        fixture.sqlite_setup()
+        for name in ("core.connections", "integration.mcp"):
+            shutil.copytree(fixture.root / name, root / name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+    finally:
+        fixture.doCleanups()
+
+
+def authorize_fixture_oauth(home, root, mounted, connection):
+    """Real custom source, registration and OAuth ceremony on the selected store.
+
+    Only the remote issuer, human choice and secret vault are synthetic. Token
+    material is generated fixture data, persisted outside Core for exact restore.
+    """
+    from unittest import TestCase
+    from unittest.mock import patch
+
+    from branespace.app.services.governance.authorizations.ceremony import discovery, exchange
+    from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
+        REVIEW,
+    )
+    from tests.integration.extensions.authorization.registration_storage.test_callback_recovery import (
+        CallbackRecoveryFixture,
+    )
+
+    class Fixture(CallbackRecoveryFixture, TestCase):
+        def remount(self):
+            # This seed owns an already-mounted runtime. Reopening a callback is
+            # covered by its contract suite, and is not a premise of this recipe.
+            pass
+
+        def attempt(self, provider=None):
+            return discovery.open_oauth_metadata_discovery(
+                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
+                core_port=8765, consumer_class="remote_mcp", storage_provider=self.provider,
+                **self.query,
+            )
+
+    fixture = Fixture()
+    fixture.home, fixture.root, fixture.roots = home, root, (root,)
+    fixture.provider = mounted.loading_result._publication_metadata.storage_provider
+    fixture.reopen = lambda: fixture.provider
+    fixture.mounted, fixture.runtime = mounted, mounted.loading_result
+    fixture.connection = connection
+    fixture.data = json.loads((root / "integration.mcp/plugin.json").read_text())
+    try:
+        commands, query, registration = fixture.custom()
+        with patch(REVIEW, return_value=True):
+            commands.register_from_controlling_terminal(**registration)
+        fixture.query = query | {"connection_id": connection.connection_id}
+        fixture.source_id = query["source_id"]
+        token = dict(access_token="synthetic-fixed-home-access", token_type="Bearer", expires_in=86400)
+        with fixture.pending_callback(token=token) as (callback, uri, vault):
+            with fixture.callback_context(callback, uri) as (attempt, validated):
+                authorization = exchange.exchange_authorization_code(attempt, validated)
+            if authorization.lifecycle.state != "ready":
+                raise RuntimeError("Synthetic OAuth ceremony did not reach ready.")
+        (home.parent / "synthetic-vault.json").write_text(json.dumps([
+            dict(reference=f"{ref.namespace}:{ref.name}", value=value.reveal())
+            for ref, value in vault.values.items()
+        ]))
+        return vault, dict(source_id=fixture.source_id, connection_id=connection.connection_id)
+    finally:
+        fixture.doCleanups()
+
+
+def fixture_vault(work):
+    from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
+    from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
+        PendingVault,
+    )
+
+    path = Path(work) / "synthetic-vault.json"
+    if not path.exists():
+        return None
+    vault = PendingVault()
+    vault.values = {SecretRef.parse(row["reference"]): SecretValue(row["value"])
+                    for row in json.loads(path.read_text())}
+    return vault
+
+
 class _ModelHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         size = int(self.headers.get("Content-Length", "0"))

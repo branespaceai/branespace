@@ -10,6 +10,41 @@ from tests.support.agents.performance.timer import StageTimer, _duration
 
 
 class PromptStageTimerTests(unittest.TestCase):
+    def test_approval_wait_attributes_executions_and_keeps_repeated_model_sends(self):
+        now = [0]
+
+        class Cursor:
+            def execute(self, statement):
+                now[0] += 1_000_000
+                return self
+
+        def send(self):
+            now[0] += 1_000_000
+
+        timer = StageTimer(clock=lambda: now[0])
+        timer.watch(Cursor.execute, kind="native_statement", label="execute")
+        timer.watch(send, kind="send", label="model_request")
+        timer.model_ports((12345,))
+        connection = SimpleNamespace(host="localhost", port=12345, _buffer=[b"POST /tools HTTP/1.1"])
+        with timer:
+            send(connection)
+            timer.mark("approval_requested")
+            Cursor().execute("SELECT private_column")
+            worker = Thread(target=lambda: Cursor().execute("SELECT other_private_column"))
+            worker.start()
+            worker.join()
+            now[0] += 10_000_000_000
+            timer.mark("approval_submitted")
+            send(connection)
+            timer.mark("final_answer")
+        wait, = timer.approval_waits()
+        self.assertEqual(wait["waiting_thread_executions"], 1)
+        self.assertEqual(sum(wait["executions_by_thread"].values()), 2)
+        events = timer.tool_cycles([])
+        self.assertEqual(sum(row["event"] == "provider_request_sent" for row in events), 2)
+        self.assertEqual(events[-1]["event"], "final_answer")
+        self.assertNotIn("private", json.dumps(timer.snapshot(include_timeline=True)))
+
     def test_send_preparation_is_a_separate_window_before_the_submission(self):
         now = [0]
         timer = StageTimer(clock=lambda: now[0])
@@ -353,6 +388,28 @@ class SendPreparationTests(unittest.TestCase):
 
 
 class PromptBudgetTests(unittest.TestCase):
+    def test_final_answer_includes_work_after_turn_completion(self):
+        from tests.support.agents.performance.budgets import sample_counts
+
+        sample = self.sample()
+        timeline = sample["timer"]["timeline"]
+        timeline["markers_ns"]["final_answer"] = 20_000_000
+        timeline["executions_ns"].append((19_000_000, "function_tool_turn", "hash"))
+        self.assertEqual(sample_counts(sample)["executions"], 2)
+        self.assertEqual(sample_counts(sample)["local_final_ms"], 20)
+
+    def test_engine_ratio_uses_warm_pair_and_reports_cold_ratio(self):
+        from tests.support.agents.performance.oracle_homes import compare_pair
+
+        sqlite = [self.sample(send_ms=2) | {"second_prompt": self.sample(send_ms=1)} for _ in range(3)]
+        oracle = [self.sample(send_ms=20) | {"second_prompt": self.sample(send_ms=1.5)} for _ in range(3)]
+        result = compare_pair(oracle, sqlite)
+        self.assertEqual(result["cold_ratio"], 10)
+        self.assertEqual(result["warm_ratio"], 1.5)
+        del oracle[0]["second_prompt"]
+        with self.assertRaisesRegex(ValueError, "missing warm sample"):
+            compare_pair(oracle, sqlite)
+
     def test_send_preparation_cannot_be_subtracted_from_the_budget(self):
         from tests.support.agents.performance.budgets import sample_counts
 

@@ -344,6 +344,8 @@ def prepare_source(root, directory):
 
 
 def measure_matrix(root, directory, sqlite_results, output):
+    from .runner import await_catalog_expiry
+
     homes, output = FixedHomes(root), Path(output)
     output.mkdir(parents=True, exist_ok=False)
     prepared = homes.root / "prepared-datasets.json"
@@ -361,6 +363,8 @@ def measure_matrix(root, directory, sqlite_results, output):
                     )
                     if digest != expected[scale]["database_sha256"]:
                         raise RuntimeError("Oracle snapshot bytes changed.")
+                    catalog_state = "restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh"
+                    await_catalog_expiry(homes.work, catalog_state)
                     command = [
                             sys.executable,
                             "-m",
@@ -372,9 +376,10 @@ def measure_matrix(root, directory, sqlite_results, output):
                             "--entrypoint",
                             "queued",
                             "--catalog-state",
-                            "restored" if scenario == "routed_mcp" else "fresh",
+                            catalog_state,
                             "--role-set",
                             "full",
+                            "--prompts", "2",
                         ]
                     try:
                         child = subprocess.run(
@@ -410,12 +415,33 @@ def measure_matrix(root, directory, sqlite_results, output):
                         measured[key] = dict(local_send_ms=value, maximum_ms=None)
                         failures.append(f"{key}: SQLite reference requires three completed samples")
                         continue
-                    bound = 2 * median(sample_counts(sample)["local_send_ms"] for sample in sqlite)
-                    measured[key] = dict(local_send_ms=value, maximum_ms=bound)
-                    if value > bound:
-                        failures.append(f"{key}: {value:.3f}ms > {bound:.3f}ms")
+                    comparison = compare_pair(samples, sqlite)
+                    measured[key] = comparison
+                    if comparison["warm_ratio"] > 2:
+                        failures.append(f"{key}: warm ratio {comparison['warm_ratio']:.3f} > 2")
     result = dict(measured=measured, failures=failures)
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def compare_pair(oracle, sqlite):
+    """Cold budgets stay unchanged; the engine ratio uses the second prompt."""
+    if any(len(values) != 3 for values in (oracle, sqlite)):
+        raise ValueError("Engine comparison needs three completed pairs per engine.")
+    if any(sample.get("state") != "completed"
+           or sample.get("second_prompt", {}).get("state") != "completed"
+           for values in (oracle, sqlite) for sample in values):
+        raise ValueError("Engine comparison cannot substitute a cold or missing warm sample.")
+    result = {}
+    for engine, values in (("oracle", oracle), ("sqlite", sqlite)):
+        for prompt, key in (("cold", None), ("warm", "second_prompt")):
+            counts = [sample_counts(sample if key is None else sample[key]) for sample in values]
+            for metric in ("local_send_ms", "local_final_ms"):
+                result[f"{engine}_{prompt}_{metric}"] = median(row[metric] for row in counts)
+    for prompt in ("cold", "warm"):
+        result[prompt + "_ratio"] = (result[f"oracle_{prompt}_local_send_ms"]
+                                     / result[f"sqlite_{prompt}_local_send_ms"])
+    result["maximum_ms"] = result["sqlite_warm_local_send_ms"] * 2
     return result
 
 

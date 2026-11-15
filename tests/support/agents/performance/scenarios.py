@@ -137,9 +137,13 @@ def _sources(work, *, role_set):
                 for event in reversed(activations)
             )
         )))
-        return fixture.f.roles.profile.record.document, tuple(
-            identity for identity in order if identity not in existing
-        )
+        from .fixture import oauth_source
+
+        oauth_source(plugins)
+        return fixture.f.roles.profile.record.document, tuple(dict.fromkeys((
+            "ai.branespace.core.connections",
+            *(identity for identity in order if identity not in existing),
+        )))
     finally:
         fixture.doCleanups()
 
@@ -259,7 +263,7 @@ def prepare(work, *, role_set="tools"):
             remote_catalog_query=remote_query,
         )
         _grant_profiles(stack, work, metadata, mounted, catalog)
-        _seed_expired_catalog(provider, observed)
+        metadata["catalog_fixture_expires_at_epoch_ms"] = observed.expires_at_epoch_ms
     (work / "case.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return metadata
 
@@ -339,17 +343,17 @@ def _bindings(stack, home, root, mounted, catalog, authority, document):
         home=home,
         plugin_source_roots=(root,),
         storage_provider=mounted.loading_result._publication_metadata.storage_provider,
-        connection_type_id="ai.branespace.integration.mcp.public",
+        connection_type_id="ai.branespace.integration.mcp.oauth",
         display_name="Fixed synthetic MCP",
-        settings={"endpoint": "https://mcp.example/endpoint"},
+        settings={"endpoint": "https://mcp.example/mcp"},
         secret_refs={},
         command_origin="local.cli",
         actor_id="local.node.operator",
     )
-    query = dict(
-        source_id="ai.branespace.integration.mcp.source.public",
-        connection_id=connection.connection_id,
-    )
+    from .fixture import authorize_fixture_oauth
+
+    catalog._vault, query = authorize_fixture_oauth(home, root, mounted, connection)
+    remote_query = dict(query)
     save_client_selection(authority, query=query, options=authority.client_options(**query))
     inspection = authority.inspect_saved(**query)
     catalog_grant_command(
@@ -380,32 +384,7 @@ def _bindings(stack, home, root, mounted, catalog, authority, document):
             item.binding_id for item in snapshot.options if item.source_class == "remote_mcp"
         ],
     )
-    return bindings, dict(source_id="ai.branespace.integration.mcp.source.public",
-                          connection_id=connection.connection_id), observed
-
-
-def _seed_expired_catalog(provider, observed):
-    """Write valid synthetic expired history once, before the byte snapshot.
-
-    The ordinary storage writers validate every transition. Neither a runtime
-    clock nor a measured production function is replaced. Fresh runs perform
-    ordinary discovery; restored runs exercise Send-time refresh themselves.
-    """
-    from branespace.kernel.domain.tools.remote.operations import CatalogOperationRecord
-
-    with provider.session() as storage, storage.transaction() as scope:
-        store = storage.catalog_operations
-        original = store.get(observed.operation_id)
-        issued = original.record.payload["issued_at_epoch_ms"] - 600_000
-        record = CatalogOperationRecord({**original.record.payload,
-            "operation_id": str(uuid4()), "nonce": str(uuid4()),
-            "issued_at_epoch_ms": issued, "deadline_epoch_ms": issued + 60_000})
-        reserved = store.reserve(scope=scope, record=record)
-        dispatched = store.mark_dispatch_started(
-            scope=scope, expected=reserved, dispatched_at_epoch_ms=issued + 1)
-        store.observe(scope=scope, expected=dispatched, response=observed.response,
-            observed_at_epoch_ms=issued + 2,
-            response_admission_digest=original.terminal_fact["response_admission_digest"])
+    return bindings, remote_query, observed
 
 
 def gateway_http(mounted):

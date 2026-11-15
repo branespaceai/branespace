@@ -74,7 +74,8 @@ def sample_counts(sample):
     timeline = timer["timeline"]
     markers = timeline["markers_ns"]
     start = markers.get("send_preparation_started", markers["request_received"])
-    sent, end = markers["provider_request_sent"], markers["turn_completed"]
+    sent = markers["provider_request_sent"]
+    end = markers.get("final_answer", markers["turn_completed"])
     executions = [row for row in timeline["executions_ns"] if start <= row[0] <= end]
     return dict(
         executions=len(executions),
@@ -82,6 +83,7 @@ def sample_counts(sample):
         rows=sum(count for point, count in timeline["rows_ns"] if start <= point <= end),
         events=len(sample["durable_milestones"]),
         local_send_ms=(sent - start) / 1e6,
+        local_final_ms=(end - start) / 1e6,
         stages=dict(Counter(row[1] for row in executions)),
     )
 

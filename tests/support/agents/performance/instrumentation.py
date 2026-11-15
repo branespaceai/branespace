@@ -6,6 +6,7 @@ import ssl
 import subprocess
 from importlib import import_module
 from importlib.util import find_spec
+from threading import Condition
 
 from branespace.data_layer.transactions.leased_handles import LeaseConnection, LeaseCursor
 from branespace.data_layer.transactions.observations import ContentDecodeMemo
@@ -78,13 +79,47 @@ _STAGES = (
 )
 
 
-def create_timer(*, model_port, observe_statement=None, mcp_http=None):
+def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="full"):
+    if mode not in {"full", "minimal"}:
+        raise ValueError("Unknown diagnostic timer mode.")
     timer = StageTimer(observe_statement=observe_statement)
     for module, attribute, label in _STAGES:
         value = import_module(module)
         for part in attribute.split("."):
             value = getattr(value, part)
         timer.watch(value, kind="stage", label=label)
+    for module, attribute, label in (
+        ("branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery",
+         "FunctionToolOperationPresenter._publish_locked", "approval_requested"),
+        ("branespace.app.services.agents.tools.authority.operation_approval",
+         "FunctionToolOperationApprovals.decide", "approval_received"),
+    ):
+        value = import_module(module)
+        for part in attribute.split("."):
+            value = getattr(value, part)
+        timer.watch(value, kind="marker", label=label)
+    timer.watch(http.client.HTTPConnection._send_output, kind="send", label="model_request")
+    timer.model_ports((model_port,))
+    if mode == "minimal":
+        return timer
+    timer.watch(Condition.wait, kind="wait", label="approval_wait")
+    for module, attribute, label in (
+        ("branespace.app.services.extensions.runtime.mounted.publication_metadata",
+         "_PublicationManifests.host_inputs", "publication_witness"),
+        ("branespace.app.services.models.embedding.binding_evidence",
+         "_PreparedModelEmbeddingDefinition.resolve", "embedding_witness"),
+        ("branespace.app.runtime.plugins.declared_contract_catalog",
+         "declared_contract_catalog", "contract_catalog"),
+        ("branespace.app.services.agents.sessions.context.history",
+         "materialize_turn_history", "whole_history_build"),
+        ("branespace.kernel.domain.substrate.events", "Event.__post_init__", "event_validation"),
+        ("branespace.data_layer.transactions.phase", "read_observed_record", "fact_acquisition"),
+        ("posixpath", "realpath", "path_resolution"),
+    ):
+        value = import_module(module)
+        for part in attribute.split("."):
+            value = getattr(value, part)
+        timer.watch(value, kind="count", label=label)
     timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
     timer.watch(LeaseCursor.__next__, kind="cursor_next", label="native_row")
     timer.watch(ContentDecodeMemo.read, kind="decode", label="decoded_fact")
@@ -94,14 +129,12 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None):
     timer.watch(subprocess.Popen.__init__, kind="child", label="process_spawn")
     timer.watch(subprocess.Popen.communicate, kind="child", label="process_communicate")
     timer.watch(subprocess.Popen.wait, kind="child", label="process_wait")
-    timer.watch(http.client.HTTPConnection._send_output, kind="send", label="model_request")
     for function, label in ((http.client.HTTPConnection.connect, "http_connect"),
                             (http.client.HTTPSConnection.connect, "https_connect"),
                             (http.client.HTTPConnection.getresponse, "http_response"),
                             (http.client.HTTPResponse.read, "http_read"),
                             (http.client.HTTPResponse.read1, "http_read")):
         timer.watch(function, kind="network", label=label)
-    timer.model_ports((model_port,))
     if find_spec("oracledb") is not None:
         driver = import_module("oracledb")
         for name in ("execute", "executemany", "fetchone", "fetchmany", "fetchall"):

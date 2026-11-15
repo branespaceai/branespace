@@ -94,6 +94,9 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
             # Match server composition: preparation, refresh and execution use
             # the same mounted catalog owner and its ephemeral observations.
             catalog = profiles.remote_tools.catalog
+            from .fixture import fixture_vault
+
+            catalog._vault = fixture_vault(work)
         service = AgentSessionService(
             app_home=home, plugin_source_roots=roots, storage_provider=provider,
             execution_storage=(personal_execution_storage_from_selection(runtime._owned_storage)
@@ -176,7 +179,7 @@ def compose(work, metadata, *, mounted=None, catalog=None, queued=False):
         )
 
 
-def execute(fixture, metadata, *, scenario, timer=None):
+def execute(fixture, metadata, *, scenario, timer=None, prompt_ordinal=0, approval_delay=0):
     """Submit actual ASGI commands; wait on owners and long-poll existing controls."""
     from tools.development.prompt_visit_rehearsal import approve_tool
 
@@ -187,7 +190,7 @@ def execute(fixture, metadata, *, scenario, timer=None):
         Origin=fixture.surface["shell_origin"],
         **{
             "Branespace-Presenter-Session-Id": fixture.surface["presenter_session_id"],
-            "Idempotency-Key": "measured-fixed-prompt",
+            "Idempotency-Key": f"measured-fixed-prompt-{prompt_ordinal}",
         },
     )
     from .preparation import prepare_send
@@ -253,7 +256,7 @@ def execute(fixture, metadata, *, scenario, timer=None):
             text_blocks=("Reply READY.",),
             computer_allowance=1,
             delegation_lifetime_seconds=600,
-            idempotency_key="measured-fixed-prompt",
+            idempotency_key=f"measured-fixed-prompt-{prompt_ordinal}",
         )
     else:
         raise ValueError("Unknown hosted fixture scenario.")
@@ -292,6 +295,17 @@ def execute(fixture, metadata, *, scenario, timer=None):
             if current["state"] not in ("preparing", "running"):
                 break
             if scenario == "routed_mcp" and current.get("tool_presenter_ready") and not approved:
+                def before_decision():
+                    if approval_delay:
+                        requested = (None if timer is None else
+                                     timer._marks.get("approval_requested"))
+                        delay = approval_delay if requested is None else (
+                            approval_delay - (timer._clock() - requested) / 1e9)
+                        if delay > 0:
+                            sleep(delay)
+                    if timer is not None:
+                        timer.mark("approval_submitted")
+
                 approved = approve_tool(
                     SimpleNamespace(
                         endpoint=fixture.controls,
@@ -299,12 +313,15 @@ def execute(fixture, metadata, *, scenario, timer=None):
                         f=SimpleNamespace(session=fixture.session),
                     ),
                     current,
+                    before_decision=before_decision,
                 )
         if current["state"] != "finished" or scenario == "routed_mcp" and not approved:
             raise RuntimeError("Synthetic tool turn did not settle: " + str(current))
     turn = fixture.service.get_turn(session_id=session_id, turn_id=turn_id)
     if turn.state != "completed":
         raise RuntimeError("Synthetic hosted turn failed: " + str(turn.reason_code))
+    if timer is not None:
+        timer.mark("final_answer")
     return turn
 
 

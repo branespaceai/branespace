@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from contextlib import ExitStack, closing
+from time import monotonic, sleep
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from tests.support.agents.performance.fixture import model_server
@@ -13,17 +14,18 @@ from tests.support.agents.performance.plans import ReadPlans
 
 
 def measure_child(
-    root, *, scenario="fixed_basic", entrypoint="queued", catalog_state="fresh", role_set="tools"
+    root, *, scenario="fixed_basic", entrypoint="queued", catalog_state="fresh", role_set="tools",
+    prompts=1, approval_delay=0, timer_mode="full",
 ):
+    if prompts not in (1, 2) or approval_delay not in (0, 10):
+        raise ValueError("Unknown fixed prompt recipe.")
     homes = FixedHomes(root)
     metadata = json.loads((homes.work / "case.json").read_text())
     if metadata["scenarios"].get("role_set", "tools") != role_set:
         raise ValueError("Restored Profile roles differ from the requested sample.")
-    home = homes.work / metadata["home"]
     mcp_http = None
     with ExitStack() as stack:
         from tests.support.agents.performance.hosted import compose
-        from tests.support.agents.performance.hosted import execute as execute_hosted
         from tests.support.agents.performance.scenarios import gateway_http
         from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
@@ -66,6 +68,7 @@ def measure_child(
                     ),
                 ),
             )
+        responses = {path: values * prompts for path, values in responses.items()}
         server = stack.enter_context(model_server(metadata["model_port"], responses=responses))
         fixture = stack.enter_context(compose(homes.work, metadata, queued=entrypoint == "queued"))
         mcp_http = gateway_http(fixture.mounted)
@@ -84,7 +87,7 @@ def measure_child(
         # the same ordinary refresh after every restore, before timing, so an
         # aged fixture never silently changes a warm case into a refresh case.
         # No authority lifetime, production clock or permission is changed.
-        if catalog_state == "fresh":
+        if catalog_state == "fresh" and scenario in ("fixed_tools", "routed_mcp"):
             requirement = fixture.catalog._authority.inspect_saved(
                 **metadata["scenarios"]["remote_catalog_query"]
             )
@@ -96,9 +99,9 @@ def measure_child(
                 "tools/list"
             ]:
                 raise RuntimeError("Synthetic catalog preflight did not complete its one refresh.")
-        elif catalog_state != "restored":
+        elif catalog_state not in ("fresh", "restored"):
             raise ValueError("Unknown catalog fixture state.")
-        elif scenario == "routed_mcp":
+        elif catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp"):
             from time import time_ns
 
             latest = fixture.catalog.inspect_latest(**metadata["scenarios"]["remote_catalog_query"])
@@ -112,121 +115,143 @@ def measure_child(
         if fixture.lifecycle is None:
             fixture.service.prepare_worker_inventory()
 
-        def run():
-            return execute_hosted(fixture, metadata, scenario=scenario, timer=timer)
+        results = []
+        for ordinal in range(prompts):
+            server.paths.clear()
+            mcp_calls.clear()
+            with ExitStack() as sample_stack:
+                results.append(_measure_turn(
+                    homes, metadata, fixture, server, mcp_calls, mcp_http, sample_stack,
+                    scenario=scenario, entrypoint=entrypoint, role_set=role_set,
+                    catalog_state=catalog_state if ordinal == 0 else "fresh",
+                    prompt_ordinal=ordinal, approval_delay=approval_delay, timer_mode=timer_mode,
+                ))
+        return results[0] if prompts == 1 else {**results[0], "second_prompt": results[1]}
 
-        expected_paths = {
-            "fixed_basic": ["/infer"],
-            "fixed_tools": ["/tools"],
-            "routed_plain": ["/route", "/infer"],
-            "routed_mcp": ["/route", "/tools", "/tools"],
-        }[scenario]
-        if metadata.get("engine", "sqlite") == "oracle":
-            from .oracle_homes import ledger
 
-            before = ledger(home)
-        else:
-            with closing(connect_readonly_database(database_path(home))) as connection:
-                before = connection.execute(
-                    "SELECT COALESCE(MAX(sequence),0) FROM events"
-                ).fetchone()[0]
-        network_counter = None
-        if metadata.get("engine", "sqlite") == "oracle":
-            from .oracle import NetworkRoundTrips
+def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, *,
+                  scenario, entrypoint, role_set, catalog_state, prompt_ordinal,
+                  approval_delay, timer_mode):
+    from tests.support.agents.performance.hosted import execute as execute_hosted
 
-            network_counter = stack.enter_context(NetworkRoundTrips(metadata["oracle_container"]))
-        plans = ReadPlans()
-        timer = create_timer(
-            model_port=metadata["model_port"], observe_statement=plans.observe, mcp_http=mcp_http
-        )
-        try:
-            if network_counter is not None:
-                network_counter.begin()
-            with timer:
-                timer.mark("send_preparation_started")
-                try:
-                    run()
-                finally:
-                    if fixture.lifecycle is not None:
-                        fixture.client.portal.call(fixture.lifecycle.stop)
-                    fixture.tools.close()
-        except BaseException:
-            diagnostic = homes.root / "last-failed-timer.json"
-            diagnostic.write_text(json.dumps(timer.snapshot(), indent=2))
-            raise
-        finally:
-            if network_counter is not None:
-                network_counter.finish()
-        mcp_methods = [call[2]["method"] for call in mcp_calls]
-        expected_mcp = (
-            ["tools/list"] if catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp") else []
-        ) + (["tools/call"] if scenario == "routed_mcp" else [])
-        if server.paths != expected_paths or mcp_methods != expected_mcp:
-            (homes.root / "last-request-sequence.json").write_text(
-                json.dumps(
-                    dict(
-                        model_paths=server.paths,
-                        expected_model_paths=expected_paths,
-                        mcp_methods=mcp_methods,
-                        expected_mcp_methods=expected_mcp,
-                    )
+    home = fixture.home
+    expected_paths = {
+        "fixed_basic": ["/infer"],
+        "fixed_tools": ["/tools"],
+        "routed_plain": ["/route", "/infer"],
+        "routed_mcp": ["/route", "/tools", "/tools"],
+    }[scenario]
+    if metadata.get("engine", "sqlite") == "oracle":
+        from .oracle_homes import ledger
+
+        before = ledger(home)
+    else:
+        with closing(connect_readonly_database(database_path(home))) as connection:
+            before = connection.execute(
+                "SELECT COALESCE(MAX(sequence),0) FROM events"
+            ).fetchone()[0]
+    network_counter = None
+    if metadata.get("engine", "sqlite") == "oracle":
+        from .oracle import NetworkRoundTrips
+
+        network_counter = stack.enter_context(NetworkRoundTrips(metadata["oracle_container"]))
+    plans = ReadPlans()
+    timer = create_timer(
+        model_port=metadata["model_port"], observe_statement=plans.observe, mcp_http=mcp_http,
+        mode=timer_mode
+    )
+    try:
+        if network_counter is not None:
+            network_counter.begin()
+        with timer:
+            timer.mark("send_preparation_started")
+            execute_hosted(fixture, metadata, scenario=scenario, timer=timer,
+                           prompt_ordinal=prompt_ordinal, approval_delay=approval_delay)
+            # Let already-running owners finish their callbacks, without closing
+            # the mounted runtime between the cold and warm prompt. The user-
+            # visible final_answer marker precedes this diagnostic quiet point.
+            deadline = monotonic() + 5
+            while timer._active and monotonic() < deadline:
+                sleep(0.005)
+    except BaseException:
+        diagnostic = homes.root / "last-failed-timer.json"
+        diagnostic.write_text(json.dumps(timer.snapshot(), indent=2))
+        raise
+    finally:
+        if network_counter is not None:
+            network_counter.finish()
+    mcp_methods = [call[2]["method"] for call in mcp_calls]
+    expected_mcp = (
+        ["tools/list"] if catalog_state == "restored" and scenario in ("fixed_tools", "routed_mcp") else []
+    ) + (["tools/call"] if scenario == "routed_mcp" else [])
+    if server.paths != expected_paths or mcp_methods != expected_mcp:
+        (homes.root / "last-request-sequence.json").write_text(
+            json.dumps(
+                dict(
+                    model_paths=server.paths,
+                    expected_model_paths=expected_paths,
+                    mcp_methods=mcp_methods,
+                    expected_mcp_methods=expected_mcp,
                 )
             )
-            raise RuntimeError(
-                "The fixed case did not make its exact provider/MCP request sequence."
-            )
-        result = timer.snapshot(include_timeline=True)
-        if (
-            "provider_request_sent" not in result["markers_ms"]
-            or "turn_completed" not in result["markers_ms"]
-        ):
-            raise RuntimeError("The timer did not observe the requested endpoints.")
-        if metadata.get("engine", "sqlite") == "oracle":
-            milestones, query_plans = ledger(home, after=before, plans=plans)
-        else:
-            with closing(connect_readonly_database(database_path(home))) as connection:
-                # Content-free milestone metadata, keyed by the pre-run event cursor.
-                milestones = [
-                    dict(
-                        event_type=row["event_type"],
-                        created_at=row["created_at"],
-                        job_terminal=bool(row["job_terminal"]),
-                    )
-                    for row in connection.execute(
-                        "SELECT event_type,created_at,CASE WHEN event_type='kernel.job.state_changed' "
-                        "AND json_extract(payload_json,'$.to_state') IN ('completed','failed','cancelled') "
-                        "THEN 1 ELSE 0 END AS job_terminal FROM events WHERE sequence>? ORDER BY sequence",
-                        (before,),
-                    )
-                ]
-                query_plans = plans.explain(connection)
-        result["windows"] = timer.windows(milestones)
-        return dict(
-            entrypoint="asgi_queued_submission" if entrypoint == "queued" else "asgi_submission",
-            catalog_state=catalog_state,
-            scenario=scenario,
-            role_set=role_set,
-            send_preparation="shell_http_no_recent_ui_hint",
-            profile_features=metadata["scenarios"]["profile_features"],
-            timer=result,
-            durable_milestones=milestones,
-            model_requests=len(server.paths),
-            mcp_requests=len(mcp_calls),
-            mcp_methods=mcp_methods,
-            state="completed",
-            query_plans=query_plans,
-            native_network=None if network_counter is None else network_counter.report(),
-            statement_coverage=(
-                "leased repository statements; Oracle cursor admission and cleanup "
-                "also observed when the optional driver is installed"
-            ),
-            network_coverage="MCP resolver, connect and receive; socket send remains in remainder",
-            fixture_preflight=(
-                f"catalog {catalog_state}; ordinary worker inventory startup "
-                f"after each byte restoration; concurrent workers {entrypoint == 'queued'}"
-            ),
         )
-
+        raise RuntimeError(
+            "The fixed case did not make its exact provider/MCP request sequence."
+        )
+    result = timer.snapshot(include_timeline=True)
+    if (
+        "provider_request_sent" not in result["markers_ms"]
+        or "turn_completed" not in result["markers_ms"]
+    ):
+        raise RuntimeError("The timer did not observe the requested endpoints.")
+    if metadata.get("engine", "sqlite") == "oracle":
+        milestones, query_plans = ledger(home, after=before, plans=plans)
+    else:
+        with closing(connect_readonly_database(database_path(home))) as connection:
+            # Content-free milestone metadata, keyed by the pre-run event cursor.
+            milestones = [
+                dict(
+                    event_type=row["event_type"],
+                    created_at=row["created_at"],
+                    job_terminal=bool(row["job_terminal"]),
+                )
+                for row in connection.execute(
+                    "SELECT event_type,created_at,CASE WHEN event_type='kernel.job.state_changed' "
+                    "AND json_extract(payload_json,'$.to_state') IN ('completed','failed','cancelled') "
+                    "THEN 1 ELSE 0 END AS job_terminal FROM events WHERE sequence>? ORDER BY sequence",
+                    (before,),
+                )
+            ]
+            query_plans = plans.explain(connection)
+    result["windows"] = timer.windows(milestones)
+    result["tool_cycles"] = timer.tool_cycles(milestones)
+    result["approval_waits"] = timer.approval_waits()
+    return dict(
+        entrypoint="asgi_queued_submission" if entrypoint == "queued" else "asgi_submission",
+        catalog_state=catalog_state,
+        scenario=scenario,
+        role_set=role_set, prompt_ordinal=prompt_ordinal, approval_delay_seconds=approval_delay,
+        timer_mode=timer_mode,
+        send_preparation="shell_http_no_recent_ui_hint",
+        profile_features=metadata["scenarios"]["profile_features"],
+        timer=result,
+        durable_milestones=milestones,
+        model_requests=len(server.paths),
+        mcp_requests=len(mcp_calls),
+        mcp_methods=mcp_methods,
+        state="completed",
+        query_plans=query_plans,
+        native_network=None if network_counter is None else network_counter.report(),
+        statement_coverage=(
+            "leased repository statements; Oracle cursor admission and cleanup "
+            "also observed when the optional driver is installed"
+        ),
+        network_coverage="MCP resolver, connect and receive; socket send remains in remainder",
+        fixture_preflight=(
+            f"catalog {catalog_state}; ordinary worker inventory startup "
+            f"after each byte restoration; concurrent workers {entrypoint == 'queued'}"
+        ),
+    )
 
 def measure(
     root,
@@ -237,6 +262,7 @@ def measure(
     entrypoint="queued",
     catalog_state="fresh",
     role_set="tools",
+    prompts=1, approval_delay=0, timer_mode="full",
 ):
     from branespace.app.runtime.storage.selection import admitted_provider
 
@@ -247,6 +273,7 @@ def measure(
         source_artifact = admitted_provider(engine="sqlite").artifact_digest
         for index in range(samples):
             restored = homes.restore(scale, artifact=artifact)
+            await_catalog_expiry(homes.work, catalog_state)
             child = subprocess.run(
                 [
                     sys.executable,
@@ -262,6 +289,9 @@ def measure(
                     catalog_state,
                     "--role-set",
                     role_set,
+                    "--prompts", str(prompts),
+                    "--approval-delay", str(approval_delay),
+                    "--timer-mode", timer_mode,
                 ],
                 capture_output=True,
                 text=True,
@@ -285,6 +315,19 @@ def measure(
     return results
 
 
+def await_catalog_expiry(work, catalog_state):
+    """Age the immutable OAuth fixture before starting the measured process."""
+    from time import time_ns
+
+    if catalog_state != "restored":
+        return
+    expiry = json.loads((work / "case.json").read_text()).get("catalog_fixture_expires_at_epoch_ms", 0)
+    if type(expiry) is not int or expiry > time_ns() // 1_000_000 + 301_000:
+        raise RuntimeError("Catalog fixture age exceeds its five-minute evidence lifetime.")
+    while (remaining := (expiry + 1 - time_ns() // 1_000_000) / 1000) > 0:
+        sleep(min(remaining, 30))
+
+
 def measure_matrix(root, output):
     """One complete three-home/four-scenario pass; never accept missing samples."""
     from pathlib import Path
@@ -304,8 +347,8 @@ def measure_matrix(root, output):
                     samples=3,
                     scenario=scenario,
                     entrypoint="queued",
-                    catalog_state="restored" if scenario == "routed_mcp" else "fresh",
-                    role_set="full",
+                    catalog_state="restored" if scenario in ("fixed_tools", "routed_mcp") else "fresh",
+                    role_set="full", prompts=2,
                 )
                 matrix[key] = samples
                 (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")

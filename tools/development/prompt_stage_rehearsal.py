@@ -1,4 +1,4 @@
-"""Build restored fixed homes, then time a synthetic prompt through request send.
+"""Restore fixed homes and time synthetic prompts through the final answer.
 
 Seed: python -m tools.development.prompt_stage_rehearsal seed /private/tmp/brane-fixed-homes
 Run:  python -m tools.development.prompt_stage_rehearsal run /private/tmp/brane-fixed-homes --scale large
@@ -22,6 +22,9 @@ def main():
     parser.add_argument("--entrypoint", choices=("queued", "direct"), default="queued")
     parser.add_argument("--catalog-state", choices=("fresh", "restored"), default="fresh")
     parser.add_argument("--role-set", choices=("tools", "full"), default="tools")
+    parser.add_argument("--prompts", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--approval-delay", type=int, choices=(0, 10), default=0)
+    parser.add_argument("--timer-mode", choices=("full", "minimal"), default="full")
     args = parser.parse_args()
     if not 1 <= args.samples <= 4:
         parser.error("Use one to four samples.")
@@ -39,7 +42,9 @@ def main():
     else:
         from tests.support.agents.performance.runner import measure, measure_child
         options = dict(scenario=args.scenario, entrypoint=args.entrypoint,
-                       catalog_state=args.catalog_state, role_set=args.role_set)
+                       catalog_state=args.catalog_state, role_set=args.role_set,
+                       prompts=args.prompts, approval_delay=args.approval_delay,
+                       timer_mode=args.timer_mode)
         result = (measure_child(args.root, **options) if args.action == "child"
                   else measure(args.root, scale=args.scale, samples=args.samples, **options))
     print(json.dumps(result, indent=2, sort_keys=True))
