@@ -6,7 +6,6 @@ import gc
 import json
 import sys
 from collections import OrderedDict
-from dataclasses import replace
 from threading import RLock
 from types import MappingProxyType
 
@@ -22,7 +21,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     ProvidedCapability,
 )
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, detached_value
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     MAX_CAPABILITY_CONTRACT_CATALOG_RECORDS,
     DeclaredCapabilityContractCatalog,
@@ -139,12 +138,14 @@ def _snapshot(records, maximum_records):
 
 
 def _detach(catalog):
-    # Package constructors copy/freeze schema trees. No cached catalog, DTO or
-    # mapping backing is returned, including on the first successful miss.
+    # These records came from the complete kernel factory and remain private.
+    # Detach their validated graph without rerunning package schema freezing.
+    # No cached DTO or mapping backing crosses the caller boundary.
+    packages, references, diagnostics = detached_value((
+        catalog.packages(), catalog.references(), catalog.diagnostics(),
+    ))
     return DeclaredCapabilityContractCatalog(
-        packages=tuple(replace(item) for item in catalog.packages()),
-        references=tuple(replace(item) for item in catalog.references()),
-        diagnostics=tuple(replace(item) for item in catalog.diagnostics()),
+        packages=packages, references=references, diagnostics=diagnostics,
     )
 
 

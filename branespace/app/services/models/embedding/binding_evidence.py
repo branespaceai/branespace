@@ -282,6 +282,20 @@ class _PreparedModelEmbeddingDefinition:
         return cls(static.source_identities, values,
                    capture_validated_metadata(sources), capture_validated_metadata(values))
 
+    def resolve_observed(self, records, plugin_ids, observation):
+        if observation is None:
+            return self.resolve(records, plugin_ids)
+        from branespace.app.services.extensions.runtime.mounted.observations import (
+            RuntimePublicationObservation,
+        )
+
+        if type(observation) is not RuntimePublicationObservation:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        return observation.checked_metadata(
+            self, tuple(records[plugin_id] for plugin_id in plugin_ids),
+            lambda: self.resolve(records, plugin_ids),
+        )
+
     def resolve(self, records, plugin_ids):
         # Initial admission validated complete contracts and their digests. Both
         # input declarations and retained results must still match that graph.
@@ -306,6 +320,7 @@ def _resolve_model_embedding_static_evidence(
     contract_digest: str = MODEL_EMBED_CONTRACT_DIGEST,
     _source_records: tuple[SourcePluginRecord, ...] | None = None,
     _prepared_definition: _PreparedModelEmbeddingDefinition | None = None,
+    _metadata_observation=None,
 ) -> _ModelEmbeddingStaticEvidence:
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
@@ -502,7 +517,7 @@ def _resolve_model_embedding_static_evidence(
     )
     source_records = tuple(source_records_by_id.values())
     definition = (
-        _prepared_definition.resolve(source_records_by_id, plugin_ids)
+        _prepared_definition.resolve_observed(source_records_by_id, plugin_ids, _metadata_observation)
         if type(_prepared_definition) is _PreparedModelEmbeddingDefinition
         else None
     )

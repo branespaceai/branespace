@@ -214,6 +214,7 @@ class RuntimePublicationObservation:
         self._entries = tuple(zip(publications, cursors, changes, strict=True))
         self._thread, self._closed = get_ident(), False
         self._refresh_host_changes = refresh_host_changes
+        self._metadata = {}
         for _, before, observed in self._entries:
             _require_publication_changes(before, observed)
 
@@ -223,6 +224,7 @@ class RuntimePublicationObservation:
         if self._refresh_host_changes is not None:
             changes = self._refresh_host_changes()
             if changes is not None:
+                self._metadata.clear()
                 if type(changes) is not tuple or len(changes) != len(self._entries):
                     raise ValueError("runtime_observation_unavailable")
                 entries = tuple((publication, before, observed)
@@ -231,6 +233,30 @@ class RuntimePublicationObservation:
                 for _, before, observed in entries:
                     _require_publication_changes(before, observed)
                 self._entries = entries
+
+    def checked_metadata(self, owner, inputs, read):
+        """Lend fully checked inert values within this callback-free host stage.
+
+        Entry runs the complete value witness, not an identity test. Reuse is
+        confined to those exact private input graphs until this stage closes;
+        a different input graph or any namespace refresh is checked again.
+        Ordinary effect/disclosure observations always use the full check.
+        """
+        self._require_open()
+        if self._refresh_host_changes is None:
+            return read()
+        key = id(owner), tuple(map(id, inputs))
+        entry = self._metadata.get(key)
+        if entry is None:
+            value = read()
+            self._require_open()
+            self._metadata[key] = owner, inputs, value
+            return value
+        if entry[0] is not owner or any(
+            left is not right for left, right in zip(entry[1], inputs, strict=True)
+        ):
+            raise ValueError("runtime_metadata_owner_changed")
+        return entry[2]
 
     def require_current(self, publication, *, runtime_snapshot, home, plugin_source_roots):
         self._require_open()
@@ -281,6 +307,7 @@ class RuntimePublicationObservation:
     def close(self):
         self._closed = True
         self._entries = ()
+        self._metadata.clear()
 
 
 class _RuntimeNamespaceObservation:

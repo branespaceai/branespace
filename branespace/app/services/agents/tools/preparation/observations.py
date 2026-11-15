@@ -30,6 +30,7 @@ class PreparationObservations:
         self._thread, self._closed, self._stage = get_ident(), False, None
         self._answers = {}
         self._runtime_depth = 0
+        self._runtime_observation = None
         self._read_cancellation = read_cancellation
 
     def require_open(self):
@@ -72,6 +73,14 @@ class PreparationObservations:
         )
 
         self.require_open()
+        existing = self._runtime_observation
+        if existing is not None and all(
+            any(value is entry[0] for entry in existing._entries) for value in publications
+        ):
+            existing._require_open()
+            yield existing
+            existing._require_open()
+            return
         read_cancellation = self._read_cancellation is not None and self._runtime_depth == 0
         if not publications or any(value is None for value in publications):
             if read_cancellation:
@@ -139,6 +148,7 @@ class PreparationObservations:
             observed = RuntimePublicationObservation(publications, cursors,
                 (answer.value,) * len(publications), refresh_host_changes=refresh)
             self._runtime_depth += 1
+            previous, self._runtime_observation = self._runtime_observation, observed
             try:
                 yield observed
                 observed.finish(publish=False)
@@ -147,6 +157,7 @@ class PreparationObservations:
                 raise
             finally:
                 self._runtime_depth -= 1
+                self._runtime_observation = previous
                 observed.close()
 
     @contextmanager

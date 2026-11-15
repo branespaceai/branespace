@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime.loading import queries as runtime_queries
 from branespace.app.services.models.embedding import bindings
@@ -27,6 +28,49 @@ from tests.support.models.embedding_routes import (
 
 
 class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
+    def test_host_stage_checks_definition_once_and_next_boundary_catches_mutation(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.models.embedding import binding_evidence
+        from tests.integration.models.embedding import (
+            test_model_embedding_published_route as published,
+        )
+
+        fixture = published.PublishedEmbeddingRouteTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        _, seal = fixture.resolve()
+        publication = fixture.runtime._publication_metadata
+        owner = PreparationObservations(provider=publication.storage_provider,
+            history=publication.history, require_local=fixture.host_current)
+        with owner, patch.object(binding_evidence, "matches_validated_metadata",
+                wraps=binding_evidence.matches_validated_metadata) as checked:
+            with owner.host_runtime((seal._route._publication,)) as observation:
+                for index in range(3):
+                    with owner.host_runtime((seal._route._publication,)) as nested:
+                        self.assertIs(nested, observation)
+                        bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+                            plugin_source_roots=fixture.roots, runtime_snapshot=fixture.runtime,
+                            seal=seal, runtime_observation=nested,
+                        )
+                    if index == 0:
+                        first_count = checked.call_count
+                        self.assertGreater(first_count, 0)
+                    self.assertEqual(checked.call_count, first_count)
+            self.assertEqual(observation._metadata, {})
+            required = seal._route._static.package.request_schema["required"]
+            original = required._values
+            required._values = (*original, "tampered_after_host_stage")
+            try:
+                with self.assertRaises(bindings.ModelEmbeddingBindingError):
+                    fixture.revalidate(seal)
+                with self.assertRaises(ValueError):
+                    observation.checked_metadata(object(), (), lambda: self.fail("closed stage"))
+            finally:
+                required._values = original
+            fixture.revalidate(seal)
+
     def test_profile_seal_rejects_source_root_set_substitution(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

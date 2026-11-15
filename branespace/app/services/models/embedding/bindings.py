@@ -777,6 +777,7 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         profile_scoped=True,
         _source_records=None if publication is None else sealed_static.source_records,
         _prepared_definition=None if publication is None else route._definition,
+        _metadata_observation=runtime_observation,
     )
     options_resolver = _exact_selected_route_entry(
         runtime_snapshot.model_provider_option_resolvers,

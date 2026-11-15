@@ -100,6 +100,18 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
             self.assert_matches_factory(current)
             self.assertEqual(len(memo._memo), 0)
 
+    def test_private_cache_hit_detaches_without_revalidating_schema_trees(self):
+        from branespace.kernel.services.extensions.plugins import capability_contract_catalog
+
+        current = records()
+        expected = values(memo.declared_contract_catalog(current))
+        with patch.object(capability_contract_catalog, "_freeze_json_object",
+                          side_effect=AssertionError("already validated private schema")):
+            actual = memo.declared_contract_catalog(current)
+        self.assertEqual(values(actual), expected)
+        object.__setattr__(actual.packages()[0].request_schema["required"], "_values", ("changed",))
+        self.assertEqual(values(memo.declared_contract_catalog(current)), expected)
+
     def test_content_witness_preserves_scalar_and_container_types(self):
         values = (
             True,
