@@ -771,6 +771,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_execution.py",
                 "function_tool_preparation.py",
                 "function_tool_run_binding.py",
+                "function_tool_wait.py",
                 "function_tool_web.py",
                 "sequential_runtime.py",
             },
