@@ -28,4 +28,3 @@ class SessionObservationHeadsTests(unittest.TestCase):
                      TOOL_INVOCATION_RESERVED_EVENT, TOOL_INVOCATION_SETTLED_EVENT,
                      TOOL_PROPOSAL_REJECTED_EVENT):
             self.assertIn(kind, kinds)
-

@@ -80,4 +80,3 @@ class ReviewWakeTests(unittest.TestCase):
         self.wake.close()
         self.assertEqual(self.changes._listeners, set())
         self.assertEqual(self.changes._reconciliation_listeners, set())
-
