@@ -7,6 +7,7 @@ proof and exercises fresh canonical membership and namespace gates on each read.
 import os
 import unittest
 from dataclasses import replace
+from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -437,18 +438,19 @@ class PrivateHistoryContract:
             self.assertEqual(self.get().status_code, 503)
 
     def test_changed_object_metadata_rejects_materialized_content(self):
-        inspect = MessageContentReader.inspect_metadata
-        with (
-            patch.object(
-                MessageContentReader,
-                "inspect_metadata",
-                new=lambda reader, value: replace(
-                    inspect(reader, value),
-                    size_bytes=inspect(reader, value).size_bytes + 1,
-                ),
-            ),
-        ):
+        with self.provider.session(readonly=True) as session:
+            content = import_module(type(session.structured_content).__module__)
+        read_result = content.structured_content_read_result
+
+        def changed_metadata(request, **facts):
+            facts["size_bytes"] += 1
+            return read_result(request, **facts)
+
+        # The set reader fetches metadata and bytes together; corrupt that
+        # native result before its unchanged integrity validator consumes it.
+        with patch.object(content, "structured_content_read_result", side_effect=changed_metadata) as read:
             self.assertEqual(self.get().status_code, 503)
+        read.assert_called()
 
     def test_projection_output_substitution_rejected_before_objects(self):
         placeholder = "%s" if hasattr(self.provider, "destination") else "?"

@@ -10,6 +10,39 @@ from tests.support.agents.performance.timer import StageTimer, _duration
 
 
 class PromptStageTimerTests(unittest.TestCase):
+    def test_parallel_cpu_cannot_erase_another_threads_wait(self):
+        from tests.support.agents.performance.timer import _cpu_duration
+
+        rows = [(1, 0, 8, "stage", "stage", ("stage",), 0, 10),
+                (2, 0, 5, "stage", "stage", ("stage",), 0, 10)]
+        self.assertEqual(_cpu_duration(rows), 13)
+        self.assertEqual(_cpu_duration(rows, wall=True), 20)
+        self.assertEqual(_cpu_duration(rows, wall=True) - _cpu_duration(rows), 7)
+
+    def test_waiting_is_not_reported_as_python_computing(self):
+        wall, cpu = [0], [0]
+        def decode():
+            wall[0] += 2_000_000
+            cpu[0] += 2_000_000
+        def stage():
+            wall[0] += 21_000_000
+            cpu[0] += 1_000_000
+            decode()
+        timer = StageTimer(clock=lambda: wall[0], thread_clock=lambda: cpu[0],
+                           process_clock=lambda: cpu[0])
+        timer.watch(stage, kind="stage", label="preparation")
+        timer.watch(decode, kind="decode", label="json_decode")
+        with timer:
+            timer.mark("request_received")
+            stage()
+            timer.mark("provider_request_sent")
+        result = timer.snapshot()
+        row = next(row for row in result["stages"] if row["stage"] == "preparation")
+        self.assertEqual((row["wall_ms"], row["computing_ms"], row["waiting_ms"]), (23, 3, 20))
+        self.assertEqual((row["remainder_computing_ms"], row["remainder_waiting_ms"]), (1, 20))
+        self.assertEqual(result["markers_computing_ms"]["provider_request_sent"], 3)
+        self.assertEqual(sum(row["computing_ms"] for row in timer.windows([])), 3)
+
     def test_shared_driver_wrapper_is_observed_without_calling_its_documentation_function(self):
         from functools import wraps
 
@@ -360,16 +393,21 @@ class CompleteMatrixBudgetTests(unittest.TestCase):
             self.assertTrue(any(item.startswith(scenario + " scaling:") for item in failures))
 
     def test_scenario_caps_are_at_least_as_strict_as_the_routed_reduction(self):
-        from tests.support.agents.performance.budgets import SCENARIOS
+        from tests.support.agents.performance.budgets import SCENARIOS, SHORT_SEND_MS
 
         baseline = {
             "fixed_basic": (3585, 25282, 1048, 2731.671),
             "fixed_tools": (6357, 57614, 1050, 5044.298),
             "routed_plain": (5877, 41843, 1869, 4151.877),
         }
-        ratios = (1000 / 11651, 8000 / 90243, 200 / 2725, 1500 / 7160)
+        ratios = (1000 / 11651, 8000 / 90243, 200 / 2725)
         for scenario, before in baseline.items():
             for name, previous, ratio in zip(
-                ("executions", "rows", "events", "local_send_ms"), before, ratios, strict=True
+                ("executions", "rows", "events"), before[:3], ratios, strict=True
             ):
                 self.assertLessEqual(SCENARIOS[scenario][name] / previous, ratio)
+        # The later staged instruction explicitly replaces time limits only.
+        self.assertEqual({key: row["local_send_ms"] for key, row in SCENARIOS.items()},
+            dict(fixed_basic=1000, routed_plain=1500, fixed_tools=2000, routed_mcp=2500))
+        self.assertEqual(SHORT_SEND_MS,
+            dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000))

@@ -126,7 +126,8 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
             with patch("time.time_ns", return_value=future):
                 self.assertEqual(get(profile_path), initial_profile)
                 unavailable = client.get(f.path, params=f.query)
-                self.assertEqual(unavailable.status_code, 503, unavailable.text)
+                self.assertEqual(unavailable.status_code, 409, unavailable.text)
+                self.assertEqual(unavailable.json(), {"detail": "profile_catalog_expired"})
                 self.assertEqual(f.f.harness.events.list_events(), initial_events)
 
                 current_authority = get(source_path + "/catalog-authority", connection_query)

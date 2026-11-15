@@ -84,7 +84,8 @@ class ResourceOwnershipEvidenceContract:
             ):
                 self.assertIsNone(session.local_identity.read())
                 self.assertIsNone(session.local_identity.read())
-                self.assertEqual(load.call_count, 2)
+                # An unchanged writer retains raw identity facts across visits.
+                self.assertEqual(load.call_count, 1)
                 identity = initialize_local_identity_in_session(session, scope=scope)
                 self.assertEqual(session.local_identity.read(), identity)
                 session.transactions.accept_phase_owned_writes(scope)

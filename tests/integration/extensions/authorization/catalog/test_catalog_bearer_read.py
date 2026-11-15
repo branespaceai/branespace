@@ -126,12 +126,15 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(len(requests), 1)
-        self.assertEqual(len(callback_joins), 10)
+        # Custody creation; release pre/post; vault read pre/post; raw response
+        # pre/post; normalized response pre/post. The former extra read at
+        # _read_bearer entry duplicated the vault's immediately following fence.
+        self.assertEqual(len(callback_joins), 9)
         self.assertEqual([len(items) for items in callback_joins], [1] * len(callback_joins))
         self.assertEqual(len({items[0] for items in callback_joins}), 1)
-        self.assertEqual([len(items) for items in callback_connections], [1] * 10)
-        self.assertEqual(len({id(items[0]) for items in callback_connections}), 10)
-        self.assertEqual(callback_sessions, [(True,)] * 10)
+        self.assertEqual([len(items) for items in callback_connections], [1] * 9)
+        self.assertEqual(len({id(items[0]) for items in callback_connections}), 9)
+        self.assertEqual(callback_sessions, [(True,)] * 9)
         self.assert_readers_closed(connections)
         self.f.check_use()
 

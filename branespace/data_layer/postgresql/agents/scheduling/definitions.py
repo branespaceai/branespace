@@ -2,6 +2,7 @@
 
 import json
 
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.scheduling.definitions import ScheduleMetadata
 from branespace.kernel.domain.agents.scheduling.records import (
     SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
@@ -12,8 +13,9 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 class ScheduleDefinitions:
-    def __init__(self, connection, content, commands):
+    def __init__(self, connection, content, commands, transactions):
         self._connection, self._content, self._commands = connection, content, commands
+        self._transactions = transactions
 
     @staticmethod
     def parse(raw):
@@ -49,7 +51,8 @@ class ScheduleDefinitions:
             metadata.monthday,
             metadata.once_at or None,
         )
-        self._insert(values)
+        with repository_write(self, scope):
+            self._insert(values)
 
     def _metadata(self, fields):
         fields["once_at"] = fields["once_at"] or ""
@@ -98,7 +101,8 @@ class ScheduleDefinitions:
         if self._commands is None:
             raise ScheduleConflict("Schedule command custody is unavailable.")
         if self._fields(identity) is None:
-            self._commands.discard_fields(identity, scope=scope)
+            with repository_write(self, scope):
+                self._commands.discard_fields(identity, scope=scope)
         self.capture(identity, *self.parse(self._raw(definition)), scope=scope)
 
     def _fields(self, object_id):

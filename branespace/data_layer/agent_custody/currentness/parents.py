@@ -3,6 +3,7 @@
 from contextlib import closing
 from importlib import import_module
 
+from branespace.data_layer.transactions.phase import StorageObservationPhase, read_observed_record
 from branespace.data_layer.transactions.query_parts import cursor_records, statement
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunMovePrefixSummary
@@ -107,11 +108,19 @@ def acquire_invocation_parents(session, request, *, dialect):
 
 def _acquire_parents(session, request, *, dialect, include_moves):
     session.require_coherent_read()
-    bound = request.prefix_read_limit + 4 if include_moves else 3
-    query, parameters = statement(
-        _parts(request, dialect, include_moves=include_moves), dialect=dialect, maximum_rows=bound,
-    )
-    records = _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+    def acquire():
+        bound = request.prefix_read_limit + 4 if include_moves else 3
+        query, parameters = statement(
+            _parts(request, dialect, include_moves=include_moves), dialect=dialect, maximum_rows=bound,
+        )
+        return _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+    # Closed model-start fragments have their own native witness and read
+    # contract. Only an ordinary admitted phase owns this observation cache.
+    records = (read_observed_record(session.runtime, participant="runtime", key=(
+        "parent_facts", dialect, include_moves, request.job_id, request.run_id,
+        request.delegation_id, request.prefix_read_limit if include_moves else None,
+    ), read=acquire) if type(session.transactions._storage_phase) is StorageObservationPhase
+        else acquire())
     return decode_parents(records, request, dialect=dialect, include_moves=include_moves)
 
 

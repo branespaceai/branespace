@@ -142,8 +142,11 @@ class ResourceObservationQueryTests(unittest.TestCase):
                         "resource_connection_type",
                         "resource_invocation",
                         "resource_binding",
-                    },
+                    } | ({"closed_maximum_rows"} if dialect == "oracle" else set()),
                 )
+                if dialect == "oracle":
+                    self.assertEqual(parameters["closed_maximum_rows"], queries.MAX_PHASE_ROWS + 1)
+                    self.assertIn("FETCH FIRST :closed_maximum_rows ROWS ONLY", sql)
                 self.assertIn("resource_default", sql)
                 self.assertIn("resource_direct", sql)
                 self.assertIn("resource_recipient", sql)

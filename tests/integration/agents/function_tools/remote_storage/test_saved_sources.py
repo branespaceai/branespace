@@ -247,7 +247,7 @@ class SavedSourceContract(RemoteExecutionFixture):
         self.assertEqual(custom_calls, [observed.selection, observed.selection])
         self.assertEqual(len(calls), 2)
 
-    def test_supplied_source_readonly_owner_retains_independent_namespace(self):
+    def test_supplied_source_readonly_owner_reads_fresh_namespace_in_owned_snapshot(self):
         self.arrange_profile()
         (tool,) = self.profile.remote_tools
         generation = tool._route._runtime_snapshot
@@ -262,11 +262,26 @@ class SavedSourceContract(RemoteExecutionFixture):
                 home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted,
                 runtime=generation, storage_session=storage,
             ) as inputs,
-            patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read,
+            patch.object(type(reader), "read", side_effect=AssertionError("Independent namespace")),
         ):
-            observed = self.supplied_source(tool, storage, None, inputs)
+            calls = []
+            code = storage.preparation_changes.read.__func__.__code__
+
+            def observe(frame, event, result):
+                if event == "call" and frame.f_code is code:
+                    calls.append((frame.f_locals["cursor"], frame.f_locals["runtime_only"],
+                                  frame.f_locals["scope"]))
+
+            previous = sys.getprofile()
+            try:
+                sys.setprofile(observe)
+                observed = self.supplied_source(tool, storage, None, inputs)
+            finally:
+                sys.setprofile(previous)
+            self.assertEqual(calls, [(generation._publication_metadata.cursor, True, None)])
         self.assertEqual(observed.selection.connection_id, self.connection.connection_id)
-        self.assertEqual(read.call_count, 1)
+        with self.assertRaises(TransactionScopeError):
+            storage.require_coherent_read()
 
     def test_supplied_source_self_restoring_materializer_keeps_independent_namespace(self):
         self.arrange_profile()
@@ -773,13 +788,15 @@ class SQLitePublicContextFallbackTests(RemoteExecutionFixture, unittest.TestCase
         self.metadata_probe = {"fault": fault, "acquired": acquired, "applied": applied,
                                "ordinary_calls": len(ordinary), "state": result.state}
         self.assertEqual(len(seen), 1)
-        self.assertEqual(applied, [True] * 4 if fault is None else [False] if fault == "cold" else [])
+        # Logical discovery reuses its earlier facts; preparation, compaction
+        # and release still acquire fresh public-source authority separately.
+        self.assertEqual(applied, [True] * 3 if fault is None else [False] if fault == "cold" else [])
         if fault is None or fault == "static":
-            self.assertEqual(acquired, [False] * 4 if fault is None else [])
+            self.assertEqual(acquired, [False] * 3 if fault is None else [])
             self.assertEqual(result.state, "succeeded", result.reason_code)
             self.assertEqual(len(self.source.requests()), 2)
         elif fault in ("unsupported", "cold"):
-            self.assertEqual(acquired, [True] * 4 if fault == "unsupported" else [False])
+            self.assertEqual(acquired, [True] * 3 if fault == "unsupported" else [False])
             self.assertGreaterEqual(len(ordinary) if fault == "unsupported" else len(clocks), 1)
             self.assertEqual(result.state, "succeeded", result.reason_code)
             self.assertEqual(len(self.source.requests()), 2)

@@ -97,15 +97,16 @@ class InvocationDiagnosticsTests(unittest.TestCase):
         scope = _OperationScope(authority_guard=failed_guard)
         calls = []
         callback = scope.register(calls.append, unavailable_message="test scope unavailable")
+        # Binding scope refuses access; invocation diagnostics belong to the
+        # pre-handler owner, covered by the preceding test (ADR-112).
         with (
-            self.assertLogs(_LOGGER, level="WARNING") as logs,
+            self.assertNoLogs(level="WARNING"),
             self.assertRaises(RuntimeConnectionResolutionError) as caught,
         ):
             callback("private payload")
         self.assertEqual(str(caught.exception), "test scope unavailable")
         self.assertIsNone(caught.exception.__cause__)
         self.assertEqual(calls, [])
-        self.assertIn("phase=operation_authority", logs.output[0])
-        self.assertIn("exception_families=ValueError", logs.output[1])
-        self.assertNotIn(_PRIVATE, repr([record.__dict__ for record in logs.records]))
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn(_PRIVATE, str(caught.exception))
         scope.invalidate()

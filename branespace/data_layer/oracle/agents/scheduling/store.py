@@ -21,6 +21,7 @@ from branespace.data_layer.oracle.database.statements import (
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.scheduling.contract import utc_time
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
@@ -65,7 +66,7 @@ class OracleScheduleStore:
                 require_readable=require_readable,
             )
         )
-        self._definitions = ScheduleDefinitions(connection, content, commands)
+        self._definitions = ScheduleDefinitions(connection, content, commands, transactions)
         self.events = OracleEventStore(connection, transactions)
         self._references = ScheduledReferences(connection, self.events)
         self._branes = OracleBraneStore(connection, transactions)
@@ -180,8 +181,9 @@ class OracleScheduleStore:
         if len(content) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
         metadata, command = self._definitions.parse(content)
-        if previous is None:
-            self._create_brane(schedule_id, "schedule")
+        with repository_write(self, scope):
+            if previous is None:
+                self._create_brane(schedule_id, "schedule")
         stored = self._content.publish(
             brane_id=schedule_id,
             schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
@@ -205,25 +207,27 @@ class OracleScheduleStore:
             else previous.conversation_id,
         )
         require_schedule_transition(value, previous)
-        return self._write(value, previous, self.definition(definition_id))
+        with repository_write(self, scope):
+            return self._write(value, previous, self.definition(definition_id))
 
     def _define(self, schedule_id, content_object_id, *, scope):
         self._writer(scope)
         identity(schedule_id)
         ObjectId(content_object_id)
         value = dict(schedule_id=schedule_id, content_object_id=content_object_id)
-        event = self.events.append(
-            event_type=SOURCE + ".definition",
-            actor_id="local.node.operator",
-            source=SOURCE,
-            payload=value,
-        )
-        native_execute(
-            self._connection,
-            "INSERT INTO scheduled_task_definitions VALUES (:1, :2, :3)",
-            (event.id, schedule_id, content_object_id),
-        )
-        return event.id
+        with repository_write(self, scope):
+            event = self.events.append(
+                event_type=SOURCE + ".definition",
+                actor_id="local.node.operator",
+                source=SOURCE,
+                payload=value,
+            )
+            native_execute(
+                self._connection,
+                "INSERT INTO scheduled_task_definitions VALUES (:1, :2, :3)",
+                (event.id, schedule_id, content_object_id),
+            )
+            return event.id
 
     def _get(self, value_id, cls, table, key, kind):
         identity(value_id)
@@ -444,11 +448,13 @@ class OracleScheduleStore:
             raise ScheduleConflict("Review and resume this restored task before starting new work.")
         if is_schedule and definition["schedule_id"] != value_id:
             raise ScheduleConflict("Schedule definition belongs to another task.")
-        if previous is None:
-            if is_schedule:
-                raise ScheduleConflict("A new schedule requires its retained definition.")
-            self._create_brane(value_id, kind)
-        return self._write(value, previous, definition)
+        with repository_write(self, scope):
+            if previous is None:
+                if is_schedule:
+                    raise ScheduleConflict("A new schedule requires its retained definition.")
+                self._create_brane(value_id, kind)
+        with repository_write(self, scope):
+            return self._write(value, previous, definition)
 
     def _create_brane(self, value_id, kind):
         brane_type = "core.scheduled." + kind + ".v1"
@@ -586,20 +592,22 @@ class OracleScheduleStore:
         self._writer(scope)
         if any(value.session_id == session_id for value in self.occurrences(active=True)):
             raise ScheduledConversationBusy("A scheduled occurrence still owns this conversation.")
-        self._references.retire(session_id, deletion_event_id)
+        with repository_write(self, scope):
+            self._references.retire(session_id, deletion_event_id)
 
     def rebuild(self, *, scope=None):
         self._writer(scope)
         with self._transactions.savepoint():
-            for table in (
-                "scheduled_occurrences",
-                "scheduled_tasks",
-                "scheduled_task_definitions",
-                "scheduled_definition_metadata",
-                "scheduled_turn_refs",
-                "scheduled_conversation_refs",
-            ):
-                native_execute(self._connection, "DELETE FROM " + table)
+            with repository_write(self, scope):
+                for table in (
+                    "scheduled_occurrences",
+                    "scheduled_tasks",
+                    "scheduled_task_definitions",
+                    "scheduled_definition_metadata",
+                    "scheduled_turn_refs",
+                    "scheduled_conversation_refs",
+                ):
+                    native_execute(self._connection, "DELETE FROM " + table)
             with closing(
                 iter_rows(
                     self._connection,
@@ -620,11 +628,12 @@ class OracleScheduleStore:
                         identity(value["schedule_id"])
                         ObjectId(value["content_object_id"])
                         self._definitions.rebuild(value, scope=scope)
-                        insert(
-                            self._connection,
-                            "scheduled_task_definitions",
-                            {"definition_id": event.id} | value,
-                        )
+                        with repository_write(self, scope):
+                            insert(
+                                self._connection,
+                                "scheduled_task_definitions",
+                                {"definition_id": event.id} | value,
+                            )
                     else:
                         cls = Schedule if kind == "schedule" else Occurrence
                         current = cls(**value)
@@ -643,7 +652,8 @@ class OracleScheduleStore:
                             )
                         )
                         require_schedule_transition(current, previous)
-                        self._project(current, event.id)
+                        with repository_write(self, scope):
+                            self._project(current, event.id)
             for table, key, read in (
                 ("scheduled_tasks", "schedule_id", self.get),
                 ("scheduled_occurrences", "occurrence_id", self.occurrence),

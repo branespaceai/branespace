@@ -78,6 +78,7 @@ class ContentPublicationDeletionTests(unittest.TestCase):
                     original=original,
                     transaction=transaction,
                     text_blocks=text_blocks,
+                    **options,
                 ):
                     nonlocal deleted
                     if not deleted:
@@ -95,7 +96,7 @@ class ContentPublicationDeletionTests(unittest.TestCase):
                         # A caller's mutable request must not change the bytes
                         # already captured by the acceptance digest.
                         text_blocks[:] = ["changed while waiting for the writer"]
-                    with transaction(manager) as scope:
+                    with transaction(manager, **options) as scope:
                         yield scope
 
                 with patch.object(SQLiteUnitOfWork, "transaction", delete_before_publisher_lock):

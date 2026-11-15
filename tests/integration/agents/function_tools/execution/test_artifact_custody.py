@@ -396,8 +396,8 @@ class RunArtifactCustodyTests(unittest.TestCase):
         transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost_ack(manager):
-            with transaction(manager) as scope:
+        def lost_ack(manager, **options):
+            with transaction(manager, **options) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected")
 
@@ -423,8 +423,8 @@ class RunArtifactCustodyTests(unittest.TestCase):
         transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost_ack(manager):
-            with transaction(manager) as scope:
+        def lost_ack(manager, **options):
+            with transaction(manager, **options) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected disclosure acknowledgement loss")
 
@@ -475,7 +475,11 @@ class DynamicArtifactModelTests(unittest.TestCase):
             reopen = test_profile.SQLiteProfileTests.reopen
 
             def setUp(self):
-                SelectedContextualContract.setup_contextual(self, test_profile.SQLiteProfileTests.setUp)
+                # This text-only worker fixture has no conversation resolver;
+                # keep the contextual contract but request only its base text.
+                SelectedContextualContract.setup_contextual(
+                    self, lambda owner: owner.setup_worker(test_profile.SQLiteProfileTests.setUp)
+                )
                 self.arrange()
 
         harness = ArtifactWorkerFixture()

@@ -215,6 +215,8 @@ class AgentSessionWorker:
         loop = self._event_loop
         if not self._stopping and loop is not None and loop.is_running():
             loop.call_soon_threadsafe(self._wake.set)
+            if self._work_poll is not None:
+                self._work_poll.wake()
 
     async def _run_consumers(self) -> None:
         # Do not cancel sibling consumers when one fails: their provider effects
@@ -262,28 +264,34 @@ class AgentSessionWorker:
             notified = self._wake.is_set()
             self._wake.clear()
             claimed = None
+            failed = False
             self._active_claims += 1
             try:
-                with suppress(AgentSessionUnavailable, CoreStorageUnavailable):
+                try:
                     claimed = await asyncio.to_thread(
                         self._poll_next_turn,
                         notified=notified,
                     )
+                except (AgentSessionUnavailable, CoreStorageUnavailable):
+                    failed = True
             except BaseException:
                 self._active_claims -= 1
                 raise
             if claimed is None:
                 self._active_claims -= 1
-                # Keep polling custody while idle; a wake or the existing
-                # reconciliation interval admits the next queue observation.
-                await self._wait_for_work()
+                # The shared subscription already waits for a commit or its
+                # reconciliation. Back off only after a failed claim/read.
+                if failed or self._work_poll is None:
+                    await self._wait_for_work()
             return claimed
 
     def _poll_next_turn(self, *, notified=False):
         if self._work_poll is None:
             return self._service.poll_next_turn(generation_id=self._generation_id)
-        if not notified and not self._queue_may_have_work and not self._work_poll.read().queued_turns:
-            return None
+        if not notified and not self._queue_may_have_work:
+            observed = self._work_poll.read()
+            if observed is not None and not observed.queued_turns:
+                return None
         if self._shutdown_started:
             return None
         try:

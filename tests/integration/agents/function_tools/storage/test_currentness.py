@@ -136,6 +136,40 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
             execution_facts=self.prepared.execution_facts,
         )
 
+    def assert_grant_phase_reads(self, request, *, provider):
+        from dataclasses import asdict
+
+        from branespace.data_layer.transactions import admission_rows, fact_readers
+
+        # Retained grant and identity readers need an admitted shared owner;
+        # standalone providers keep their original fresh scalar reads.
+        storage = RunStorage(provider, self.history)
+        self.addCleanup(storage.close)
+        for factory in (storage.read, storage.write):
+            with factory("fixture_grant_phase") as phase:
+                store = phase.session.scoped_permissions
+                self.assertIsNotNone(getattr(store, "_retained_fact_binding", None))
+                with (
+                    patch.object(admission_rows, "_acquire_current_grant_set",
+                                 wraps=admission_rows._acquire_current_grant_set) as batch,
+                    patch.object(fact_readers, "_acquire_retained_grant",
+                                 wraps=fact_readers._acquire_retained_grant) as scalar,
+                ):
+                    expected = store.get_current_set_with_event_revisions(grants=request.grants)
+                    first = store.get_current_with_event_revision(**asdict(request.grants[0]))
+                    identity = phase.session.local_identity.read()
+                    native = phase.session.transactions._storage_phase
+                    checkpoint = native.checkpoint(native.scope)
+                    native.require_unchanged(native.scope, checkpoint)
+                    self.assertEqual(store.get_current_set_with_event_revisions(grants=request.grants), expected)
+                    self.assertEqual(store.get_current_with_event_revision(**asdict(request.grants[0])), first)
+                    with patch.object(fact_readers, "_acquire_retained_identity",
+                                      side_effect=AssertionError("repeated same-phase identity")):
+                        self.assertEqual(phase.session.local_identity.read(), identity)
+                    self.assertEqual(expected, (first,))
+                    self.assertEqual(batch.call_count, 1)
+                    self.assertEqual(scalar.call_count, 1)
+
     def current_boundary(self, scope, selected, *, phase):
         return self.outer.read_current_boundary(scope, selected, phase=phase)
 

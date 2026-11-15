@@ -17,6 +17,7 @@ class PromptOracleContainerTests(unittest.TestCase):
         )
         self.actual = dict(
             id="fixture-container",
+            name="/brane-prompt-tests-fixture-nonc",
             image="image",
             mounts=[],
             labels={"ai.branespace.disposable-prompt-tests": "fixture-nonce"},
@@ -29,6 +30,7 @@ class PromptOracleContainerTests(unittest.TestCase):
     def test_foreign_container_or_mount_or_binding_is_rejected(self):
         for change in (
             {"id": "other"},
+            {"name": "/oracle26ai"},
             {"labels": {}},
             {"image": "other"},
             {"mounts": [{"Type": "bind", "Source": "/home"}]},
@@ -52,12 +54,26 @@ class PromptOracleContainerTests(unittest.TestCase):
             ) as run,
         ):
             self.assertEqual(oracle.run_tests("owned", ["fixture.test"]), 1)
-            self.assertEqual(run.call_args.kwargs["timeout"], 2400)
+            self.assertEqual(run.call_args.kwargs["timeout"], 5400)
             self.assertEqual(run.call_args.kwargs["env"], {"fixture": "owned"})
             self.assertIn("-v", run.call_args.args[0])
-            run.side_effect = subprocess.TimeoutExpired("fixture", 2400)
-            with self.assertRaisesRegex(RuntimeError, "40-minute bound"):
+            run.side_effect = subprocess.TimeoutExpired("fixture", 5400)
+            with self.assertRaisesRegex(RuntimeError, "90-minute bound"):
                 oracle.run_tests("owned", ["fixture.test"])
+
+    def test_cleanup_removes_only_the_verified_owned_name(self):
+        from unittest.mock import patch
+
+        from tests.support.agents.performance import oracle
+
+        with (
+            patch.object(oracle, "inspect_owned", return_value={
+                "container_id": "id", "container_name": "brane-prompt-tests-fixture",
+            }),
+            patch.object(oracle, "_docker") as docker,
+        ):
+            oracle.stop("owned")
+        docker.assert_called_once_with("rm", "--force", "--volumes", "brane-prompt-tests-fixture")
 
     def test_runner_refuses_foreign_target_before_spawning_child(self):
         from unittest.mock import patch
@@ -71,6 +87,25 @@ class PromptOracleContainerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "foreign"):
                 oracle.run_tests("foreign", ["fixture.test"])
             run.assert_not_called()
+
+
+class PromptOracleNetworkTests(unittest.TestCase):
+    def test_native_counts_subtract_observer_and_refuse_missing_or_reset_windows(self):
+        from unittest.mock import Mock
+
+        from tests.support.agents.performance.oracle import NetworkRoundTrips
+
+        counter = NetworkRoundTrips("owned")
+        with self.assertRaises(RuntimeError):
+            counter.report()
+        counter._counts = Mock(side_effect=((100, 4), (151, 5), (20, 6)))
+        counter.begin()
+        counter.finish()
+        self.assertEqual(counter.report()["round_trips_upper_bound"], 50)
+        self.assertEqual(counter.report()["observer_round_trips"], 1)
+        counter.finish()
+        with self.assertRaises(RuntimeError):
+            counter.report()
 
 
 class PromptOracleSnapshotTests(unittest.TestCase):
@@ -102,14 +137,14 @@ class PromptOracleSnapshotTests(unittest.TestCase):
                 patch.object(oracle_homes, "sample_counts", return_value={"local_send_ms": 10}),
                 patch.object(oracle_homes.subprocess, "run", side_effect=[
                     subprocess.TimeoutExpired("fixture", 180, output=b"bounded diagnostic"),
-                    *(SimpleNamespace(returncode=0, stdout="{}") for _ in range(8)),
+                    *(SimpleNamespace(returncode=0, stdout="{}") for _ in range(5)),
                 ]) as run,
             ):
                 result = oracle_homes.measure_matrix(root, "owned", root / "missing", root / "output")
-            self.assertEqual(run.call_count, 9)
-            self.assertEqual(len(result["failures"]), 3)
+            self.assertEqual(run.call_count, 6)
+            self.assertEqual(len(result["failures"]), 2)
             self.assertIn("180-second bound", result["failures"][0])
-            self.assertEqual(result["measured"]["large-fixed_basic"]["maximum_ms"], None)
+            self.assertEqual(result["measured"]["short-fixed_basic"]["maximum_ms"], None)
             self.assertEqual((root / "output/small-fixed_basic-0.log").read_text(), "bounded diagnostic")
 
     def test_restore_is_offline_and_checks_the_owned_snapshot_before_copy(self):
@@ -158,3 +193,8 @@ class PromptOracleSnapshotTests(unittest.TestCase):
         with patch.object(oracle_homes, "_sql") as sql, self.assertRaises(ValueError):
             oracle_homes.snapshot("owned", "../home", restore=True)
         sql.assert_not_called()
+        for artifact in ("../home", "A" * 64, 123, "f" * 63):
+            with self.subTest(artifact=artifact), patch.object(oracle_homes, "_sql") as sql:
+                with self.assertRaises(ValueError):
+                    oracle_homes.snapshot("owned", "small", artifact=artifact)
+                sql.assert_not_called()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -90,13 +91,29 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
             if expire_after_cleanup:
                 expired = True
 
+        @contextmanager
+        def observe_read():
+            # A wrapper would change the exact materializer identity and select
+            # its independent-read path. Observe the real method without replacing it.
+            monitor = sys.monitoring
+            observer = next(number for number in (2, 3, 4) if monitor.get_tool(number) is None)
+            monitor.use_tool_id(observer, "profile-currentness-test")
+            read = Mock()
+            try:
+                monitor.register_callback(observer, monitor.events.PY_START,
+                                          lambda code, offset: read())
+                monitor.set_local_events(observer, f.catalog._saved_binding_observation_at.__func__.__code__,
+                                         monitor.events.PY_START)
+                yield read
+            finally:
+                monitor.free_tool_id(observer)
+
         before = f.harness.events.list_events()
         with (
             patch.object(type(native), "phase_session", phase),
             patch.object(saved_observations.time, "time_ns",
                          lambda: wall_time() + (600_000_000_000 if expired else 0)),
-            patch.object(f.catalog, "_saved_binding_observation_at",
-                         wraps=f.catalog._saved_binding_observation_at) as read,
+            observe_read() as read,
             patch("socket.getaddrinfo", side_effect=AssertionError("Currentness used DNS")),
         ):
             profile.require_current()
@@ -559,6 +576,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             ),
             image_generation=None,
             web_search=None,
+            _host_tool_services=(),
             remote_tools=(),
             _manifests=tuple(SimpleNamespace(plugin_id=identity) for identity in provider_ids),
             agent=SimpleNamespace(generation=object()),

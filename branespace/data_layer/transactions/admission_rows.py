@@ -57,14 +57,6 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
     """
     from dataclasses import asdict
 
-    from branespace.data_layer.transactions.fact_readers import (
-        _authority_rename,
-        _snapshot_bound,
-        decode_heads,
-        grant_value,
-        installed_fact_components,
-    )
-    from branespace.data_layer.transactions.query_parts import statement
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
     if (
@@ -84,6 +76,30 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
     supplied = grant_set_inputs(store, grants, dialect=dialect)
     if supplied is not NotImplemented:
         return supplied
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        read_observed_record,
+    )
+
+    def acquire():
+        return _acquire_current_grant_set(store, grants, dialect=dialect)
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if type(phase) is StorageObservationPhase:
+        return read_observed_record(store, participant="scoped_permissions",
+                                    key=("current_grant_set", dialect, grants), read=acquire)
+    return acquire()
+
+
+def _acquire_current_grant_set(store, grants, *, dialect):
+    from branespace.data_layer.transactions.fact_readers import (
+        _authority_rename,
+        _snapshot_bound,
+        decode_heads,
+        grant_value,
+        installed_fact_components,
+    )
+    from branespace.data_layer.transactions.query_parts import statement
     binding = _snapshot_bound(store)
     scope, components = (None, installed_fact_components(dialect)) if binding is None else binding
     if components.dialect != dialect:

@@ -624,16 +624,22 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             ),
             patch.object(live_owner_registry, "Timer", timers),
             tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
+            _arranged_live_bound(Path(temporary) / "unrelated") as unrelated,
+            _arranged_live_bound(Path(temporary) / "selected") as arranged,
         ):
+            def owned_timers():
+                return tuple(timer for timer in timers.timers
+                             if timer.args[0][0] == arranged.base.app_home.resolve())
+
+            self.assertNotEqual(unrelated.base.app_home, arranged.base.app_home)
             original = arranged.prepared.challenge
-            first_timer = timers.timers[0]
+            (first_timer,) = owned_timers()
             expiry = _parse_timestamp(original.payload["expires_at"])
             clock.value = expiry - timedelta(seconds=10)
             _fire_timer_in_worker(first_timer)
             self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
-            self.assertEqual(len(timers.timers), 2)
-            rearmed = timers.timers[1]
+            self.assertEqual(len(owned_timers()), 2)
+            rearmed = owned_timers()[1]
             self.assertEqual(rearmed.interval, 10.0)
 
             replacement = _sequential_replacement(original)
@@ -656,7 +662,8 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 owner=successor,
                 utc_clock=clock,
             )
-            successor_timer = timers.timers[2]
+            self.assertEqual(len(owned_timers()), 3)
+            successor_timer = owned_timers()[2]
             self.assertTrue(rearmed.cancelled)
 
             _fire_timer_in_worker(rearmed, despite_cancellation=True)

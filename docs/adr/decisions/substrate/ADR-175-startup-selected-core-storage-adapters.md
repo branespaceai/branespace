@@ -5,8 +5,9 @@ Date: 2026-10-05
 ## Status
 
 Accepted
-With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment
-uses this same canonical writer and current-boundary discipline on all engines.
+Owner-approved 2026-11-15: unchanged native checkpoints retain writer-local raw facts instead of discarding them at every checkpoint, avoiding repeated acquisition.
+Facts end with their writer; mutations retire them and effect/disclosure checks still read current facts.
+With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment uses this same canonical writer and current-boundary discipline on all engines.
 
 Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-071/159/160/161/162: bounded preparation-owned observations and commit signals replace repeated host-only freshness acquisitions. Effect/disclosure admission and maintenance barriers stay fresh; the bounded policy below supersedes the unconditional fresh-dependency requirement only for those host-only observations.
 
@@ -231,7 +232,7 @@ stage's own observation, never answered from memory.
 Dependency versions are captured before the read opens. Publication and reuse require unchanged versions and no overlapping writer.
 Writers invalidate before mutation and fence publication through commit/rollback settlement; an intervening read cannot publish a
 precommit answer afterward. Versions only increase, even when postcommit publication reorders. Undeclared mutations and unknown outcomes
-invalidate all observations. Nothing read inside an open writer is retained. The selected storage change clock reconciles other
+invalidate all observations. Writer-local raw facts may cross unchanged native checkpoints, but never enter cross-stage preparation reuse or outlive their writer. The selected storage change clock reconciles other
 processes; it is not a per-dependency version. A signal carries no facts or authority.
 
 One shared reconciliation observes current work and change facts at most once per ten seconds in the absence of signals. Successful

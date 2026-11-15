@@ -72,11 +72,49 @@ def summary_membership_and_growth(case):
         for value in (1, None, "true"):
             with case.assertRaises(ValueError):
                 read(**values, prefer_summary_candidates=value)
+    legacy_and_modern_candidates(case, all_candidates[0], publication, values)
     with patch.object(
         readback, "_read_generation_in_session", wraps=readback._read_generation_in_session
     ) as reads:
         case.assertEqual(case._reusable_summary()[0], (summary,))
         case.assertEqual(reads.call_count, 1 if optimized else 13)
+
+
+def legacy_and_modern_candidates(case, start, publication, selectors):
+    """Candidate metadata distinguishes old full units from modern change records."""
+    class RolledBack(Exception):
+        pass
+    with case.assertRaises(RolledBack), case.provider.session() as session, session.transaction():
+        expected, omitted = set(), set()
+        for changes, source, candidate in (
+            ({}, publication.source, False),
+            ({"record": {}}, publication.source, True),
+            ({"record": {}, "has_summary_units": None}, publication.source, True),
+            ({"record": {}, "has_summary_units": "false"}, publication.source, True),
+            ({"record": {}, "has_summary_units": True}, publication.source, True),
+            ({}, "foreign.source", True),
+        ):
+            operation_id = str(uuid4())
+            session.events.append(event_type=start.event_type, actor_id=start.actor_id,
+                source=start.source, payload=dict(start.payload) | {"operation_id": operation_id})
+            payload = {key: value for key, value in publication.payload.items()
+                       if key not in {"record", "has_summary_units"}}
+            payload.update(changes, operation_id=operation_id, generation_id=str(uuid4()))
+            session.events.append(event_type=publication.event_type, actor_id=publication.actor_id,
+                                  source=source, payload=payload)
+            (expected if candidate else omitted).add(operation_id)
+        found = {event.payload["operation_id"] for event in
+            session.conversations.read_context_operation_candidates(**selectors, prefer_summary_candidates=True)}
+        case.assertTrue(expected <= found)
+        case.assertFalse(omitted & found)
+        # A legacy summary is still selected through its unit evidence.
+        for operation_id in omitted:
+            session.events.append(event_type=CONTEXT_UNIT_RECORDED, source=publication.source,
+                actor_id=publication.actor_id, payload=dict(operation_id=operation_id, summary_id="old-summary"))
+        found = {event.payload["operation_id"] for event in
+            session.conversations.read_context_operation_candidates(**selectors, prefer_summary_candidates=True)}
+        case.assertTrue(omitted <= found)
+        raise RolledBack
 
 
 def summary_selector_preserves_absence(case):

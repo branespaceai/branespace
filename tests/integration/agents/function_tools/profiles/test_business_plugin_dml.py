@@ -24,6 +24,9 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
 from branespace.app.services.agents.tools.execution.context import TypedToolExecutionContext
+from branespace.app.services.agents.tools.preparation.configuration import (
+    FunctionToolProfileUnavailable,
+)
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
@@ -767,10 +770,10 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             {"ai.branespace.crm.simple", "ai.branespace.erp.simple"},
         )
         retained = profile._host_tool_services
-        with self.assertRaisesRegex(ValueError, "tool_host_service_binding_changed"):
+        with self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"):
             replace(profile, _host_tool_services=retained[:1]).require_current()
         forged = tuple((key, replace(value, _owner=("foreign",))) for key, value in retained)
-        with self.assertRaisesRegex(ValueError, "tool_host_service_binding_changed"):
+        with self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"):
             replace(profile, _host_tool_services=forged).require_current()
         source = retained[0][1].services[0][1]._source
         with patch.object(
@@ -787,7 +790,7 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
                     source.selected, mode=replace(source.selected.mode, id="other")
                 ),
             ),
-            self.assertRaises(tool_service.DomainRecordServiceUnavailable),
+            self.assertRaisesRegex(FunctionToolProfileUnavailable, "function_tool_profile_unavailable"),
         ):
             profile.require_current()
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin

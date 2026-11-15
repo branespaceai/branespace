@@ -88,6 +88,7 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
                                 for value in values[1:]))
             self.assertTrue(meter.report()["valid"])
             self.assertEqual(meter.report()["windows"]["grant_set"]["product"]["execute"], 2)
+        self.assert_grant_phase_reads(request, provider=self.retaining_facts_provider())
         original = facts.job.payload.copy()
         object.__setattr__(facts.job, "payload", dict(original, fixture_consumer="must not survive"))
         self.revoke_model()
@@ -146,6 +147,7 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with self.storage.read("fixture_prefix_query") as phase, meter.enabled(), meter.measure("parents"):
             _, _, _, moves, _ = acquire_parents(phase.session, request, dialect=self.dialect)
+            self.assertEqual(acquire_parents(phase.session, request, dialect=self.dialect)[3], moves)
         self.assertEqual(moves, (*request.expected_moves, extra))
         self.assertTrue(meter.report()["valid"])
         self.assertEqual(meter.report()["windows"]["parents"]["product"]["execute"], 1)

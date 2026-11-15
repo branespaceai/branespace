@@ -237,6 +237,20 @@ class _SequentialRunComputerOperationSQLiteFixture(
             missing_operation_id=_uuid(811_999),
         )
 
+    def _job_created_event_row(self, *, job_id: str):
+        rows = self.connection.execute(
+            """
+            SELECT id, actor_id, payload_json
+            FROM events
+            WHERE event_type = ?
+              AND source = ?
+              AND json_extract(payload_json, '$.job_id') = ?
+            """,
+            (JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE, job_id),
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
     def _assert_private_operation_inspection_rejects_move_lifecycle_corruption(self) -> None:
         for offset, corruption in enumerate(("deleted", "forged", "reordered")):
             with self.subTest(corruption=corruption):
@@ -260,6 +274,10 @@ class _SequentialRunComputerOperationSQLiteFixture(
                     ),
                 ).fetchall()
                 self.assertEqual(len(rows), 2)
+                # Simulate an already corrupt database, past native mutation
+                # guards, so the independent inspector must still reject it.
+                self.connection.commit()
+                self.connection.execute("PRAGMA foreign_keys = OFF")
                 self.connection.execute("DROP TRIGGER IF EXISTS events_no_update")
                 self.connection.execute("DROP TRIGGER IF EXISTS events_no_delete")
                 if corruption == "deleted":
@@ -286,6 +304,7 @@ class _SequentialRunComputerOperationSQLiteFixture(
                         (rows[1]["sequence"], rows[0]["id"]),
                     )
                 self.connection.commit()
+                self.connection.execute("PRAGMA foreign_keys = ON")
 
                 invalid = SequentialRunComputerOperationInspector(
                     SQLiteSequentialRunComputerOperationInspectionSnapshotReader(

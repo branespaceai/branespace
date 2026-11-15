@@ -118,7 +118,9 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
             if "bound_memory" in self._testMethodName:
                 SelectedMemoryContract.setup_memory(self, setup)
             elif self.execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
-                SelectedContextualContract.setup_contextual(self, setup_conversation_context)
+                # The contextual fixture already stages its measurement, compaction
+                # and conversation source; layering the wrapper would install twice.
+                SelectedContextualContract.setup_contextual(self, setup)
             elif self.execution_profile in {
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 UNIFIED_FUNCTION_TOOLS_PROFILE,

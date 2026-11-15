@@ -68,6 +68,10 @@ class _FakeConnection:
 
 @contextmanager
 def _storage_scope(connection, store):
+    def require_coherent_read():
+        if connection.closed or not connection.in_transaction:
+            raise AssertionError("coherent read requires its open snapshot")
+
     @contextmanager
     def read_snapshot():
         connection.in_transaction = True
@@ -85,6 +89,7 @@ def _storage_scope(connection, store):
                 computer_quarantine=store,
                 computer_executions=store,
                 read_snapshot=read_snapshot,
+                require_coherent_read=require_coherent_read,
             )
         finally:
             connection.close()

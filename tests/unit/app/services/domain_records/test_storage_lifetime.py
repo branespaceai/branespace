@@ -115,7 +115,8 @@ class RecordStorageLifetimeTests(unittest.TestCase):
         failure = TransactionOutcomeUnknownError("synthetic unknown outcome")
 
         @contextmanager
-        def unknown_transaction():
+        def unknown_transaction(*, defer_unstarted=False):
+            self.assertFalse(defer_unstarted)
             raise failure
             yield  # pragma: no cover
 

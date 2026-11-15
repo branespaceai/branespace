@@ -2,9 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from threading import Event, RLock
+from threading import Condition, Event, RLock
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
 from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
@@ -57,6 +57,44 @@ class WorkerPollingTests(TestCase):
         self.provider.agent_work_availability.side_effect = observe
         self.polling._observe()
         self.assertTrue(self.polling._wake.is_set())
+
+    def test_local_custody_wake_releases_waiter_without_republishing_facts(self):
+        subscriber = self.polling.subscribe("pending")
+        self.polling._observe()
+        subscriber.read()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiting = pool.submit(subscriber.read)
+            subscriber.wake()
+            self.assertIsNone(waiting.result(timeout=1))
+        self.provider.agent_work_availability.assert_called_once()
+
+    def test_pending_handoff_has_no_initial_or_success_backoff(self):
+        from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
+            AppPendingInputEndpoint,
+        )
+
+        owner = object.__new__(AppPendingInputEndpoint)
+        owner._condition, owner._stop, owner._wake = Condition(), Event(), Event()
+        owner._starting, owner._retry_offered_work, owner._update_pause = False, False, None
+        owner._work_poll = Mock()
+        owner._poll_once = Mock(side_effect=owner._stop.set)
+        owner._stop.wait = Mock(side_effect=AssertionError("Successful handoff must not sleep"))
+        owner._run()
+        owner._poll_once.assert_called_once()
+        owner._stop.wait.assert_not_called()
+
+    def test_pending_failed_observation_has_bounded_backoff(self):
+        from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
+            AppPendingInputEndpoint,
+        )
+
+        owner = object.__new__(AppPendingInputEndpoint)
+        owner._condition, owner._stop, owner._wake = Condition(), Event(), Event()
+        owner._starting, owner._retry_offered_work, owner._update_pause = False, False, None
+        owner._work_poll, owner._poll_once = Mock(), Mock(return_value=False)
+        owner._stop.wait = Mock(side_effect=lambda _delay: owner._stop.set())
+        owner._run()
+        owner._stop.wait.assert_called_once_with(0.1)
 
     def test_failed_work_read_wakes_filtered_consumers_without_an_old_marker(self):
         value = replace(facts(), pending_revision=1, relevance_revision=(1, 1, 1))
@@ -227,6 +265,22 @@ class WorkerPollingTests(TestCase):
 
 
 class WorkerPollingLifespanTests(IsolatedAsyncioTestCase):
+    async def test_shared_worker_waits_only_after_failed_observation(self):
+        import asyncio
+
+        worker = object.__new__(AgentSessionWorker)
+        worker._claim_lock, worker._wake = asyncio.Lock(), asyncio.Event()
+        worker._stopping, worker._update_hold, worker._active_claims = False, None, 0
+        worker._work_poll = Mock()
+        worker._poll_next_turn = Mock(return_value=None)
+        worker._wait_for_work = AsyncMock()
+        self.assertIsNone(await worker._next_claim())
+        worker._wait_for_work.assert_not_awaited()
+        worker._poll_next_turn.side_effect = CoreStorageUnavailable("temporary read failure")
+        self.assertIsNone(await worker._next_claim())
+        worker._wait_for_work.assert_awaited_once()
+        self.assertEqual(worker._active_claims, 0)
+
     def lifespan(self, **kwargs):
         from branespace.app.server.application.lifespan import AppServerLifespan
         from tests.system.computer.executions.lifespan_fixtures import (

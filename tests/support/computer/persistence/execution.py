@@ -342,8 +342,9 @@ _REAL_TRANSACTION = SQLiteUnitOfWork.transaction
 @contextmanager
 def _commit_then_report_unknown(
     transactions: SQLiteUnitOfWork,
+    **options,
 ) -> Iterator[TransactionScope]:
-    with _REAL_TRANSACTION(transactions) as scope:
+    with _REAL_TRANSACTION(transactions, **options) as scope:
         yield scope
     raise TransactionCommitOutcomeUnknownError("injected commit acknowledgement loss")
 
@@ -351,9 +352,10 @@ def _commit_then_report_unknown(
 @contextmanager
 def _rollback_then_report_unknown(
     transactions: SQLiteUnitOfWork,
+    **options,
 ) -> Iterator[TransactionScope]:
     try:
-        with _REAL_TRANSACTION(transactions) as scope:
+        with _REAL_TRANSACTION(transactions, **options) as scope:
             yield scope
     except RuntimeError as exc:
         raise TransactionRollbackOutcomeUnknownError(

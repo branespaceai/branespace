@@ -816,6 +816,19 @@ def read_retained_identity(store, *, read):
     binding = _snapshot_bound(store)
     if binding is None:
         return read()
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        read_observed_record,
+    )
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if type(phase) is StorageObservationPhase:
+        return read_observed_record(store, participant="local_identity", key=("retained_identity",),
+                                    read=lambda: _acquire_retained_identity(store, binding))
+    return _acquire_retained_identity(store, binding)
+
+
+def _acquire_retained_identity(store, binding):
     scope, components = binding
     known = scope.known("identity")
     sql, parameters = statement((
@@ -864,12 +877,12 @@ def read_retained_grant(store, grant, *, read):
         return read()
     session = store._retained_fact_binding[1]
     phase = getattr(session.transactions, "_storage_phase", None)
-    if phase is not None and phase.scope is None:
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
 
+    if phase is not None and (type(phase) is StorageObservationPhase or phase.scope is None):
         if type(phase) is not StorageObservationPhase or phase.session is not session:
             raise TransactionScopeError("Scoped grant observation belongs to another phase.")
-        phase.require_scope(None)
+        phase.require_scope(phase.scope)
         return phase._read_records.read(
             ("scoped_permissions", grant),
             lambda: _acquire_retained_grant(store, grant, binding),

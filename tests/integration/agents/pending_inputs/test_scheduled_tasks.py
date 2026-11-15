@@ -167,8 +167,8 @@ class ScheduledTaskTests(unittest.TestCase):
 
         self.save()
         self.due()
-        with self.service.transaction() as store:
-            store.context.session._connection.execute("DELETE FROM scheduled_occurrences")
+        with self.service.execution.provider.session() as session, session.transaction():
+            session._connection.execute("DELETE FROM scheduled_occurrences")
         with self.service.transaction(readonly=True) as store, self.assertRaises(ScheduleConflict):
             store.store.read_collection(ScheduleCollectionRequest(store.context.principal_scope))
 
@@ -186,8 +186,8 @@ class ScheduledTaskTests(unittest.TestCase):
         self.assertEqual(available(), (True, False))
         self.service.claim_due()
         self.assertEqual(available(), (False, True))
-        with self.service.transaction() as store:
-            store.context.session._connection.execute("DELETE FROM scheduled_occurrences")
+        with self.service.execution.provider.session() as session, session.transaction():
+            session._connection.execute("DELETE FROM scheduled_occurrences")
         self.assertEqual(available(), (False, True))
 
     def test_native_scheduler_availability_preserves_due_and_active_presence(self):
@@ -365,8 +365,8 @@ class ScheduledTaskTests(unittest.TestCase):
 
     def test_projection_tampering_is_not_authority(self):
         self.save()
-        with self.service.transaction() as store:
-            store.context.session._connection.execute("UPDATE scheduled_tasks SET state = 'paused'")
+        with self.service.execution.provider.session() as session, session.transaction():
+            session._connection.execute("UPDATE scheduled_tasks SET state = 'paused'")
         with self.assertRaises(ScheduleConflict):
             self.service.snapshot()
 
@@ -392,15 +392,15 @@ class ScheduledTaskTests(unittest.TestCase):
 
     def test_rewinding_projection_to_a_valid_old_event_is_rejected(self):
         saved = self.save()
-        with self.service.transaction() as store:
-            old_event = store.context.session._connection.execute(
+        with self.service.execution.provider.session() as session, session.transaction():
+            old_event = session._connection.execute(
                 "SELECT latest_event_id FROM scheduled_tasks"
             ).fetchone()[0]
         self.service.control(
             schedule_id=self.schedule, expected_revision=saved["revision"], action="pause"
         )
-        with self.service.transaction() as store:
-            store.context.session._connection.execute(
+        with self.service.execution.provider.session() as session, session.transaction():
+            session._connection.execute(
                 "UPDATE scheduled_tasks SET state = 'active', revision = 1, latest_event_id = ?",
                 (old_event,),
             )
@@ -621,6 +621,23 @@ class SelectedPostgreSQLScheduledTasks(SelectedSchedulingContract, unittest.Test
 
 class ScheduledDeletionContract:
     """The same real save/submit/cancel/delete workflow on every selected adapter."""
+
+    def test_admitted_schedule_writer_preserves_definitions_and_rebuild(self):
+        from tests.support.agents.scheduling.claims import preserves_admitted_schedule_writes
+
+        preserves_admitted_schedule_writes(self)
+
+    def test_admitted_schedule_writer_refuses_unowned_changes(self):
+        from tests.support.agents.scheduling.claims import rejects_unowned_schedule_writes
+
+        rejects_unowned_schedule_writes(self)
+
+    def test_admitted_schedule_writer_rolls_back_failed_capture(self):
+        from tests.support.agents.scheduling.claims import (
+            failed_admitted_schedule_capture_rolls_back,
+        )
+
+        failed_admitted_schedule_capture_rolls_back(self)
 
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due

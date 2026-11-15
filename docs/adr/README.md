@@ -145,6 +145,10 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-175's owner-approved 2026-11-15 in-place amendment retains raw facts across
+unchanged native checkpoints within one writer. Mutations retire those facts;
+writer closure ends reuse and effect/disclosure boundaries still read current facts.
+
 ADR-095/105/138/175's owner-approved 2026-11-14 in-place amendments replace
 repeated Context unit and history-selection writes with verified parent/change
 records and full checkpoints every 32 records. Old records remain readable;

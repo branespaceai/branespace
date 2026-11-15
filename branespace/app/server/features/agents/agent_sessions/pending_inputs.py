@@ -37,6 +37,23 @@ class AppPendingInputEndpoint:
         self._futures = {}
         self._thread = None
         self._retry_offered_work = False
+        self._wake = Event()
+        provider = self.service.execution.provider
+        changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
+        self._command_needs_wake = changes is None
+        self._unsubscribe = (changes.subscribe(self._signal)
+                             if work_poll is None and changes is not None else None)
+
+    def _signal(self):
+        self._wake.set()
+        if self._work_poll is not None:
+            self._work_poll.wake()
+
+    def _wake_after_command(self):
+        # Shared owners already publish their commits. Standalone providers
+        # still need a local hint; claiming and authority remain fresh reads.
+        if self._command_needs_wake:
+            self._signal()
 
     def start(self):
         with self._condition:
@@ -68,6 +85,7 @@ class AppPendingInputEndpoint:
             if self._stop.is_set() or self._update_pause is not None:
                 raise RuntimeError("Pending input update pause is unavailable.")
             self._update_pause = hold = object()
+            self._signal()
             return hold
 
     def update_pause_settled(self, hold: object) -> bool:
@@ -85,6 +103,7 @@ class AppPendingInputEndpoint:
         with self._condition:
             self._require_update_pause(hold)
             self._update_pause = None
+            self._signal()
 
     def _require_update_pause(self, hold):
         if self._stop.is_set() or hold is None or hold is not self._update_pause:
@@ -99,7 +118,7 @@ class AppPendingInputEndpoint:
 
     def enqueue(self, *, session_id, input_id, mode, family, submission, target_turn_id, surface):
         surface = self.require_surface(**surface)
-        return self.service.enqueue(
+        result = self.service.enqueue(
             session_id=session_id,
             input_id=input_id,
             mode=mode,
@@ -107,9 +126,12 @@ class AppPendingInputEndpoint:
             command=dict(family=family, submission=submission, surface=surface),
             _return_snapshot=True,
         )
+        self._wake_after_command()
+        return result
 
     def edit(self, **kwargs):
         self.service.edit(**kwargs)
+        self._wake_after_command()
         return self.snapshot(session_id=kwargs["session_id"])
 
     def control(self, *, surface, **kwargs):
@@ -117,11 +139,22 @@ class AppPendingInputEndpoint:
         # replace the exact captured submission selection or grant new authority.
         verified = self.require_surface(**surface)
         self.service.control(**kwargs, presenter_surface=verified)
+        self._wake_after_command()
         return self.snapshot(session_id=kwargs["session_id"])
 
     def _run(self):
-        while not self._stop.wait(0.5):
-            self._poll_once()
+        with self._condition:
+            self._condition.wait_for(lambda: not self._starting or self._stop.is_set())
+        while not self._stop.is_set():
+            self._wake.clear()
+            if self._poll_once() is False or self._retry_offered_work:
+                # Contention/unavailable reads retry; a successful handoff never
+                # pays a fixed delay and an uncertain claim is never replayed.
+                self._stop.wait(0.1)
+            elif self._work_poll is None or self._update_pause is not None:
+                # Without the shared observer, local commits/future completion
+                # wake immediately; only cross-process reconciliation is timed.
+                self._wake.wait(10.0)
 
     def _poll_once(self):
         with self._condition:
@@ -150,8 +183,9 @@ class AppPendingInputEndpoint:
             if draining:
                 self._settle_owned_handoffs()
                 return
-            available = (self.service.execution.provider.pending_input_work_available()
-                         if self._work_poll is None else self._retry_offered_work or observed.pending_inputs)
+            available = (self._retry_offered_work or (
+                self.service.execution.provider.pending_input_work_available()
+                if observed is None else observed.pending_inputs))
             if not available:
                 self._settle_owned_handoffs()
                 return
@@ -172,6 +206,7 @@ class AppPendingInputEndpoint:
                         future = self._executor.submit(self._dispatch, item, command=command)
                         with self._condition:
                             self._futures[session_id] = future
+                        future.add_done_callback(lambda _future: self._signal())
                     else:
                         with self._condition:
                             self._owned_sessions.discard(session_id)
@@ -183,7 +218,7 @@ class AppPendingInputEndpoint:
         except Exception:
             # Storage unavailability admits no new effects. Polling reads may
             # recover; a previously claimed handoff is never resubmitted.
-            pass
+            return False
         finally:
             with self._condition:
                 self._polling = False
@@ -400,6 +435,8 @@ class AppPendingInputEndpoint:
     def close(self):
         with self._condition:
             self._stop.set()
+            self._signal()
+            self._condition.notify_all()
             while self._starting or self._polling:
                 self._condition.wait()
             thread = self._thread
@@ -408,3 +445,6 @@ class AppPendingInputEndpoint:
         # The worker/runtime closes after this owner. Drain already claimed
         # admission custody before allowing that generation to be retired.
         self._executor.shutdown(wait=True, cancel_futures=True)
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None

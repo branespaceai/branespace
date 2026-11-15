@@ -343,7 +343,8 @@ def read_observed_record(reader, *, participant, key, read):
     Native mutation checks remain at the phase's acquisition, participant and
     release boundaries. Calling them again for every getter would turn a cache
     hit into another database round trip. Writer fragments and callback
-    checkpoints invalidate the segment; subsequent phases start empty.
+    mutations invalidate the segment; unchanged checkpoints retain raw facts.
+    Subsequent phases start empty and boundary authority is still read fresh.
     """
     transactions = reader._transactions
     phase = getattr(transactions, "_storage_phase", None)
@@ -758,6 +759,7 @@ class StorageObservationPhase:
         self._closed = False
         self._repository_write_depth = 0
         self._read_records = TransactionObservations(self._read_record_witness)
+        self._record_checkpoint = _acquired_witness
         if _acquired_witness is None:
             self._accepted = self.checkpoint(scope)
         else:
@@ -797,24 +799,24 @@ class StorageObservationPhase:
 
     def checkpoint(self, scope):
         self._require_lifetime(scope)
-        if scope is not None:
-            self._read_records.clear()
         value = self._observe()
+        if value is None or value != self._record_checkpoint:
+            self._read_records.clear()
+        self._record_checkpoint = value
         if value is None:
             raise TransactionScopeError("The storage phase has no trustworthy write witness.")
         return self, value
 
     def require_unchanged(self, scope, checkpoint):
         self._require_lifetime(scope)
-        if scope is not None:
-            self._read_records.clear()
         if (
             type(checkpoint) is not tuple
             or len(checkpoint) != 2
             or checkpoint[0] is not self
             or checkpoint[1] is None
-            or self._observe() != checkpoint[1]
+            or self.checkpoint(scope) != checkpoint
         ):
+            self._read_records.invalidate()
             raise TransactionScopeError("A storage participant changed the observed phase.")
 
     def accept_owned_writes(self, scope):

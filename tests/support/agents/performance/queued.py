@@ -1,7 +1,8 @@
 """The composer's real queue and concurrent workers on a disposable fixed home."""
 
 import asyncio
-from time import monotonic, sleep
+from threading import Condition
+from time import monotonic
 from uuid import uuid4
 
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
@@ -18,6 +19,8 @@ class QueuedWorkers:
             work_poll=self.polling.subscribe("pending"),
         )
         self.worker = worker
+        self.dispatches = _DispatchReceipts(self.pending._executor)
+        self.pending._executor = self.dispatches
         worker._work_poll = self.polling.subscribe()
         worker.pending_input_owner = self.pending
         self.started = False
@@ -38,6 +41,30 @@ class QueuedWorkers:
             # Release subscription waits before draining their owners.
             await asyncio.to_thread(self.polling.stop)
             await self.worker.stop()
+
+
+class _DispatchReceipts:
+    """Test-only wait on the real dispatch future, even if its owner drains it."""
+    def __init__(self, executor):
+        self._executor, self._condition, self._futures = executor, Condition(), {}
+
+    def submit(self, operation, item, **kwargs):
+        future = self._executor.submit(operation, item, **kwargs)
+        with self._condition:
+            self._futures[item.input_id] = future
+            self._condition.notify_all()
+        return future
+
+    def wait(self, input_id, deadline):
+        with self._condition:
+            if not self._condition.wait_for(lambda: input_id in self._futures,
+                                             timeout=max(0.01, deadline - monotonic())):
+                raise RuntimeError("Synthetic queue did not dispatch its input.")
+            future = self._futures.pop(input_id)
+        return future.result(timeout=max(0.01, deadline - monotonic()))
+
+    def shutdown(self, **kwargs):
+        return self._executor.shutdown(**kwargs)
 
 
 def submit(fixture, metadata, *, scenario, headers):
@@ -66,17 +93,7 @@ def submit(fixture, metadata, *, scenario, headers):
     if response.status_code != 202:
         raise RuntimeError(f"Synthetic queue HTTP status {response.status_code}: {response.text}")
     pending, deadline = fixture.lifecycle.pending, monotonic() + 90
-    while True:
-        # Wait only on in-process scheduling. Durable authority remains in the
-        # ordinary queue/turn owners, including their normal polling cadence.
-        with pending._condition:
-            future = pending._futures.get(session_id)
-        if future is not None:
-            future.result(timeout=max(0.01, deadline - monotonic()))
-            break
-        if monotonic() >= deadline:
-            raise RuntimeError("Synthetic queue did not dispatch its input.")
-        sleep(0.01)
+    fixture.lifecycle.dispatches.wait(input_id, deadline)
     if family == "routing":
         with fixture.routing._lock:
             owners = tuple(fixture.routing._owners.values())

@@ -413,10 +413,10 @@ class ArtifactApprovalTests(unittest.TestCase):
         transaction_count = 0
 
         @contextmanager
-        def uncertain(manager):
+        def uncertain(manager, **options):
             nonlocal transaction_count
             transaction_count += 1
-            with original(manager) as scope:
+            with original(manager, **options) as scope:
                 yield scope
             if transaction_count == 2:
                 raise TransactionCommitOutcomeUnknownError("fixture lost acknowledgement")

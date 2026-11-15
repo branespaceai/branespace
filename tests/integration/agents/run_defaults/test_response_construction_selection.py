@@ -172,8 +172,8 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
         original = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def uncertain(unit):
-            with original(unit) as scope:
+        def uncertain(unit, **options):
+            with original(unit, **options) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("lost acknowledgement")
 

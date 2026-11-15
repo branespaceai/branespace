@@ -135,17 +135,36 @@ def _published_summaries(dialect):
             "e.payload_json", "operation_id", "string", dialect
         )
     if dialect == "sqlite":
+        modern = ("json_type(e.payload_json,'$.record') IS NOT NULL OR "
+                  "json_type(e.payload_json,'$.has_summary_units') IS NOT NULL")
+        ambiguous = "EXISTS (SELECT 1 FROM json_each(e.payload_json) GROUP BY key HAVING COUNT(*)>1)"
         summary = (
             "json_type(e.payload_json,'$.has_summary_units') IS NOT 'false' OR "
             "(SELECT COUNT(*) FROM json_each(e.payload_json) WHERE key='has_summary_units')<>1"
         )
     elif dialect in {"postgresql", "mysql", "sqlserver"}:
+        if dialect == "postgresql":
+            modern = ("EXISTS (SELECT 1 FROM json_each(e.payload_json::json) v "
+                      "WHERE v.key IN ('record','has_summary_units'))")
+        elif dialect == "mysql":
+            modern = "JSON_CONTAINS_PATH(e.payload_json,'one','$.record','$.has_summary_units')=1"
+        else:
+            modern = ("EXISTS (SELECT 1 FROM OPENJSON(e.payload_json) v "
+                      "WHERE v.[key] IN (N'record',N'has_summary_units'))")
+        ambiguous = _uncertain_field("e.payload_json", "operation_id", "string", dialect)
         summary = _uncertain_field("e.payload_json", "has_summary_units", "false", dialect)
     else:
+        modern = "JSON_EXISTS(e.payload_json,'$.record') OR JSON_EXISTS(e.payload_json,'$.has_summary_units')"
+        ambiguous = "e.payload_json IS NOT JSON WITH UNIQUE KEYS"
         summary = (
             "e.payload_json IS NOT JSON WITH UNIQUE KEYS OR NOT JSON_EXISTS(e.payload_json, "
             "'$?(@.has_summary_units.type() == \"boolean\" && @.has_summary_units == false)')"
         )
+    # Legacy full publications express summary membership in unit events above.
+    # Only modern change records carry the membership flag; its absence on an
+    # old publication must not reopen every earlier generation. Ambiguous or
+    # foreign canonical evidence remains a candidate for ordinary validation.
+    summary = f"e.source!='kernel.context' OR ({ambiguous}) OR (({modern}) AND ({summary}))"
     return (
         "EXISTS (SELECT 1 FROM events e WHERE e.event_type='kernel.context.generation.published' "
         "AND (" + match + ") AND (" + summary + "))"

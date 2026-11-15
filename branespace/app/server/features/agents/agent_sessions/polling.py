@@ -169,6 +169,13 @@ class AgentWorkPolling:
 class _Subscription:
     def __init__(self, owner, kind):
         self._owner, self._kind, self._sequence = owner, kind, 0
+        self._interrupted = False
+
+    def wake(self):
+        """Release this consumer for local custody work, without inventing facts."""
+        with self._owner._condition:
+            self._interrupted = True
+            self._owner._condition.notify_all()
 
     def _current_sequence(self):
         return (self._owner._pending_sequence if self._kind == "pending"
@@ -178,9 +185,13 @@ class _Subscription:
         owner = self._owner
         with owner._condition:
             owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
-                or owner._stop.is_set() or owner._hold is not None)
+                or self._interrupted or owner._stop.is_set() or owner._hold is not None)
+            interrupted, self._interrupted = self._interrupted, False
+            changed = self._sequence != self._current_sequence()
             self._sequence = self._current_sequence()
             value = owner._value
             if value is None or owner._stop.is_set() or owner._hold is not None:
                 raise CoreStorageUnavailable("Agent work observation is unavailable.")
+            if interrupted and not changed:
+                return None
             return value

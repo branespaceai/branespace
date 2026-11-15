@@ -1,7 +1,8 @@
 """Profile and paired Memory grant ownership on selected storage."""
 
+import os
 from contextlib import contextmanager
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.memory.preparation import (
@@ -122,5 +123,6 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
         self.assertFalse(fixture.memory_log.exists())
 
 
+@skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "disposable Oracle required")
 class OracleMemoryPairAuthorityTests(SQLiteMemoryPairAuthorityTests):
     fixture_type = fixtures.OracleMemoryTests

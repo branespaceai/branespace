@@ -416,7 +416,7 @@ class OracleUnitOfWork:
     def _require_read_snapshot(self, *, allow_observed=False):
         # A rejected foreign-thread caller has no custody of this observation.
         # Refuse it before native access without retiring its legitimate owner.
-        if self._read_thread != get_ident():
+        if self._read_thread is not None and self._read_thread != get_ident():
             raise TransactionScopeError("An owned Oracle snapshot is required.")
         if (
             self._uncertain

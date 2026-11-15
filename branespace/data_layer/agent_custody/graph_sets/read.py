@@ -11,7 +11,7 @@ from importlib import import_module
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
 
-from .rowsets import packed_rows, selector_table, unpack
+from .rowsets import oracle_packed_array, packed_rows, selector_table, unpack
 
 _CHUNK_SIZE = 64
 _BIND_LIMIT = 900
@@ -189,8 +189,8 @@ def _set_selection_parts(selectors, dialect):
                     for field, content in zip(fields, row, strict=True)
                 ) + suffix for row in rows
             ) + ")")
-    exact = ""
-    if expected_rows:
+    exact, indexed_exact = "", bool(expected_rows) and dialect == "oracle"
+    if expected_rows and not indexed_exact:
         comparisons = " AND ".join(_equal("p." + name, "q." + name, dialect)
                                     for name in ("role", "target_type", "target_id"))
         exact = (" AND (s.match_count<0 OR ((SELECT COUNT(*) FROM relation_participants p "
@@ -203,13 +203,31 @@ def _set_selection_parts(selectors, dialect):
             if dialect == "oracle" else "")
     ctes.append("rel_set_candidates AS (SELECT " + hint
         + "DISTINCT s.selector_index,s.maximum_rows,r.id,r.created_at "
-        "FROM rel_set_requested s " + join + " relation_participants a ON "
+        + (",s.match_count " if indexed_exact else "")
+        + "FROM rel_set_requested s " + join + " relation_participants a ON "
         + _equal("a.target_type", "s.target_type", dialect) + " AND "
         + _equal("a.target_id", "s.target_id", dialect)
         + " " + join + " relations r ON r.id=a.relation_id WHERE "
         + _equal("r.relation_type", "s.relation_type", dialect) + exact + ")")
+    selected = "rel_set_candidates"
+    if indexed_exact:
+        # The previous nested NOT EXISTS re-expanded JSON_TABLE(expected) for
+        # every candidate. Join the expected set once and retain both halves
+        # of exact matching: every expected participant and total cardinality.
+        comparisons = " AND ".join(_equal("p." + name, "q." + name, dialect)
+                                    for name in ("role", "target_type", "target_id"))
+        ctes.append("rel_set_exact AS (SELECT /*+ LEADING(c q p) USE_HASH(q) USE_NL(p) "
+                    "INDEX(p (relation_id position)) */ c.selector_index,c.maximum_rows,c.id,c.created_at "
+                    "FROM rel_set_candidates c LEFT JOIN rel_set_expected q "
+                    "ON q.selector_index=c.selector_index LEFT JOIN relation_participants p "
+                    "ON p.relation_id=c.id AND p.position=q.position AND " + comparisons
+                    + " GROUP BY c.selector_index,c.maximum_rows,c.id,c.created_at,c.match_count "
+                    "HAVING c.match_count<0 OR (COUNT(p.position)=c.match_count AND "
+                    "(SELECT COUNT(*) FROM relation_participants all_p WHERE all_p.relation_id=c.id)"
+                    "=c.match_count))")
+        selected = "rel_set_exact"
     ctes.append("rel_set_ranked AS (SELECT selector_index,id,maximum_rows,ROW_NUMBER() OVER "
-                 "(PARTITION BY selector_index ORDER BY created_at,id) AS ordinal FROM rel_set_candidates)")
+                 "(PARTITION BY selector_index ORDER BY created_at,id) AS ordinal FROM " + selected + ")")
     ctes.append("rel_set_selected AS (SELECT selector_index,id,ordinal FROM rel_set_ranked "
                  "WHERE ordinal<=maximum_rows)")
     return ctes, parameters
@@ -221,12 +239,24 @@ def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered
         unfiltered_types=unfiltered_types,
     )
     if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
-        references = packed_rows((("selector_index", "x.selector_index"), ("ordinal", "x.ordinal")),
-                                 "rel_set_selected x", "x.id=r.id", dialect=dialect)
         participants = packed_rows(tuple((name, "p." + name) for name in _PARTICIPANTS),
                                    "relation_participants p", "p.relation_id=r.id", dialect=dialect)
-        hint = "/*+ LEADING(s r) USE_NL(r) INDEX(r (id)) */ " if dialect == "oracle" else ""
-        sql = ("WITH " + ",".join(ctes) + " SELECT " + hint + ",".join("r." + field for field in _FIELDS)
+        if dialect == "oracle":
+            # A correlated scalar over rel_set_selected makes Oracle re-run
+            # the whole selector graph for each result relation. Aggregate the
+            # same ordinal references once, then probe only the selected IDs.
+            references = oracle_packed_array((("selector_index", "x.selector_index"),
+                                               ("ordinal", "x.ordinal")))
+            ctes.append("rel_set_references AS (SELECT x.id," + references
+                        + " AS selector_refs FROM rel_set_selected x GROUP BY x.id)")
+            return ("WITH " + ",".join(ctes)
+                    + " SELECT /*+ LEADING(s r) USE_NL(r) INDEX(r (id)) */ "
+                    + ",".join("r." + field for field in _FIELDS)
+                    + ",s.selector_refs," + participants + " AS participant_rows "
+                    + "FROM rel_set_references s JOIN relations r ON r.id=s.id"), parameters
+        references = packed_rows((("selector_index", "x.selector_index"), ("ordinal", "x.ordinal")),
+                                 "rel_set_selected x", "x.id=r.id", dialect=dialect)
+        sql = ("WITH " + ",".join(ctes) + " SELECT " + ",".join("r." + field for field in _FIELDS)
                + "," + references + " AS selector_refs," + participants + " AS participant_rows "
                "FROM (SELECT DISTINCT id FROM rel_set_selected) s JOIN relations r ON r.id=s.id")
         return sql, parameters

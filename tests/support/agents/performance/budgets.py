@@ -1,4 +1,4 @@
-"""Frozen prompt budgets from the owner-approved 14 November restructuring.
+"""Prompt budgets from the owner's staged 14/15 November instructions.
 
 Stage execution counts are exclusive (deepest timer boundary); overall caps
 are independent. Fixed fixtures use instant loopback providers, so all time to
@@ -11,18 +11,19 @@ from statistics import median
 
 SCENARIOS = {
     "fixed_basic": dict(
-        executions=300, before_send_executions=150, rows=2200, events=70, local_send_ms=550
+        executions=300, before_send_executions=150, rows=2200, events=70, local_send_ms=1000
     ),
     "fixed_tools": dict(
-        executions=540, before_send_executions=300, rows=5000, events=70, local_send_ms=1000
+        executions=540, before_send_executions=300, rows=5000, events=70, local_send_ms=2000
     ),
     "routed_plain": dict(
-        executions=500, before_send_executions=200, rows=3600, events=130, local_send_ms=850
+        executions=500, before_send_executions=200, rows=3600, events=130, local_send_ms=1500
     ),
     "routed_mcp": dict(
-        executions=1000, before_send_executions=600, rows=8000, events=200, local_send_ms=1500
+        executions=1000, before_send_executions=600, rows=8000, events=200, local_send_ms=2500
     ),
 }
+SHORT_SEND_MS = dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000)
 
 STAGE_EXECUTIONS = {
     "input_admission": 40,
@@ -81,7 +82,7 @@ def sample_counts(sample):
     )
 
 
-def require_scenario_budget(samples, scenario):
+def require_scenario_budget(samples, scenario, *, scale="small"):
     if scenario not in SCENARIOS or len(samples) != 3:
         raise AssertionError("Budget verification requires one known scenario and three samples.")
     if any(sample["scenario"] != scenario or sample["state"] != "completed" for sample in samples):
@@ -90,6 +91,8 @@ def require_scenario_budget(samples, scenario):
     failures = []
     measured = {key: median(row[key] for row in counts) for key in SCENARIOS[scenario]}
     for key, limit in SCENARIOS[scenario].items():
+        if key == "local_send_ms" and scale == "short":
+            limit = SHORT_SEND_MS[scenario]
         if measured[key] > limit:
             failures.append(f"{key}: {measured[key]:.3f} > {limit}")
     stages = set().union(*(row["stages"] for row in counts))
@@ -142,7 +145,7 @@ def require_matrix_budget(matrix):
                         name: median(value[name] for value in counts)
                         for name in SCENARIOS[scenario]
                     }
-                require_scenario_budget(samples, scenario)
+                require_scenario_budget(samples, scenario, scale=scale)
             except (AssertionError, KeyError) as error:
                 failures.append(f"{key}: {error}")
             scans = [

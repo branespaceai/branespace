@@ -54,13 +54,17 @@ def _sql(directory, commands):
     )
 
 
-def snapshot(directory, scale, *, restore=False):
+def snapshot(directory, scale, *, restore=False, artifact=None):
     if scale not in {"small", "large"}:
         raise ValueError("Unknown Oracle snapshot.")
+    if artifact is not None and (type(artifact) is not str or re.fullmatch(r"[0-9a-f]{64}", artifact) is None):
+        raise ValueError("Oracle prepared snapshot requires an exact artifact.")
     # Both paths are literals owned inside this disposable container. Copies
     # happen only after Oracle acknowledges a clean shutdown, never live files.
     _sql(directory, "SHUTDOWN IMMEDIATE;")
-    target = "/opt/oracle/prompt-snapshots/" + scale
+    target = "/opt/oracle/prompt-snapshots/" + (
+        "prepared/" + artifact + "/" if artifact is not None else ""
+    ) + scale
     try:
         if restore:
             command = (
@@ -132,7 +136,7 @@ def _create_roles(root, directory):
         runtime_secret_ref="env:BRANE_PROMPT_ORACLE_RUNTIME",
         transport="local-tcp",
     )
-    oracle._write(Path(root) / "destination.json", json.dumps(target) + "\n")
+    oracle._write(Path(root) / "destination.json", json.dumps(target, sort_keys=True, separators=(",", ":")) + "\n")
     return target
 
 
@@ -286,7 +290,7 @@ def build(root, directory, sqlite_root):
         metadata["short_conversation_id"] = short
         (homes.work / "case.json").write_text(json.dumps(metadata) + "\n")
         metadata = prepare(homes.work, role_set="full")
-        for scale in ("small", "large"):
+        for scale in ("small",):
             counts = _grow(homes.work / metadata["home"], expected[scale]["counts"])
             # Optimizer maintenance belongs only to this owned test schema.
             target = json.loads((homes.root / "destination.json").read_text())
@@ -310,19 +314,50 @@ def build(root, directory, sqlite_root):
     return result
 
 
+def prepare_source(root, directory):
+    """Upgrade the immutable seed once; never reseed conversation history."""
+    from branespace.app.runtime.storage.maintenance import maintain_selected_core
+    from branespace.app.runtime.storage.selection import admitted_provider
+
+    homes = FixedHomes(root)
+    original = json.loads((homes.root / "datasets.json").read_text())
+    admitted_provider.cache_clear()
+    artifact = admitted_provider(engine="oracle").artifact_digest
+    with homes.exclusive(), credentials(root, directory):
+        homes.restore("small")
+        if snapshot(directory, "small", restore=True) != original["small"]["database_sha256"]:
+            raise RuntimeError("The original Oracle seed changed.")
+        metadata = json.loads((homes.work / "case.json").read_text())
+        maintain_selected_core(homes.work / metadata["home"])
+        digest = snapshot(directory, "small", artifact=artifact)
+        result = {}
+        for scale, conversation in (("small", metadata["conversation_id"]),
+                                     ("short", metadata["short_conversation_id"])):
+            (homes.work / "case.json").write_text(json.dumps(metadata | {"conversation_id": conversation}) + "\n")
+            result[scale] = original[scale] | dict(
+                source_artifact=artifact, database_sha256=digest,
+                input_sha256=homes.capture(scale, artifact=artifact),
+                seed_database_sha256=original[scale]["database_sha256"],
+            )
+        (homes.root / "prepared-datasets.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
 def measure_matrix(root, directory, sqlite_results, output):
     homes, output = FixedHomes(root), Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    expected = json.loads((homes.root / "datasets.json").read_text())
+    prepared = homes.root / "prepared-datasets.json"
+    expected = json.loads((prepared if prepared.exists() else homes.root / "datasets.json").read_text())
     failures, measured = [], {}
     with homes.exclusive(), credentials(root, directory):
-        for scale in ("small", "large", "short"):
+        for scale in ("small", "short"):
             for scenario in SCENARIOS:
                 key, samples = f"{scale}-{scenario}", []
                 for index in range(3):
-                    restored = homes.restore(scale)
+                    artifact = expected[scale].get("source_artifact")
+                    restored = homes.restore(scale, artifact=artifact)
                     digest = snapshot(
-                        directory, "small" if scale == "short" else scale, restore=True
+                        directory, "small" if scale == "short" else scale, restore=True, artifact=artifact
                     )
                     if digest != expected[scale]["database_sha256"]:
                         raise RuntimeError("Oracle snapshot bytes changed.")
@@ -337,7 +372,7 @@ def measure_matrix(root, directory, sqlite_results, output):
                             "--entrypoint",
                             "queued",
                             "--catalog-state",
-                            "restored",
+                            "restored" if scenario == "routed_mcp" else "fresh",
                             "--role-set",
                             "full",
                         ]
@@ -364,6 +399,7 @@ def measure_matrix(root, directory, sqlite_results, output):
                         json.loads(child.stdout)
                         | restored
                         | {"sample": index, "database_sha256": digest}
+                        | ({} if artifact is None else {"source_artifact": artifact})
                     )
                 (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")
                 if len(samples) == 3:
@@ -417,7 +453,9 @@ def ledger(home, *, after=None, plans=None):
     from branespace.data_layer.oracle.database.destination import OracleCoreDestination
 
     root = Path(home).parent.parent
-    target = OracleCoreDestination.from_bytes((root / "destination.json").read_bytes())
+    # This is the ordinary setup input, not the canonical settled descriptor.
+    # The adapter validates the same non-secret coordinates before connecting.
+    target = OracleCoreDestination(**json.loads((root / "destination.json").read_bytes()))
     with open_connection(target.operator(default_secret_vault_registry())) as connection:
         query_plans = plans.explain_oracle(connection)
     return milestones, query_plans

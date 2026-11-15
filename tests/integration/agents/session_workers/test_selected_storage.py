@@ -140,10 +140,12 @@ class PersonalWorkerContract:
 
     def load_runtime(self, provider):
         return load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, storage_provider=provider
+            home=self.home, plugin_source_roots=self.roots, storage_provider=provider,
+            expected_history=self.provider.expected_history,
         )
 
     def client(self, provider):
+        provider = replace(provider, expected_history=self.provider.expected_history)
         service = AgentSessionService(
             app_home=self.home, plugin_source_roots=self.roots, storage_provider=provider
         )
@@ -341,6 +343,9 @@ class PersonalWorkerContract:
         selected = self.provider
 
         class LostAcknowledgement:
+            def runtime_catalog_facts(self, **kwargs):
+                return selected.runtime_catalog_facts(**kwargs)
+
             def preparation_reader(self):
                 return selected.preparation_reader()
 

@@ -5,9 +5,11 @@ import sqlite3
 import traceback
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage import selection as storage_selection
 from branespace.app.services.agents.sessions import (
     AgentSessionBusy,
     AgentSessionConflict,
@@ -15,7 +17,6 @@ from branespace.app.services.agents.sessions import (
     AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agents.sessions.lifecycle import session_mutations
 from branespace.app.services.agents.sessions.lifecycle import submission as legacy_submission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_CANCELLATION_PROFILE_NAMESPACE,
@@ -249,13 +250,17 @@ class SelectedPersonalBoundaryContract:
 
     def test_falsey_selected_provider_survives_archive_delete_and_reopen(self):
         self.prepare()
+        history = self.provider.expected_history
 
         class FalseyProvider:
             def __init__(self, provider):
-                self.provider = provider
+                self.provider = replace(provider, expected_history=history)
 
             def __bool__(self):
                 return False
+
+            def __getattr__(self, name):
+                return getattr(self.provider, name)
 
             def session(self, *, readonly=False):
                 return self.provider.session(readonly=readonly)
@@ -264,8 +269,8 @@ class SelectedPersonalBoundaryContract:
         with (
             patch.object(storage, "select_core_storage", side_effect=AssertionError("fallback")),
             patch.object(
-                session_mutations,
-                "local_conversation_storage",
+                storage_selection,
+                "select_core_storage",
                 side_effect=AssertionError("home fallback"),
             ),
         ):
@@ -409,21 +414,7 @@ class SQLiteSelectedPersonalBoundaryTests(SelectedPersonalBoundaryContract, unit
     def faulted_provider(self, *, failure, acknowledgements):
         if failure != "commit":
             return super().faulted_provider(failure=failure, acknowledgements=acknowledgements)
-        provider, native_connect = self.provider, sqlite3.connect
-
-        class LostCommitConnection(sqlite3.Connection):
-            armed = False
-
-            def execute(self, query, *args, **kwargs):
-                result = super().execute(query, *args, **kwargs)
-                if self.armed and query == "COMMIT":
-                    self.armed = False
-                    acknowledgements.append(1)
-                    raise sqlite3.OperationalError("synthetic_sensitive_native_detail")
-                return result
-
-        def connect(*args, **kwargs):
-            return native_connect(*args, **kwargs, factory=LostCommitConnection)
+        provider = self.provider
 
         class FaultedProvider:
             @contextmanager
@@ -432,12 +423,22 @@ class SQLiteSelectedPersonalBoundaryTests(SelectedPersonalBoundaryContract, unit
                     with provider.session(readonly=True) as session:
                         yield session
                 else:
-                    with (
-                        patch.object(sqlite3, "connect", connect),
-                        provider.session() as session,
-                    ):
-                        session._connection.armed = True
-                        yield session
+                    with provider.session() as session:
+                        execute = session.transactions._execute_owned_transaction
+
+                        def lose_acknowledgement(statement):
+                            result = execute(statement)
+                            if statement == "COMMIT":
+                                acknowledgements.append(1)
+                                raise sqlite3.OperationalError("synthetic_sensitive_native_detail")
+                            return result
+
+                        # Keep the real connection and its phase authorizer;
+                        # lose only the completed native COMMIT's acknowledgement.
+                        with patch.object(
+                            session.transactions, "_execute_owned_transaction", lose_acknowledgement
+                        ):
+                            yield session
 
         return FaultedProvider()
 

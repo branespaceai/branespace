@@ -19,7 +19,6 @@ from branespace.app.services.governance.connections.execution.tools import (
 )
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.storage import test_live_owner as initial
@@ -332,14 +331,22 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
             plugin_source_roots=(self.root,),
             storage_provider=self.reopen(),
         )
-        with (
-            patch.object(self.http, "_open_connection") as opened,
-            self.assertRaises(OperationalStatusUnavailable),
-        ):
-            endpoint.status()
+        with patch.object(self.http, "_open_connection") as opened:
+            status = endpoint.status()
+        self.assertEqual(status["mode"], "incomplete")
+        self.assertFalse(status["reporting_coverage"]["acknowledged"])
+        self.assertIsNone(status["reporting_coverage"]["acknowledgement_event_id"])
+        # Startup reconstructs the missing report from the retained dispatch;
+        # it does not resolve the operation or acknowledge the historical gap.
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual([failure["status"] for failure in status["failures"]], ["outcome_unknown"])
+        self.assertTrue((self.home / "operational-status-unavailable").is_file())
         opened.assert_not_called()
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), (record,))
+            (failure,) = reader.operational_failures.list_active()
+            self.assertEqual(failure.scope_id, record.reservation.payload["invocation_id"])
+            self.assertEqual(failure.outcome, "outcome_unknown")
 
     def test_real_static_remote_run_keeps_credentials_out_of_worker_and_events(self):
         self.run_remote(static=True)

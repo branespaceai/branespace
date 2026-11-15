@@ -9,12 +9,13 @@ SQL text and parameters are neither retained nor emitted by this timer.
 import gc
 import re
 import sys
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from threading import RLock, get_ident
-from time import perf_counter_ns
+from time import perf_counter_ns, process_time_ns, thread_time_ns
 from types import ModuleType
 
 
@@ -31,6 +32,13 @@ def _duration(intervals):
     return total + (0 if low is None else high - low)
 
 
+def _cpu_duration(rows, *, wall=False):
+    threads = defaultdict(list)
+    for thread, low, high, *tail in rows:
+        threads[thread].append(tuple(tail[-2:]) if wall else (low, high))
+    return sum(_duration(spans) for spans in threads.values())
+
+
 @dataclass(frozen=True)
 class _Watch:
     kind: str
@@ -45,8 +53,11 @@ class StageTimer:
     separately and are not incorrectly summed into elapsed latency.
     """
 
-    def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None):
+    def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None,
+                 thread_clock=thread_time_ns, process_clock=process_time_ns):
         self._clock, self._limit = clock, maximum_intervals
+        self._thread_clock, self._process_clock = thread_clock, process_clock
+        self._cpu_intervals, self._cpu_samples, self._cpu_marks = [], [], {}
         self._lock = RLock()
         self._watches, self._active = {}, {}
         self._stacks = defaultdict(list)
@@ -102,6 +113,7 @@ class StageTimer:
             raise ValueError("Unknown timing marker.")
         with self._lock:
             self._marks.setdefault(name, self._clock())
+            self._cpu_marks.setdefault(name, self._process_clock())
 
     def _enter(self, code, offset):
         watch = self._watches.get(code)
@@ -177,7 +189,8 @@ class StageTimer:
                         sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
                     caller = caller.f_back
                 self._statement_sites[(stage, statement)] = sites
-            self._active[identity] = (now, kind, label, stage, statement, thread, parents)
+            self._active[identity] = (now, kind, label, stage, statement, thread, parents,
+                                      self._thread_clock())
             stack.append(identity)
             self._calls[(stage, kind, label)] += 1
 
@@ -207,12 +220,15 @@ class StageTimer:
             current = self._active.pop(identity, None)
             if current is None:
                 return
-            start, kind, label, stage, statement, thread, parents = current
+            start, kind, label, stage, statement, thread, parents, cpu_start = current
+            cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
             self._stacks[thread].remove(identity)
             if len(self._intervals) >= self._limit:
                 self._overflow = True
             else:
                 self._intervals.append((start, now, stage, kind, parents))
+                self._cpu_intervals.append((thread, cpu_start, cpu_stop, stage, kind, parents, start, now))
+                self._cpu_samples.append((now, process_cpu))
             if statement is not None:
                 if not self._overflow:
                     self._statement_intervals.append((start, now, stage, statement))
@@ -239,8 +255,10 @@ class StageTimer:
                 if kind == "send":
                     marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
                     self._marks.setdefault(marker, now)
+                    self._cpu_marks.setdefault(marker, process_cpu)
                 if kind == "stage" and label == "turn_completion":
                     self._marks.setdefault("turn_completed", now)
+                    self._cpu_marks.setdefault("turn_completed", process_cpu)
 
     def __enter__(self):
         if self._start is not None:
@@ -251,6 +269,8 @@ class StageTimer:
             raise RuntimeError("No monitoring slot is available; existing tools are preserved.")
         monitor.use_tool_id(tool, "branespace-fixed-home-stage-timer")
         self._tool, self._start = tool, self._clock()
+        self._cpu_start = self._process_clock()
+        self._cpu_samples.append((self._start, self._cpu_start))
         self._wall_start = datetime.now(UTC)
         try:
             for event in (events.PY_START, events.PY_RESUME):
@@ -271,6 +291,8 @@ class StageTimer:
     def __exit__(self, *error):
         sys.monitoring.free_tool_id(self._tool)
         self._tool, self._stop = None, self._clock()
+        self._cpu_stop = self._process_clock()
+        self._cpu_samples.append((self._stop, self._cpu_stop))
         if self._active:
             raise RuntimeError("A watched operation outlived the timing scope.")
 
@@ -292,12 +314,33 @@ class StageTimer:
                                               "network": {"network"}}.items()}
             accounted = _duration([interval for group in components.values() for interval in group])
             wall_ns = _duration(wall)
+            cpu_rows = [row for row in self._cpu_intervals if stage in row[5]]
+            cpu_ns = _cpu_duration(cpu_rows)
+            component_rows = [row for row in cpu_rows
+                              if row[4] in {"statement", "cursor_next", "decode", "child", "network"}]
+            component_cpu = _cpu_duration(component_rows)
+            thread_wall = _cpu_duration(cpu_rows, wall=True)
+            component_wall = _cpu_duration(component_rows, wall=True)
+            remainder_cpu = max(0, cpu_ns - component_cpu)
             stages.append(dict(stage=stage, wall_ms=round(wall_ns / 1e6, 3),
                 **{kind + "_ms": round(_duration(intervals) / 1e6, 3)
                    for kind, intervals in components.items()},
+                computing_ms=round(cpu_ns / 1e6, 3),
+                thread_wall_ms=round(thread_wall / 1e6, 3),
+                waiting_ms=round(max(0, thread_wall - cpu_ns) / 1e6, 3),
+                remainder_computing_ms=round(remainder_cpu / 1e6, 3),
+                remainder_waiting_ms=round(max(0, thread_wall - component_wall - remainder_cpu) / 1e6, 3),
                 remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3), rows_fetched=self._rows[stage]))
         result = dict(schema_version=1, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
             wall_started_at=self._wall_start.isoformat(), failures=list(self._failures),
+            computing_ms=round((self._cpu_stop - self._cpu_start) / 1e6, 3),
+            waiting_lower_bound_ms=round(max(0, self._stop - self._start - self._cpu_stop + self._cpu_start) / 1e6, 3),
+            cpu_attribution=("Stage computing/waiting sum per-thread interval unions and may exceed elapsed "
+                             "wall time when threads overlap. Windows interpolate process CPU; elapsed minus "
+                             "process CPU is only a waiting lower bound, never a complete wait attribution. "
+                             "Child CPU is excluded; child transport remains wall time."),
+            markers_computing_ms={name: round((value - self._cpu_start) / 1e6, 3)
+                                  for name, value in sorted(self._cpu_marks.items())},
             markers_ms={name: round((value - self._start) / 1e6, 3)
                         for name, value in sorted(self._marks.items())}, stages=stages,
             calls=[dict(stage=s, kind=k, boundary=b, calls=n)
@@ -359,6 +402,16 @@ class StageTimer:
                       if name in {"provider_request_sent", "classifier_request_sent", "turn_completed"})
         points.append((self._stop, "finished"))
         points.sort()
+        samples = sorted(self._cpu_samples)
+        stamps = [point for point, _ in samples]
+        def cpu_at(point):
+            index = bisect_left(stamps, point)
+            if index == 0:
+                return samples[0][1]
+            if index == len(samples):
+                return samples[-1][1]
+            (low, before), (high, after) = samples[index - 1:index + 1]
+            return before + (after - before) * (point - low) / max(1, high - low)
         rows = []
         for (start, name), (stop, next_name) in zip(points, points[1:], strict=False):
             groups = {"statement": [], "decode": [], "child": [], "network": []}
@@ -367,8 +420,11 @@ class StageTimer:
                 if kind in groups and high > start and low < stop:
                     groups[kind].append((max(low, start), min(high, stop)))
             accounted = _duration([span for spans in groups.values() for span in spans])
+            cpu_ns = max(0, cpu_at(stop) - cpu_at(start))
             rows.append(dict(stage=name + "_to_" + next_name,
                 wall_ms=round((stop - start) / 1e6, 3),
+                computing_ms=round(cpu_ns / 1e6, 3),
+                waiting_lower_bound_ms=round(max(0, stop - start - cpu_ns) / 1e6, 3),
                 **{kind + "_ms": round(_duration(spans) / 1e6, 3) for kind, spans in groups.items()},
                 remainder_ms=round(max(0, stop - start - accounted) / 1e6, 3),
                 rows_fetched=sum(n for point, n in self._row_receipts if start < point <= stop)))

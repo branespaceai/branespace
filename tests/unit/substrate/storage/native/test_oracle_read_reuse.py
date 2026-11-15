@@ -148,6 +148,30 @@ class OracleObservedReadTests(unittest.TestCase):
             self.witness.assert_not_called()
         self.assertTrue(self.owner._observation_retired)
 
+    def test_foreign_thread_cannot_retire_an_owned_snapshot_or_query_native_state(self):
+        import threading
+
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        failures = []
+
+        def foreign_read():
+            try:
+                self.owner.require_readable(self.connection)
+            except TransactionScopeError as error:
+                failures.append(error)
+
+        with self.phase():
+            self.witness.reset_mock()
+            thread = threading.Thread(target=foreign_read)
+            thread.start()
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(failures), 1)
+            self.assertFalse(self.owner._observation_retired)
+            self.witness.assert_not_called()
+            self.owner.require_readable(self.connection)
+
     def test_ordinary_snapshots_still_check_each_getter_and_exit(self):
         with self.owner.read_snapshot():
             self.witness.reset_mock()

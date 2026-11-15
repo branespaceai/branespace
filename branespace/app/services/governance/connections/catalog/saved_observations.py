@@ -140,7 +140,12 @@ def saved_binding_observation(
                         generation,
                         admission=False,
                         maintenance=maintenance,
-                        _storage_session=storage_session,
+                        # A custom materializer has no borrowed-writer authority.
+                        # Keep its original independent fresh namespace read;
+                        # canonical saved facts are still checked in this writer.
+                        _storage_session=(storage_session if transaction_scope is None
+                            or writer_scope is not None or namespace_observation is not None
+                            else None),
                         _source_inputs=published_inputs,
                         **({} if namespace_observation is None else {
                             "_namespace_observation": namespace_observation,

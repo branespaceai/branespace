@@ -147,7 +147,8 @@ class SQLiteResourceOwnershipStore:
         facts = read_observed_record(
             self,
             participant="ownership",
-            key=("owned_resource_with_brane", resource_id, principal_scope),
+            key=("owned_resource_with_brane", resource_id, principal_scope,
+                 self._get_owned, self._require_ownership_records, self.restored_exclusions),
             read=lambda: self._get_owned(resource_id, principal_scope),
         )
         if facts is None:

@@ -16,6 +16,7 @@ from branespace.app.server.features.agents.agent_sessions.composition import App
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
+from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
 from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
     SQLitePersonalPendingInputStore,
 )
@@ -132,8 +133,10 @@ class HttpQueueTests(unittest.TestCase):
     def test_canonical_input_without_projection_cannot_be_treated_as_empty(self):
         result = self.client.post(self.path, json=self.command, headers=self.headers)
         self.assertEqual(result.status_code, 202, result.text)
-        with self.endpoint.service.transaction() as store:
-            store._connection.execute("DELETE FROM conversation_pending_inputs")
+        # Corrupt the projection in a separate fixture writer. An admitted
+        # operation correctly rejects unregistered raw mutation before commit.
+        with self.endpoint.service.execution.provider.session() as writer, writer.transaction():
+            writer._connection.execute("DELETE FROM conversation_pending_inputs")
         with self.endpoint.service.transaction(readonly=True) as reader:
             self.assertFalse(reader.ledger_is_empty())
         with self.assertRaises(PendingInputConflict):
@@ -187,7 +190,8 @@ class HttpQueueTests(unittest.TestCase):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
         from branespace.kernel.domain.substrate.objects import ObjectId
 
-        with self.endpoint.service.transaction() as store:
+        with personal_turn_session(self.endpoint.service.execution, admitted_writer=False) as context:
+            store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
             event_id = store.latest_turn(self.session_id).source_event_id
             raw = canonical_json_bytes(
                 dict(
@@ -613,9 +617,8 @@ class HttpQueueTests(unittest.TestCase):
         # One poll pass, with the unavailable conversation deliberately first.
         with (
             patch.object(self.endpoint.service, "sessions", return_value=(self.session_id, other)),
-            patch.object(self.endpoint._stop, "wait", side_effect=(False, True)),
         ):
-            self.endpoint._run()
+            self.endpoint._poll_once()
         self.assertIn(other, self.endpoint._futures)
         self.endpoint._futures[other].result(timeout=5)
         self.assertEqual(self.endpoint.snapshot(session_id=other)["items"][0]["state"], "running")
@@ -706,20 +709,21 @@ class HttpQueueTests(unittest.TestCase):
     def test_acknowledged_queue_write_with_close_fault_requires_inspection(self):
         from contextlib import contextmanager
 
-        original = self.endpoint.service.execution
+        provider = self.endpoint.service.execution.provider
+        provider_type = type(provider)
+        original, exited_writers = provider_type.phase_session, []
 
-        class LostClose:
-            @contextmanager
-            def session(self, **kwargs):
-                with original.provider.session(**kwargs) as session:
-                    yield session
+        @contextmanager
+        def lost_close(selected, **kwargs):
+            with original(selected, **kwargs) as owner:
+                yield owner
+            if not kwargs.get("readonly", False):
+                exited_writers.append(owner)
                 raise OSError("synthetic private native detail")
 
-        self.endpoint.service.execution = replace(original, provider=LostClose())
-        try:
+        with patch.object(provider_type, "phase_session", lost_close):
             response = self.client.post(self.path, json=self.command, headers=self.headers)
-        finally:
-            self.endpoint.service.execution = original
+        self.assertEqual(len(exited_writers), 1)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("Inspect the queue", response.text)
         self.assertNotIn("synthetic private native detail", response.text)

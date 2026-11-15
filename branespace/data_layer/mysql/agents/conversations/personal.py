@@ -486,16 +486,24 @@ class MySQLPersonalTurnStore:
         allowed_profiles,
         scope=None,
     ):
+        from branespace.kernel.domain.agents.sessions.history_contracts import (
+            CONVERSATION_HISTORY_PAGE_SIZE,
+        )
+
+        conversation_id = validate_uuid("conversation_id", conversation_id)
+        if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
+            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
+        if before_sequence is not None and (
+            type(before_sequence) is not int or not 1 <= before_sequence < 2**63
+        ):
+            raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            return self._inventory(
-                conversation_id,
-                principal_scope,
-                current,
-                after_sequence=None,
-                before_sequence=before_sequence,
-                limit=limit,
-                terminal=True,
-            )
+            return read_observed_record(self, participant="personal_turns", key=(
+                "history_before", conversation_id, before_sequence, limit, principal_scope, allowed_profiles,
+            ), read=lambda: self._inventory(
+                conversation_id, principal_scope, current, after_sequence=None,
+                before_sequence=before_sequence, limit=limit, terminal=True,
+            ))
 
     def list_for_conversation(
         self,

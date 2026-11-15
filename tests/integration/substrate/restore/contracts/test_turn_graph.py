@@ -459,9 +459,12 @@ class OracleTurnGraphTests(TurnGraphContract, OracleRestoreFixture):
         turn = self.arrange_graph()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             relation = session.function_tool_turns.by_id(turn.turn_id).relations[0]
+            # A 200-turn history has 1,800 mixed selectors. The former nested
+            # NOT EXISTS re-expanded their expected JSON rows per candidate
+            # and exceeded the ordinary native call deadline at this size.
             selectors = (RelationMatch(relation.relation_type, relation.participants),
-                RelationTargetWindow("brane", turn.turn_id, (relation.relation_type,), 2)) * 8
-            self.assertEqual(session.relations.read_matches(selectors), ((relation,),) * 16)
+                RelationTargetWindow("brane", turn.turn_id, (relation.relation_type,), 2)) * 900
+            self.assertEqual(session.relations.read_matches(selectors), ((relation,),) * 1800)
         sql, _ = _query(selectors, "oracle")
         with self.native.admin() as connection, connection.cursor() as cursor:
             cursor.execute(

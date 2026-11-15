@@ -130,11 +130,18 @@ def measure_child(
                 before = connection.execute(
                     "SELECT COALESCE(MAX(sequence),0) FROM events"
                 ).fetchone()[0]
+        network_counter = None
+        if metadata.get("engine", "sqlite") == "oracle":
+            from .oracle import NetworkRoundTrips
+
+            network_counter = stack.enter_context(NetworkRoundTrips(metadata["oracle_container"]))
         plans = ReadPlans()
         timer = create_timer(
             model_port=metadata["model_port"], observe_statement=plans.observe, mcp_http=mcp_http
         )
         try:
+            if network_counter is not None:
+                network_counter.begin()
             with timer:
                 timer.mark("request_received")
                 try:
@@ -147,6 +154,9 @@ def measure_child(
             diagnostic = homes.root / "last-failed-timer.json"
             diagnostic.write_text(json.dumps(timer.snapshot(), indent=2))
             raise
+        finally:
+            if network_counter is not None:
+                network_counter.finish()
         mcp_methods = [call[2]["method"] for call in mcp_calls]
         expected_mcp = (
             ["tools/list"] if catalog_state == "restored" and scenario == "routed_mcp" else []
@@ -204,6 +214,7 @@ def measure_child(
             mcp_methods=mcp_methods,
             state="completed",
             query_plans=query_plans,
+            native_network=None if network_counter is None else network_counter.report(),
             statement_coverage=(
                 "leased repository statements; Oracle cursor admission and cleanup "
                 "also observed when the optional driver is installed"
@@ -292,7 +303,7 @@ def measure_matrix(root, output):
                     samples=3,
                     scenario=scenario,
                     entrypoint="queued",
-                    catalog_state="restored",
+                    catalog_state="restored" if scenario == "routed_mcp" else "fresh",
                     role_set="full",
                 )
                 matrix[key] = samples

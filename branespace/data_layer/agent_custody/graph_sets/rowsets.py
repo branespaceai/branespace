@@ -38,18 +38,23 @@ def selector_table(name, rows, fields, *, dialect):
     return "rel_set_" + name + " AS " + query, parameters
 
 
+def oracle_packed_array(fields):
+    """Aggregate a selected Oracle rowset once, keeping JSON text opaque."""
+    # IS JSON columns carry an implicit FORMAT JSON annotation in Oracle.
+    # A string expression preserves the original bytes, including duplicate
+    # keys, for the ordinary canonical decoder after unpacking the row.
+    fields = tuple((key, f"SUBSTR({value},1)" if key.endswith("payload_json") else value)
+                   for key, value in fields)
+    item = "JSON_OBJECT(" + ",".join(f"'{key}' VALUE {value}" for key, value in fields) + " RETURNING CLOB)"
+    return "JSON_ARRAYAGG(" + item + " RETURNING CLOB)"
+
+
 def packed_rows(fields, source, predicate, *, dialect):
     if dialect == "sqlserver":
         return "(SELECT " + ",".join(f"{value} AS {key}" for key, value in fields) + (
             f" FROM {source} WHERE {predicate} FOR JSON PATH, INCLUDE_NULL_VALUES)")
     if dialect == "oracle":
-        # IS JSON columns carry an implicit FORMAT JSON annotation in Oracle.
-        # A string expression preserves the original bytes, including duplicate
-        # keys, for the ordinary canonical decoder after unpacking the row.
-        fields = tuple((key, f"SUBSTR({value},1)" if key.endswith("payload_json") else value)
-                       for key, value in fields)
-        item = "JSON_OBJECT(" + ",".join(f"'{key}' VALUE {value}" for key, value in fields) + " RETURNING CLOB)"
-        aggregate = "JSON_ARRAYAGG(" + item + " RETURNING CLOB)"
+        aggregate = oracle_packed_array(fields)
     else:
         object_name, array_name = {"sqlite": ("json_object", "json_group_array"),
             "postgresql": ("json_build_object", "json_agg"), "mysql": ("JSON_OBJECT", "JSON_ARRAYAGG")}[dialect]

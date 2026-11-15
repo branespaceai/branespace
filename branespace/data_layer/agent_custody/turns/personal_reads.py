@@ -83,7 +83,11 @@ def read_personal_turn_set(personal, turn_ids, *, conversation_id, principal_sco
 
 def _inventory_rows(connection, identities, *, dialect):
     """One set of projections, bounded lifecycle facts and attachment witnesses."""
-    from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows, unpack
+    from branespace.data_layer.agent_custody.graph_sets.rowsets import (
+        oracle_packed_array,
+        packed_rows,
+        unpack,
+    )
 
     native = _Native(dialect)
     bind, table = native.bind, native.table
@@ -97,20 +101,47 @@ def _inventory_rows(connection, identities, *, dialect):
     kinds = {f"ptr_kind_{i}": kind for i, kind in enumerate(TURN_EVENT_TYPES)}
     parameters.update(kinds)
     join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
-    lifecycle = ("lifecycle AS (SELECT q.turn_id AS selected_turn_id,e.*,ROW_NUMBER() OVER "
-        "(PARTITION BY q.turn_id ORDER BY e.sequence) AS ordinal FROM requested q "
+    hint = ("/*+ LEADING(q e) USE_NL(e) INDEX(e events_correlation_turn_id) */ "
+            if dialect == "oracle" else "")
+    extent = (",MIN(e.sequence) OVER (PARTITION BY q.turn_id) AS first_sequence,"
+              "MAX(e.sequence) OVER (PARTITION BY q.turn_id) AS last_sequence"
+              if dialect == "oracle" else "")
+    lifecycle = ("lifecycle AS (SELECT " + hint + "q.turn_id AS selected_turn_id,e.*,ROW_NUMBER() OVER "
+        "(PARTITION BY q.turn_id ORDER BY e.sequence) AS ordinal" + extent + " FROM requested q "
         f"{join} {table('events')} e ON (" + native.match("turn_id", value="q.turn_id") + ") "
         "WHERE e.event_type IN (" + ",".join(bind(name) for name in kinds) + "))")
     attachment_fields = (*_ATTACHMENT_FIELDS, "relation_id", "egress_confirmed")
     attachments = ("attachments AS (SELECT a.*,ROW_NUMBER() OVER (PARTITION BY a.turn_id "
         f"ORDER BY a.position) AS ordinal FROM {table('conversation_agent_turn_attachments')} a "
         "JOIN requested q ON q.turn_id=a.turn_id)")
-    event_rows = packed_rows(tuple((name, "e." + name) for name in (*EVENT_FIELDS, "ordinal")),
-        "lifecycle e", "e.selected_turn_id=q.turn_id AND e.ordinal<=9", dialect=dialect)
-    attachment_rows = packed_rows(tuple((name, "a." + name) for name in (*attachment_fields, "ordinal")),
-        "attachments a", "a.turn_id=q.turn_id AND a.ordinal<=9", dialect=dialect)
-    query = ("WITH " + requested + "," + lifecycle + "," + attachments
-        + " SELECT q.turn_id AS inventory_turn_id,"
+    event_fields = tuple((name, "e." + name) for name in (*EVENT_FIELDS, "ordinal"))
+    packed_attachments = tuple((name, "a." + name) for name in (*attachment_fields, "ordinal"))
+    ctes, joins, hint = [requested, lifecycle, attachments], "", ""
+    if dialect == "oracle":
+        # Correlated packing and MIN/MAX reopened the complete lifecycle set
+        # for each requested turn. Aggregate each set once; the full extents
+        # still include any overflow facts beyond the nine-row denial witness.
+        ctes.extend((
+            "lifecycle_packed AS (SELECT e.selected_turn_id,MIN(e.first_sequence) AS first_sequence,"
+            "MAX(e.last_sequence) AS last_sequence," + oracle_packed_array(event_fields)
+            + " AS lifecycle_rows FROM lifecycle e WHERE e.ordinal<=9 GROUP BY e.selected_turn_id)",
+            "attachments_packed AS (SELECT a.turn_id," + oracle_packed_array(packed_attachments)
+            + " AS attachment_rows FROM attachments a WHERE a.ordinal<=9 GROUP BY a.turn_id)",
+        ))
+        event_rows, attachment_rows = "l.lifecycle_rows", "a.attachment_rows"
+        first_sequence, last_sequence = "l.first_sequence", "l.last_sequence"
+        joins = (" LEFT JOIN lifecycle_packed l ON l.selected_turn_id=q.turn_id"
+                 " LEFT JOIN attachments_packed a ON a.turn_id=q.turn_id")
+        hint = "/*+ LEADING(q t l a) USE_NL(t) INDEX(t (turn_id)) */ "
+    else:
+        event_rows = packed_rows(event_fields,
+            "lifecycle e", "e.selected_turn_id=q.turn_id AND e.ordinal<=9", dialect=dialect)
+        attachment_rows = packed_rows(packed_attachments,
+            "attachments a", "a.turn_id=q.turn_id AND a.ordinal<=9", dialect=dialect)
+        first_sequence = "(SELECT MIN(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)"
+        last_sequence = "(SELECT MAX(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)"
+    query = ("WITH " + ",".join(ctes)
+        + " SELECT " + hint + "q.turn_id AS inventory_turn_id,"
         + ",".join(f"t.{name} AS ctx_turn_{name}" for name in fields)
         + "," + event_rows + " AS lifecycle_rows," + attachment_rows + " AS attachment_rows,"
         + f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
@@ -122,10 +153,9 @@ def _inventory_rows(connection, identities, *, dialect):
         + f"AND r.relation_type={bind('ptr_attachment_kind')}) THEN 1 ELSE 0 END AS ptr_attachment_graph,"
         + f"CASE WHEN EXISTS (SELECT 1 FROM {table('events')} h "
         + "WHERE h.event_type='kernel.storage.history_transitioned.v1' "
-        + "AND h.sequence>(SELECT MIN(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id) "
-        + "AND h.sequence<=(SELECT MAX(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)) "
+        + f"AND h.sequence>{first_sequence} AND h.sequence<={last_sequence}) "
         + "THEN 1 ELSE 0 END AS ptr_transition FROM requested q "
-        + f"LEFT JOIN {table('conversation_agent_turns')} t ON t.turn_id=q.turn_id")
+        + f"LEFT JOIN {table('conversation_agent_turns')} t ON t.turn_id=q.turn_id" + joins)
     parameters.update(ptr_exclusion_kind=RESTORED_DELETION_EVENT,
         ptr_attachment_kind=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE)
     records = _read(connection, query, parameters, dialect=dialect, bound=len(identities))

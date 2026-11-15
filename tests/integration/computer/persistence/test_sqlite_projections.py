@@ -294,6 +294,10 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         )
         terminal_event = self.events.get_event(terminal_event_id)
         assert terminal_event is not None
+        # Bypass native mutation guards only to construct an offline corrupt
+        # fixture; canonical event-order validation must independently reject it.
+        self.connection.commit()
+        self.connection.execute("PRAGMA foreign_keys = OFF")
         self.connection.execute("DROP TRIGGER events_no_update")
         self.connection.execute(
             "UPDATE events SET sequence = ? WHERE id = ?",
@@ -308,6 +312,8 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             END
             """
         )
+        self.connection.commit()
+        self.connection.execute("PRAGMA foreign_keys = ON")
 
         with self.assertRaisesRegex(
             ComputerExecutionPersistenceError,

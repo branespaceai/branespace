@@ -952,8 +952,8 @@ def lose_terminal_commit_acknowledgement():
     original = SQLiteUnitOfWork.transaction
 
     @contextmanager
-    def lost(manager):
-        with original(manager) as scope:
+    def lost(manager, **options):
+        with original(manager, **options) as scope:
             yield scope
             terminal = manager._connection.execute(
                 "SELECT 1 FROM jobs WHERE job_type = ? AND state IN ('completed', 'failed') LIMIT 1",

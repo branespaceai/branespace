@@ -415,6 +415,10 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         )
         terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
         row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
+        # Deliberately corrupt an offline fixture past both append-only and
+        # projection foreign-key guards, then exercise canonical inspection.
+        self.connection.commit()
+        self.connection.execute("PRAGMA foreign_keys = OFF")
         self.connection.execute("DROP TRIGGER events_no_delete")
         self.connection.execute("DELETE FROM events WHERE id = ?", (row["id"],))
         self.events.append(
@@ -424,6 +428,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             payload=decode_json(row["payload_json"]),
         )
         self.connection.commit()
+        self.connection.execute("PRAGMA foreign_keys = ON")
         self._reopen_database()
 
         self.assertIn(
@@ -450,20 +455,6 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             terminal.payload["physical_resource_lock_id"],
             self.store.list_quarantining_physical_resource_lock_ids(),
         )
-
-    def _job_created_event_row(self, *, job_id: str) -> sqlite3.Row:
-        rows = self.connection.execute(
-            """
-            SELECT id, actor_id, payload_json
-            FROM events
-            WHERE event_type = ?
-              AND source = ?
-              AND json_extract(payload_json, '$.job_id') = ?
-            """,
-            (JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE, job_id),
-        ).fetchall()
-        self.assertEqual(len(rows), 1)
-        return rows[0]
 
     def test_private_terminal_inspection_requires_exact_active_successor_reservation(
         self,

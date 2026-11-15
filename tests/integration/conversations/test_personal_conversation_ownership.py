@@ -17,7 +17,7 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 )
 from branespace.app.services.agents.sessions.lifecycle.session_mutations import create_session
 from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
-from branespace.app.services.agents.sessions.projections.queries import list_sessions
+from branespace.app.services.agents.sessions.projections.queries import read_session_catalog
 from branespace.app.services.governance.identity.local import read_local_identity
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
@@ -138,7 +138,7 @@ class PersonalConversationOwnershipTests(LocalCliTestCase):
         with self.assertRaises(AgentSessionUnavailable):
             self._create(provider)
         with self.assertRaises(AgentSessionUnavailable):
-            list_sessions(
+            read_session_catalog(
                 app_home=self.home,
                 normalized_limit=10,
                 include_archived=False,

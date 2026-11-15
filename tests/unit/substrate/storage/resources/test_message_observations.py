@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     SQLiteMessageRelevanceSource,
@@ -220,7 +220,7 @@ class WriterStageFactsTests(unittest.TestCase):
             _ClosedWriterExit(transactions, scope, command_phase=phase)
         return phase, reader, scope, current, acquire
 
-    def test_own_writes_and_callback_boundaries_retire_raw_facts(self):
+    def test_own_writes_retire_facts_but_unchanged_checkpoints_keep_them(self):
         from branespace.data_layer.transactions.phase import read_observed_record, repository_write
 
         phase, reader, scope, current, acquire = self.stage(closed=True)
@@ -246,7 +246,7 @@ class WriterStageFactsTests(unittest.TestCase):
         self.assertEqual(read(), {"revision": 2})
         phase.require_unchanged(scope, checkpoint)
         self.assertEqual(read(), {"revision": 2})
-        self.assertEqual(current["reads"], 6)
+        self.assertEqual(current["reads"], 5)
         phase.close()
         with self.assertRaises(TransactionScopeError):
             read()
@@ -266,3 +266,26 @@ class WriterStageFactsTests(unittest.TestCase):
         self.assertEqual(current["reads"], 2)
         with self.assertRaises(TransactionScopeError):
             phase.finish()
+
+    def test_ordinary_writer_checkpoint_reads_native_witness_and_retains_only_unchanged_facts(self):
+        from branespace.data_layer.transactions.phase import read_observed_record
+
+        phase, reader, scope, current, acquire = self.stage()
+        phase._observe = Mock(side_effect=lambda: current["revision"])
+        def read():
+            return read_observed_record(reader, participant="local_identity", key="current", read=acquire)
+        read()
+        checkpoint = phase.checkpoint(scope)
+        read()
+        phase.require_unchanged(scope, checkpoint)
+        self.assertEqual(read(), {"revision": 0})
+        self.assertEqual(current["reads"], 1)
+        self.assertGreaterEqual(phase._observe.call_count, 5)
+        current["revision"] += 1  # Native witnesses also advance on rolled-back writes.
+        with self.assertRaises(TransactionScopeError):
+            phase.require_unchanged(scope, checkpoint)
+        self.assertEqual(read(), {"revision": 1})
+        self.assertEqual(current["reads"], 2)
+        phase.close()
+        with self.assertRaises(TransactionScopeError):
+            read()

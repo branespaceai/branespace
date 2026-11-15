@@ -93,10 +93,10 @@ class PersonalStatePhaseUncertaintyTests(unittest.TestCase):
             pass
 
         @contextmanager
-        def lose_acknowledgement(manager):
+        def lose_acknowledgement(manager, **options):
             attempts.append(1)
             try:
-                with original(manager) as scope:
+                with original(manager, **options) as scope:
                     yield scope
                     if failure is TransactionRollbackOutcomeUnknownError:
                         raise AbortForLostRollbackAcknowledgement

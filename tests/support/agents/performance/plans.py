@@ -97,6 +97,14 @@ class ReadPlans:
         from uuid import uuid4
 
         result = []
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT table_name FROM user_tables")
+            growing = {row[0] for row in cursor} - {
+                "CORE_BOOTSTRAP_RECEIPT", "ORACLE_STORAGE_CHANGES", "CORE_STORAGE_COMMIT_STATE",
+                "LOCAL_IDENTITY_BINDINGS", "LOCAL_IDENTITY_FACT_STATE", "WORKER_WAKE_STATE",
+                "KERNEL_MIGRATIONS", "CORE_SCHEMA_MIGRATIONS", "PLUGIN_DOMAIN_RECORD_CORPUS_REVISION",
+                "PLAN_TABLE",
+            }
         try:
             with connection.cursor() as cursor:
                 cursor.execute("CREATE TABLE plan_table AS SELECT * FROM sys.plan_table$ WHERE 1=0")
@@ -125,8 +133,7 @@ class ReadPlans:
                         for row in plan
                         if row["operation"] == "TABLE ACCESS"
                         and row["options"] == "FULL"
-                        and row["object"]
-                        in {"EVENTS", "RELATIONS", "BRANES", "JOBS", "RUNS", "MOVES"}
+                        and row["object"] in growing
                     ]
                     result.append(
                         dict(statement_sha256=digest, plan=plan, growing_table_scans=scans)

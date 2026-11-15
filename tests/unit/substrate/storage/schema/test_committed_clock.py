@@ -64,8 +64,12 @@ class SQLiteCommittedClockTests(unittest.TestCase):
         }
         for table in tables:
             for action in ("INSERT", "UPDATE", "DELETE"):
-                self.assertEqual(
-                    triggers.get(trigger_name(table, action)), trigger_sql(table, action)
+                expected = trigger_sql(table, action)
+                # Retain admitted migration bytes: closed table identifiers can
+                # be quoted or unquoted, but every other byte of the body is exact.
+                self.assertIn(
+                    triggers.get(trigger_name(table, action)),
+                    (expected, expected.replace(f'ON "{table}" ', f"ON {table} ", 1)),
                 )
 
     def test_projection_only_update_delete_and_other_process_commit_advance(self):

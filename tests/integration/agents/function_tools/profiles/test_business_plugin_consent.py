@@ -113,7 +113,11 @@ class BusinessPluginRememberedConsentTests(unittest.TestCase):
                 profile_fixture.FunctionToolProfilePreparationTests, "harness", with_business_tools
             ),
         ):
-            coordinator.TypedFunctionToolCoordinatorTests.setUp(self, public_submission=True)
+            # Business tool schemas exceed the tiny default compaction fixture.
+            # Keep exact measurement with the same ample window as contextual fixtures.
+            coordinator.TypedFunctionToolCoordinatorTests.setUp(
+                self, public_submission=True, context_limit=65536
+            )
         self.bindings = {
             binding.payload["public_name"]: binding
             for binding in self.f.owner.profile.record.document.function_tool_bindings.bindings

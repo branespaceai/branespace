@@ -647,9 +647,22 @@ class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
             self.assertEqual(self.request(harness, session_id)["items"], [])
             self.assertTrue(gate.seal_for_update(hold))
             gate.resume_after_update(hold)
-            harness.queue.start()
-            self.request(harness, session_id, "POST", body=command, status=202)
-            deadline = time.monotonic() + 10
+            # This standalone provider has no shared commit publisher. Park
+            # the queue before submission so its successful HTTP command must
+            # wake it; racing the initial poll must not make this test pass.
+            self.assertIsNone(harness.queue._unsubscribe)
+            idle = Event()
+            original_wait = harness.queue._wake.wait
+
+            def wait(timeout=None):
+                idle.set()
+                return original_wait(timeout)
+
+            with patch.object(harness.queue._wake, "wait", wait):
+                harness.queue.start()
+                self.assertTrue(idle.wait(5))
+                self.request(harness, session_id, "POST", body=command, status=202)
+            deadline = time.monotonic() + 5
             turn_id = None
             while time.monotonic() < deadline:
                 turn_id = self.receipt(harness, session_id, command["input_id"])
