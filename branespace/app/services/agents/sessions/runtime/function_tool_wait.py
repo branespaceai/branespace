@@ -33,6 +33,7 @@ def _await(self, owner, service, claimed, wake):
         try:
             settled = _settle_cancellation(service, claimed)
         except (CoreStorageUnavailable, TransactionScopeError):
+            self._require_initial_wait_current(owner)
             wake.failed()
             wake.wait(observed, _deadline(owner))
             continue

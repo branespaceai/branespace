@@ -22,6 +22,8 @@ from branespace.kernel.domain.governance.remote_channels import (
     require_identity,
     text_commitment,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from .commands import RemoteApprovalRendezvous, _ChannelRouteTransport
 from .queries import _authority_from_session, _channel_records
@@ -166,7 +168,14 @@ class _RemoteRunPresenter:
             ))
             while True:
                 observed = self._wake.checkpoint()
-                self.require_current()
+                if time.monotonic() >= cutoff:
+                    raise RemoteChannelUnavailable("remote_approval_expired")
+                try:
+                    self.require_current()
+                except (CoreStorageUnavailable, TransactionScopeError):
+                    self._wake.failed()
+                    self._wake.wait(observed, cutoff)
+                    continue
                 decision = holder.take(action)
                 if decision is not None:
                     with self._lock:

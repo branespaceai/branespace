@@ -219,6 +219,34 @@ class RemoteToolDecisionTests(unittest.TestCase):
                 scope=scope,
             )
 
+    def test_failed_wait_observation_retries_on_a_wake_without_redelivering_review(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        fail_next, observed = [False], []
+        original, wait = self.remote.require_current, self.remote._wake.wait
+
+        def require():
+            if fail_next[0]:
+                fail_next[0] = False
+                observed.append("failed")
+                raise CoreStorageUnavailable("fixture read unavailable")
+            observed.append("read")
+            return original()
+
+        def wake(version, deadline):
+            self.assertTrue(self.remote._wake._failed)
+            self.remote._wake.signal("observation_retry")
+            return wait(version, deadline)
+
+        with (self.phone(after=lambda: fail_next.__setitem__(0, True)),
+              patch.object(self.remote, "require_current", side_effect=require),
+              patch.object(self.remote._wake, "wait", side_effect=wake) as parked):
+            approved = self.approve()
+        self.assertEqual(approved.payload["state"], "approved")
+        self.assertEqual(len(self.texts), 1)
+        self.assertEqual(parked.call_count, 1)
+        self.assertIn("read", observed[observed.index("failed") + 1:])
+
     def test_exact_phone_reply_consumes_original_approval_for_one_real_tool_call(self):
         with self.phone():
             approved = self.approve()

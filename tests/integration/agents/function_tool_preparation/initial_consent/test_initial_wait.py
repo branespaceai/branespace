@@ -61,6 +61,22 @@ class FunctionToolInitialWaitTests(unittest.TestCase):
         self.assertEqual(current.h.requests(), [])
         self.assertFalse(current.h.computer_calls.exists())
 
+    def test_failed_observation_cannot_spin_after_the_initial_deadline(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_wait
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        current, hosted = self.prepared()
+        expires = datetime.fromisoformat(
+            current.prepared.prepare_result.plan.payload["challenge_expires_at"])
+        with (patch.object(function_tool_wait, "_settle_cancellation",
+                           side_effect=CoreStorageUnavailable("fixture unavailable")),
+              patch.object(web, "datetime", wraps=datetime) as clock,
+              patch.object(hosted._condition, "wait") as wait):
+            clock.now.return_value = expires
+            with self.assertRaises(web._FunctionToolInitialApprovalExpired):
+                hosted._await_initial(current.owner, current.f.sessions, current.turn)
+        wait.assert_not_called()
+
     def test_idle_wakeups_skip_full_rebind_and_each_fixed_clock_stops_the_wait(self):
         current, hosted = self.prepared()
         owner, prepared = current.owner, current.prepared
