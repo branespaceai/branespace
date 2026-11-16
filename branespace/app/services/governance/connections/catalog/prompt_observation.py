@@ -100,14 +100,12 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
     from branespace.app.services.agents.tools.authority.binding_observation import (
         _original_dispatch,
     )
-    from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-        _borrow_observed_runtime_sources,
-    )
 
     from .authority import _TRANSFER_DISPATCH as authority_methods
     from .authority import RemoteCatalogAuthority
     from .client_options import _TRANSFER_DISPATCH as option_methods
     from .client_options import RemoteToolClientOptionsCatalog
+    from .runtime_observation import _catalog_prompt_namespace
     from .saved_observations import public_materializers_original
 
     if (observations is None or storage is None or generation._publication_metadata is None
@@ -115,23 +113,20 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
             or not _original_dispatch(owner, RemoteCatalogAuthority, authority_methods)
             or not _original_dispatch(owner._options, RemoteToolClientOptionsCatalog, option_methods)):
         return None
-    with _borrow_observed_runtime_sources(home=owner._home, plugin_source_roots=owner._roots,
-            mounted_runtime=owner._mounted, runtime=generation) as runtime:
-        changes = storage.preparation_changes.read(cursor=runtime.cursor, runtime_only=True, scope=scope)
-        with runtime.namespace_observation(changes) as namespace:
-            materialized = False
+    with _catalog_prompt_namespace(owner, generation, storage, scope) as (inputs, namespace):
+        materialized = False
 
-            def read():
-                nonlocal materialized
-                materialized = True
-                return owner._prepare_catalog_participants(selection, generation,
-                    _source_inputs=runtime.source_inputs, _namespace_observation=namespace)
+        def read():
+            nonlocal materialized
+            materialized = True
+            return owner._prepare_catalog_participants(selection, generation,
+                _source_inputs=inputs, _namespace_observation=namespace)
 
-            result = observations.read_in_session(storage,
-                ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read)
-            if not materialized:
-                current = namespace.consume(home=owner._home, roots=owner._roots,
-                    mounted=owner._mounted, selected=(result[0].owner.plugin_id,), strict=True)
-                if current is not generation:
-                    raise ValueError("remote_client_selection_stale")
-            return result
+        result = observations.read_in_session(storage,
+            ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read)
+        if not materialized:
+            current = namespace.consume(home=owner._home, roots=owner._roots,
+                mounted=owner._mounted, selected=(result[0].owner.plugin_id,), strict=True)
+            if current is not generation:
+                raise ValueError("remote_client_selection_stale")
+        return result

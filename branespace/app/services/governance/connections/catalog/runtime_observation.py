@@ -6,7 +6,7 @@ owner closes before network preparation and never enters a saved snapshot.
 """
 
 import logging
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import astuple
 from threading import get_ident
 
@@ -65,6 +65,20 @@ def _catalog_read_session(owner):
     publication = owner._mounted.loading_result._publication_metadata
     return connection_read_session(owner._provider,
         expected_history=None if publication is None else publication.history)
+
+
+@contextmanager
+def _catalog_prompt_namespace(owner, generation, storage, scope):
+    """Own fresh runtime custody while a prompt borrows private derivations."""
+    from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+        _borrow_observed_runtime_sources,
+    )
+
+    with _borrow_observed_runtime_sources(home=owner._home, plugin_source_roots=owner._roots,
+            mounted_runtime=owner._mounted, runtime=generation) as runtime:
+        changes = storage.preparation_changes.read(cursor=runtime.cursor, runtime_only=True, scope=scope)
+        with runtime.namespace_observation(changes) as namespace:
+            yield runtime.source_inputs, namespace
 
 
 class _CatalogRuntimeObservation:
