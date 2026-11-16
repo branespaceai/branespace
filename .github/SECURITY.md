@@ -1843,12 +1843,20 @@ lineage, never Engine instructions, tool results or approval evidence. Existing
 model disclosure checks still apply. In-flight tool operations are not interrupted
 or retrospectively authorized. The same-user trusted-host limitations remain.
 
-### Bounded host-only preparation observations
+### Prompt-owned preparation proofs
 
-Under the owner-approved 2026-11-12 ADR-175/159/160/162 amendments, host-only
-preparation may reuse explicitly owned observations for at most ten seconds,
-and preliminary browser pairing observations for at most two seconds. Local
-mutations invalidate through commit settlement; cross-process changes can remain
-unseen within those bounds. Effect/disclosure checks, proof consumption and
-session issuance always read fresh facts. No cached observation authorizes an
-effect, and unknown outcomes never permit automatic retry.
+Under the owner-approved 2026-11-16 ADR-175/159/160 amendment, one prompt may
+reuse facts and validated derivations only with complete local mutation coverage
+and a fresh protected database change counter excluding another process's write.
+Without that proof, Core reads again. Elapsed time alone does not invalidate the
+proof; credential, consent and catalog deadlines still bind. Human waits,
+rollback and prompt completion discard observations. No message text or
+permission decision is retained across prompts.
+
+Every irreversible effect or disclosure reads its direct grant, consent,
+binding, turn state and cancellation fresh. Native transaction checks,
+custody/path checks and public plugin edges remain unchanged; writers check the
+rows they change in their own transaction. Preliminary browser pairing retains
+ADR-162's separate two-second bound, and session issuance reads fresh facts.
+The ten-second shared wake reconciliation is a fallback, not a change proof.
+Unknown outcomes never permit automatic retry.
