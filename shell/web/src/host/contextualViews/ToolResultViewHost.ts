@@ -57,7 +57,7 @@ export class ToolResultViewHost implements Disposable {
     if (this.#conversation === conversationId) return;
     this.invalidate();
     this.#conversation = conversationId;
-    if (conversationId) void this.refresh();
+    if (conversationId) this.invalidateResults();
   }
 
   invalidateResults(): void {

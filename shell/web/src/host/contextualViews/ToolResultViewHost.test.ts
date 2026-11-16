@@ -59,6 +59,28 @@ test("invalidation recreates automatic views with fresh controllers", async () =
   host.setConversation(offer.conversationId); await settle();
   expect(document.querySelector("iframe")).not.toBeNull(); expect(captured.controllers).toHaveLength(2);
 });
+test("switching conversations during a read loads the latest conversation without another signal", async () => {
+  const { host, operations } = setup(); await settle();
+  const old = captured.controllers[0]!;
+  let release!: (offers: PluginToolResultOffer[]) => void;
+  const delayed = new Promise<PluginToolResultOffer[]>(resolve => { release = resolve; });
+  operations.listPluginViewToolResults.mockReturnValueOnce(delayed);
+  const pending = host.refresh();
+  host.setConversation("conversation-2");
+  host.setConversation("conversation-3");
+  const current = { ...offer, conversationId: "conversation-3", resultId: "result-3" };
+  operations.listPluginViewToolResults.mockResolvedValue([current]);
+  expect(operations.listPluginViewToolResults).toHaveBeenCalledTimes(2);
+  expect(document.querySelector("iframe")).toBeNull();
+  release([offer]); await pending; await settle();
+  expect(operations.listPluginViewToolResults).toHaveBeenCalledTimes(3);
+  expect(operations.listPluginViewToolResults).toHaveBeenLastCalledWith({ conversationId: "conversation-3" });
+  expect(old.dispose).toHaveBeenCalledTimes(1);
+  expect(captured.controllers).toHaveLength(2);
+  expect(captured.controllers[1]!.options.toolResult).toMatchObject({
+    conversationId: current.conversationId, resultId: current.resultId,
+  });
+});
 test("an unavailable source removes the frame and offers an actionable retry", async () => {
   const { host, operations } = setup(); await settle();
   operations.listPluginViewToolResults.mockRejectedValueOnce(new Error("private source detail")); await host.refresh();
