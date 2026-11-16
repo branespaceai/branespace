@@ -4,10 +4,13 @@ import multiprocessing
 import os
 import sys
 import unittest
+from dataclasses import replace
+from unittest.mock import patch
 
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tool_preparation.storage.fixture import ProfileFixture
 from tests.integration.agents.function_tools.remote_storage.fixture import RemoteExecutionFixture
 from tests.integration.agents.function_tools.remote_storage.test_launch import (
     SelectedRemoteLaunchContract,
@@ -15,6 +18,7 @@ from tests.integration.agents.function_tools.remote_storage.test_launch import (
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
+from tests.integration.governance.channels.test_run_start import SelectedRemoteTurnContract
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
@@ -53,6 +57,45 @@ class PendingPromptProofContract(RemoteExecutionFixture):
     prepare = SelectedRemoteLaunchContract.prepare
     consume = SelectedRemoteLaunchContract.consume
     launch_remote = SelectedRemoteLaunchContract.launch_remote
+    submit = SelectedRemoteTurnContract.submit
+
+    def arrange_channel(self):
+        with patch.object(self, "prepare", lambda: ProfileFixture.prepare(self)):
+            SelectedRemoteTurnContract.arrange_channel(self)
+        self.addCleanup(self.sessions.close)
+        self.sessions._execution_storage = replace(self.sessions._execution,
+            expected_history=self.profile.agent.generation._publication_metadata.history)
+
+    def test_remote_intake_with_history_pin_commits_route_and_turn_once(self):
+        SelectedRemoteTurnContract.test_selected_remote_turn_and_receipt_commit_and_deduplicate(self)
+
+    def test_remote_intake_with_history_pin_rolls_back_with_its_turn(self):
+        SelectedRemoteTurnContract.test_selected_remote_acceptance_failure_rolls_back_receipt_and_turn(self)
+
+    def test_remote_cancellation_with_history_pin_commits_once(self):
+        self.arrange_channel()
+        _, claimed = self.submit()
+        arguments = dict(session_id=claimed.conversation_id, turn_id=claimed.turn_id,
+                         command_origin="local.cli", authority_scope="test:remote-cancel",
+                         idempotency_key="remote-cancel")
+        cancelled = self.sessions.cancel_turn(**arguments)
+        self.assertFalse(cancelled.duplicate)
+        self.assertEqual(cancelled.turn.state, "cancellation_requested")
+        repeated = self.sessions.cancel_turn(**arguments)
+        self.assertTrue(repeated.duplicate)
+        self.assertEqual(repeated.turn.latest_event_sequence, cancelled.turn.latest_event_sequence)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.turns.get(claimed.turn_id).state.value, "cancellation_requested")
+
+    def test_remote_recovery_with_history_pin_preserves_unknown_outcome(self):
+        self.arrange_channel()
+        _, claimed = self.submit()
+        result = self.sessions.reconcile_interrupted_turns()
+        self.assertEqual(result.outcome_unknown_turn_ids, (claimed.turn_id,))
+        self.assertEqual(self.sessions.reconcile_interrupted_turns().outcome_unknown_turn_ids, ())
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.turns.get(claimed.turn_id).state.value, "outcome_unknown")
+        self.assertFalse(self.source.requests())
 
     def observe_refresh(self, run):
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import (

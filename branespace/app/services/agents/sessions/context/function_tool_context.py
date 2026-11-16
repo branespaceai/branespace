@@ -571,7 +571,10 @@ def _history(connection, home, turn, *, storage, observations=None):
     def read():
         return materialize_turn_history(storage, turn, principal, defer_bodies=True)
 
-    if observations is None:
+    # The remote-channel caller closes preparation before its consent owner
+    # starts. An optional retired cache cannot retire that independent owner;
+    # its ordinary reader still validates current history and exit authority.
+    if observations is None or observations._closed:
         return read()
     key = ("history", turn.conversation_id, turn.accepted_event_sequence, principal, turn.execution_profile,
            turn.conversation_authority_agent_provider_id, turn.conversation_authority_agent_provider_plugin_id)

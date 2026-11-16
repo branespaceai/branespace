@@ -78,7 +78,9 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
         _remote_control.require_cancel(home=service.app_home, session_id=session_id, **kwargs)
     with personal_operation("turn cancellation could not be recorded."):
         with personal_turn_session(
-            service._execution, profiles=service._execution.view_profiles
+            # Cancellation also writes remote receipts and raw turn projections,
+            # which are outside the admitted personal command program.
+            service._execution, profiles=service._execution.view_profiles, admitted_writer=False
         ) as context:
             require_session(context, session_id)
             current = inspect_turn(service, context, turn_id)
@@ -218,7 +220,7 @@ def _reconcile_interrupted_remote_turns(service):
     recovered = []
     while True:
         with personal_turn_session(
-            service._execution, profiles=SELECTED_FUNCTION_TOOL_PROFILES
+            service._execution, profiles=SELECTED_FUNCTION_TOOL_PROFILES, admitted_writer=False
         ) as context:
             records = context.session.personal_turns.list_interrupted_remote_turns(
                 principal_scope=context.principal_scope,

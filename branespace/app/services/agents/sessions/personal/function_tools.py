@@ -219,8 +219,11 @@ def submit_turn(
             expected_history = owner.history
         with (
             plugin_runtime_callback_gate(),
+            # Remote route projection writes are outside the admitted personal
+            # command program; they retain their original ordinary writer.
             (
-                personal_turn_session(service._execution, profiles=(execution_profile,))
+                personal_turn_session(service._execution, profiles=(execution_profile,),
+                                      admitted_writer=not remote)
                 if owner is None else owner.transaction(execution_profile=execution_profile)
             ) as context,
         ):

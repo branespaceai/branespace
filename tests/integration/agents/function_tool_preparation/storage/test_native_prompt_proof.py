@@ -87,8 +87,10 @@ class PromptProofContract(fixture.ProfileFixture):
         self.assertEqual(self.reads.call_count, 1 if self.observed._prompt_answers else 2)
         capture_function_tool_initial_authority(self.consent)
 
-    def corrupt(self, *, external):
+    def corrupt(self, *, external, close_observation=False):
         self.warm()
+        if close_observation:
+            self.observed.close()
         message = self.consent.conversation_source.messages[0].message_id
         provider = self.observed.provider
         if external:
@@ -112,6 +114,21 @@ class PromptProofContract(fixture.ProfileFixture):
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.consent)
         self.assertFalse(self.source.requests())
+
+    def test_closed_optional_history_owner_uses_fresh_reads_at_next_exit(self):
+        self.warm()
+        self.observed.close()
+        before = self.reads.call_count
+        capture_function_tool_initial_authority(self.consent)
+        self.assertGreater(self.reads.call_count, before)
+        self.assertFalse(self.observed._prompt_answers)
+        self.assertFalse(self.source.requests())
+
+    def test_closed_optional_owner_still_refuses_local_graph_drift(self):
+        self.corrupt(external=False, close_observation=True)
+
+    def test_closed_optional_owner_still_refuses_other_process_graph_drift(self):
+        self.corrupt(external=True, close_observation=True)
 
     def test_local_graph_mutation_refuses_next_exit(self):
         self.corrupt(external=False)

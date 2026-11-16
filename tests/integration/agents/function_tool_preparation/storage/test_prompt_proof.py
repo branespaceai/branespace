@@ -75,15 +75,18 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
             with self.observed.provider.session() as session, session.transaction():
                 session._connection.execute(sql, parameters)
 
-    def corrupt_content(self, *, external):
+    def corrupt_content(self, *, external, close_observation=False):
         self.warm_consent()
+        if close_observation:
+            self.observed.close()
+        before = self.reads.call_count
         identity = self.consent.conversation_source.messages[0].content_object_id
         self.mutate("INSERT OR REPLACE INTO structured_content_objects(object_id,size_bytes,payload_text) "
                     "SELECT object_id,size_bytes+1,payload_text||' ' FROM structured_content_objects "
                     "WHERE object_id=?", (identity,), external=external)
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.consent)
-        self.assertGreater(self.reads.call_count, 1)
+        self.assertGreater(self.reads.call_count, before)
         self.assertFalse(self.source.requests())
 
     def corrupt_graph(self, *, external):
@@ -101,6 +104,21 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
 
     def test_other_process_content_change_refuses_next_exit(self):
         self.corrupt_content(external=True)
+
+    def test_closed_optional_history_owner_uses_fresh_reads_at_next_exit(self):
+        self.warm_consent()
+        self.observed.close()
+        before = self.reads.call_count
+        capture_function_tool_initial_authority(self.consent)
+        self.assertGreater(self.reads.call_count, before)
+        self.assertFalse(self.observed._prompt_answers)
+        self.assertFalse(self.source.requests())
+
+    def test_closed_optional_owner_still_refuses_local_content_drift(self):
+        self.corrupt_content(external=False, close_observation=True)
+
+    def test_closed_optional_owner_still_refuses_other_process_content_drift(self):
+        self.corrupt_content(external=True, close_observation=True)
 
     def test_local_graph_change_refuses_next_exit(self):
         self.corrupt_graph(external=False)
