@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
+from dataclasses import replace
+from functools import partial
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
@@ -113,3 +117,18 @@ def bind_preparation_test_store(test, home, connection):
     )
     history.start()
     test.addCleanup(history.stop)
+
+
+def _fixture_secret(name):
+    return os.environ[name]
+
+
+@contextmanager
+def process_destination(destination):
+    """Serialize no callback closure or password; the child inherits one reference."""
+    name = "BRANESPACE_TEST_CHILD_PASSWORD_" + uuid4().hex.upper()
+    os.environ[name] = destination.password()
+    try:
+        yield replace(destination, password=partial(_fixture_secret, name))
+    finally:
+        del os.environ[name]

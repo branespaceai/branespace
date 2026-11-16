@@ -22,7 +22,7 @@ from tests.integration.governance.channels.test_run_start import SelectedRemoteT
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
-from tests.support.substrate.process_destination import process_destination
+from tests.support.substrate.database import process_destination
 
 
 def _revoke_in_process(kind, coordinates, grant, results):
