@@ -135,6 +135,9 @@ class PromptProofContract(fixture.ProfileFixture):
     def test_local_graph_mutation_refuses_next_exit(self):
         self.corrupt(external=False)
 
+    def test_live_history_owner_can_bind_a_run(self):
+        history_fixture.consume_with_prompt_history(self, self.warm)
+
     def test_other_process_graph_mutation_refuses_next_exit(self):
         self.corrupt(external=True)
 

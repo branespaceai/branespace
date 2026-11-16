@@ -13,6 +13,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
     FunctionToolInitialConsentUnavailable,
 )
 from branespace.app.services.agents.sessions.context import function_tool_context as context
+from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
+    read_bound_function_tool_turn,
+)
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
@@ -160,6 +163,9 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         self.history_read()
         self.assertEqual(self.reads.call_count, 1)
 
+    def test_live_history_owner_can_bind_a_run(self):
+        consume_with_prompt_history(self, self.warm_consent)
+
     def test_rollback_and_human_wait_retire_checked_history(self):
         self.warm_consent()
         with (self.assertRaisesRegex(RuntimeError, "rollback"),
@@ -193,3 +199,24 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.consent)
         self.assertFalse(self.source.requests())
+
+
+def consume_with_prompt_history(case, warm):
+    """Exercise the actual consent writer while its prompt history is retained."""
+    warm()
+    test_consent.ConsentContract.approve(case)
+    case.history_read()
+    if case.engine in ("sqlite", "oracle"):
+        case.assertTrue(case.observed.provider.local_changes.prompt_reads_active)
+    captured = capture_function_tool_initial_authority(case.consent)
+    result = test_consent.ConsentContract.consume(case, captured)
+    case.assertEqual(result.state, "initialized", result.reason)
+    claim = result.custody.claim_for_worker_launch()
+    with case.assertRaises(RuntimeError):
+        result.custody.claim_for_worker_launch()
+    bound = read_bound_function_tool_turn(
+        consent=case.consent, challenge=result.consumed_challenge,
+        storage_provider=case.reopen(), expected_history=captured.history,
+    )
+    case.assertEqual((bound.job_id, bound.run_id), (claim.job.id, claim.run.id))
+    case.assertFalse(case.source.requests())

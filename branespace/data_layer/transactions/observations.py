@@ -746,10 +746,10 @@ class _PromptWriteInterval:
         if event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE:
             return True
         if event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE:
-            from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
             payload = json.loads(payload) if type(payload) is str else payload
-            facts = read_function_turn(self.session._connection, dialect=self.dialect,
-                                       turn_id=payload["turn_id"])
+            # The composed reader supplies native identity/history participants;
+            # the raw graph helper alone cannot validate a native turn cohort.
+            facts = self.session.function_tool_turns.by_id(payload["turn_id"])
             # A nonterminal turn is absent from every eligible history. Verify
             # canonical lifecycle, rather than trusting its mutable projection.
             return facts is not None and facts.turn.state is AgentSessionTurnState.RUNNING
