@@ -383,10 +383,16 @@ def _prepare_published_embedding_inputs(*, home, roots, child, mounted, parent):
             provider_artifact_digest=route._static.provider_artifact_facet.provider_artifact_digest,
         )
 
-        def require_local_owner():
+        def require_local_owner(*, read_facts=None):
             # These checks fence the callback's local lifetime. Database facts
             # are owned by the acknowledged read above and the fresh read below.
             _require_preparation_owner(route, runtime, roots)
+            if read_facts is not None:
+                # This branch admits no connection-backed binding. Honor the
+                # options reader's callback; any added fact uses its ordinary
+                # fresh reader instead of pretending to own a native session.
+                read_facts(None)
+                _require_preparation_owner(route, runtime, roots)
 
         result = _query_selected_model_provider_options(
             app_home=home, plugin_source_roots=roots, selected=selected,

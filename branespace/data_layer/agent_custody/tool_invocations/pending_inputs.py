@@ -1,7 +1,7 @@
 """Finite raw inputs for one exact pending-review validation program.
 
 The application still runs its ordinary validators. These rows are lent only
-to the named original participants in this writer, and are discarded before
+to the named original participants in this phase, and are discarded before
 the review owner writes or releases a result. No permission verdict is kept.
 """
 
@@ -100,7 +100,7 @@ class PendingReviewAdapter:
             yield None
             return
         phase = session.transactions._storage_phase
-        if (type(phase) is not StorageObservationPhase or scope is None or phase.scope is not scope
+        if (type(phase) is not StorageObservationPhase or phase.scope is not scope
                 or phase.session is not session):
             yield None
             return

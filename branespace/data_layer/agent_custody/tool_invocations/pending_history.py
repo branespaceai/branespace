@@ -1,4 +1,4 @@
-"""Raw history inputs for one pending tool review in its existing writer.
+"""Raw history inputs for one pending tool review in its existing phase.
 
 The rejection query and value checks still run first. This program then reads
 reservation locators and the complete Run prefix, but leaves canonical replay
@@ -110,7 +110,7 @@ def pending_history_inputs(store, *, dialect, implementations, reservations_quer
         return
     transactions = store._transactions
     phase = transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase or phase.scope is None
+    if (type(phase) is not StorageObservationPhase
             or phase.session.tool_invocations is not store
             or phase.session.transactions is not transactions
             or phase.session._connection is not store._connection):

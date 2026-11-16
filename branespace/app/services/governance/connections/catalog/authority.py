@@ -779,7 +779,14 @@ class RemoteCatalogAuthority:
     def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None,
                                    _transaction_scope=None, _prompt_observations=None):
         """Read-only currentness for a separately sealed live discovery operation."""
-        if _storage_session is None:
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            _original_dispatch,
+        )
+
+        from .client_options import _TRANSFER_DISPATCH as option_dispatch
+
+        if (_storage_session is None
+                and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, option_dispatch)):
             with _catalog_read_session(self) as storage:
                 return self._require_operation_current(requirement, maintenance=maintenance,
                     _storage_session=storage, _prompt_observations=_prompt_observations)

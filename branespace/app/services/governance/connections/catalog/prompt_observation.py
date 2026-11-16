@@ -13,14 +13,13 @@ def checked_selection(owner, read, *, expected, generation, storage, observation
     from .client_options import (
         _SELECTION_MATERIALIZERS,
         _SELECTION_READERS,
-        RemoteToolClientOptionsConflict,
     )
 
     def check():
         _, selections, current, _ = read()
-        if current is not generation or sum(item == expected for item in selections) != 1:
-            raise RemoteToolClientOptionsConflict("remote_client_selection_stale")
-        return True
+        # Preserve the original conflict classification outside _capture's
+        # unavailable-error boundary, after its native/source cleanup completes.
+        return current is generation and sum(item == expected for item in selections) == 1
 
     if observations is None or published_inputs is None or not all(
         getattr(getattr(owner, name), "__func__", None) is original

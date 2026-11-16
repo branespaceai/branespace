@@ -612,7 +612,7 @@ class ConversationStorageSession(
         return None
 
 
-    def pending_tool_approval_inputs(self, *, scope: TransactionScope, **selectors):
+    def pending_tool_approval_inputs(self, *, scope: TransactionScope | None, **selectors):
         """Optional raw inputs for an exact host review; omitted readers stay ordinary."""
         return NotImplemented
 

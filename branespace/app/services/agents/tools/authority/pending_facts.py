@@ -1,4 +1,4 @@
-"""One pending-review fact program inside each existing approval writer.
+"""One pending-review fact program inside each existing approval observation.
 
 Publication, refresh and a human decision remain independent observations.
 Only original local public-MCP readers can lend raw inputs to the unchanged
@@ -90,10 +90,6 @@ def _capture(owner, pending):
 
 @contextmanager
 def pending_review_inputs(owner, pending, phase, scope):
-    # The bounded writer program cannot lend facts to an independent read.
-    if scope is None:
-        yield None
-        return
     captured = _capture(owner, pending)
     if captured is None:
         yield None
@@ -162,7 +158,7 @@ class _PendingPublicSources:
                 or storage is not self.plan.phase.session or scope is not self.plan.phase.scope):
             raise ValueError("tool_operation_review_source_owner_changed")
         # The existing frontier reader and namespace validator still run here.
-        # Its raw rows may be part of this exact pending writer's finite inputs.
+        # Its raw rows may be part of this exact pending phase's finite inputs.
         changes = storage.preparation_changes.read(cursor=self.runtime.cursor, runtime_only=True, scope=scope)
         with self.runtime.namespace_observation(changes) as namespace:
             yield self.inputs, namespace

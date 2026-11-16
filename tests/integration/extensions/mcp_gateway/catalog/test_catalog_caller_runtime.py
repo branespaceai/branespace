@@ -146,8 +146,8 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
     def test_caller_disabled_after_selection_capture_is_rejected_by_late_read(self):
         original = self.f.authority._options._revalidate_selection
 
-        def capture_then_disable(*args):
-            original(*args)
+        def capture_then_disable(*args, **kwargs):
+            original(*args, **kwargs)
             self.disable_caller()
 
         with (
@@ -190,8 +190,8 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
     def test_raw_duplicate_source_keeps_published_caller_but_fresh_load_rejects_it(self):
         original = self.f.authority._options._revalidate_selection
 
-        def capture_then_duplicate(*args):
-            original(*args)
+        def capture_then_duplicate(*args, **kwargs):
+            original(*args, **kwargs)
             source = self.f.roots[0] / "core.remote_tool_catalog_caller"
             shutil.copytree(source, self.f.roots[0] / "duplicate.catalog_caller")
 
@@ -303,7 +303,8 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
                 self.f.authority._derive_authority(
                     selected, self.requirement.generation, admission=False, maintenance=True
                 )
-            oauth.assert_called_once_with(selected, admission=False, maintenance=True)
+            oauth.assert_called_once_with(selected, admission=False, maintenance=True,
+                                          storage_session=None, transaction_scope=None)
             late.assert_not_called()
 
     def test_global_canonical_read_errors_are_not_filtered_with_provider_runtimes(self):

@@ -486,14 +486,17 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
         owner_code = FunctionToolOperationApprovals._require_pending.__code__
         program_code = _PendingReviewInputs.__init__.__code__
         witness_code = SQLiteConversationSession.observe_core_writer_reads.__code__
+        read_code = SQLiteConversationSession.observe_prompt_reads.__code__
         active, observed = [], []
 
         def trace(frame, event, function):
             if event == "call" and frame.f_code is owner_code:
-                active.append({"executes": 0, "programs": 0, "writer_probes": 0, "sites": []})
+                active.append({"executes": 0, "programs": 0, "writer_probes": 0,
+                               "read_probes": 0, "sites": []})
             elif active and event == "call":
                 active[-1]["programs"] += frame.f_code is program_code
                 active[-1]["writer_probes"] += frame.f_code is witness_code
+                active[-1]["read_probes"] += frame.f_code is read_code
             elif (active and event == "c_call" and getattr(function, "__name__", None) == "execute"
                   and type(getattr(function, "__self__", None)) is sqlite3.Connection):
                 active[-1]["executes"] += 1
@@ -517,8 +520,10 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
         self.pending_review_fact_counts = observed
         self.assertEqual(len(observed), 3, observed)
         self.assertTrue(all(value["programs"] == 1 for value in observed), observed)
-        self.assertTrue(all(value["writer_probes"] == 2 for value in observed), observed)
-        # Driver submissions include the two unchanged writer probes. This is
+        self.assertEqual([value["writer_probes"] for value in observed], [2, 0, 2], observed)
+        self.assertEqual([value["read_probes"] for value in observed], [0, 2, 0], observed)
+        # Refresh is read-only; publication/decision retain both writer probes.
+        # Driver submissions include the two fresh probes in either phase. This is
         # one fresh finite program per publication/refresh/decision, not reuse
         # over a human callback or a claim about complete-workflow savings.
         self.assertTrue(all(2 < value["executes"] <= 10 for value in observed), observed)

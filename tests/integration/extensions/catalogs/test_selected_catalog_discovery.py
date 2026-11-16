@@ -94,6 +94,15 @@ class SelectedCatalogDiscoveryContract:
 
         class ObservedSessions:
             @contextmanager
+            def phase_session(self, **values):
+                with provider.phase_session(**values) as owner:
+                    active.append(owner)
+                    try:
+                        yield owner
+                    finally:
+                        active.remove(owner)
+
+            @contextmanager
             def session(self, *, readonly=False):
                 with provider.session(readonly=readonly) as storage:
                     active.append(storage)
@@ -155,6 +164,9 @@ class SelectedCatalogDiscoveryContract:
         provider, lost = self.discovery._provider, []
 
         class LostAcknowledgement:
+            def phase_session(self, **values):
+                return provider.phase_session(**values)
+
             @contextmanager
             def session(self, *, readonly=False):
                 entered = []
@@ -202,6 +214,9 @@ class SelectedCatalogDiscoveryContract:
         provider, calls = self.discovery._provider, []
 
         class FailedRejection:
+            def phase_session(self, **values):
+                return provider.phase_session(**values)
+
             @contextmanager
             def session(self, *, readonly=False):
                 with provider.session(readonly=readonly) as storage:

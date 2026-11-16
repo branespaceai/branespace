@@ -66,7 +66,8 @@ def _execute(owner, command, *, dialect):
         if dialect == "sqlite":
             from branespace.data_layer.sqlite.transactions.snapshots import _admitted_writer
 
-            boundary = _admitted_writer(session.transactions)
+            boundary = _admitted_writer(session.transactions,
+                defer_unstarted=type(command) is ProjectionJobAcquisition)
         else:
             boundary = session.transactions.transaction(
                 defer_unstarted=type(command) is ProjectionJobAcquisition

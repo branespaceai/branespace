@@ -77,7 +77,7 @@ def _execute(owner, command, components):
         if components.dialect == "sqlite":
             from branespace.data_layer.sqlite.transactions.snapshots import _admitted_writer
 
-            boundary = _admitted_writer(session.transactions)
+            boundary = _admitted_writer(session.transactions, defer_unstarted=False)
         else:
             boundary = session.transactions.transaction()
         with boundary as scope:

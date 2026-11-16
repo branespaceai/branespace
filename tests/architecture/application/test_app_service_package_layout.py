@@ -579,6 +579,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "governance/connections/catalog": {
                 "participants.py",
+                "prompt_observation.py",
                 "saved_observations.py",
                 "authority.py",
                 "bindings.py",

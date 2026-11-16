@@ -44,6 +44,7 @@ class CatalogWriteLockingTests(TestCase):
             journal = SimpleNamespace(record=SimpleNamespace(payload={"operation_id": "op"}))
             context = SimpleNamespace(
                 _record=journal.record,
+                _observations=None,
                 _require_live=Mock(),
                 _requirement=SimpleNamespace(generation=object()),
                 _route=object(),
