@@ -22,6 +22,7 @@ from tests.integration.governance.channels.test_run_start import SelectedRemoteT
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.process_destination import process_destination
 
 
 def _revoke_in_process(kind, coordinates, grant, results):
@@ -138,9 +139,15 @@ class PendingPromptProofContract(RemoteExecutionFixture):
                 actor_id="fixture.operator")
             process = multiprocessing.get_context("spawn")
             results = process.Queue()
-            child = process.Process(target=_revoke_in_process,
-                                    args=(type(provider), coordinates, grant, results))
-            child.start()
+            if self.engine == "sqlite":
+                child = process.Process(target=_revoke_in_process,
+                                        args=(type(provider), coordinates, grant, results))
+                child.start()
+            else:
+                with process_destination(provider.destination) as destination:
+                    child = process.Process(target=_revoke_in_process,
+                        args=(type(provider), coordinates | {"destination": destination}, grant, results))
+                    child.start()
             child.join(45)
             if child.is_alive():
                 child.terminate()

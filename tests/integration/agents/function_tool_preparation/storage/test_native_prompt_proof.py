@@ -25,6 +25,7 @@ from tests.integration.agents.function_tools.storage.test_currentness_facts impo
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.process_destination import process_destination
 
 
 def _write_projection(session, dialect, message, replacement):
@@ -96,10 +97,11 @@ class PromptProofContract(fixture.ProfileFixture):
         if external:
             process = multiprocessing.get_context("spawn")
             results = process.Queue()
-            child = process.Process(target=_foreign_write, args=(self.engine, type(provider),
-                provider.destination, provider.expected_store_id, provider.expected_revision,
-                self.observed.history, message, self.turn.submitted_message_id, results))
-            child.start()
+            with process_destination(provider.destination) as destination:
+                child = process.Process(target=_foreign_write, args=(self.engine, type(provider),
+                    destination, provider.expected_store_id, provider.expected_revision,
+                    self.observed.history, message, self.turn.submitted_message_id, results))
+                child.start()
             child.join(45)
             if child.is_alive():
                 child.terminate()
