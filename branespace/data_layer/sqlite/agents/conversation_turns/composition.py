@@ -294,6 +294,8 @@ class SQLiteConversationSession:
         self._idle_proof = idle_proof
         self._preparation_snapshot_active = False
         self.transactions = transactions if transactions is not None else SQLiteUnitOfWork(connection)
+        self.transactions._prompt_session = self
+        self.transactions._prompt_dialect = "sqlite"
         self.agent_run_policy = SQLiteAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = SQLiteComputerDelegationPolicyStore(
             connection, transactions=self.transactions
@@ -818,6 +820,11 @@ class SQLiteConversationSession:
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="sqlite")
+
+    def observe_prompt_reads(self, *, dependency=None):
+        from branespace.data_layer.transactions.observations import observe_prompt_reads
+
+        return observe_prompt_reads(self, dialect="sqlite", dependency=dependency)
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads

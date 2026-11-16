@@ -35,6 +35,35 @@ class CoreWriterReadObservation:
             raise ValueError("Core writer read observation is invalid.")
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class CorePromptReadObservation:
+    """Change equality for explicitly prompt-owned facts, never exit authority.
+
+    The adapter freshly checks native ownership and its protected database clock.
+    The local generation also changes on rollback. No native handle, permission
+    verdict or content is carried here. Different or missing evidence requires
+    reading again; consumers still check direct authorization at every exit.
+    """
+
+    history: CoreHistoryAdmission
+    revision: CoreStorageRevision
+    changes_digest: str
+    local_owner: object
+    local_generation: int
+
+    def __post_init__(self):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.revision) is not CoreStorageRevision
+            or self.revision.identity != self.history.identity
+            or type(self.changes_digest) is not str or len(self.changes_digest) != 64
+            or any(value not in "0123456789abcdef" for value in self.changes_digest)
+            or self.local_owner is None
+            or type(self.local_generation) is not int or self.local_generation < 0
+        ):
+            raise ValueError("Core prompt read observation is invalid.")
+
+
 class TransactionError(RuntimeError):
     """Base error for transaction-boundary failures."""
 

@@ -90,6 +90,7 @@ class ConversationContextOwner:
     progress_sink: object | None = field(default=None, repr=False, compare=False)
     bound_run_id: str | None = field(default=None, kw_only=True)
     profile_record: object = field(kw_only=True)
+    prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def conversation_id(self):

@@ -117,16 +117,17 @@ class SQLiteEventStore(ObservedEventCommands):
         return self._append_record(fields)
 
     def _append_record(self, fields):
-        event_id = str(uuid.uuid4())
-        row = self._connection.execute(
-            """
-            INSERT INTO events (id, event_type, actor_id, source, payload_json)
-            VALUES (?, ?, ?, ?, ?)
-            RETURNING sequence, id, event_type, actor_id, source, payload_json, created_at
-            """,
-            (event_id, *fields),
-        ).fetchone()
-        return event_from_row(row)
+        with self._prompt_event_write(fields[0], fields[2], fields[3]):
+            event_id = str(uuid.uuid4())
+            row = self._connection.execute(
+                """
+                INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING sequence, id, event_type, actor_id, source, payload_json, created_at
+                """,
+                (event_id, *fields),
+            ).fetchone()
+            return event_from_row(row)
 
     def _append_projected_event(self, fields, payload, _resource_projection=None):
         with (nullcontext() if _resource_projection is not None else self._projection_boundary(

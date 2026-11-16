@@ -608,6 +608,7 @@ class RemoteCatalogAuthority:
         _source_inputs=None,
         _namespace_observation=None,
         _transaction_scope=None,
+        _prompt_observations=None,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -623,14 +624,19 @@ class RemoteCatalogAuthority:
             if authentication == "oauth_bearer"
             else None
         )
-        participants = self._prepare_catalog_participants(
-            selection, generation, _runtime_observation=_runtime_observation,
-            _source_inputs=_source_inputs,
-            **({} if _namespace_observation is None else {"_namespace_observation": _namespace_observation}),
-            **({} if _storage_session is None or _runtime_observation is not None else {
-                "_storage_session": _storage_session, "_transaction_scope": _transaction_scope,
-            }),
-        )
+        from .prompt_observation import catalog_participants
+
+        participants = catalog_participants(self, selection, generation, storage=_storage_session,
+            scope=_transaction_scope, observations=_prompt_observations)
+        if participants is None:
+            participants = self._prepare_catalog_participants(
+                selection, generation, _runtime_observation=_runtime_observation,
+                _source_inputs=_source_inputs,
+                **({} if _namespace_observation is None else {"_namespace_observation": _namespace_observation}),
+                **({} if _storage_session is None or _runtime_observation is not None else {
+                    "_storage_session": _storage_session, "_transaction_scope": _transaction_scope,
+                }),
+            )
         recipient = (
             None
             if authentication != "static_bearer"
@@ -771,16 +777,17 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
     def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None,
-                                   _transaction_scope=None):
+                                   _transaction_scope=None, _prompt_observations=None):
         """Read-only currentness for a separately sealed live discovery operation."""
         if _storage_session is None:
             with _catalog_read_session(self) as storage:
                 return self._require_operation_current(requirement, maintenance=maintenance,
-                    _storage_session=storage)
+                    _storage_session=storage, _prompt_observations=_prompt_observations)
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
         self._options._revalidate_selection(requirement.selection, requirement.generation,
-            _storage_session=_storage_session, _transaction_scope=_transaction_scope)
+            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            _prompt_observations=_prompt_observations)
         if (
             self._options._require_saved_selection(
                 requirement.selection, _storage_session=_storage_session
@@ -795,6 +802,7 @@ class RemoteCatalogAuthority:
             maintenance=maintenance,
             _storage_session=_storage_session,
             _transaction_scope=_transaction_scope,
+            **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
         )
         if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")

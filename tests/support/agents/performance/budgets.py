@@ -84,6 +84,10 @@ def sample_counts(sample):
         events=len(sample["durable_milestones"]),
         local_send_ms=(sent - start) / 1e6,
         local_final_ms=(end - start) / 1e6,
+        history_builds_before_send=sum(
+            start <= a <= sent and stage == "history" and kind == "stage"
+            for a, _, stage, kind, _ in timeline.get("intervals_ns", ())
+        ),
         stages=dict(Counter(row[1] for row in executions)),
     )
 
@@ -106,6 +110,10 @@ def require_scenario_budget(samples, scenario, *, scale="small"):
         value = median(row["stages"].get(stage, 0) for row in counts)
         if value > STAGE_EXECUTIONS.get(stage, 0):
             failures.append(f"stage {stage}: {value} > {STAGE_EXECUTIONS.get(stage, 0)}")
+    if scenario == "routed_mcp":
+        builds = median(row["history_builds_before_send"] for row in counts)
+        if builds > 3:
+            failures.append(f"history_builds_before_send: {builds} > 3")
     if failures:
         raise AssertionError("; ".join(failures))
     return measured

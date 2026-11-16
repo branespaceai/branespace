@@ -267,6 +267,8 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
         self._namespace_pin = namespace_pin
         self._preparation_snapshot_active = False
         self.transactions = PostgreSQLUnitOfWork(connection, namespace_pin=namespace_pin)
+        self.transactions._prompt_session = self
+        self.transactions._prompt_dialect = "postgresql"
         self.agent_run_policy = PostgreSQLAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = PostgreSQLComputerDelegationPolicyStore(
             connection, transactions=self.transactions
@@ -797,6 +799,11 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="postgresql")
+
+    def observe_prompt_reads(self, *, dependency=None):
+        from branespace.data_layer.transactions.observations import observe_prompt_reads
+
+        return observe_prompt_reads(self, dialect="postgresql", dependency=dependency)
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads

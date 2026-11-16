@@ -458,6 +458,18 @@ class PromptBudgetTests(unittest.TestCase):
         )
         self.assertEqual(value["stages"], {"input_admission": 1, "input_claim": 1})
 
+    def test_routed_history_walk_budget_includes_router_and_stops_at_destination(self):
+        from tests.support.agents.performance.budgets import require_scenario_budget
+
+        sample = self.sample("routed_mcp", send_ms=2)
+        intervals = sample["timer"]["timeline"]["intervals_ns"]
+        intervals.extend((0, 1, "history", "stage", ["history"]) for _ in range(3))
+        intervals.append((3_000_000, 3_000_001, "history", "stage", ["history"]))
+        require_scenario_budget([sample] * 3, "routed_mcp")
+        intervals.append((1, 2, "history", "stage", ["history"]))
+        with self.assertRaisesRegex(AssertionError, "history_builds_before_send"):
+            require_scenario_budget([sample] * 3, "routed_mcp")
+
     def test_each_scenario_enforces_every_frozen_ceiling(self):
         from tests.support.agents.performance.budgets import SCENARIOS, require_scenario_budget
 

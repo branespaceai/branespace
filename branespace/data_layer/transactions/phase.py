@@ -381,7 +381,7 @@ def poison_failed_fragment(phase):
 
 
 @contextmanager
-def repository_write(store, scope):
+def repository_write(store, scope, *, history_unchanged=False):
     """Acknowledge only a fixed adapter operation's successful writes.
 
     Check for prior unowned changes before entering its savepoint. A failed
@@ -390,6 +390,7 @@ def repository_write(store, scope):
     Ordinary sessions retain their existing transaction behavior.
     """
     transactions = store._transactions
+    tracked = None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
     phase = None if transactions is None else transactions._storage_phase
     if phase is not None:
         phase.require_scope(scope)
@@ -397,12 +398,20 @@ def repository_write(store, scope):
         if type(phase) is StorageObservationPhase:
             phase._read_records.clear()
             phase._repository_write_depth += 1
+    if tracked is not None:
+        tracked.enter(history_unchanged)
     try:
         yield
+    except BaseException:
+        if tracked is not None:
+            tracked.safe = False
+        raise
     finally:
         if type(phase) is StorageObservationPhase:
             phase._repository_write_depth -= 1
             phase._read_records.clear()
+        if tracked is not None:
+            tracked.leave()
     if phase is not None:
         transactions.accept_phase_owned_writes(scope)
 

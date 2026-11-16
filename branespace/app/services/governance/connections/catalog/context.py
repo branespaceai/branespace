@@ -41,6 +41,7 @@ class _CatalogContext:
         "_raw_admission",
         "_reflection_fence_unconfirmed",
         "_require_parent_current",
+        "_observations",
     )
 
     def __init__(
@@ -53,6 +54,9 @@ class _CatalogContext:
         self._bearer, self._raw_admission = None, None
         self._reflection_fence_unconfirmed = False
         self._require_parent_current = require_parent_current
+        from .prompt_observation import catalog_observations
+        self._observations = catalog_observations(owner, generation=requirement.generation,
+                                                 require_local=self._require_live)
 
     def __repr__(self):
         return "<private catalog operation context>"
@@ -173,6 +177,8 @@ class _CatalogContext:
 
     def _close(self):
         self._open = False
+        if self._observations is not None:
+            self._observations.close()
         if self._bearer is not None:
             self._bearer.close()
         self._raw_admission = None

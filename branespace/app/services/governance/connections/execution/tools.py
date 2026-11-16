@@ -97,6 +97,7 @@ class _InvokeContext:
         "_provider_finished",
         "_cleanup_finished",
         "_settled",
+        "_observations",
     )
 
     def __init__(self, owner, prepared, scope, seal, pin, cutoff, commitment):
@@ -111,8 +112,17 @@ class _InvokeContext:
         self._provider_open, self._bearer, self._raw_admission = True, None, None
         self._invocation_id = None
         self._provider_finished = self._cleanup_finished = self._settled = False
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        admission = owner._admission
+        if admission._prompt_observations is not None:
+            raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
+        self._observations = PreparationObservations(provider=admission._storage.provider,
+            history=admission._history, require_local=self._require_local)
+        admission._prompt_observations = self._observations
 
-    def _require_live(self, *, provider=False):
+    def _require_local(self, *, provider=False):
         # Affinity precedes locks. No joined callback thread can borrow this call.
         if (
             current_thread() is not self._thread
@@ -128,6 +138,9 @@ class _InvokeContext:
         ):
             raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
         self._scope._run_while_active(lambda: None)
+
+    def _require_live(self, *, provider=False):
+        self._require_local(provider=provider)
         if self._owner._deadline(self._seal, self._cutoff) <= time.monotonic_ns():
             raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
 
@@ -215,6 +228,9 @@ class _InvokeContext:
         raise RemoteToolExecutionUnavailable("remote_tool_credential_unavailable")
 
     def _close(self):
+        self._observations.close()
+        if self._owner._admission._prompt_observations is self._observations:
+            self._owner._admission._prompt_observations = None
         self._open = self._provider_open = False
         if self._bearer is not None:
             self._bearer.close()

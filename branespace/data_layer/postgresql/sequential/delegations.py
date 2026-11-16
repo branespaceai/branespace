@@ -87,7 +87,7 @@ class PostgreSQLSequentialRunDelegationStore:
                 "new delegation must be the exact active initial record."
             )
         values = _record_values(exact)
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             try:
                 row = self._connection.execute(
                     f"""
@@ -182,7 +182,7 @@ class PostgreSQLSequentialRunDelegationStore:
                 "sequential Run delegation compare-and-set lost."
             )
         _require_exact_replacement(current=current, replacement=exact)
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             try:
                 row = self._connection.execute(
                     """

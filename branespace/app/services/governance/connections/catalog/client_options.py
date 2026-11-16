@@ -504,7 +504,7 @@ class RemoteToolClientOptionsCatalog:
         return record
 
     def _revalidate_selection(self, selection, generation, *, _storage_session=None,
-                              _source_inputs=None, _transaction_scope=None):
+                              _source_inputs=None, _transaction_scope=None, _prompt_observations=None):
         """Check sealed operation metadata without renewing its original selection token.
 
         The owning operation must separately retain its private identity and deadline.
@@ -514,18 +514,16 @@ class RemoteToolClientOptionsCatalog:
             self._expire()
             if type(selection) is not RemoteToolClientSelection:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_conflict")
-            _, selections, current_generation, _ = self._capture(
+            result = self._capture(
                 selection.remote_client_options_snapshot_id,
                 selection.source_binding.payload["source_id"],
                 selection.connection_id,
                 _storage_session=_storage_session,
                 _source_inputs=_source_inputs,
                 _transaction_scope=_transaction_scope,
+                _selection_check=(selection, generation, _prompt_observations),
             )
-            if (
-                current_generation is not generation
-                or sum(item == selection for item in selections) != 1
-            ):
+            if result is not True:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_stale")
 
     def _deadline_for_selection(self, selection: RemoteToolClientSelection) -> float:
@@ -547,6 +545,7 @@ class RemoteToolClientOptionsCatalog:
         _storage_session=None,
         _source_inputs=None,
         _transaction_scope=None,
+        _selection_check=None,
     ):
         try:
             validate_connection_id(connection_id)
@@ -556,7 +555,7 @@ class RemoteToolClientOptionsCatalog:
                 return scope._run_while_active(
                     lambda: self._capture_active(
                         identity, source_id, connection_id, _runtime_observation, _storage_session,
-                        _source_inputs, _transaction_scope,
+                        _source_inputs, _transaction_scope, _selection_check,
                     )
                 )
         except Exception:
@@ -564,12 +563,12 @@ class RemoteToolClientOptionsCatalog:
 
     def _capture_active(
         self, identity, source_id, connection_id, runtime_observation=None, storage_session=None,
-        source_inputs=None, transaction_scope=None,
+        source_inputs=None, transaction_scope=None, selection_check=None,
     ):
         if storage_session is None:
             with _catalog_read_session(self) as storage:
                 return self._capture_active(identity, source_id, connection_id,
-                    runtime_observation, storage, source_inputs)
+                    runtime_observation, storage, source_inputs, selection_check=selection_check)
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -606,6 +605,7 @@ class RemoteToolClientOptionsCatalog:
                 runtime_observation,
                 published_inputs,
                 storage,
+                selection_check,
             )
             storage.history.require_current(history)
             return result
@@ -619,6 +619,7 @@ class RemoteToolClientOptionsCatalog:
         runtime_observation,
         published_inputs,
         storage,
+        selection_check=None,
     ):
         fresh = None
         if runtime_observation is not None:
@@ -654,12 +655,19 @@ class RemoteToolClientOptionsCatalog:
             activation_candidates,
             storage,
         )
-        return self._materialize_inputs(
-            identity, source_id, connection_id, connection, connection_revision, declaration,
-            generation=generation, runtime_observation=runtime_observation, fresh=fresh,
-            published_inputs=published_inputs, discovery=discovery, manifests=manifests,
-            custom_source=custom_source,
-        )
+        def read():
+            return self._materialize_inputs(
+                identity, source_id, connection_id, connection, connection_revision, declaration,
+                generation=generation, runtime_observation=runtime_observation, fresh=fresh,
+                published_inputs=published_inputs, discovery=discovery, manifests=manifests,
+                custom_source=custom_source,
+            )
+        if selection_check is None:
+            return read()
+        from .prompt_observation import checked_selection
+        expected, selected_generation, observations = selection_check
+        return checked_selection(self, read, expected=expected, generation=selected_generation,
+            storage=storage, observations=observations, published_inputs=published_inputs)
 
     def _materialize_inputs(
         self, identity, source_id, connection_id, connection, connection_revision, declaration,
@@ -940,3 +948,10 @@ def _selection_writer(provider):
 
 _TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteToolClientOptionsCatalog.__dict__.items()
     if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))
+
+_SELECTION_MATERIALIZERS = tuple((name, getattr(RemoteToolClientOptionsCatalog, name)) for name in (
+    "_capture", "_capture_active", "_capture_inputs", "_materialize_inputs", "_connection_declaration",
+))
+_SELECTION_READERS = tuple((name, globals()[name]) for name in (
+    "resolve_remote_tool_source", "resolve_remote_tool_client", "_require_remote_catalog_packages",
+))

@@ -145,9 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
-ADR-175's owner-approved 2026-11-15 in-place amendment retains raw facts across
-unchanged native checkpoints within one writer. Mutations retire those facts;
-writer closure ends reuse and effect/disclosure boundaries still read current facts.
+ADR-175/159/160's owner-approved 2026-11-16 in-place amendment replaces the
+2026-11-12 timed host-only and 2026-11-15 writer-only limits with explicit
+prompt-owned change proofs. Complete local dependency coverage and a current
+protected database counter justify reuse; otherwise read again. Irreversible
+exits read direct authorization rows fresh. Human waits, rollback and prompt end
+discard observations. Native, custody and public plugin checks stay unchanged.
 
 ADR-095/105/138/175's owner-approved 2026-11-14 in-place amendments replace
 repeated Context unit and history-selection writes with verified parent/change
@@ -159,9 +162,9 @@ permit explicitly owned, bounded host-only preparation observations, immutable
 model-fact discovery, preliminary two-second pairing observations, and local
 commit signals with one ten-second reconciliation. Immediate local invalidation
 covers writer settlement; effect/disclosure boundaries and maintenance stay fresh.
-These bounded exceptions replace unconditional freshness only in their named
-host-only lanes; no cached permission, unknown-effect replay or timeout increase
-is admitted.
+The 2026-11-16 rule above supersedes the retention restrictions of these named
+host-only lanes; cross-prompt permission retention and unknown-effect replay
+remain forbidden. The ten-second wake reconciliation remains independent.
 
 ADR-123's 2026-11-05 cancellation-authority amendment assigns an original Run
 owner's durable turn request to its cancellation writer. That writer selects

@@ -6,12 +6,12 @@ Date: 2026-09-06
 
 Accepted
 
-Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-159/175: saved-binding, catalog and OAuth ceremony
-decoding may consume explicitly supplied preparation-owned observations under ADR-175's bounded host-only policy.
-Immutable decoding is keyed by exact content; it grants no authority. Catalog expiry and all credential deadlines remain
-binding. Catalog reservation, credential-refresh gates, plugin callbacks, bearer releases, vault reads and token
-requests retain fresh boundary admission, including checks currently performed in separate reads. This replaces
-unconditional fresh host-only reads to remove repeated acquisition and decoding work.
+Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-159/175: saved-binding, catalog and OAuth ceremony
+derivations may consume explicit prompt-owned change proofs, replacing the 2026-11-12 host-only/separate-read restriction.
+Catalog expiry and credential deadlines remain binding. Catalog reservation, credential-refresh gates, plugin callbacks,
+bearer releases, vault reads, token requests and response admission read their direct authorization rows fresh. Other
+unchanged facts follow ADR-175's proof rule; native and custody checks and public plugin edges remain unchanged.
+Human waits, rollback and prompt completion discard observations; no retained derivation alone grants an effect or release.
 
 Normative companion: docs/adr/companions/2026-09-06-oauth-authorization-v1-contract.md
 

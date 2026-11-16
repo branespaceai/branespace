@@ -5,11 +5,11 @@ Date: 2026-10-05
 ## Status
 
 Accepted
-Owner-approved 2026-11-15: unchanged native checkpoints retain writer-local raw facts instead of discarding them at every checkpoint, avoiding repeated acquisition.
-Facts end with their writer; mutations retire them and effect/disclosure checks still read current facts.
+Owner-approved 2026-11-16 with ADR-159/160: prompt-owned change proofs replace the 2026-11-12 timed host-only rule and the 2026-11-15 writer-only retention limit below.
+Native ownership remains fresh; direct exit authority and writer predicates remain current. Unchanged derived facts need no repeated acquisition or reconstruction.
 With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment uses this same canonical writer and current-boundary discipline on all engines.
 
-Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-071/159/160/161/162: bounded preparation-owned observations and commit signals replace repeated host-only freshness acquisitions. Effect/disclosure admission and maintenance barriers stay fresh; the bounded policy below supersedes the unconditional fresh-dependency requirement only for those host-only observations.
+The 2026-11-12 ADR-071/159/160/161/162 amendment introduced preparation observations and commit signals. The prompt proof policy below supersedes its retention restrictions; maintenance barriers, independent confirmations and the shared wake reconciliation remain unchanged.
 
 Consolidated 2026-11-04: editorial only; prior authority, outcome and qualification rules remain. Owner-approved 2026-10-24 with
 ADR-162: bounded native setup renewal. Owner-approved 2026-10-30: retained services, reusable connections and host-owned closure.
@@ -197,7 +197,7 @@ Under ADR-071/121, bound inference-child construction likewise retains its loade
 Bound embedding claims join parent/child authority, metadata currentness, optional prior failure facts and the started event in one writer. Settlement joins the outcome and invocation trace with current release authority; no provider call spans either transaction. Metadata already sealed by the parent is reused without another provider-options callback. Subsequent credential/effect callbacks still acquire their own current authority. Unknown commit or cleanup never grants dispatch, release or replay.
 Model settlement, including ADR-071/079 bound inference, records Context-generation use and validates its receipt in the original writer. Bound claim joins exact authority, typed validation and started; compaction preparation and post-callback authority retain their own observations. Optional tracing remains independent. Every adapter exposes the same receipt facts. Native guards protect pure receipt validation, and commit plus confirmed cleanup precede acknowledgement or delivery.
 Conversation publication reuses its writer's proven completed Run facts while validating the newly written canonical turn. The fixed publication writes leave those Run facts unchanged; native guards protect validators, and commit plus confirmed cleanup replace a normal post-publication inspection. Cancellation and exceptional uncertainty retain their existing rules.
-Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Ordinary admitted reads own one fresh snapshot; explicitly confirmed read phases retain their separate visibility rules. Observations grant no later effect after reentry, waiting or expiry.
+Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Ordinary admitted reads own one fresh snapshot; explicitly confirmed read phases retain their separate visibility rules. Prompt-owned reuse follows the proof policy below and alone grants no effect.
 An independent exact committed receipt may share acquisition with current authority. A proven commit
 followed by denial remains committed; withhold the next effect/release, never relabel abort or retry.
 
@@ -215,36 +215,33 @@ idempotent; unused closure reads no credentials and cannot undo acknowledged com
 Under exact API digest admission, stale packaged adapters fail before import; incomplete lifecycle contracts
 fail before readiness. No no-op closure, private bundled-provider fallback or global connection cache follows.
 Contract IDs participate in immutable initial-binding identity; exact maintenance and feature ownership remain.
-### Bounded host-only observations (2026-11-12 amendment)
+### Prompt-owned change proofs (2026-11-16 amendment)
 
-The former rule, "Admission retention needs complete mutation coverage, never TTL, notification or cached allow decisions", is replaced
-for host-only preparation by this bounded policy. Complete mutation coverage and the prohibition on cached allow decisions remain. This
-deliberately trades immediate cross-process metadata visibility for fewer acquisitions; every effect/disclosure still admits fresh
-facts.
+Old rule: host-only observations expired after ten seconds, at model-request claim or user wait; every effect/disclosure boundary
+rebuilt its complete current facts, and writer-local facts ended with the writer. This repeated unchanged reads and derivations.
+New rule, owner-approved 2026-11-16: one explicit prompt owner retains facts and their validated derivations while it proves that no
+local commit touched their complete dependencies and a protected database change counter excludes an intervening other-process write.
+Without that proof it reads again. A time limit alone does not require a reread; semantic credential, consent and catalog deadlines
+still bind. No permission decision or message text survives a prompt. No observation survives a human wait or a rolled-back transaction.
 
-A host-only stage opens at most one admitted read and passes it explicitly to its pure validators. Independent confirmation retains its
-separate observation. No read spans plugin effects, disclosures, writers, or waits. Its preparation owner may carry successful
-currentness observations across stages, explicitly supplying them to host-only consumers. Shared helpers remain fresh when none is
-supplied. Reuse ends at the earliest of ten seconds from read start, any carried deadline, dependency invalidation, failed local custody
-check, preparation end, or user wait. It ends no later than the claim recording the model request. Stored cancellation is read in each
-stage's own observation, never answered from memory.
+A stage acquires its facts once as sets and explicitly hands them to its pure validators. Native transaction checks, independent
+confirmations, custody/path checks and public plugin edges remain unchanged. No native lease or transaction witness is carried between
+phases. Stored message content is verified on its first read in a prompt and again in the build making the model request, not between
+those points while its change proof holds. Reuse does not substitute object identity, timestamps or notifications for mutation coverage.
 
-Dependency versions are captured before the read opens. Publication and reuse require unchanged versions and no overlapping writer.
-Writers invalidate before mutation and fence publication through commit/rollback settlement; an intervening read cannot publish a
-precommit answer afterward. Versions only increase, even when postcommit publication reorders. Undeclared mutations and unknown outcomes
-invalidate all observations. Writer-local raw facts may cross unchanged native checkpoints, but never enter cross-stage preparation reuse or outlive their writer. The selected storage change clock reconciles other
-processes; it is not a per-dependency version. A signal carries no facts or authority.
+At every irreversible exit, read fresh the rows directly authorizing it: the grant, consent, binding, turn state and cancellation.
+Exits include content handed to a model, provider, plugin or worker, tool dispatch, credential release and approval consumption.
+Other facts and derivations rest on the current change proof. Treat an uncertain exit as an exit. Writers still check the rows they
+change in their own transaction; acknowledged commit and confirmed cleanup precede reuse of their results. Rollback discards observations.
+Capture dependency versions before acquisition and fence publication through commit/rollback settlement. Unclassified mutations,
+incomplete coverage, overlapping unaccounted writers and unknown outcomes invalidate reuse; monotonic versions cannot be republished
+out of order. A process-local invalidation by itself cannot exclude another process's write. Events remain canonical and old records
+remain readable; an unknown effect stays unknown and is never automatically retried. Maintenance admission is unchanged.
 
 One shared reconciliation observes current work and change facts at most once per ten seconds in the absence of signals. Successful
-local commits signal waiters; signals coalesce, and scheduled deadlines wake independently. Consumers still read fresh facts before
-acting. Keyed projections describe open work rather than the mere existence of historical events. Restart drops all observations and
-signals.
-
-Checks with transaction scope, Run-creation consent, provider preparers and every connection/credential release, claim-to-provider
-entry, initial worker disclosure, callback delivery, remote catalog refresh/callback/bearer release, OAuth vault/token release and
-pre-challenge authority capture always read fresh facts at their own boundary. They may join that boundary's read/writer, never an older
-preparation observation. Existing writer checks remain inside the writer; separate fresh boundary reads remain fresh. Maintenance
-admission is unchanged.
+local commits signal waiters; signals coalesce, and semantic deadlines wake independently. A signal carries no facts or authority.
+Consumers still read fresh facts before acting after a wait. Keyed projections describe open work rather than historical event
+existence. Restart drops observations and signals. This wake fallback never substitutes for an exit's current change proof.
 
 ### Bounded online native vector provisioning
 

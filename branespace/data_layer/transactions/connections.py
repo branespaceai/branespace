@@ -64,6 +64,9 @@ class LocalStorageChanges:
         self._versions, self._writers, self._listeners = {}, set(), set()
         self._reconciliation_listeners = set()
         self._reconciled_clock = None
+        self._prompt_clock, self._prompt_epoch = None, 0
+        self._prompt_listeners = set()
+        self._prompt_history_readers = set()
 
     def capture(self, dependencies=()):
         keys = None if dependencies is None else frozenset(dependencies)
@@ -94,12 +97,19 @@ class LocalStorageChanges:
             self._serial += 1
             return token
 
-    def settle(self, token, *, outcome, dependencies=None, changed=True):
+    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None):
         with self._lock:
             if token not in self._writers:
                 raise RuntimeError("Storage mutation signal lost its owner.")
             self._writers.remove(token)
             self._serial += 1
+            before, after, preserved = prompt_interval or (None, None, False)
+            prompt_changed = not (outcome == "committed" and (not changed or preserved
+                                  and before is not None and before == self._prompt_clock))
+            if prompt_changed:
+                self._prompt_epoch += 1
+            if changed or outcome != "committed":
+                self._prompt_clock = after if outcome == "committed" else None
             changed = changed and outcome != "rolled_back"
             if changed:
                 if dependencies is None or outcome != "committed":
@@ -113,7 +123,49 @@ class LocalStorageChanges:
                         self._versions.clear()
                 self._sequence += 1
             callbacks = tuple(self._listeners) if changed else ()
+            prompt_callbacks = tuple(self._prompt_listeners) if prompt_changed else ()
         self._notify(callbacks)
+        self._notify(prompt_callbacks)
+
+    def prompt_history_version(self, clock, *, writer=None, interval=None):
+        """Only invalidation versions; no history, content or authority is retained."""
+        with self._lock:
+            if self._writers - ({writer} if writer is not None else set()):
+                return None
+            if writer is not None:
+                before, preserved = interval or (None, False)
+                if clock != self._prompt_clock and not (
+                    preserved and before is not None and before == self._prompt_clock
+                ):
+                    self._prompt_epoch += 1
+                    self._prompt_clock = clock
+            elif clock != self._prompt_clock:
+                self._prompt_epoch += 1
+                self._prompt_clock = clock
+            return self._prompt_epoch
+
+    def subscribe_prompt_invalidation(self, callback):
+        with self._lock:
+            self._prompt_listeners.add(callback)
+        def remove():
+            with self._lock:
+                self._prompt_listeners.discard(callback)
+        return remove
+
+    @property
+    def prompt_reads_active(self):
+        with self._lock:
+            return bool(self._prompt_history_readers)
+
+    def track_prompt_history(self):
+        """Account for local writers only while a prompt actually retains history."""
+        token = object()
+        with self._lock:
+            self._prompt_history_readers.add(token)
+        def remove():
+            with self._lock:
+                self._prompt_history_readers.discard(token)
+        return remove
 
     @staticmethod
     def _notify(callbacks):
@@ -145,6 +197,12 @@ class LocalStorageChanges:
     def sequence(self):
         with self._lock:
             return self._sequence
+
+    @property
+    def prompt_generation(self):
+        """Local invalidation only, including begin/rollback; not database proof."""
+        with self._lock:
+            return self._serial
 
     def reconcile(self, clock):
         with self._lock:
@@ -208,9 +266,20 @@ def publishes_storage_changes(transaction):
                 yield scope
             return
         token, scope = changes.begin(), None
+        manager._prompt_writer_token = token
+        manager._prompt_write_interval = None
+        interval = None
         try:
             with transaction(manager, *args, **kwargs) as scope:
+                session = getattr(manager, "_prompt_session", None)
+                dialect = getattr(manager, "_prompt_dialect", None)
+                if changes.prompt_reads_active and session is not None and dialect in {"sqlite", "oracle"}:
+                    from .observations import _PromptWriteInterval
+                    manager._prompt_write_interval = _PromptWriteInterval(session, dialect)
                 yield scope
+                tracked = manager._prompt_write_interval
+                if tracked is not None:
+                    interval = tracked.finish()
         finally:
             outcome = ("unknown" if scope is None else
                        getattr(scope, "outcome", getattr(scope, "_outcome", "unknown")))
@@ -224,7 +293,8 @@ def publishes_storage_changes(transaction):
                         changed = manager._connection.total_changes != initial
                     elif getattr(scope, "_storage_changed", None) is False:
                         changed = False
-            changes.settle(token, outcome=outcome, changed=changed)
+            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval)
+            manager._prompt_write_interval = manager._prompt_writer_token = None
     return observed
 
 

@@ -5,13 +5,13 @@ Date: 2026-09-06
 ## Status
 Accepted
 
-Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175/160: a preparation owner may
-explicitly supply bounded successful host-only Profile, roles, consent, saved-binding, catalog and
-resource-input observations under ADR-175's ten-second/dependency/deadline rule. This replaces repeated
-host-only revalidation to remove repeated storage acquisitions; effect authority is unchanged. Shared
-validators default to a fresh read; transaction-scoped checks and the fresh boundary list in ADR-175 are
-excluded. User wait and the model-request claim end reuse. Immutable publication metadata and
-content-addressed decoding may be retained without a permission decision.
+Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12
+ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
+Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with
+complete local dependency and current database change evidence. Irreversible exits read direct grant,
+consent, binding, turn-state and cancellation rows fresh; writers check their changed rows. Human waits,
+rollback and prompt completion discard observations. Native checks, custody paths, public plugin edges
+and semantic catalog/credential deadlines remain unchanged. No message text or permission crosses prompts.
 
 Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
 The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.

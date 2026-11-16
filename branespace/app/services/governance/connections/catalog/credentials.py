@@ -227,6 +227,7 @@ def _coherent_oauth_bearer_current(context):
             authority._options._revalidate_selection(
                 selection, requirement.generation, _storage_session=storage,
                 _source_inputs=observed.source_inputs,
+                _prompt_observations=context._observations,
             )
             current = storage.catalog_operations.get(context._record.payload["operation_id"])
             if current is None or current.record != context._record:

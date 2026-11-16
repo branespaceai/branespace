@@ -473,6 +473,9 @@ def _callbacks(
             execution_facts=live._execution_facts,
         )
         resources.callback(admission.close)
+        admission._history_observations = getattr(
+            getattr(prepared.conversation_source, "context_owner", None), "prompt_observations", None,
+        )
         requirements = admission.derive_requirements(scope=phase.scope, phase=phase)
         deadline = claim.delegation.scope.expires_at
         values = RunToolCustody(
@@ -580,6 +583,10 @@ def _callbacks(
             require_function_tool_initial_input(
                 consent=prepared, turn=live._turn, storage=phase.session,
             )
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            discard_admission_observations,
+        )
+        discard_admission_observations(admission)
 
     return live, callbacks, values, skills, admit_disclosure
 

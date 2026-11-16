@@ -18,6 +18,7 @@ from branespace.data_layer.mysql.governance.permissions.queries import (
     latest_fact,
 )
 from branespace.data_layer.transactions.fact_readers import read_retained_grant
+from branespace.data_layer.transactions.observations import prompt_history_command
 from branespace.kernel.domain.governance.permissions import require_non_empty, validate_risk_class
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
@@ -169,10 +170,10 @@ class MySQLScopedPermissionGrantStore:
             granted_at="1970-01-01T00:00:00.000Z",
         )
         key = record.to_grant()
-        self._rows.grant(
-            key, granted_by=record.granted_by, authority_scope_json=encode(record.authority_scope)
-        )
-        return self._required(key)
+        encoded = encode(record.authority_scope)
+        with prompt_history_command(self, preserved=True):
+            self._rows.grant(key, granted_by=record.granted_by, authority_scope_json=encoded)
+            return self._required(key)
 
     def revoke(
         self,
@@ -196,8 +197,9 @@ class MySQLScopedPermissionGrantStore:
             not isinstance(revoked_by, str) or not revoked_by or revoked_by != revoked_by.strip()
         ):
             raise ScopedPermissionValidationError("revoked_by must not be empty or padded.")
-        self._rows.revoke(key, revoked_by=revoked_by)
-        return self._required(key)
+        with prompt_history_command(self, preserved=True):
+            self._rows.revoke(key, revoked_by=revoked_by)
+            return self._required(key)
 
     def get(
         self,

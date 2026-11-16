@@ -263,6 +263,7 @@ class FunctionToolRunAdmission:
         self._owner_thread = get_ident()
         self._checking = False
         self._closed = False
+        self._prompt_observations = self._history_observations = None
         self._remote_presenter = None
         self._requirements: tuple[ToolLeafConsumerRequirement, ...] | None = None
 
@@ -878,6 +879,8 @@ class FunctionToolRunAdmission:
         if get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
         self._closed = True
+        from .binding_observation import discard_admission_observations
+        discard_admission_observations(self, close=True)
         self._requirements = None
         self._read_initial_boundary = self._read_current_boundary = None
         self._read_settlement_boundary = None

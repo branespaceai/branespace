@@ -363,6 +363,10 @@ class FunctionToolInitialRunOwner:
         if current != self._challenge or current.state is not _ChallengeState.PREPARED:
             return _not_approved(current)
         self._runtime_scope._run_while_active(self._prepared.require_current)
+        source = self._prepared.conversation_source
+        observations = getattr(getattr(source, "context_owner", None), "prompt_observations", None)
+        if observations is not None:
+            observations.discard_prompt_facts()
         approved = LocalSequentialRunInitialChallengePresenter().present(
             self._prepared.prepare_result
         )

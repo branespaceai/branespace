@@ -96,7 +96,8 @@ class OracleEventStore(ObservedEventCommands):
         resource = resource_event_candidate(event_type, payload)
         routing = source == ROUTING_PROFILE_EVENT_SOURCE
         projected = rejected or resource or routing or event_type in ACTIVATION_EVENT_TYPES
-        with (self._projection_boundary(_resource_projection, self._transactions.savepoint)
+        with (self._prompt_event_write(event_type, source, payload),
+              self._projection_boundary(_resource_projection, self._transactions.savepoint)
               if projected else nullcontext()):
             binding = self._rejection_binding(event_type, source, payload) if rejected else None
             parameters = {

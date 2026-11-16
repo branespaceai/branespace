@@ -247,6 +247,8 @@ class OracleConversationSession:
         self._idle_proof = idle_proof
         self._preparation_snapshot_active = False
         self.transactions = OracleUnitOfWork(connection, readonly=readonly, wait_for_locks=wait_for_locks)
+        self.transactions._prompt_session = self
+        self.transactions._prompt_dialect = "oracle"
         self.agent_run_policy = OracleAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = OracleComputerDelegationPolicyStore(
             connection, transactions=self.transactions
@@ -786,6 +788,11 @@ class OracleConversationSession:
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="oracle")
+
+    def observe_prompt_reads(self, *, dependency=None):
+        from branespace.data_layer.transactions.observations import observe_prompt_reads
+
+        return observe_prompt_reads(self, dialect="oracle", dependency=dependency)
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads

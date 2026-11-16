@@ -322,6 +322,7 @@ def _prepare(
         function_tool_delegations=materialize_function_tool_read_requests(profile, read_requests),
         response_construction=response_construction,
         _expected_unbound_turn=claimed,
+        _conversation_source=source,
     )
     return replace(prepared, conversation_source=source)
 
@@ -379,7 +380,8 @@ def _select_personal_context(
             principal_scope=require_personal_scope(storage),
             record=claimed,
         )
-        source, pairs = _history(None, profile.home, claimed, storage=storage)
+        observations = None if web_roles is None else web_roles._observations
+        source, pairs = _history(None, profile.home, claimed, storage=storage, observations=observations)
         from branespace.app.services.models.context.sources import ConversationContextOwner
 
         source = replace(
@@ -390,6 +392,7 @@ def _select_personal_context(
                 claimed,
                 claimed.claimed_generation_id,
                 profile_record=profile.record,
+                prompt_observations=observations,
             ),
         )
         record_context_selection(
@@ -449,7 +452,9 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
     if len(events) != 1 or events[0] is None:
         raise ValueError
     event = events[0]
-    source, pairs = _history(connection, profile.home, turn, storage=storage)
+    context_owner = getattr(consent.conversation_source, "context_owner", None)
+    observations = getattr(context_owner, "prompt_observations", None)
+    source, pairs = _history(connection, profile.home, turn, storage=storage, observations=observations)
     if (
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
@@ -560,10 +565,18 @@ def _require_selection(connection, profile, binding, claimed, origin, presenter_
         raise ValueError
 
 
-def _history(connection, home, turn, *, storage):
-    return materialize_turn_history(
-        storage, turn, require_personal_scope(storage), defer_bodies=True
-    )
+def _history(connection, home, turn, *, storage, observations=None):
+    principal = require_personal_scope(storage)
+
+    def read():
+        return materialize_turn_history(storage, turn, principal, defer_bodies=True)
+
+    if observations is None:
+        return read()
+    key = ("history", turn.conversation_id, turn.accepted_event_sequence, principal, turn.execution_profile,
+           turn.conversation_authority_agent_provider_id, turn.conversation_authority_agent_provider_plugin_id)
+    return observations.read_in_session(storage, key, read, dependency="history",
+        retain=lambda value: len(value[0].messages) <= 4096 and len(value[1]) <= 2048)
 
 
 def _selection_payload(turn, source, pairs):

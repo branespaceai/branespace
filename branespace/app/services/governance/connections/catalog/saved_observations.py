@@ -41,6 +41,7 @@ def saved_binding_observation(
     transaction_scope=None,
     source_inputs=None,
     source_id=None,
+    prompt_observations=None,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
     from .discovery import (
@@ -81,6 +82,7 @@ def saved_binding_observation(
                     generation=mounted_generation, storage=storage_session,
                     source_inputs=published_inputs, namespace=namespace_observation,
                     transaction_scope=transaction_scope, anchor_ms=anchor_ms, anchor_ns=anchor_ns,
+                    prompt_observations=prompt_observations,
                 )
                 if public is not NotImplemented:
                     return public
@@ -99,60 +101,78 @@ def saved_binding_observation(
                     raise ValueError
                 if saved.payload["remote_client_options_snapshot_id"] != snapshot_id:
                     raise RemoteCatalogObservationChanged("profile_tools_changed")
-                _, choices, generation, _ = options._capture(
-                    snapshot_id,
-                    record["authority_scope"]["remote_source_id"],
-                    record["connection_id"],
-                    _storage_session=storage_session,
-                    _source_inputs=published_inputs,
-                )
-                selected = next(
-                    item for item in choices if item.option_id == saved.payload["option_id"]
-                )
-                if (
-                    options._require_selection_record(selected, saved) != saved
-                    or selected.connection_revision != record["connection_revision"]
-                ):
-                    raise ValueError
-                oauth = (
-                    selected.endpoint_projection.payload["authentication_class"] == "oauth_bearer"
-                )
-                # Supplied inert sources do not carry namespace authority. The
-                # original materializers may read it afresh in this same writer.
-                writer_scope = (
-                    transaction_scope
-                    if original_writer and namespace_observation is None
-                    and _original_source_pipeline(owner)
-                    else None
-                )
-                if oauth:
-                    participants = owner._authority._prepare_catalog_participants(
-                        selected, generation, _source_inputs=published_inputs,
-                        **({} if namespace_observation is None else {
-                            "_namespace_observation": namespace_observation,
-                        }),
-                        **({} if writer_scope is None else {
-                            "_storage_session": storage_session, "_transaction_scope": writer_scope,
-                        }),
-                    )
+                from .prompt_observation import saved_preparation
+
+                prepared = saved_preparation(owner, saved=saved, record=record, snapshot_id=snapshot_id,
+                    generation=mounted_generation, storage=storage_session, inputs=published_inputs,
+                    namespace=namespace_observation, observations=prompt_observations)
+                if prepared is not None:
+                    selected, generation, participants = prepared
+                    authentication = selected.endpoint_projection.payload["authentication_class"]
+                    oauth = authentication == "oauth_bearer"
+                    if not oauth:
+                        recipient = (_preparation_authority.prepare_static_recipient(
+                            home=owner._authority._home, selection=selected, effective=participants[3],
+                            storage_session=storage_session,
+                        ) if authentication == "static_bearer" else None)
+                        authority, grant, recipient = owner._authority._catalog_scope_from_participants(
+                            selected, generation, participants, oauth=None, recipient=recipient,
+                        )
                 else:
-                    authority, grant, recipient = owner._authority._derive_authority(
-                        selected,
-                        generation,
-                        admission=False,
-                        maintenance=maintenance,
-                        # A custom materializer has no borrowed-writer authority.
-                        # Keep its original independent fresh namespace read;
-                        # canonical saved facts are still checked in this writer.
-                        _storage_session=(storage_session if transaction_scope is None
-                            or writer_scope is not None or namespace_observation is not None
-                            else None),
+                    _, choices, generation, _ = options._capture(
+                        snapshot_id,
+                        record["authority_scope"]["remote_source_id"],
+                        record["connection_id"],
+                        _storage_session=storage_session,
                         _source_inputs=published_inputs,
-                        **({} if namespace_observation is None else {
-                            "_namespace_observation": namespace_observation,
-                        }),
-                        **({} if writer_scope is None else {"_transaction_scope": writer_scope}),
                     )
+                    selected = next(
+                        item for item in choices if item.option_id == saved.payload["option_id"]
+                    )
+                    if (
+                        options._require_selection_record(selected, saved) != saved
+                        or selected.connection_revision != record["connection_revision"]
+                    ):
+                        raise ValueError
+                    oauth = (
+                        selected.endpoint_projection.payload["authentication_class"] == "oauth_bearer"
+                    )
+                    # Supplied inert sources do not carry namespace authority. The
+                    # original materializers may read it afresh in this same writer.
+                    writer_scope = (
+                        transaction_scope
+                        if original_writer and namespace_observation is None
+                        and _original_source_pipeline(owner)
+                        else None
+                    )
+                    if oauth:
+                        participants = owner._authority._prepare_catalog_participants(
+                            selected, generation, _source_inputs=published_inputs,
+                            **({} if namespace_observation is None else {
+                                "_namespace_observation": namespace_observation,
+                            }),
+                            **({} if writer_scope is None else {
+                                "_storage_session": storage_session, "_transaction_scope": writer_scope,
+                            }),
+                        )
+                    else:
+                        authority, grant, recipient = owner._authority._derive_authority(
+                            selected,
+                            generation,
+                            admission=False,
+                            maintenance=maintenance,
+                            # A custom materializer has no borrowed-writer authority.
+                            # Keep its original independent fresh namespace read;
+                            # canonical saved facts are still checked in this writer.
+                            _storage_session=(storage_session if transaction_scope is None
+                                or writer_scope is not None or namespace_observation is not None
+                                else None),
+                            _source_inputs=published_inputs,
+                            **({} if namespace_observation is None else {
+                                "_namespace_observation": namespace_observation,
+                            }),
+                            **({} if writer_scope is None else {"_transaction_scope": writer_scope}),
+                        )
                 with _selected_reader(owner, storage_session) as storage:
                     connection, connection_revision = (
                         storage.connections.get_active_with_event_revision(selected.connection_id)
@@ -345,6 +365,7 @@ def _capture_public_saved(owner, generation, source_id, readiness_revision):
 def _public_saved_observation(
     owner, revision, snapshot_id, *, source_id, readiness_revision, maintenance,
     generation, storage, source_inputs, namespace, transaction_scope, anchor_ms, anchor_ns,
+    prompt_observations=None,
 ):
     """Materialize one complete public fact set; no provider callback or renewal."""
     if storage is None or source_inputs is None or namespace is None:
@@ -367,11 +388,28 @@ def _public_saved_observation(
         raise ValueError
     history = generation._publication_metadata.history
     storage.history.require_current(history)
-    result = _materialize_public_saved(
-        owner, snapshot_id, generation=generation, facts=facts, captured=captured,
-        source_inputs=source_inputs, namespace=namespace, maintenance=maintenance,
-        anchor_ms=anchor_ms, anchor_ns=anchor_ns,
-    )
+    materialized = False
+    def materialize():
+        nonlocal materialized
+        materialized = True
+        return _materialize_public_saved(
+            owner, snapshot_id, generation=generation, facts=facts, captured=captured,
+            source_inputs=source_inputs, namespace=namespace, maintenance=maintenance,
+            anchor_ms=anchor_ms, anchor_ns=anchor_ns,
+        )
+    result = (materialize() if prompt_observations is None else prompt_observations.read_in_session(
+        storage, ("catalog.saved", id(owner), revision, snapshot_id, source_id, readiness_revision,
+                  maintenance, id(generation), id(captured[0]), id(captured[1])), materialize,
+    ))
+    if not materialized:
+        # Even a proven private derivation consumes this exit's fresh public
+        # namespace witness. The witness itself is never borrowed or retained.
+        current = namespace.consume(
+            home=owner._authority._home, roots=owner._authority._roots, mounted=owner._mounted,
+            selected=(result[0].authority.payload["provider"]["provider_plugin_id"],), strict=True,
+        )
+        if current is not generation:
+            raise ValueError
     storage.history.require_current(history)
     require_unchanged(transaction_scope, checkpoint)
     return result
@@ -433,9 +471,12 @@ def _materialize_public_saved(
 @contextmanager
 def _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope):
     """Own one fresh metadata cut, including its runtime publication frontier."""
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _InvocationPublicSources,
+    )
     from branespace.app.services.agents.tools.authority.pending_facts import _PendingPublicSources
 
-    if type(source_inputs) is _PendingPublicSources:
+    if type(source_inputs) in (_PendingPublicSources, _InvocationPublicSources):
         if not _original_source_pipeline(owner):
             raise ValueError("tool_operation_review_readers_changed")
         with source_inputs.observe(owner, generation, storage_session, transaction_scope) as (inputs, namespace):

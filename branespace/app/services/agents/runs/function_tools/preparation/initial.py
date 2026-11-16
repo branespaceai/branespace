@@ -294,6 +294,7 @@ def _prepare_initial_consent_in_storage(
     _transaction_scope=None,
     _readiness=None,
     _expected_unbound_turn=None,
+    _conversation_source=None,
 ) -> PreparedFunctionToolInitialConsent:
     """The entrypoint selects a surface; actual computer custody must agree."""
     memory_owner = None
@@ -535,6 +536,7 @@ def _prepare_initial_consent_in_storage(
                 binding, memory_evidence=None if memory is None else memory.disclosure_evidence()
             ),
             remote=remote,
+            conversation_source=_conversation_source,
         )
         if _expected_unbound_turn is None:
             result.require_current(

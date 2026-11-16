@@ -493,6 +493,8 @@ class FunctionToolOperationApprovals:
             if derived:
                 self._approved, self._pending = pending, None
                 return approval
+            from .binding_observation import discard_admission_observations
+            discard_admission_observations(self._admission)
             return pending.review
         finally:
             self._busy = False

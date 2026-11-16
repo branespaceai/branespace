@@ -296,6 +296,7 @@ class PreparedRemoteFunctionTool:
                     )
                     if key not in observations:
                         from branespace.app.services.agents.tools.authority.binding_observation import (
+                            borrowed_prompt_observations,
                             borrowed_source_inputs,
                         )
 
@@ -306,6 +307,7 @@ class PreparedRemoteFunctionTool:
                             admitted_run=admitted_run,
                             _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                             **({} if sources is None else {"_source_inputs": sources}),
+                            _prompt_observations=borrowed_prompt_observations(observations),
                         )
                     self._require_binding_observation_current(
                         observations[key], result_release=result_release, admitted_run=admitted_run
@@ -319,6 +321,7 @@ class PreparedRemoteFunctionTool:
     def _binding_observation(
         self, *, maintenance=False, result_release=False, admitted_run=False,
         _storage_session=None, _transaction_scope=None, _source_inputs=None,
+        _prompt_observations=None,
     ):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
@@ -330,6 +333,7 @@ class PreparedRemoteFunctionTool:
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
+                _prompt_observations=_prompt_observations,
             )
         elif admitted_run:
             item = self._catalog._saved_run_source_observation_at(
@@ -339,6 +343,7 @@ class PreparedRemoteFunctionTool:
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
+                _prompt_observations=_prompt_observations,
             )
         else:
             item = self._catalog._saved_binding_observation_at(
@@ -348,6 +353,7 @@ class PreparedRemoteFunctionTool:
                 _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
+                _prompt_observations=_prompt_observations,
             )
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run

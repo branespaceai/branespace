@@ -13,6 +13,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.data_layer.transactions.observations import prompt_history_command
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
@@ -242,66 +243,67 @@ class SQLiteScopedPermissionGrantStore:
             _require_non_empty("granted_by", granted_by)
         authority_scope_json = encode_canonical_json(authority_scope)
 
-        self._connection.execute(
-            """
-            INSERT INTO scoped_permission_grants (
-                caller_plugin_id,
-                capability_name,
-                risk_class,
-                authority_scope_schema_id,
-                authority_scope_json,
-                authority_scope_digest,
-                granted_by,
-                status,
-                revoked_by,
-                revoked_at
+        with prompt_history_command(self, preserved=True):
+            self._connection.execute(
+                """
+                INSERT INTO scoped_permission_grants (
+                    caller_plugin_id,
+                    capability_name,
+                    risk_class,
+                    authority_scope_schema_id,
+                    authority_scope_json,
+                    authority_scope_digest,
+                    granted_by,
+                    status,
+                    revoked_by,
+                    revoked_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL)
+                ON CONFLICT(
+                    caller_plugin_id,
+                    capability_name,
+                    risk_class,
+                    authority_scope_schema_id,
+                    authority_scope_digest
+                )
+                DO UPDATE SET
+                    authority_scope_json = excluded.authority_scope_json,
+                    granted_by = excluded.granted_by,
+                    granted_at = CASE
+                        WHEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                            = scoped_permission_grants.granted_at
+                        THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+0.001 seconds')
+                        ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    END,
+                    status = 'active',
+                    revoked_by = NULL,
+                    revoked_at = NULL
+                WHERE scoped_permission_grants.status = 'revoked'
+                """,
+                (
+                    grant.caller_plugin_id,
+                    grant.capability_name,
+                    grant.risk_class.value,
+                    grant.authority_scope_schema_id,
+                    authority_scope_json,
+                    grant.authority_scope_digest,
+                    granted_by,
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL)
-            ON CONFLICT(
-                caller_plugin_id,
-                capability_name,
-                risk_class,
-                authority_scope_schema_id,
-                authority_scope_digest
+            record = self.get(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
             )
-            DO UPDATE SET
-                authority_scope_json = excluded.authority_scope_json,
-                granted_by = excluded.granted_by,
-                granted_at = CASE
-                    WHEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                        = scoped_permission_grants.granted_at
-                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+0.001 seconds')
-                    ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                END,
-                status = 'active',
-                revoked_by = NULL,
-                revoked_at = NULL
-            WHERE scoped_permission_grants.status = 'revoked'
-            """,
-            (
-                grant.caller_plugin_id,
-                grant.capability_name,
-                grant.risk_class.value,
-                grant.authority_scope_schema_id,
-                authority_scope_json,
-                grant.authority_scope_digest,
-                granted_by,
-            ),
-        )
-        record = self.get(
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            authority_scope_schema_id=grant.authority_scope_schema_id,
-            authority_scope_digest=grant.authority_scope_digest,
-        )
-        if record is None:
-            raise ScopedPermissionValidationError(
-                f"scoped permission grant was not persisted: {grant.caller_plugin_id} "
-                f"{grant.capability_name} {grant.risk_class.value} "
-                f"{grant.authority_scope_schema_id} {grant.authority_scope_digest}."
-            )
-        return record
+            if record is None:
+                raise ScopedPermissionValidationError(
+                    f"scoped permission grant was not persisted: {grant.caller_plugin_id} "
+                    f"{grant.capability_name} {grant.risk_class.value} "
+                    f"{grant.authority_scope_schema_id} {grant.authority_scope_digest}."
+                )
+            return record
 
     def revoke(
         self,
@@ -322,43 +324,44 @@ class SQLiteScopedPermissionGrantStore:
         )
         if revoked_by is not None:
             _require_non_empty("revoked_by", revoked_by)
-        self._connection.execute(
-            """
-            UPDATE scoped_permission_grants
-            SET
-                status = 'revoked',
-                revoked_by = ?,
-                revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE caller_plugin_id = ?
-                AND capability_name = ?
-                AND risk_class = ?
-                AND authority_scope_schema_id = ?
-                AND authority_scope_digest = ?
-                AND status = 'active'
-            """,
-            (
-                revoked_by,
-                grant.caller_plugin_id,
-                grant.capability_name,
-                grant.risk_class.value,
-                grant.authority_scope_schema_id,
-                grant.authority_scope_digest,
-            ),
-        )
-        record = self.get(
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            authority_scope_schema_id=grant.authority_scope_schema_id,
-            authority_scope_digest=grant.authority_scope_digest,
-        )
-        if record is None:
-            raise ScopedPermissionValidationError(
-                f"scoped permission grant was not revoked: {grant.caller_plugin_id} "
-                f"{grant.capability_name} {grant.risk_class.value} "
-                f"{grant.authority_scope_schema_id} {grant.authority_scope_digest}."
+        with prompt_history_command(self, preserved=True):
+            self._connection.execute(
+                """
+                UPDATE scoped_permission_grants
+                SET
+                    status = 'revoked',
+                    revoked_by = ?,
+                    revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE caller_plugin_id = ?
+                    AND capability_name = ?
+                    AND risk_class = ?
+                    AND authority_scope_schema_id = ?
+                    AND authority_scope_digest = ?
+                    AND status = 'active'
+                """,
+                (
+                    revoked_by,
+                    grant.caller_plugin_id,
+                    grant.capability_name,
+                    grant.risk_class.value,
+                    grant.authority_scope_schema_id,
+                    grant.authority_scope_digest,
+                ),
             )
-        return record
+            record = self.get(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            if record is None:
+                raise ScopedPermissionValidationError(
+                    f"scoped permission grant was not revoked: {grant.caller_plugin_id} "
+                    f"{grant.capability_name} {grant.risk_class.value} "
+                    f"{grant.authority_scope_schema_id} {grant.authority_scope_digest}."
+                )
+            return record
 
     def get(
         self,

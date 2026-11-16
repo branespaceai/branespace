@@ -183,6 +183,17 @@ class ObservedEventCommands:
             return poison_failed_fragment(phase)
         return ordinary()
 
+    def _prompt_event_preserved(self, event_type, source, payload):
+        tracked = getattr(self._transactions, "_prompt_write_interval", None)
+        return tracked is not None and tracked.event_preserves_history(event_type, source, payload)
+
+    def _prompt_event_write(self, event_type, source, payload):
+        from .observations import prompt_history_command
+        tracked = getattr(self._transactions, "_prompt_write_interval", None)
+        preserved = tracked is not None and (tracked.depth > 0 or
+            tracked.event_preserves_history(event_type, source, payload))
+        return prompt_history_command(self, preserved=preserved)
+
     def append_in_current_transaction(self, *, scope, event_type, actor_id, source, payload):
         event_type = str.__str__(require_non_empty("event_type", event_type))
         source = str.__str__(require_non_empty("source", source))
@@ -193,7 +204,8 @@ class ObservedEventCommands:
         if self._transactions is None:
             raise TransactionScopeError("Event append has no selected transaction owner.")
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with repository_write(self, scope):
+        history_unchanged = self._prompt_event_preserved(event_type, source, payload)
+        with repository_write(self, scope, history_unchanged=history_unchanged):
             return self.append(
                 event_type=event_type, actor_id=actor_id, source=source, payload=payload
             )

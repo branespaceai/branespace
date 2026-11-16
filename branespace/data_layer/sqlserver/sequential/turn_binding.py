@@ -110,7 +110,8 @@ class SQLServerFunctionToolTurnStore:
             )
         ):
             raise AgentSessionTurnValidationError("function-tool turn binding is not current.")
-        with repository_write(self, scope):
+        with repository_write(self, scope,
+                              history_unchanged=expected.state is AgentSessionTurnState.RUNNING):
             return self._turns._change(
                 expected.turn_id,
                 expected.revision,

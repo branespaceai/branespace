@@ -1,9 +1,9 @@
 """Preparation-owned host observations; never effect or disclosure authority.
 
 A stage owns one fresh admitted read, including its stored cancellation check.
-Only explicitly handed observations may skip repeated host-only questions. No
-shared currentness helper stores a positive answer. Writers, provider callbacks,
-user waits and model claims never receive this object as boundary authority.
+Private derivations may survive stages only under fresh complete change proof.
+Every exit separately reads its direct authorization. Nothing crosses a human
+wait, rollback or prompt end, and no observation is itself boundary authority.
 """
 
 from contextlib import ExitStack, contextmanager
@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import get_ident
 from time import monotonic
+
+from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +23,7 @@ class _Answer:
 
 
 class PreparationObservations:
-    """One thread's bounded preparation, closed at user wait or model claim."""
+    """One thread's prompt owner; human waits discard facts and completion closes it."""
 
     def __init__(self, *, provider, history, require_local, read_cancellation=None):
         self.provider, self.history = provider, history
@@ -29,6 +31,10 @@ class PreparationObservations:
         self._changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._thread, self._closed, self._stage = get_ident(), False, None
         self._answers = {}
+        self._prompt_answers = {}
+        self._untrack_history = None
+        self._unsubscribe_prompt = (None if self._changes is None else
+            self._changes.subscribe_prompt_invalidation(self.discard_prompt_facts))
         self._runtime_depth = 0
         self._runtime_observation = None
         self._read_cancellation = read_cancellation
@@ -51,7 +57,51 @@ class PreparationObservations:
 
     def close(self):
         self._closed = True
+        self.discard_prompt_facts()
+        if self._unsubscribe_prompt is not None:
+            self._unsubscribe_prompt()
+            self._unsubscribe_prompt = None
+
+    def discard_prompt_facts(self):
+        """A human wait retires observations without retiring the prepared owner."""
         self._answers.clear()
+        self._prompt_answers.clear()
+        if self._untrack_history is not None:
+            self._untrack_history()
+            self._untrack_history = None
+
+    def read_in_session(self, session, key, read, *, dependency=None, retain=None):
+        """Borrow a private derivation only under freshly acquired change proof.
+
+        The calling exit separately reads its direct authorization and checks
+        filesystem/public custody. Values never enter a cross-prompt cache.
+        Missing adapter proof takes the same ordinary reader, without a TTL.
+        """
+        self.require_open()
+        observe = getattr(session, "observe_prompt_reads", None)
+        before = None if observe is None else observe(dependency=dependency)
+        if before is not None and (type(before) is not CorePromptReadObservation
+                                   or before.history != self.history):
+            self.close()
+            raise ValueError("prompt_observation_invalid")
+        previous = self._prompt_answers.get(key)
+        if before is not None and previous is not None and before == previous[0]:
+            return previous[1]
+        self._prompt_answers.pop(key, None)
+        try:
+            result = read()
+            after = None if before is None else observe(dependency=dependency)
+            self.require_open()
+        except BaseException:
+            self.discard_prompt_facts()
+            raise
+        if before is not None and before == after and (retain is None or retain(result)):
+            if len(self._prompt_answers) >= 32:
+                self.discard_prompt_facts()
+            self._prompt_answers[key] = after, result
+            if dependency == "history" and self._untrack_history is None and self._changes is not None:
+                self._untrack_history = self._changes.track_prompt_history()
+        return result
 
     def __enter__(self):
         self.require_open()
@@ -100,53 +150,24 @@ class PreparationObservations:
             publication = publications[0]._state.publication
             if any(state.publication is not publication for state in states):
                 raise ValueError("host_preparation_runtime_owner_changed")
-            # Every participant uses the same immutable publication anchor.
-            # Its complete suffix also covers a later-added participant; per-
-            # participant cache keys repeat the same namespace query each time.
-            before = publication.cursor
-            dependencies = frozenset(("plugin_runtime", item[0])
-                                     for item in publication.activation_namespace)
-            key = ("runtime_namespace", id(publication), before), dependencies
-            answer = self._answers.get(key)
-            if (answer is None or monotonic() >= answer.deadline or self._changes is None
-                    or not self._changes.current(answer.version, publishing=True)
-                    or any(cursor.sequence > answer.value.cursor.sequence for cursor in cursors)):
-                self._answers.pop(key, None)
-                with self.stage() as stage:
-                    stage.runtime_namespace(publication)
-                # Without complete local change coverage the answer stays local
-                # to this immediate scope and is not reused by the next caller.
-                answer = self._answers.get(key)
-                if answer is None:
-                    # A concurrent writer or unavailable mutation coverage
-                    # forbids reuse, but the ordinary fresh reader still works.
-                    with observe_runtime_publications(publications) as observed:
-                        yield observed
-                    return
-            elif read_cancellation:
-                # Nested pure handoffs belong to the enclosing preparation
-                # stage. Its first read checks stored cancellation; any mutation
-                # retires reuse and takes the fresh stage path above again.
-                with self.stage():
-                    pass
+            # One current database proof per host stage. Nested pure validators
+            # share this cut; the next callback/effect owner opens its own cut.
+            with self.stage() as stage:
+                value = stage.runtime_namespace(publication)
+            version = None if self._changes is None else self._changes.capture(None)
 
             def refresh():
-                nonlocal answer
+                nonlocal value, version
                 self.require_open()
-                if (monotonic() >= answer.deadline or self._changes is not None
-                        and not self._changes.current(answer.version, publishing=True)):
-                    # Invalidation ends reuse, not this callback-free preparation.
-                    # Read again before the next pure validator. An overlapping
-                    # writer prevents retention, so another use reads again.
-                    self._answers.pop(key, None)
+                if self._changes is None or not self._changes.current(version, publishing=True):
                     with self.stage() as stage:
                         value = stage.runtime_namespace(publication)
-                    answer = self._answers.get(key, _Answer(value, None, 0.0))
+                    version = None if self._changes is None else self._changes.capture(None)
                     return (value,) * len(publications)
                 return None
 
             observed = RuntimePublicationObservation(publications, cursors,
-                (answer.value,) * len(publications), refresh_host_changes=refresh)
+                (value,) * len(publications), refresh_host_changes=refresh)
             self._runtime_depth += 1
             previous, self._runtime_observation = self._runtime_observation, observed
             try:
@@ -177,6 +198,11 @@ class PreparationObservations:
                 if history != self.history:
                     raise ValueError("host_preparation_history_changed")
                 stage.session = session
+                observe = getattr(session, "observe_prompt_reads", None)
+                stage.proof = None if observe is None else observe()
+                if stage.proof is not None and (type(stage.proof) is not CorePromptReadObservation
+                                               or stage.proof.history != self.history):
+                    raise ValueError("prompt_observation_invalid")
                 # Cancellation is a stored fact: never answer it from reuse.
                 if self._read_cancellation is not None:
                     self._read_cancellation(session)
@@ -201,7 +227,7 @@ class PreparationObservations:
 class _PreparationStage:
     def __init__(self, owner, started, versions):
         self.owner, self.started, self.versions = owner, started, versions
-        self.session = None
+        self.session = self.proof = None
         self._pending = {}
 
     def _require(self):
@@ -211,18 +237,17 @@ class _PreparationStage:
         self.session.require_coherent_read()
 
     def answer(self, key, *, dependencies, read, require_local, deadline=None):
-        """Re-evaluate only on expiry/invalidation; local identity always runs.
+        """Reuse only under current database/local change proof, never a TTL.
 
-        ``deadline(value)`` returns an existing monotonic deadline, never a new
-        lifetime. A missing version source disables cross-stage reuse. Callers
-        must supply every dependency; an undeclared writer invalidates all.
+        Semantic credential/catalog deadlines and local custody still apply.
+        Missing proof takes the ordinary reader. This is not exit authority.
         """
         self._require()
         key = key, frozenset(dependencies)
-        owner, changes = self.owner, self.owner._changes
+        owner = self.owner
         previous = self._pending.get(key, owner._answers.get(key))
-        if previous is not None and (monotonic() >= previous.deadline or changes is None
-                or not changes.current(previous.version)):
+        if previous is not None and (monotonic() >= previous.deadline or self.proof is None
+                or previous.version != self.proof):
             owner._answers.pop(key, None)
             previous = None
         if previous is not None:
@@ -232,11 +257,8 @@ class _PreparationStage:
         value = read(self.session)
         self._require_value(value, require_local)
         self._require()
-        limit = self.started + 10.0
-        if deadline is not None:
-            limit = min(limit, deadline(value))
-        version = None if changes is None else changes.narrow(self.versions, dependencies)
-        self._pending[key] = _Answer(value, version, limit)
+        limit = float("inf") if deadline is None else deadline(value)
+        self._pending[key] = _Answer(value, self.proof, limit)
         return value
 
     def _require_value(self, value, require_local):
@@ -347,10 +369,10 @@ class _PreparationStage:
 
     def publish(self):
         changes = self.owner._changes
-        if changes is None:
+        if changes is None or self.proof is None or not changes.current(self.versions, publishing=True):
             return
         for key, answer in self._pending.items():
-            if monotonic() < answer.deadline and changes.current(answer.version, publishing=True):
+            if monotonic() < answer.deadline:
                 self.owner._answers[key] = answer
         if len(self.owner._answers) > 128:
             # A pathological preparation loses reuse, never admission behavior.

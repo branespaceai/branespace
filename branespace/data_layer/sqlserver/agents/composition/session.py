@@ -257,6 +257,8 @@ class SQLServerConversationSession(SessionAuthorityReaders):
             if transactions is not None
             else SQLServerUnitOfWork(connection, readonly=readonly, wait_for_locks=wait_for_locks)
         )
+        self.transactions._prompt_session = self
+        self.transactions._prompt_dialect = "sqlserver"
         self.agent_run_policy = SQLServerAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = SQLServerComputerDelegationPolicyStore(
             connection, transactions=self.transactions
@@ -788,6 +790,11 @@ class SQLServerConversationSession(SessionAuthorityReaders):
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="sqlserver")
+
+    def observe_prompt_reads(self, *, dependency=None):
+        from branespace.data_layer.transactions.observations import observe_prompt_reads
+
+        return observe_prompt_reads(self, dialect="sqlserver", dependency=dependency)
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads

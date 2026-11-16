@@ -32,6 +32,7 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
 from branespace.kernel.ports.substrate.transactions import (
+    CorePromptReadObservation,
     CoreWriterReadObservation,
     TransactionScopeError,
 )
@@ -615,6 +616,166 @@ def read_serialized_clock(session, *, dialect, scope):
     sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
     clock = components.clock.decode(components.read(session._connection, sql, parameters))
     return components, clock
+
+
+def observe_prompt_reads(session, *, dialect, dependency=None):
+    """Read complete change evidence under this phase's original native guard.
+
+    No native witness survives this call. Local generations conservatively end
+    reuse on every writer transition, including rollback. An adapter without a
+    selected physical owner or protected clock keeps its ordinary fresh path.
+    """
+    from branespace.data_layer.transactions.fact_readers import read_committed_revision
+
+    transactions = session.transactions
+    connection = session._connection
+    lease = getattr(connection, "_lease", None)
+    changes = getattr(transactions, "_local_changes", None) if lease is None else lease._owner.changes
+    history = session.admitted_history
+    revision = session._expected_revision
+    if changes is None or type(revision) is not CoreStorageRevision or type(history) is not CoreHistoryAdmission:
+        return None
+    local = changes.prompt_generation
+    scope = transactions._scope
+    if dependency not in (None, "history"):
+        raise ValueError("Prompt read dependency is unavailable.")
+    session.require_coherent_read()
+    tracked = getattr(transactions, "_prompt_write_interval", None)
+    if (scope is not None and dependency == "history" and dialect in {"sqlite", "oracle"}
+            and tracked is None and getattr(transactions, "_prompt_writer_token", None) is not None):
+        tracked = _PromptWriteInterval(session, dialect)
+        transactions._prompt_write_interval = tracked
+    if scope is None:
+        clock = read_committed_revision(session, dialect=dialect)
+    else:
+        checkpoint = transactions.phase_checkpoint(scope)
+        _, clock = read_serialized_clock(session, dialect=dialect, scope=scope)
+        transactions.require_phase_unchanged(scope, checkpoint)
+    if clock is None or changes.prompt_generation != local:
+        return None
+    if dependency == "history":
+        interval = None if tracked is None else (tracked.before, tracked.unchanged())
+        version = changes.prompt_history_version(_prompt_clock(clock, dialect),
+            writer=getattr(transactions, "_prompt_writer_token", None), interval=interval)
+        if version is None:
+            return None
+        return CorePromptReadObservation(history, revision, sha256(b"history").hexdigest(), changes, version)
+    encoded = json.dumps(clock, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    return CorePromptReadObservation(history, revision, sha256(encoded).hexdigest(), changes, local)
+
+
+def _prompt_clock(clock, dialect):
+    # Oracle's commit SCN changes at COMMIT. The protected, strictly increasing
+    # logical revision accounts for every write while the clock row is locked.
+    return clock[:2] if dialect == "oracle" else clock
+
+
+class _PromptWriteInterval:
+    """Account for an exact local writer's history-independent commands.
+
+    SQLite already holds BEGIN IMMEDIATE. Oracle additionally locks the
+    protected clock: even a raw writer outside Core cannot enter this interval.
+    Unknown commands or native mutations lose preservation. No facts are kept.
+    Other adapters keep conservative clock equality; no privilege is expanded.
+    """
+
+    def __init__(self, session, dialect):
+        self.session, self.dialect = session, dialect
+        self.transactions, self.scope = session.transactions, session.transactions._scope
+        self.depth, self.safe = 0, True
+        if dialect == "oracle":
+            from branespace.data_layer.oracle.database.statements import row
+            value = row(session._connection,
+                "SELECT revision FROM oracle_storage_changes WHERE singleton=1 FOR UPDATE WAIT 5")
+            if value is None:
+                raise TransactionScopeError("Prompt change clock is unavailable.")
+        self.components, clock = read_serialized_clock(session, dialect=dialect, scope=self.scope)
+        self.before = _prompt_clock(clock, dialect)
+        self.last = self._witness()
+
+    def _witness(self):
+        self.transactions.require_active(self.scope)
+        witness = (self.transactions.mutation_witness() if self.dialect == "sqlite"
+                   else self.transactions._callback_witness())
+        if witness is None:
+            raise TransactionScopeError("Prompt writer lost its native witness.")
+        return witness
+
+    def unchanged(self):
+        if self.depth or self._witness() != self.last:
+            self.safe = False
+        return self.safe
+
+    def enter(self, preserved):
+        if not self.depth:
+            self.safe = self.unchanged() and preserved
+        self.depth += 1
+
+    def leave(self):
+        self.depth -= 1
+        if not self.depth:
+            self.last = self._witness()
+
+    def finish(self):
+        from branespace.data_layer.transactions.query_parts import statement
+        preserved = self.unchanged()
+        initial = self._witness()
+        sql, parameters = statement((self.components.clock.parts(),), dialect=self.dialect, maximum_rows=1)
+        clock = self.components.clock.decode(self.components.read(self.session._connection, sql, parameters))
+        if self._witness() != initial:
+            preserved = False
+        return self.before, _prompt_clock(clock, self.dialect), preserved
+
+    def event_preserves_history(self, event_type, source, payload):
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+            AGENT_SESSION_TURN_EVENT_SOURCE,
+            AgentSessionTurnState,
+        )
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+            SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+        )
+        from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+            FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+        )
+        if event_type in {SCOPED_PERMISSION_GRANTED_EVENT_TYPE, SCOPED_PERMISSION_REVOKED_EVENT_TYPE}:
+            return True  # Direct grants are still read fresh at every exit.
+        if source != AGENT_SESSION_TURN_EVENT_SOURCE:
+            return False
+        if event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE:
+            return True
+        if event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE:
+            from branespace.data_layer.agent_custody.turns.function_reads import read_function_turn
+            payload = json.loads(payload) if type(payload) is str else payload
+            facts = read_function_turn(self.session._connection, dialect=self.dialect,
+                                       turn_id=payload["turn_id"])
+            # A nonterminal turn is absent from every eligible history. Verify
+            # canonical lifecycle, rather than trusting its mutable projection.
+            return facts is not None and facts.turn.state is AgentSessionTurnState.RUNNING
+        return False
+
+
+@contextmanager
+def prompt_history_command(store, *, preserved):
+    """Track a fixed adapter fragment after all caller values were captured.
+
+    This does not acknowledge a phase write or replace any native guard. The
+    original command still owns those checks; this records only invalidation.
+    """
+    transactions = getattr(store, "_transactions", None)
+    tracked = getattr(transactions, "_prompt_write_interval", None)
+    if tracked is None or tracked.depth:
+        yield
+        return
+    tracked.enter(preserved)
+    try:
+        yield
+    except BaseException:
+        tracked.safe = False
+        raise
+    finally:
+        tracked.leave()
 
 
 def observe_core_writer_reads(session, *, scope, dialect):

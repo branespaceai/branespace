@@ -66,7 +66,7 @@ class ObservedRuntimeCommands:
         actor_id = validate_optional_actor_id(actor_id)
         actor_id = None if actor_id is None else str.__str__(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.create_job_in_current_transaction(
                 scope=scope, job_type=job_type, payload=payload, actor_id=actor_id
             )
@@ -77,7 +77,7 @@ class ObservedRuntimeCommands:
         actor_id = validate_optional_actor_id(actor_id)
         actor_id = None if actor_id is None else str.__str__(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.transition_job_in_current_transaction(
                 scope=scope, job_id=job_id, state=state, actor_id=actor_id
             )
@@ -86,7 +86,7 @@ class ObservedRuntimeCommands:
         job_id = str.__str__(require_non_empty("job_id", job_id))
         actor_id = _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.create_run_in_current_transaction(
                 scope=scope, job_id=job_id, actor_id=actor_id,
             )
@@ -95,7 +95,7 @@ class ObservedRuntimeCommands:
         run_id = str.__str__(require_non_empty("run_id", run_id))
         state, actor_id = validate_run_state_value(state), _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.transition_run_in_current_transaction(
                 scope=scope, run_id=run_id, state=state, actor_id=actor_id,
             )
@@ -107,7 +107,7 @@ class ObservedRuntimeCommands:
         validate_payload(payload)
         actor_id = _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.create_move_in_current_transaction(
                 scope=scope, run_id=run_id, move_type=move_type, payload=payload, actor_id=actor_id,
             )
@@ -116,7 +116,7 @@ class ObservedRuntimeCommands:
         move_id = str.__str__(require_non_empty("move_id", move_id))
         state, actor_id = validate_move_state_value(state), _actor_id(actor_id)
         self._require_participants()
-        with repository_write(self, scope):
+        with repository_write(self, scope, history_unchanged=True):
             return self._service.transition_move_in_current_transaction(
                 scope=scope, move_id=move_id, state=state, actor_id=actor_id,
             )

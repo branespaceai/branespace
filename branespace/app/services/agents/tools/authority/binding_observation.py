@@ -1,6 +1,7 @@
 """Raw saved-catalog facts shared only within one exact admitted host check."""
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from inspect import getattr_static
 from threading import get_ident
 from types import FunctionType, MemberDescriptorType
@@ -21,6 +22,7 @@ from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_observed_runtime_sources,
     _borrow_published_runtime_sources,
 )
 from branespace.app.services.governance.connections.catalog.authority import (
@@ -48,6 +50,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
 )
 from branespace.kernel.ports.substrate.transactions import (
+    CorePromptReadObservation,
     CoreWriterReadObservation,
     TransactionScopeError,
 )
@@ -183,19 +186,19 @@ def _eligible(owner, boundary, selected, result_release):
 
 @contextmanager
 def binding_observation_transfer(owner, boundary, phase, scope, selected, *, result_release, pending_sources=None):
-    if scope is None:
-        # Approval refresh owns a read-only phase. The transfer below proves
-        # equality inside a pristine writer and cannot authorize that read.
-        # Keep every ordinary boundary validator on its fresh read path.
-        owner._storage.require_phase(phase, scope=None)
-        yield None
-        owner._storage.require_phase(phase, scope=None)
-        return
     eligible = _eligible(owner, boundary, selected, result_release)
     if eligible is None:
         yield None
         return
     live, profile, tools = eligible
+    read_proof = None
+    if scope is None:
+        owner._storage.require_phase(phase, scope=None)
+        read_proof = phase.session.observe_prompt_reads()
+        if read_proof is None:
+            yield None
+            owner._storage.require_phase(phase, scope=None)
+            return
     transfer = None
     try:
         with ExitStack() as lifetime:
@@ -215,10 +218,17 @@ def binding_observation_transfer(owner, boundary, phase, scope, selected, *, res
                         lifetime.close()
                         yield None
                         return
-                    sources[key] = (inputs if pending_sources is None else
-                                    pending_sources.wrap(catalog, generation, inputs, lifetime))
+                    if pending_sources is not None:
+                        inputs = pending_sources.wrap(catalog, generation, inputs, lifetime)
+                    elif getattr(owner, "_prompt_observations", None) is not None:
+                        runtime = lifetime.enter_context(_borrow_observed_runtime_sources(
+                            home=catalog._authority._home, plugin_source_roots=catalog._authority._roots,
+                            mounted_runtime=catalog._mounted, runtime=generation, include_source_inputs=False,
+                        ))
+                        inputs = _InvocationPublicSources(catalog, generation, inputs, runtime, phase)
+                    sources[key] = inputs
             transfer = _BindingObservationTransfer(
-                owner, live, profile, tools, phase, scope, selected, source_inputs=sources,
+                owner, live, profile, tools, phase, scope, selected, source_inputs=sources, read_proof=read_proof,
             )
             yield transfer
             transfer.require_native()
@@ -229,8 +239,32 @@ def binding_observation_transfer(owner, boundary, phase, scope, selected, *, res
             transfer.close()
 
 
+@dataclass(frozen=True, slots=True)
+class _InvocationPublicSources:
+    """Lend a source namespace only inside its existing admitted host phase."""
+
+    catalog: object
+    generation: object
+    inputs: tuple
+    runtime: object
+    phase: object
+
+    @contextmanager
+    def observe(self, owner, generation, storage, scope):
+        if (owner is not self.catalog or generation is not self.generation
+                or storage is not self.phase.session or scope is not self.phase.scope):
+            raise ValueError("tool_invocation_source_owner_changed")
+        self.runtime.require_current()
+        checkpoint = storage.transactions.phase_checkpoint(scope)
+        changes = storage.preparation_changes.read(cursor=self.runtime.cursor, runtime_only=True, scope=scope)
+        with self.runtime.namespace_observation(changes) as namespace:
+            yield self.inputs, namespace
+        storage.transactions.require_phase_unchanged(scope, checkpoint)
+        self.runtime.require_current()
+
+
 class _BindingObservationTransfer:
-    def __init__(self, owner, live, profile, tools, phase, scope, selected, *, source_inputs=None):
+    def __init__(self, owner, live, profile, tools, phase, scope, selected, *, source_inputs=None, read_proof=None):
         self.owner, self.live, self.profile, self.tools = owner, live, profile, tools
         self.phase, self.scope, self.selected = phase, scope, selected
         self.session, self.transactions = phase.session, phase.session.transactions
@@ -248,16 +282,21 @@ class _BindingObservationTransfer:
         self.acquired, self.fresh = _BindingObservationValues(self), _BindingObservationValues(self)
         self.require_current()
         self.checkpoint = self.transactions.phase_checkpoint(scope)
-        self.before = self.session.observe_core_writer_reads(scope=scope)
+        self.before = self._observe() if read_proof is None else read_proof
         self._require_observation(self.before)
         self.require_native()
 
     def _require_observation(self, observation):
-        if type(observation) is not CoreWriterReadObservation:
+        expected = CorePromptReadObservation if self.scope is None else CoreWriterReadObservation
+        if type(observation) is not expected:
             raise TransactionScopeError("MCP binding observation is unavailable.")
         observation.__post_init__()
         if observation.history != self.history:
             raise TransactionScopeError("MCP binding observation changed its history.")
+
+    def _observe(self):
+        return (self.session.observe_prompt_reads() if self.scope is None else
+                self.session.observe_core_writer_reads(scope=self.scope))
 
     def require_current(self):
         if (self.closed or get_ident() != self.thread or self.owner._closed
@@ -297,7 +336,7 @@ class _BindingObservationTransfer:
         self.require_native()
         if self.retired:
             return self.fresh
-        current = self.session.observe_core_writer_reads(scope=self.scope)
+        current = self._observe()
         self._require_observation(current)
         self.require_native()
         if current.revision != self.before.revision:
@@ -341,6 +380,25 @@ def borrowed_source_inputs(observations, catalog):
         raise TransactionScopeError("MCP source inputs belong to another catalog.")
     generation = tools[0]._route._runtime_snapshot
     return transfer.source_inputs.get((id(catalog._mounted), id(generation)))
+
+
+def borrowed_prompt_observations(observations):
+    if type(observations) is not _BindingObservationValues:
+        return None
+    transfer = observations.transfer
+    transfer.require_native()
+    # Only a live invocation lends this owner. Review/approval waits never keep
+    # a catalog derivation, including fresh observations made while waiting.
+    return transfer.owner._prompt_observations
+
+
+def discard_admission_observations(owner, *, close=False):
+    observed = getattr(owner, "_prompt_observations", None)
+    if observed is not None:
+        observed.close() if close else observed.discard_prompt_facts()
+    history = getattr(owner, "_history_observations", None)
+    if history is not None:
+        history.discard_prompt_facts()
 
 
 def _capture_currentness_implementations(currentness_type):

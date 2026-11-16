@@ -154,7 +154,7 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "fixture cancelled"), owner.host_runtime((participant,)):
                 self.fail("Cancelled preparation reached its provider callback")
 
-    def test_preparation_shares_namespace_across_participants_until_write_or_expiry(self):
+    def test_preparation_proves_each_stage_and_never_expires_unchanged_facts(self):
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
@@ -184,17 +184,17 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
                 with owner.host_runtime(participants) as observed:
                     for participant in participants:
                         participant._require_current(**inputs, runtime_observation=observed)
-            self.assertEqual(counter.snapshot()["visits"], 1)
+            self.assertEqual(counter.snapshot()["visits"], 4)
             changes = owner.provider.local_changes
             # Even a precise, unrelated write cannot extend this whole-namespace answer.
             changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "other"),))
             with owner.host_runtime((second,)) as observed:
                 second._require_current(**inputs, runtime_observation=observed)
-            self.assertEqual(counter.snapshot()["visits"], 2)
+            self.assertEqual(counter.snapshot()["visits"], 5)
             clock.return_value = 20.0
             with owner.host_runtime((first, second)) as observed:
                 first._require_current(**inputs, runtime_observation=observed)
-            self.assertEqual(counter.snapshot()["visits"], 3)
+            self.assertEqual(counter.snapshot()["visits"], 6)
             with self.assertRaises(ValueError):
                 first._require_current(**inputs, runtime_observation=observed)
         with self.assertRaises(ValueError), owner.host_runtime((first,)):
@@ -231,8 +231,8 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
                 self.assertEqual(counter.snapshot()["visits"], 2)
                 clock.return_value = 20.0
                 participant._require_current(**inputs, runtime_observation=observed)
-                self.assertEqual(counter.snapshot()["visits"], 3)
-            self.assertEqual(counter.snapshot()["visits"], 3)
+                self.assertEqual(counter.snapshot()["visits"], 2)
+            self.assertEqual(counter.snapshot()["visits"], 2)
             with owner.host_runtime((participant,)) as observed:
                 pending = changes.begin()
                 try:

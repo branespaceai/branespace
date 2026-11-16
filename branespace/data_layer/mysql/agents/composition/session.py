@@ -242,6 +242,8 @@ class MySQLConversationSession:
             if transactions is not None
             else MySQLUnitOfWork(connection, readonly=readonly, wait_for_locks=wait_for_locks)
         )
+        self.transactions._prompt_session = self
+        self.transactions._prompt_dialect = "mysql"
         self.agent_run_policy = MySQLAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = MySQLComputerDelegationPolicyStore(connection, transactions=self.transactions)
         self.response_construction_selection = MySQLResponseConstructionSelectionStore(
@@ -771,6 +773,11 @@ class MySQLConversationSession:
         )
 
         return inspect_model_receipt(self, request, scope=scope, dialect="mysql")
+
+    def observe_prompt_reads(self, *, dependency=None):
+        from branespace.data_layer.transactions.observations import observe_prompt_reads
+
+        return observe_prompt_reads(self, dialect="mysql", dependency=dependency)
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads

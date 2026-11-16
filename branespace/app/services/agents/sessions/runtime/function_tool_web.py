@@ -549,10 +549,8 @@ class FunctionToolWebTurn:
                     response_construction=self._response_construction,
                 )
                 stage = "initial"
-                # The initial challenge/Run owner admits fresh authority. No
-                # preparation observation crosses its write or a user wait.
-                if roles._observations is not None:
-                    roles._observations.close()
+                # The initial owner reads direct exit authority fresh. Private
+                # derivations may cross unchanged stages under their DB proof.
                 owner = None
                 try:
                     with function_tool_initial_preparation_transition(prepared):
@@ -575,6 +573,8 @@ class FunctionToolWebTurn:
                                 raise FunctionToolWebTurnUnavailable()
                             initialized = owner.consume_web_without_effect_delegation()
                     if not implicit:
+                        if roles._observations is not None:
+                            roles._observations.discard_prompt_facts()
                         self._publish("prepared", prepare_result=owner.prepare_result)
                         initialized = self._await_initial(owner, service, claimed)
                     if initialized is None:

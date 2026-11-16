@@ -603,6 +603,14 @@ class ConversationStorageSession(
         """
         ...
 
+    def observe_prompt_reads(self, *, dependency=None):
+        """Fresh change proof for one prompt's private validated derivations.
+
+        Optional adapters return None and keep ordinary fresh reads. A proof
+        never replaces native custody, a writer predicate or direct exit authority.
+        """
+        return None
+
 
     def pending_tool_approval_inputs(self, *, scope: TransactionScope, **selectors):
         """Optional raw inputs for an exact host review; omitted readers stay ordinary."""

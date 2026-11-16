@@ -656,16 +656,33 @@ class PreparationObservationTests(unittest.TestCase):
         from contextlib import contextmanager
         from types import SimpleNamespace
         from unittest.mock import Mock
+        from uuid import uuid4
 
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
         from branespace.data_layer.transactions.connections import LocalStorageChanges
+        from branespace.kernel.domain.substrate.storage import (
+            CoreHistoryAdmission,
+            CoreStorageRevision,
+            CoreStoreIdentity,
+        )
+        from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
 
         changes = LocalStorageChanges()
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        revision = CoreStorageRevision(identity, 1, "b" * 64, "a" * 64)
         class Provider:
             local_changes = changes
             visits = 0
+            clock = 0
+            proof_available = True
+            def observe_prompt_reads(inner, **_kwargs):
+                if not inner.proof_available or changes.capture(None) is None:
+                    return None
+                return CorePromptReadObservation(history, revision, f"{inner.clock:064x}",
+                                                  changes, changes.prompt_generation)
             @contextmanager
             def phase_session(inner, **_kwargs):
                 inner.visits += 1
@@ -673,9 +690,10 @@ class PreparationObservationTests(unittest.TestCase):
             @contextmanager
             def admitted_read(inner):
                 yield SimpleNamespace(require_coherent_read=lambda: None,
-                    _fact_cleanup_receipt=SimpleNamespace(confirmed=True)), "history"
+                    observe_prompt_reads=inner.observe_prompt_reads,
+                    _fact_cleanup_receipt=SimpleNamespace(confirmed=True)), history
         self.provider = Provider()
-        self.owner = PreparationObservations(provider=self.provider, history="history", require_local=lambda: None)
+        self.owner = PreparationObservations(provider=self.provider, history=history, require_local=lambda: None)
         self.addCleanup(self.owner.close)
         self.read, self.local, self.cancel = Mock(return_value="fact"), Mock(), Mock()
         self.time = self.enterContext(patch(
@@ -696,20 +714,20 @@ class PreparationObservationTests(unittest.TestCase):
         self.assertEqual(self.local.call_count, 2)
         self.time.return_value = 20.0
         self.assertEqual(self.answer(), "fact")
-        self.assertEqual(self.read.call_count, 2)
+        self.read.assert_called_once()
 
-    def test_precise_change_preserves_other_dependency_unknown_invalidates_all(self):
+    def test_conservative_proof_invalidates_on_every_local_commit(self):
         self.answer()
         changes = self.provider.local_changes
         changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "other"),))
         self.answer()
-        self.read.assert_called_once()
+        self.assertEqual(self.read.call_count, 2)
         changes.settle(changes.begin(), outcome="committed", dependencies=(("profile", "one"),))
         self.answer()
-        self.assertEqual(self.read.call_count, 2)
+        self.assertEqual(self.read.call_count, 3)
         changes.settle(changes.begin(), outcome="unknown", dependencies=())
         self.answer()
-        self.assertEqual(self.read.call_count, 3)
+        self.assertEqual(self.read.call_count, 4)
 
     def test_caught_local_failure_still_ends_preparation(self):
         self.answer()
@@ -745,3 +763,18 @@ class PreparationObservationTests(unittest.TestCase):
         self.owner.close()
         with self.assertRaises(ValueError):
             self.answer()
+
+    def test_external_change_missing_proof_and_human_wait_force_reads(self):
+        self.answer()
+        self.provider.clock += 1
+        self.answer()
+        self.assertEqual(self.read.call_count, 2)
+        self.provider.proof_available = False
+        self.answer()
+        self.answer()
+        self.assertEqual(self.read.call_count, 4)
+        self.provider.proof_available = True
+        self.answer()
+        self.owner.discard_prompt_facts()
+        self.answer()
+        self.assertEqual(self.read.call_count, 6)

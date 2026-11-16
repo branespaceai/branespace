@@ -6,21 +6,29 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
-    def test_bounded_preparation_reuse_preserves_fresh_effect_boundaries(self):
+    def test_prompt_change_proofs_preserve_direct_exit_authority(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         for number in ("071", "159", "160", "161", "162", "175"):
             self.assertIn("2026-11-12", records[number])
         for clause in (
-            "ten seconds from read start", "no overlapping writer",
+            "no local commit touched their complete dependencies",
+            "protected database change counter excludes an intervening other-process write",
+            "Without that proof it reads again", "A time limit alone does not require a reread",
             "fence publication through commit/rollback settlement",
-            "Undeclared mutations and unknown outcomes invalidate all observations",
-            "Stored cancellation is read in each stage's own observation",
-            "model-request claim", "Ambiguous allocation provenance prevents retention",
+            "No observation survives a human wait or a rolled-back transaction",
+            "Stored message content is verified on its first read in a prompt",
+            "again in the build making the model request",
+            "read fresh the rows directly authorizing it",
+            "grant, consent, binding, turn state and cancellation",
+            "Native transaction checks", "custody/path checks and public plugin edges remain unchanged",
+            "Ambiguous allocation provenance prevents retention",
         ):
             self.assertIn(clause, " ".join(records[number] for number in ("175", "159", "071")))
         for clause in ("two seconds from read start", "Proof consumption",
                        "No cached answer grants proof, session or effect authority"):
             self.assertIn(clause, records["162"])
+        for number in ("159", "160", "175"):
+            self.assertIn("2026-11-16", records[number])
 
     def test_memory_coordination_is_not_an_independent_database(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
