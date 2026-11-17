@@ -42,6 +42,7 @@ export function plainSpatialText(text: string): string {
 export function splitSpatialLead(
   text: string,
   maximum = LEAD_MAX_CHARS,
+  reach = maximum,
 ): SpatialLeadSplit {
   const plain = plainSpatialText(text);
   if (plain.length <= maximum) return { lead: plain, rest: "" };
@@ -51,13 +52,47 @@ export function splitSpatialLead(
   // A sentence end wins over a clause break; a comma is no break at all,
   // because a headline cut at a comma reads as a fragment.
   const breaks = [
-    lastBreak([". ", "! ", "? "]),
-    lastBreak([": ", "; ", " — "]),
+    lastBreak([...SENTENCE_BREAKS]),
+    lastBreak([...CLAUSE_BREAKS]),
   ];
   const strong = breaks.find((index) => index >= LEAD_MIN_BREAK);
+  const cutAt = (cut: number): SpatialLeadSplit =>
+    ({ lead: plain.slice(0, cut).trim(), rest: plain.slice(cut).trim() });
+  if (strong !== undefined) return cutAt(strong + 1);
   const word = window.lastIndexOf(" ");
-  const cut = strong !== undefined ? strong + 1 : word > 0 ? word : maximum;
-  return { lead: plain.slice(0, cut).trim(), rest: plain.slice(cut).trim() };
+  if (reach <= maximum) return cutAt(word > 0 ? word : maximum);
+  // With reach, a lead may run on to the first sentence or clause end within it, or
+  // keep a whole excerpt that ends there, rather than stop in the middle of a phrase.
+  const ahead = [...SENTENCE_BREAKS, ...CLAUSE_BREAKS]
+    .map((mark) => plain.indexOf(mark, maximum))
+    .filter((index) => index >= 0 && index < reach);
+  if (ahead.length > 0) return cutAt(Math.min(...ahead) + 1);
+  if (plain.length <= reach) return { lead: plain, rest: "" };
+  return cutAt(withoutTrailingFunctionWords(plain, word > 0 ? word : maximum));
+}
+
+const SENTENCE_BREAKS = [". ", "! ", "? "] as const;
+const CLAUSE_BREAKS = [": ", "; ", " — "] as const;
+const FUNCTION_WORDS = new Set([
+  "a", "an", "the", "of", "to", "in", "on", "at", "for", "with", "from", "by", "into",
+  "about", "after", "before", "between", "over", "through", "under",
+  "and", "or", "but", "nor", "so", "as", "than", "if", "not", "that", "which", "who",
+  "this", "these", "those", "is", "are", "was", "were", "be", "it",
+  "its", "their", "his", "her", "my", "our", "your",
+]);
+
+/** Moves a word cut back past dangling words such as "of" or "and", while the lead stays long enough. */
+function withoutTrailingFunctionWords(plain: string, cut: number): number {
+  let end = cut;
+  for (let step = 0; step < 3; step += 1) {
+    const lead = plain.slice(0, end).trimEnd();
+    const space = lead.lastIndexOf(" ");
+    if (space < LEAD_MIN_BREAK) break;
+    const last = lead.slice(space + 1).toLowerCase().replace(/[^\p{L}']/gu, "");
+    if (!FUNCTION_WORDS.has(last)) break;
+    end = space;
+  }
+  return end;
 }
 
 /**
@@ -70,6 +105,7 @@ export function spatialHeadline(
   title: string,
   summary: string,
   maximum?: number,
+  reach?: number,
 ): SpatialLeadSplit {
   const plainTitle = plainSpatialText(title);
   const plainSummary = plainSpatialText(summary);
@@ -79,7 +115,30 @@ export function spatialHeadline(
     GENERIC_TITLE.test(plainTitle) ||
     (plainSummary.length > 0 && (plainSummary.startsWith(bare) || bare.startsWith(plainSummary)))
   ) {
-    return splitSpatialLead(plainSummary, maximum);
+    return splitSpatialLead(plainSummary, maximum, reach);
   }
   return { lead: plainTitle, rest: plainSummary };
+}
+
+/**
+ * How long ago a message or record was written, to follow "Written" or "Updated":
+ * "just now", "5 minutes ago", "3 hours ago", "2 days ago", then "on Sep 1".
+ * An unreadable or future time never invents an age.
+ */
+export function spatialAgeLabel(value: string, now = Date.now()): string | undefined {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time) || time > now + 60_000) return undefined;
+  const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return ago(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return ago(hours, "hour");
+  const days = Math.floor(hours / 24);
+  if (days < 30) return ago(days, "day");
+  const date = new Date(time);
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return `on ${date.toLocaleDateString(undefined, sameYear
+    ? { month: "short", day: "numeric" }
+    : { month: "short", day: "numeric", year: "numeric" })}`;
 }

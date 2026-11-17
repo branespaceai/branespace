@@ -1,23 +1,42 @@
 @layer br.layout {
   .particle-menu { display: inline-flex; flex: none; margin-inline-start: auto; }
   .particle-menu__trigger.br-icon-button,
-  .particle-width-toggle.br-icon-button {
+  .particle-size__trigger.br-icon-button {
     --br-icon-button-size: 28px;
     background: var(--br-raised);
     border-color: var(--br-border);
   }
   .particle-menu__trigger .br-icon,
-  .particle-width-toggle .br-icon { width: 14px; height: 14px; }
-  .particle-width-toggle.br-icon-button { display: none; margin-inline-start: auto; }
-  .spatial-enhancement:not(.spatial-enhancement--full) .particle-width-toggle.br-icon-button { display: inline-flex; }
-  .particle-width-toggle + .particle-menu { margin-inline-start: 0; }
-  .particle-width-toggle[aria-pressed="true"] {
+  .particle-size__trigger .br-icon { width: 14px; height: 14px; }
+  .particle-size { display: none; flex: none; margin-inline-start: auto; }
+  .spatial-enhancement:not(.spatial-enhancement--full) .particle-size { display: inline-flex; }
+  .particle-size + .particle-menu { margin-inline-start: 0; }
+  .particle-size__trigger[aria-expanded="true"] {
     color: var(--br-accent);
     background: var(--br-highlight);
     border-color: var(--br-border-strong);
   }
-  .particle-menu__items { min-width: 11rem; max-width: min(22rem, calc(100vw - 24px)); }
-  .particle-menu__items .br-menu-item { min-height: 30px; gap: 8px; }
+  .particle-menu__items,
+  .particle-size__items { min-width: 11rem; max-width: min(22rem, calc(100vw - 24px)); }
+  .particle-menu__items .br-menu-item,
+  .particle-size__items .br-menu-item { min-height: 30px; gap: 8px; }
   .particle-menu__items .br-menu-item > :last-child { margin-inline-start: 0; overflow-wrap: anywhere; }
   .particle-menu__items .br-icon { flex: none; }
+  .particle-menu__items .particle-menu__size > span { flex: 1; }
+  /* A quiet line under the actions, such as when the card was written and its relevance. */
+  .particle-menu__note {
+    padding: .25rem .625rem .3rem;
+    color: var(--br-text-muted);
+    font-size: .72rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+    cursor: default;
+  }
+  /* Each size names its footprint: one or both columns, at three heights. */
+  .particle-size__footprint { flex: none; width: 18px; height: 13px; color: var(--br-text-secondary); }
+  .particle-size__footprint rect:first-child { fill: none; stroke: currentColor; stroke-width: 1; opacity: .6; }
+  .particle-size__footprint rect:last-child { fill: currentColor; }
+  .particle-size__items .br-menu-item[data-checked] .particle-size__footprint { color: var(--br-accent); }
+  /* Only the chosen size renders its check, so the label, not the check, fills the row. */
+  .particle-size__items .br-menu-item > :nth-child(2) { flex: 1; margin-inline-start: 0; }
 }

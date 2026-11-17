@@ -15,6 +15,8 @@ const paths = {
   grid: ["M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"],
   expandHorizontal: ["M3 5v14M21 5v14M8 8l-4 4 4 4m8-8 4 4-4 4M4 12h16"],
   collapseHorizontal: ["M3 5v14M21 5v14M4 12h6m-3-3 3 3-3 3m13-3h-6m3-3-3 3 3 3"],
+  resize: ["M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"],
+  density: ["M5 5.5h14M5 10h14M5 14.5h14M5 19h14"],
   layers: ["m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"],
   sliders: ["M5 3v6m0 4v8M12 3v12m0 4v2M19 3v2m0 4v12M2 9h6m1 6h6m1-10h6"],
   moon: ["M20 13a8.5 8.5 0 0 1-9-9 8.5 8.5 0 1 0 9 9Z"],

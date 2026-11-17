@@ -1,3 +1,4 @@
+import { createIconElement } from "@brane-uikit";
 import { type AgenticSpatialSurfaceV3, type SpatialRelevanceScore, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
 import {
   placeReaderSemanticArtifact,
@@ -19,7 +20,7 @@ import {
 import { SpatialCards } from "./cards";
 import { SpatialChrome } from "./chrome";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
-import { hasCompleteCosineScores, meetsCosineThreshold } from "../filtering/predicate";
+import { hasCompleteCosineScores, meetsCosineThreshold, strongestCosineScores } from "../filtering/predicate";
 import { DEFAULT_COSINE_THRESHOLD, mountCosineThreshold } from "../filtering/threshold";
 import { combinedSemanticFreshness, readerSemanticFallbackVisible, type SpatialViewProjection } from "./projection";
 interface ReaderContinuation {
@@ -50,6 +51,42 @@ interface ReaderSemanticCandidate {
   readonly card: HTMLElement;
   readonly anchorRect?: DOMRect;
 }
+type MovableParent = HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void };
+
+function canMovePreservingState(parent: HTMLElement): boolean {
+  return typeof (parent as MovableParent).moveBefore === "function";
+}
+
+/** Reorders cards in place: moveBefore keeps their rendering state, so a reorder never
+ * replays an entrance transition; without it one fragment re-inserts them. */
+function moveCardsBefore(parent: HTMLElement, cards: readonly HTMLElement[], reference: Node): void {
+  if (canMovePreservingState(parent)) {
+    try {
+      for (const card of cards) (parent as MovableParent).moveBefore!(card, reference);
+      return;
+    } catch {
+      // A rejected move falls through to the fragment re-insert below.
+    }
+  }
+  const fragment = document.createDocumentFragment();
+  fragment.append(...cards);
+  parent.insertBefore(fragment, reference);
+}
+
+/** The rail switch that shows every Regular card in the reader grid as Compact. */
+function densityControl(): HTMLButtonElement {
+  const control = document.createElement("button");
+  control.type = "button";
+  // Not a .spatial-control: those are the full scene's own controls.
+  control.className = "br-button spatial-reader-density";
+  control.setAttribute("aria-label", "Compact cards");
+  control.setAttribute("aria-pressed", "false");
+  control.append(createIconElement("density"));
+  control.hidden = true;
+  setUiTooltip(control, "Compact cards");
+  return control;
+}
+
 /** Owns reader geometry, reveal pagination and in-flight load-more feedback. */
 export class SpatialReaderLayout {
   #projection!: SpatialViewProjection;
@@ -61,6 +98,8 @@ export class SpatialReaderLayout {
   #readerLoadingMore = false;
   #minimumCosine = DEFAULT_COSINE_THRESHOLD;
   #disposeThreshold: (() => void) | undefined;
+  readonly #density = densityControl();
+  #compactDensity = false;
 
   constructor(
     private readonly chrome: SpatialChrome,
@@ -70,6 +109,15 @@ export class SpatialReaderLayout {
     private readonly requestLayout: () => void,
     signal: AbortSignal
   ) {
+    // Cards fade in only where reordering can move them without re-inserting them.
+    chrome.readerSemanticLayer.dataset.cardEntrance = String(canMovePreservingState(chrome.readerSemanticLayer));
+    // Local to this view, like the relevance threshold; chosen card sizes keep their own.
+    this.#density.addEventListener("click", () => {
+      this.#compactDensity = !this.#compactDensity;
+      chrome.root.dataset.readerDensity = this.#compactDensity ? "compact" : "regular";
+      this.#density.setAttribute("aria-pressed", String(this.#compactDensity));
+      this.requestLayout();
+    }, { signal });
     chrome.readerSemanticMore.addEventListener("click", () => {
       if (chrome.readerSemanticMore.getAttribute("aria-disabled") === "true")
         return;
@@ -86,6 +134,7 @@ export class SpatialReaderLayout {
     this.#disposed = true;
     this.#disposeThreshold?.();
     this.#disposeThreshold = undefined;
+    this.#density.remove();
   }
 
   allowsContextualOffer(edge: Parameters<typeof meetsCosineThreshold>[0], fullSpatial: boolean): boolean {
@@ -126,6 +175,10 @@ export class SpatialReaderLayout {
     const dedicatedGrid = !this.#fullSpatial && panelRect.width > 0 && readerRect.width > 0 &&
       panelRect.right <= readerRect.left + 1;
     this.chrome.readerSemanticFilter.hidden = !dedicatedGrid;
+    // The rail is mounted after this layout is built, so the switch joins it here, beside Enter spatial.
+    if (this.chrome.mode.parentElement && this.#density.previousElementSibling !== this.chrome.mode)
+      this.chrome.mode.after(this.#density);
+    this.#density.hidden = !dedicatedGrid || this.chrome.field.hidden;
     this.chrome.root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
     if (dedicatedGrid && !this.#disposeThreshold) {
       this.#disposeThreshold = mountCosineThreshold(this.chrome.readerSemanticFilter, minimum => {
@@ -248,7 +301,9 @@ export class SpatialReaderLayout {
         meetsCosineThreshold(candidate.edge, this.#minimumCosine)));
       const unscored = new Set(eligibleRelations.filter(candidate =>
         !hasCompleteCosineScores(candidate.edge)).map(candidate => candidate.satelliteId));
-      this.layoutDedicatedReaderSemanticGrid(matching, fieldRect, readerCandidatePool.length, unscored.size);
+      // A card's menu states its strongest cosine score over every relation that reaches it.
+      this.layoutDedicatedReaderSemanticGrid(matching, fieldRect, readerCandidatePool.length, unscored.size,
+        strongestCosineScores(eligibleRelations));
       return;
     }
     this.chrome.readerSemanticLayer.style.gridTemplateColumns = "";
@@ -375,6 +430,7 @@ export class SpatialReaderLayout {
     fieldRect: DOMRect,
     loadedCount: number,
     unscoredCount: number,
+    strongestCosine: ReadonlyMap<string, string>,
   ): void {
     const projectionKey = [
       this.#projection.neighborhood?.schemaId ?? "",
@@ -417,12 +473,11 @@ export class SpatialReaderLayout {
         orderedCards.some((card) => card === activeElement || card.contains(activeElement))
         ? activeElement
         : undefined;
-      const fragment = document.createDocumentFragment();
-      fragment.append(...orderedCards);
-      this.chrome.readerSemanticLayer.insertBefore(fragment, this.chrome.readerSemanticFooter);
+      moveCardsBefore(this.chrome.readerSemanticLayer, orderedCards, this.chrome.readerSemanticFooter);
     }
     candidates.forEach((candidate, index) => {
       const { edge, card } = candidate;
+      this.cards.setReaderRelevance(card, strongestCosine.get(candidate.satelliteId));
       const presentation = readerArtifactPresentation(0, 1, edge.score);
       card.style.left = "";
       card.style.top = "";
@@ -449,7 +504,9 @@ export class SpatialReaderLayout {
       card.style.setProperty("--spatial-reader-expanded-rotation", "0deg");
       card.hidden = false;
     });
-    const firstRankedRow = 1 + this.layoutContextualCards();
+    // One spare row under app cards leaves room for the toolbar on the edge of the card below.
+    const contextualRows = this.layoutContextualCards();
+    const firstRankedRow = 1 + contextualRows + (contextualRows > 0 ? 1 : 0);
     const rowEnds = Array.from({ length: columnCount }, () => firstRankedRow);
     const visibleRowEnds = Array.from({ length: columnCount }, () => firstRankedRow);
     const viewportHeight = Math.max(
@@ -516,6 +573,9 @@ export class SpatialReaderLayout {
     const focusedCard = focused?.closest<HTMLElement>(".spatial-reader-semantic-card");
     if (focused?.isConnected && focusedCard && !focusedCard.hidden && !focusedCard.inert)
       focused.focus({ preventScroll: true });
+    // A card resized live can move below a taller column; it stays in view while the grid reflows.
+    orderedCards.find(card => card.dataset.particleResizing === "true" && !card.hidden)
+      ?.scrollIntoView?.({ block: "nearest" });
     this.chrome.readerSemanticFooter.style.gridColumn = "1 / -1";
     this.chrome.readerSemanticFooter.hidden = false;
     this.chrome.placeRelatedStatus();

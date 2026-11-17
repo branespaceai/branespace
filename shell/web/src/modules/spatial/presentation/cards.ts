@@ -4,7 +4,8 @@ import type {
   SpatialSemanticArtifactPreviewQuery,
 } from "../../../contracts/relevance/spatial";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
-import { createParticleMenu, createParticleWidthToggle, type ParticleMenuAction } from "../../../host/ui/particleMenu";
+import { createParticleMenu, createParticleResizeGrip, createParticleSizeMenu, type ParticleMenuAction,
+  type ParticleSize } from "../../../host/ui/particleMenu";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
@@ -22,6 +23,7 @@ import {
   semanticCardDetails,
   semanticProviderLabel,
   setSemanticCardDetail,
+  spatialAgeLabel,
   spatialCardAccessibleLabel,
   splitSpatialLead,
   spatialCardShape,
@@ -33,6 +35,8 @@ import {
   readerSemanticFallbackVisible,
   type SpatialViewProjection
 } from "./projection";
+import { MAX_SUMMARY_LENGTH } from "../workspace/validation";
+import { floorCosineHundredths } from "../filtering/predicate";
 
 /** Longer than the refresh animation, so the mark outlives it. */
 const REFRESH_FLASH_MS = 600;
@@ -70,6 +74,11 @@ export class SpatialCards {
   #projection!: SpatialViewProjection;
   #interaction: SpatialRendererInteraction = {};
   readonly #inspector: SpatialInspector;
+  /** When each reader card was written or updated, and its relevance, for its ellipsis menu. */
+  readonly #readerNotes = new WeakMap<HTMLElement, {
+    readonly time?: { readonly value: string; readonly verb: "Written" | "Updated" };
+    readonly relevance?: string;
+  }>();
 
   constructor(
     private readonly chrome: SpatialChrome,
@@ -334,7 +343,7 @@ export class SpatialCards {
         card.addEventListener(
           "click",
           event => {
-            if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
+            if (event.target instanceof Element && event.target.closest(".particle-menu, .particle-size")) return;
             void this.callbacks.selectDomainRecord(target.id, card);
           },
           {
@@ -368,6 +377,7 @@ export class SpatialCards {
       ).textContent = target.node.summary;
       requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden =
         !target.node.summary.trim() || target.node.summary.trim() === target.node.label.trim();
+      this.noteReaderTime(card, target.node.updatedAt, "Updated");
       const provider = semanticProviderLabel(
         this.#projection.domainRecordNeighborhood?.providerPluginId ?? "Core"
       );
@@ -479,7 +489,7 @@ export class SpatialCards {
           this.callbacks.previewSatellite(undefined);
         }, { signal: this.signal });
         card.addEventListener("keydown", (event) => {
-          if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
+          if (event.target instanceof Element && event.target.closest(".particle-menu, .particle-size")) return;
           if (event.key !== "Escape")
             return;
           event.preventDefault();
@@ -512,10 +522,17 @@ export class SpatialCards {
         card,
         ".spatial-reader-semantic-card__type"
       ).replaceChildren(createIconElement(node.role === "user" ? "message" : "spark"));
-      const headline = spatialHeadline(node.title, node.summary, 96);
-      requireElementPart(card, ".spatial-reader-semantic-card__title").textContent = headline.lead;
-      requireElementPart(card, ".spatial-reader-semantic-card__summary").textContent = headline.rest;
+      // The lead may run on to its sentence or clause end rather than stop mid-phrase.
+      const headline = spatialHeadline(node.title, node.summary, 96, 160);
+      // A full-length excerpt was cut by Core mid-text; show that the message continues.
+      // Count code points, as Core's slice and the contract validation do.
+      const continues = Array.from(node.summary).length >= MAX_SUMMARY_LENGTH ? "…" : "";
+      requireElementPart(card, ".spatial-reader-semantic-card__title").textContent =
+        headline.rest ? headline.lead : headline.lead + continues;
+      requireElementPart(card, ".spatial-reader-semantic-card__summary").textContent =
+        headline.rest && headline.rest + continues;
       requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden = !headline.rest;
+      this.noteReaderTime(card, node.createdAt, "Written");
       const media = mediaForSatellite(this.media, this.#projection, node);
       renderSpatialArtifactStrip(
         requireElementPart(
@@ -560,11 +577,16 @@ export class SpatialCards {
 
   private readerHeader(card: HTMLElement, title: () => string, actions: () => readonly ParticleMenuAction[]): HTMLElement {
     const header = element("header", "spatial-reader-semantic-card__header");
-    const stretch = createParticleWidthToggle({ owner: card, title, onLayoutChanged: this.callbacks.onLayoutChanged });
+    const size = createParticleSizeMenu({ owner: card, title, onLayoutChanged: this.callbacks.onLayoutChanged,
+      defaultSize: () => readerDefaultSize(card) });
+    // How long ago and how relevant stay out of the card face, in a quiet line of its menu.
     const menu = createParticleMenu({ owner: card, label: () => `Particle options: ${title()}`, actions,
-      available: () => !this.callbacks.isFullSpatial() && !card.inert });
-    header.append(element("span", "spatial-reader-semantic-card__kind"), stretch.element, menu.element);
-    this.#menus.set(card, { update: () => { stretch.update(); menu.update(); }, dispose: menu.dispose });
+      available: () => !this.callbacks.isFullSpatial() && !card.inert, size, note: () => this.readerNote(card) });
+    const grip = createParticleResizeGrip({ owner: card, current: size.current, apply: size.apply,
+      columns: () => readerGridColumns(card) });
+    header.append(element("span", "spatial-reader-semantic-card__kind"), size.element, menu.element, grip.element);
+    this.#menus.set(card, { update: () => { size.update(); menu.update(); },
+      dispose: () => { grip.dispose(); size.dispose(); menu.dispose(); } });
     return header;
   }
 
@@ -647,6 +669,29 @@ export class SpatialCards {
       : undefined;
   }
 
+  /** Keeps a card's strongest declared cosine score for its menu; nothing without one. */
+  setReaderRelevance(card: HTMLElement, score: string | undefined): void {
+    this.#readerNotes.set(card, { ...this.#readerNotes.get(card), relevance: score });
+  }
+
+  private noteReaderTime(card: HTMLElement, value: string, verb: "Written" | "Updated"): void {
+    this.#readerNotes.set(card, { ...this.#readerNotes.get(card), time: { value, verb } });
+  }
+
+  /**
+   * "Written 7 days ago · Relevance 0.96", worked out as the menu opens so the age is current.
+   * The score is rounded down, so a card stays visible at the relevance cutoff its score reads.
+   */
+  private readerNote(card: HTMLElement): string | undefined {
+    const note = this.#readerNotes.get(card);
+    const age = note?.time && spatialAgeLabel(note.time.value);
+    const parts = [
+      age && note?.time ? `${note.time.verb} ${age}` : undefined,
+      note?.relevance === undefined ? undefined : `Relevance ${floorCosineHundredths(note.relevance)}`,
+    ].filter((part): part is string => part !== undefined);
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+  }
+
   setReaderClusterExpanded(anchorId?: string): void {
     for (const card of [
       ...this.#readerSemanticCardById.values(),
@@ -722,6 +767,17 @@ export class SpatialCards {
     }
     this.callbacks.syncRendererInteraction();
   }
+}
+
+/** A card without a chosen size follows the reader's density switch. */
+function readerDefaultSize(card: HTMLElement): ParticleSize {
+  return card.closest('[data-reader-layout="grid"][data-reader-density="compact"]') ? "compact" : "regular";
+}
+
+/** Columns of the reader grid around a card, from the template the reader layout writes. */
+function readerGridColumns(card: HTMLElement): number {
+  const columns = /repeat\((\d+)/u.exec(card.parentElement?.style.gridTemplateColumns ?? "");
+  return columns ? Number(columns[1]) : 1;
 }
 
 function roleGlyph(role: "user" | "assistant" | "neutral"): "message" | "spark" | "info" {

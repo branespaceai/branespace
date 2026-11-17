@@ -1,4 +1,4 @@
-import { createParticleMenu, createParticleWidthToggle } from "../ui/particleMenu";
+import { createParticleMenu, createParticleSizeMenu } from "../ui/particleMenu";
 
 let surfaceSequence = 0;
 /** Trusted rich-card chrome. Expanding changes layout, never the frame's parent. */
@@ -34,6 +34,7 @@ export function createContextualViewSurface(options: {
     expand.textContent = expanded ? "Collapse" : "Expand";
     expand.setAttribute("aria-label", `${expanded ? "Collapse" : "Expand"} ${options.title}`);
     expand.setAttribute("aria-expanded", String(expanded));
+    size.update();
     menu.update();
     options.onLayoutChanged?.();
   };
@@ -42,8 +43,10 @@ export function createContextualViewSurface(options: {
   expand.setAttribute("aria-expanded", "false");
   const close = action("Close", options.onClose);
   close.setAttribute("aria-label", `Close ${options.title}`);
-  const stretch = createParticleWidthToggle({ owner: element, title: () => options.title,
-    onLayoutChanged: options.onLayoutChanged });
+  const size = createParticleSizeMenu({ owner: element, title: () => options.title,
+    onLayoutChanged: options.onLayoutChanged,
+    // Without a chosen size, the reader's density switch decides.
+    defaultSize: () => element.closest('[data-reader-layout="grid"][data-reader-density="compact"]') ? "compact" : "regular" });
   expand.classList.add("contextual-view__legacy-action");
   close.classList.add("contextual-view__legacy-action");
   const automaticLabel = (enabled = options.automaticView?.enabled()) => enabled ? "Revoke automatic view" : "Enable automatic view";
@@ -53,7 +56,7 @@ export function createContextualViewSurface(options: {
     return [{ id: enabled ? "revoke-automatic" : "enable-automatic", label: automaticLabel(enabled), icon: "eye" as const,
       run: () => options.automaticView!.change(!enabled) }];
   };
-  const menu = createParticleMenu({ owner: element, label: () => `Particle options: ${options.title}`,
+  const menu = createParticleMenu({ owner: element, label: () => `Particle options: ${options.title}`, size,
     actions: () => [
       { id: "expand", label: element.classList.contains("contextual-view--expanded") ? "Collapse" : "Expand", icon: "grid",
         run: () => setExpanded(!element.classList.contains("contextual-view--expanded")) },
@@ -71,14 +74,13 @@ export function createContextualViewSurface(options: {
     captured.setAttribute("aria-label", `Captured ${captured.textContent}`);
     header.append(captured);
   }
-  header.append(expand, close, stretch.element, menu.element);
+  header.append(expand, close, size.element, menu.element);
   const attribution = document.createElement("div");
   attribution.className = "contextual-view__attribution";
   const body = document.createElement("div");
   body.className = "contextual-view__body";
   body.id = `contextual-view-body-${++surfaceSequence}`;
   expand.setAttribute("aria-controls", body.id);
-  stretch.element.setAttribute("aria-controls", body.id);
   const footer = document.createElement("footer");
   footer.className = "contextual-view__footer";
   const status = document.createElement("span");
@@ -98,12 +100,12 @@ export function createContextualViewSurface(options: {
   for (const event of ["click", "pointerdown", "wheel", "keydown"]) {
     element.addEventListener(event, (value) => {
       // Kobalte uses Solid's document delegation; do not swallow its trigger events.
-      if (value.target instanceof Element && value.target.closest(".particle-menu")) return;
+      if (value.target instanceof Element && value.target.closest(".particle-menu, .particle-size")) return;
       value.stopPropagation();
     });
   }
   element.addEventListener("keydown", (event) => {
-    if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
+    if (event.target instanceof Element && event.target.closest(".particle-menu, .particle-size")) return;
     if (event.key !== "Escape" || event.target instanceof HTMLIFrameElement ||
       !element.classList.contains("contextual-view--expanded")) return;
     event.preventDefault();
@@ -128,7 +130,7 @@ export function createContextualViewSurface(options: {
       menu.update();
     },
     focus: () => (readerMode() ? menu.trigger : close).focus({ preventScroll: true }),
-    dispose: () => { menu.dispose(); element.remove(); },
+    dispose: () => { size.dispose(); menu.dispose(); element.remove(); },
     displayMode: () => element.classList.contains("contextual-view--expanded")
       ? "expanded" as const : "inline" as const,
   };

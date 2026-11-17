@@ -715,31 +715,80 @@ one) is the inspector's one explicit action, never a side effect of a click.
 The Related list is a horizontal dock of compact items linked to their
 particles, so hovering on either side previews the same thing.
 
-The non-spatial related cards use one continuous theme surface, compact type
-headers, and a 28-pixel UIKit/Kobalte ellipsis menu in the top-right corner.
-Message text, thumbnails and file tiles sit directly on that surface without
-inset background panels, in both light and dark skins. Keep the content
-preview readable without repeating its lead, with quick usefulness feedback
-below. Clicking a message's text opens its source conversation at that exact
+The non-spatial related cards use one continuous theme surface. Message and
+record cards lead with their content: a compact toolbar on the card's top edge
+holds the size menu and a 28-pixel UIKit/Kobalte ellipsis menu; it appears on
+hover or keyboard focus, stays while either menu is open, and always shows on
+touch screens. Its buttons stay opaque on hover, so the card's edge never shows
+through them. Their bottom row pairs the card's kind with quick usefulness
+feedback, and messages echo the conversation: replies carry the Branespace mark,
+the person's own messages carry no label and take the user-bubble fill, and
+records keep their type name. The card face carries no age or score: the
+ellipsis menu ends with a quiet note, which also describes the menu, stating
+when the message was written or the record updated and the strongest declared
+cosine score rounded down to two decimals, as in "Written 7 days ago ·
+Relevance 0.83", so a card stays visible at the relevance cutoff its score
+reads. The note is worked out as the menu opens, so its age is current. A card
+reached by several relations states the strongest score among them, compared
+exactly. A card without complete cosine evidence states no score, and an
+unreadable time, or one more than a minute ahead, states no age. Interactive
+app cards keep their titled header with
+the same size and ellipsis menus. Message text, thumbnails and file tiles sit
+directly on that surface without inset background panels, in both light and
+dark skins. Keep the content preview readable without repeating its lead: the
+lead runs into the rest of the excerpt as one paragraph under one clamp, and it
+may run on to its sentence or clause end (up to 160 characters) rather than stop
+mid-phrase; with no such end it backs off a dangling word such as "of". A
+stale or updating card keeps its label as a small chip on the top edge. Cards
+fade in when they appear or return after filtering, but only where the browser
+can move cards without re-inserting them, so reordering never replays it;
+reduced motion turns it off.
+Clicking a message's text opens its source conversation at that exact
 message. Thumbnails and file tiles are separate keyboard-accessible buttons:
 they open the existing file preview dialog in place, without navigating, and
 return focus when closed. Message menus offer the same actions. Safe-raster
-thumbnails lead image-bearing cards and preserve the whole image; other files
-use compact named tiles, with content loaded only on explicit preview. Related
+thumbnails lead image-bearing cards and preserve the whole image at a fixed,
+bounded height, so the grid can measure cards before images load. A card's
+only image narrows to its own width and its only file becomes a compact named
+chip; several attachments share equal columns as compact named tiles, with
+content loaded only on explicit preview. Related
 user attachments require Core-proved first appearance; inherited
 or unproved context images are omitted. Menus close when a card is hidden,
 removed, stale, or its workspace becomes inactive. Interactive app cards use the
 same menu for expansion, closing and access revocation, retain their frames,
 and fit the consent preview to its content before opening an interface.
-Beside every card's menu, a compact full-width toggle stretches message, image,
-record and interactive app cards across the reader panel's columns in place.
-It keeps content and frames mounted, preserves card order, and returns to the
-regular grid width on the next press. Each card retains its own width while
-filtering or reordering the grid. Fullscreen expansion retains that choice when collapsed;
-the width toggle is available only in the inline non-spatial presentation.
+Beside every card's ellipsis menu, a size menu offers Compact, Regular, Tall,
+Wide and Large for message, image, record and interactive app cards, each with
+a small footprint glyph. Compact keeps one line and a small thumbnail; Tall
+shows the whole excerpt and gives images and frames more height (a wide image
+grows only as far as its column allows); Wide and Large span the reader panel's
+columns, and Large also adds the height. The ellipsis menu repeats the same
+choices in a Size submenu. On message and record cards a corner grip, shown on
+hover, resizes the card live as the pointer moves, snapping between the sizes:
+where the grid has two columns, across a third of its width changes columns, and
+each full 56 pixels down or up changes the height one step (Wide and Large have
+no Compact height). The grid reflows around the card and scrolls to keep it in
+view. A pill names the size it shows; releasing the pointer anywhere keeps it
+and never opens the card, and Escape, leaving the window, or moving back to the
+start leaves the card exactly as it was, including following the Compact cards
+switch. A Ctrl+click never starts a drag, and no context menu opens during one.
+The grip is
+pointer-only; keyboards use the size menu. App cards have no grip, because their
+frame would take the drag. A size applies in place: it keeps content and
+frames mounted and preserves card order. Each card retains its own size while
+filtering or reordering the grid. Fullscreen expansion retains that choice when
+collapsed; the size menu and the Size submenu are available only in the inline
+non-spatial presentation.
 
 The reader's related-card grid uses a compact left rail for entering spatial
 mode, creating records, revealing feedback-hidden items, and adjusting relevance.
+Its buttons and a short relevance slider sit together in one floating pill,
+drawn once behind ghost buttons and sized to the controls that are present; no
+divider line separates the rail from the cards. In the
+dedicated grid the pill also holds a Compact cards switch: it shows every card
+without a chosen size as Compact, app cards included, and their size menus say
+so; a chosen size, Regular included, keeps its own. Like the relevance
+threshold, the switch is local to the view.
 Its New record action uses the shared UIKit/Kobalte dropdown: a plus-icon trigger
 and one compact top-level item per plugin with current create declarations.
 Each plugin opens a submenu containing its own create actions. Group by plugin

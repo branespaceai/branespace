@@ -20,7 +20,8 @@ const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;
 const MAX_TITLE_LENGTH = 160;
 const MAX_NEIGHBOR_TITLE_LENGTH = 256;
-const MAX_SUMMARY_LENGTH = 280;
+/** Core cuts related-message excerpts at this length without marking the cut. */
+export const MAX_SUMMARY_LENGTH = 280;
 const MAX_NEIGHBORHOOD_FOCUS_NODES = 16;
 const MAX_NEIGHBORHOOD_NODES = 512;
 const MAX_NEIGHBORHOOD_EDGES = 256;

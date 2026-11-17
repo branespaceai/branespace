@@ -35,7 +35,7 @@ test("record layout filters original cosine evidence rather than ordinal geometr
   });
   const identity = (index: number) => `domain-record:contact:${index}:1`;
   const recordCards = new Map(cards.map((card, index) => [identity(index), card]));
-  const cardOwner = { messages: new Map(), records: recordCards, setReaderClusterExpanded: vi.fn() };
+  const cardOwner = { messages: new Map(), records: recordCards, setReaderClusterExpanded: vi.fn(), setReaderRelevance: vi.fn() };
   projection = {
     items: [], itemById: new Map(), satelliteById: new Map(), neighborhood: null,
     neighborhoodFreshness: "unavailable", itemProjectionAvailable: true, neighborhoodProjectionAvailable: true,

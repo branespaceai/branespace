@@ -1,0 +1,427 @@
+/* The reader's related-card grid (inline, non-spatial presentation).
+ * Cards lead with their content. Size and options rest on the card's top edge
+ * and appear on hover or keyboard focus. The bottom row pairs the card's kind
+ * with usefulness feedback, and messages echo the conversation: replies carry
+ * its mark, the person's own messages carry none, records keep their type name. */
+@layer br.layout {
+@media (min-width: 1040px) {
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card {
+    --spatial-reader-preview-scale: 1;
+    --spatial-reader-opacity: 1;
+    position: relative;
+    z-index: var(--spatial-reader-stack-order, 1);
+    width: auto;
+    height: auto;
+    min-height: 80px;
+    align-self: start;
+    align-content: start;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    overflow: visible;
+    padding: 10px 8px 4px 10px;
+    border: 1px solid var(--br-border);
+    border-radius: var(--br-radius-panel);
+    background: var(--br-surface);
+    color: var(--br-text);
+    opacity: 1;
+    box-shadow: none;
+    transform: none;
+    will-change: auto;
+    cursor: default;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  /* Cards settle in when they appear or return after filtering, but only where the
+   * grid moves cards with their state (moveBefore), so a reorder never replays it. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer[data-card-entrance="true"] > .spatial-reader-semantic-card {
+    transition: border-color 140ms ease, box-shadow 140ms ease, opacity 220ms ease, translate 220ms ease;
+  }
+
+  @starting-style {
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer[data-card-entrance="true"] > .spatial-reader-semantic-card {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:is(:hover, :focus-within, [data-spatial-previewed="true"]) {
+    z-index: 20;
+    border-color: var(--br-border-strong);
+    box-shadow: var(--br-shadow-float);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-previewed="true"] {
+    --spatial-reader-preview-scale: 1;
+  }
+
+  /* The person's own messages take the conversation's user-bubble fill. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-role="user"] {
+    background: var(--br-chat-user);
+  }
+
+  /* The header is the closing row's left side: the card's kind. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__header {
+    display: flex;
+    order: 1;
+    grid-column: 1;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding-inline-start: 4px;
+  }
+
+  /* A 28px pair on the top edge, rising 12px so the grid's 12px padding never clips it:
+   * menu 10px from the right, size beside it. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card :is(.particle-size, .particle-menu) {
+    position: absolute;
+    top: -12px;
+    z-index: 2;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-menu {
+    inset-inline-end: 10px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-size {
+    inset-inline-end: 38px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:is(:hover, :focus-within) :is(.particle-size, .particle-menu),
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:has([aria-expanded="true"]) :is(.particle-size, .particle-menu) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card :is(.particle-size__trigger, .particle-menu__trigger).br-icon-button {
+    --br-icon-button-size: 28px;
+    border-color: var(--br-border-strong);
+    background: var(--br-popup);
+    box-shadow: 0 2px 6px color-mix(in srgb, #000 14%, transparent);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-size__trigger.br-icon-button {
+    border-inline-end-width: 0;
+    border-radius: 8px 0 0 8px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-menu__trigger.br-icon-button {
+    border-radius: 0 8px 8px 0;
+  }
+
+  /* The highlight tint is translucent, so it is laid over the solid popup colour: the
+   * buttons sit on the card's edge and must never let that edge show through. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card :is(.particle-size__trigger, .particle-menu__trigger).br-icon-button:not(:disabled):hover {
+    background: linear-gradient(var(--br-highlight), var(--br-highlight)), var(--br-popup);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card :is(.particle-size__trigger, .particle-menu__trigger).br-icon-button[aria-expanded="true"] {
+    color: var(--br-accent);
+    background: linear-gradient(var(--br-highlight), var(--br-highlight)), var(--br-popup);
+  }
+
+  /* The card's kind and its usefulness feedback close the card. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__kind {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--br-text-muted);
+    font-size: .68rem;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-role="assistant"] .spatial-reader-semantic-card__kind {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    background: url("../../../brane_uikit/components/icon/branespace-mark.png") center / contain no-repeat;
+    color: transparent;
+    font-size: 0;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-role="user"] .spatial-reader-semantic-card__kind {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card > .spatial-feedback {
+    order: 2;
+    grid-column: 2;
+    justify-self: end;
+    margin: 0;
+    padding: 0;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card > .spatial-feedback .br-icon-button:not([aria-pressed="true"]) {
+    color: var(--br-text-muted);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:is(:hover, :focus-within) > .spatial-feedback .br-icon-button:not([aria-pressed="true"]) {
+    color: var(--br-text-secondary);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-domain-record-card__interactive,
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__type,
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__details {
+    display: none;
+  }
+
+  /* The lead runs into the rest of the text as one paragraph under one clamp. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__open {
+    display: -webkit-box;
+    grid-column: 1 / -1;
+    overflow: hidden;
+    padding: 2px 4px;
+    border-radius: var(--br-radius-control);
+    background: transparent;
+    color: var(--br-text-secondary);
+    font-size: .78rem;
+    font-weight: 400;
+    line-height: 1.5;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 5;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title,
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__summary {
+    display: inline;
+    overflow: visible;
+    font-size: inherit;
+    line-height: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title {
+    color: var(--br-text);
+    font-weight: 550;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title::after {
+    content: " ";
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__summary {
+    color: var(--br-text-secondary);
+  }
+
+  /* Stale and updating cards keep a visible label, as a chip on the top edge. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__state {
+    /* Positioned against the card's grid: auto placement keeps its padding box. */
+    grid-column: auto;
+    position: absolute;
+    top: -10px;
+    inset-inline-start: 12px;
+    z-index: 2;
+    padding: 0 8px;
+    border: 1px solid color-mix(in srgb, var(--br-warning) 45%, var(--br-border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--br-warning) 16%, var(--br-popup));
+    color: var(--br-text);
+    font-size: .64rem;
+    font-weight: 500;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+
+  /* Thumbnails keep a fixed height, because the masonry measures cards before
+   * images load, and they always show the whole image. A card's only attachment
+   * hugs it: one image narrows to its own width, one file becomes a named chip.
+   * Several attachments share the strip's equal columns. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__media {
+    grid-column: 1 / -1;
+    justify-items: start;
+    margin-inline: 4px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__thumbnail {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    height: clamp(120px, 11vw, 180px);
+    object-fit: contain;
+    border: 0;
+    border-radius: var(--br-radius-control);
+    background: transparent;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:only-child {
+    width: fit-content;
+    max-width: 100%;
+    padding: 0;
+    align-items: flex-start;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:only-child > .spatial-reader-semantic-card__thumbnail {
+    width: auto;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:only-child:not(:has(> img)) {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px 4px;
+    border: 1px solid var(--br-border);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:only-child:not(:has(> img)) > .br-icon {
+    box-sizing: content-box;
+    flex: none;
+    width: 15px;
+    height: 15px;
+    padding: 6px;
+    border-radius: 6px;
+    background: var(--br-inset);
+    color: var(--br-text-secondary);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:only-child:not(:has(> img)) .spatial-reader-semantic-card__file-name {
+    -webkit-line-clamp: 1;
+    text-align: start;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__artifact:not(:disabled):hover {
+    background: var(--br-highlight);
+  }
+
+  /* Card sizes: Compact keeps one line; Tall and Large show everything. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-size="compact"] .spatial-reader-semantic-card__open {
+    -webkit-line-clamp: 1;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-size="compact"] .spatial-reader-semantic-card__thumbnail {
+    height: 56px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:is([data-particle-size="tall"], [data-particle-size="large"]) .spatial-reader-semantic-card__open {
+    display: block;
+    -webkit-line-clamp: unset;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-size="tall"] .spatial-reader-semantic-card__thumbnail {
+    height: clamp(200px, 20vw, 320px);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-size="large"] .spatial-reader-semantic-card__thumbnail {
+    height: clamp(240px, 26vw, 440px);
+  }
+
+  /* A corner grip, shown on hover, drags a card between the sizes; a pill names the size it will land on. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-resize-grip {
+    position: absolute;
+    right: -5px;
+    bottom: -5px;
+    z-index: 2;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    background:
+      linear-gradient(135deg, transparent 0 46%, var(--br-text-muted) 46% 54%, transparent 54% 66%,
+        var(--br-text-muted) 66% 74%, transparent 74%);
+    cursor: nwse-resize;
+    opacity: 0;
+    pointer-events: none;
+    touch-action: none;
+    transition: opacity 120ms ease;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:is(:hover, [data-particle-resizing="true"]) .particle-resize-grip {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-resize-grip__hint {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    display: none;
+    padding: 1px 9px;
+    border: 1px solid var(--br-border-strong);
+    border-radius: 999px;
+    background: var(--br-popup);
+    box-shadow: var(--br-shadow-float);
+    color: var(--br-text);
+    font-size: .68rem;
+    font-weight: 550;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-resizing="true"] .particle-resize-grip__hint {
+    display: block;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-particle-resizing="true"] {
+    z-index: 20;
+    outline: 2px dashed color-mix(in srgb, var(--br-accent) 55%, transparent);
+    outline-offset: 3px;
+  }
+
+  /* The rail's density switch shows every card without a chosen size as Compact. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"][data-reader-density="compact"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:not([data-particle-size]) .spatial-reader-semantic-card__open {
+    -webkit-line-clamp: 1;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"][data-reader-density="compact"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card:not([data-particle-size]) .spatial-reader-semantic-card__thumbnail {
+    height: 56px;
+  }
+
+  /* A short, firmer relevance track with a ringed handle, inside the rail's pill; the
+   * value stays in its tooltip. */
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter .br-slider[data-orientation="vertical"] .br-slider__track {
+    width: 6px;
+    background: var(--br-border-strong);
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter .br-slider[data-orientation="vertical"] .br-slider__thumb {
+    /* Centred on the track whatever its size, as coarse pointers enlarge it. */
+    left: 50%;
+    translate: -50% 0;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--br-accent);
+    background: var(--br-surface);
+    box-shadow: 0 1px 3px color-mix(in srgb, #000 24%, transparent);
+  }
+
+  /* Forced colours drop gradients, so the grip draws its corner with borders instead. */
+  @media (forced-colors: active) {
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card .particle-resize-grip {
+      border-inline-end: 2px solid CanvasText;
+      border-block-end: 2px solid CanvasText;
+      border-radius: 0 0 4px 0;
+      background: none;
+    }
+
+    /* Forced colours flatten the track and its fill into the pill, so they are drawn again. */
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter .br-slider__track {
+      border: 1px solid CanvasText;
+    }
+
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter .br-slider__fill {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+  }
+
+  /* Touch screens have no hover, so the card toolbar stays visible there. */
+  @media (hover: none) {
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card :is(.particle-size, .particle-menu) {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
+}

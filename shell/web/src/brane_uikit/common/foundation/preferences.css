@@ -15,7 +15,9 @@
     .br-checkbox, .br-radio { min-height: 2.25rem; }
     .br-page { min-height: 2.5rem; width: 2rem; }
     .br-combobox__input, .br-input, .br-number__input, .br-composer__input { font-size: 1rem; }
-    .br-slider__thumb { width: 1.1rem; height: 1.1rem; top: -.425rem; }
+    .br-slider__thumb { width: 1.1rem; height: 1.1rem; }
+    /* The offset centres a horizontal thumb; a vertical thumb is placed by its value alone. */
+    .br-slider:not([data-orientation="vertical"]) .br-slider__thumb { top: -.425rem; }
     .br-composer__footer .br-send { min-height: 2.75rem; height: 2.75rem; width: 2.75rem; }
   }
   @media (prefers-contrast: more) {

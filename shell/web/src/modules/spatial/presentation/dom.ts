@@ -62,6 +62,7 @@ export function renderSpatialMediaStrip(
 
 export {
   plainSpatialText,
+  spatialAgeLabel,
   spatialHeadline,
   splitSpatialLead,
   type SpatialLeadSplit,

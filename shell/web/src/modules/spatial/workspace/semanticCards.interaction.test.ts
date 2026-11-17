@@ -68,14 +68,26 @@ describe("Spatial semantic surface interaction", () => {
     window.dispatchEvent(new Event("resize"));
     await flushMicrotasks();
     const [first, second] = [...container.querySelectorAll<HTMLElement>(".spatial-reader-semantic-card")];
-    const toggle = first!.querySelector<HTMLButtonElement>(".particle-width-toggle")!;
+    const size = first!.querySelector<HTMLButtonElement>(".particle-size__trigger")!;
     const content = first!.querySelector(".spatial-reader-semantic-card__open");
-    expect(toggle.nextElementSibling?.className).toBe("particle-menu");
-    toggle.focus(); toggle.click();
-    await flushMicrotasks();
+    expect(size.closest(".particle-size")?.nextElementSibling?.className).toBe("particle-menu");
+    const resize = async (label: string) => {
+      size.focus();
+      size.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      const item = await vi.waitFor(() => {
+        const match = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+          .find(candidate => candidate.textContent === label);
+        expect(match).toBeDefined();
+        return match!;
+      });
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+      await flushMicrotasks();
+    };
+    await resize("Wide");
     expect(first!.style.gridColumn).toBe("1 / -1");
     expect(Number.parseInt(second!.style.gridRow)).toBeGreaterThan(Number.parseInt(first!.style.gridRow));
-    expect(document.activeElement).toBe(toggle);
+    await vi.waitFor(() => expect(document.activeElement).toBe(size));
     expect(first!.querySelector(".spatial-reader-semantic-card__open")).toBe(content);
     expect(navigateToTarget).not.toHaveBeenCalled();
 
@@ -95,13 +107,26 @@ describe("Spatial semantic surface interaction", () => {
     setNeighborhood(reranked);
     await flushMicrotasks();
     expect([...container.querySelectorAll(".spatial-reader-semantic-card")]).toEqual([second, first]);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(first!.dataset.particleSize).toBe("wide");
     expect(first!.style.gridColumn).toBe("1 / -1");
-    toggle.click();
-    await flushMicrotasks();
+    await resize("Regular");
     expect(first!.style.gridColumn).toBe("2");
     expect(first!.style.gridRow).toBe(second!.style.gridRow);
     expect(navigateToTarget).not.toHaveBeenCalled();
+    // The card face holds no age or score; its menu's note states both, with the strongest
+    // cosine score the grid holds.
+    expect(first!.querySelector(".spatial-reader-semantic-card__source")).toBeNull();
+    const more = first!.querySelector<HTMLButtonElement>(".particle-menu__trigger")!;
+    more.focus();
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const note = await vi.waitFor(() => {
+      const text = document.querySelector('[role="menu"] .particle-menu__note')?.textContent;
+      expect(text).toBeDefined();
+      return text!;
+    });
+    expect(note).toMatch(/^Written .+ · Relevance -?\d\.\d\d$/u);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
   });
 
   test("keeps retained particle controls visible and focused across refreshes and real reordering", async () => {
@@ -194,6 +219,32 @@ describe("Spatial semantic surface interaction", () => {
     await flushMicrotasks();
     expect(state.hidden).toBe(true);
     expect(cards[1]!.inert).toBe(false);
+  });
+
+  test.each([
+    ["a 280-code-point excerpt that Core cut", "x".repeat(279) + "y", true],
+    ["a complete 279-code-point excerpt", "x".repeat(279), false],
+    ["a complete excerpt of 140 emoji (280 UTF-16 units)", String.fromCodePoint(0x1f389).repeat(140), false],
+  ])("marks %s only when Core cut it", async (_name, summary, cut) => {
+    const base = validNeighborhood();
+    const projection = { ...base, nodes: base.nodes.map(node => node.isFocus ? node : { ...node, summary }) };
+    const { container } = await mountNeighborhoodSurface(projection);
+    const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    expect(card.querySelector(".spatial-reader-semantic-card__title")?.textContent).toBe("Related answer");
+    expect(card.querySelector(".spatial-reader-semantic-card__summary")?.textContent)
+      .toBe(cut ? `${summary}…` : summary);
+  });
+
+  test("lets a card's bold lead reach its sentence end instead of stopping mid-phrase", async () => {
+    const base = validNeighborhood();
+    const excerpt = "I created a short PDF summary of the picture's three-panel scene and its themes of " +
+      "disorientation and dread. Download the PDF summary";
+    const projection = { ...base, nodes: base.nodes.map(node => node.isFocus ? node : { ...node, title: excerpt, summary: excerpt }) };
+    const { container } = await mountNeighborhoodSurface(projection);
+    const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    expect(card.querySelector(".spatial-reader-semantic-card__title")?.textContent)
+      .toBe("I created a short PDF summary of the picture's three-panel scene and its themes of disorientation and dread.");
+    expect(card.querySelector(".spatial-reader-semantic-card__summary")?.textContent).toBe("Download the PDF summary");
   });
 
   test("discloses particle type on keyboard focus without navigating and avoids duplicate snippets", async () => {

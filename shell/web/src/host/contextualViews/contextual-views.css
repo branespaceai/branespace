@@ -136,7 +136,20 @@
 .contextual-view__body > button { display: block; margin: 8px 0; }
 .contextual-view .particle-menu { display: none; }
 .spatial-enhancement:not(.spatial-enhancement--full) .contextual-view[data-particle-wide="true"] { grid-column: 1 / -1; }
-.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view--expanded .particle-width-toggle { display: none; }
+.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view--expanded .particle-size { display: none; }
+/* Inline sizes change the frame's height only; content and frames stay mounted. */
+.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view:not(.contextual-view--compact):not(.contextual-view--expanded)[data-particle-size="compact"] {
+  height: min(320px, 50vh);
+  min-height: 220px;
+}
+/* The reader's density switch shows app cards without a chosen size at the Compact height. */
+.spatial-enhancement[data-reader-layout="grid"][data-reader-density="compact"]:not(.spatial-enhancement--full) .contextual-view:not(.contextual-view--compact):not(.contextual-view--expanded):not([data-particle-size]) {
+  height: min(320px, 50vh);
+  min-height: 220px;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) .contextual-view:not(.contextual-view--compact):not(.contextual-view--expanded):is([data-particle-size="tall"], [data-particle-size="large"]) {
+  height: min(820px, 88vh);
+}
 .spatial-enhancement:not(.spatial-enhancement--full) .contextual-view {
   background: var(--br-panel-sheen), var(--br-surface);
   border-color: var(--br-border);

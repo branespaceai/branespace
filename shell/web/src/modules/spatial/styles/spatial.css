@@ -3,6 +3,7 @@
 @import "./spatial-cards.css";
 @import "./spatial-scene.css";
 @import "./spatial-instruments.css";
+@import "./spatial-reader-cards.css";
 @layer br.layout {
 .spatial-inspector {
   position: absolute;
@@ -568,13 +569,12 @@
   padding: 12px 8px;
   transform: none;
   border: 0;
-  border-inline-end: 1px solid var(--br-border);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-heading):not(.spatial-control--primary):not(.spatial-relevance-permissions):not(.spatial-status):not(.spatial-renderer-loading):not(.domain-record-create-menu):not(.spatial-feedback-hidden):not(.spatial-reader-semantic-filter):not(.spatial-reader-toggle):not(.spatial-relevance-loading):not(.spatial-related-status-anchor) {
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-heading):not(.spatial-control--primary):not(.spatial-relevance-permissions):not(.spatial-status):not(.spatial-renderer-loading):not(.domain-record-create-menu):not(.spatial-feedback-hidden):not(.spatial-reader-semantic-filter):not(.spatial-reader-toggle):not(.spatial-relevance-loading):not(.spatial-related-status-anchor):not(.spatial-reader-density) {
   display: none;
 }
 
@@ -677,6 +677,68 @@
   padding: 0;
 }
 
+.spatial-reader-density[hidden] { display: none; }
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-density {
+  flex: none; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
+}
+
+/* The rail's controls sit together in one floating pill, drawn once behind ghost
+ * buttons. Its height counts the optional controls that are present, and the grid's
+ * relevance slider below them (see the dedicated grid). */
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar:not([hidden]) {
+  --rail-pill-mode: 1;
+  --rail-pill-density: 0;
+  --rail-pill-create: 0;
+  --rail-pill-hidden-items: 0;
+  --rail-pill-filter: 0;
+  --rail-filter-height: 140px;
+  isolation: isolate;
+}
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar:has(> .spatial-control--primary[hidden]) { --rail-pill-mode: 0; }
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar:has(> .spatial-reader-density:not([hidden])) { --rail-pill-density: 1; }
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar:has(> .domain-record-create-menu:not([hidden])) { --rail-pill-create: 1; }
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar:has(> .spatial-feedback-hidden:not([hidden])) { --rail-pill-hidden-items: 1; }
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 9px;
+  left: 50%;
+  width: 42px;
+  /* 36px per button plus 3px above and below; the slider adds the 8px flex gap, its 6px
+   * top margin, its track and 12px under it, less the 3px the buttons already end with. */
+  height: calc(36px * (1 + var(--rail-pill-mode) + var(--rail-pill-density) + var(--rail-pill-create) + var(--rail-pill-hidden-items)) + 6px + var(--rail-pill-filter) * (var(--rail-filter-height) + 23px));
+  translate: -50% 0;
+  border: 1px solid var(--br-border);
+  border-radius: 21px;
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
+  pointer-events: none;
+}
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :is(.spatial-control--primary, .spatial-reader-density, .domain-record-create-menu, .spatial-feedback-hidden) {
+  margin-block-start: -8px;
+}
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :is(.spatial-reader-toggle, .spatial-control--primary, .spatial-reader-density, .spatial-feedback-hidden),
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > .domain-record-create-menu .domain-record-create-menu__trigger {
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :is(.spatial-reader-toggle, .spatial-control--primary, .spatial-reader-density, .spatial-feedback-hidden):not(:disabled):hover,
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > .domain-record-create-menu .domain-record-create-menu__trigger:not(:disabled):hover {
+  background: var(--br-highlight);
+}
+/* A pressed rail switch carries a solid accent ring, clear in every skin. */
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :is(.spatial-reader-density, .spatial-feedback-hidden)[aria-pressed="true"] {
+  color: var(--br-accent);
+  background: color-mix(in srgb, var(--br-accent) 14%, var(--br-surface));
+  box-shadow: inset 0 0 0 1.5px var(--br-accent);
+}
+@media (forced-colors: active) {
+  :is(.spatial-reader-density, .spatial-feedback-hidden)[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; }
+}
+
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-renderer-loading {
   position: absolute;
   top: 12px;
@@ -718,13 +780,25 @@
     grid-row: 1 / -1;
   }
 
+  /* The slider is short and sits inside the rail's pill, under the buttons. */
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter {
     display: block;
-    flex: 1 1 180px;
+    flex: none;
     width: 36px;
-    min-height: 90px;
-    padding: 8px 0;
-    margin-top: 12px;
+    height: var(--rail-filter-height);
+    padding: 0;
+    margin-block: 6px 12px;
+  }
+
+  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar:has(> .spatial-reader-semantic-filter:not([hidden])) {
+    --rail-pill-filter: 1;
+  }
+
+  /* In a short window the slider gives up height before the rail's status controls are cut off. */
+  @media (max-height: 520px) {
+    .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar:not([hidden]) {
+      --rail-filter-height: 90px;
+    }
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-status {
@@ -767,120 +841,6 @@
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer[hidden] {
     display: none;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card {
-    --spatial-reader-preview-scale: 1;
-    --spatial-reader-opacity: 1;
-    position: relative;
-    z-index: var(--spatial-reader-stack-order, 1);
-    width: auto;
-    height: auto;
-    min-height: 80px;
-    align-self: start;
-    align-content: start;
-    gap: 4px;
-    padding: 10px 10px 4px;
-    border: 1px solid var(--br-border);
-    border-radius: var(--br-radius-panel);
-    background: var(--br-surface);
-    color: var(--br-text);
-    opacity: 1;
-    box-shadow: var(--br-shadow-panel);
-    transform: none;
-    will-change: auto;
-    cursor: default;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    padding-inline-start: 4px;
-  }
-
-  .spatial-reader-semantic-card__kind {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--br-text-muted);
-    font-size: .7rem;
-    font-weight: 500;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__open {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    padding: 10px;
-    border-radius: var(--br-radius-control);
-    background: transparent;
-    white-space: normal;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__open > :not(.spatial-reader-semantic-card__type) {
-    grid-column: 1;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__type {
-    display: none;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card > .spatial-feedback {
-    margin: 0;
-    padding: 0;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-domain-record-card__interactive {
-    display: none;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__details {
-    display: none;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__title {
-    display: -webkit-box;
-    color: var(--br-text);
-    font-size: .84rem;
-    font-weight: 550;
-    line-height: 1.4;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__summary {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--br-text-secondary);
-    font-size: .75rem;
-    line-height: 1.5;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    overflow-wrap: anywhere;
-    -webkit-line-clamp: 3;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__media {
-    border-radius: var(--br-radius-control);
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__thumbnail {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 100%;
-    height: clamp(120px, 11vw, 180px);
-    object-fit: contain;
-    border: 0;
-    border-radius: var(--br-radius-control);
-    background: transparent;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card[data-spatial-previewed="true"] {
-    --spatial-reader-preview-scale: 1;
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer {

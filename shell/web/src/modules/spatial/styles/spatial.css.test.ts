@@ -297,6 +297,93 @@ describe("spatial reader CSS contract", () => {
     expect(CSS).not.toContain(".spatial-reader-semantic-empty");
   });
 
+  test("reveals related-card controls on hover, keyboard focus, an open menu and touch", () => {
+    const card = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card';
+    const toolbar = `${card} :is(.particle-size, .particle-menu)`;
+    const hidden = ruleBody(toolbar);
+    // It rises 12px over the card's edge, so the grid's 12px padding never clips it.
+    expect(hidden).toContain("top: -12px");
+    expect(hidden).toContain("opacity: 0");
+    expect(hidden).toContain("pointer-events: none");
+    const shown = ruleBody(`${card}:is(:hover, :focus-within) :is(.particle-size, .particle-menu),
+      ${card}:has([aria-expanded="true"]) :is(.particle-size, .particle-menu)`);
+    expect(shown).toContain("opacity: 1");
+    expect(shown).toContain("pointer-events: auto");
+    expect(mediaBody("@media (hover: none)")).toContain(toolbar);
+    // The buttons sit on the card's edge, so their translucent highlight lies over the solid
+    // popup colour instead of replacing it, and the edge never shows through.
+    const trigger = `${card} :is(.particle-size__trigger, .particle-menu__trigger).br-icon-button`;
+    for (const state of [`${trigger}:not(:disabled):hover`, `${trigger}[aria-expanded="true"]`]) {
+      expect(ruleBody(state)).toContain("background: linear-gradient(var(--br-highlight), var(--br-highlight)), var(--br-popup)");
+    }
+    // Age and relevance live in the card's menu, not on its face.
+    expect(CSS).not.toContain("spatial-reader-semantic-card__source");
+    // Messages echo the conversation: the reply mark, and the user-bubble fill.
+    expect(ruleBody(`${card}[data-spatial-role="assistant"] .spatial-reader-semantic-card__kind`))
+      .toContain("branespace-mark.png");
+    expect(ruleBody(`${card}[data-spatial-role="user"]`)).toContain("background: var(--br-chat-user)");
+    expect(ruleBody(`${card}__open`)).toContain("-webkit-line-clamp: 5");
+  });
+
+  test("fades cards in only where a reorder keeps their state, and compacts only cards without a size", () => {
+    const grid = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)';
+    const gated = `${grid} .spatial-reader-semantic-layer[data-card-entrance="true"] > .spatial-reader-semantic-card`;
+    expect(ruleBody(gated)).toContain("opacity 220ms ease");
+    // Every starting style sits behind the moveBefore gate, so no reorder replays a fade.
+    const source = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+    const starting = [...source.matchAll(/@starting-style\s*\{\s*([^{}]+)\{([^{}]*)\}/g)];
+    expect(starting.map(match => normalizeSelector(match[1]!))).toEqual([gated]);
+    expect(starting[0]![2]).toContain("opacity: 0");
+    const density = [...source.matchAll(/([^{}]*data-reader-density="compact"[^{}]*)\{/g)]
+      .map(match => normalizeSelector(match[1]!));
+    expect(density).toHaveLength(2);
+    for (const selector of density) expect(selector).toContain(".spatial-reader-semantic-card:not([data-particle-size]) ");
+  });
+
+  test("draws the rail's controls and its short slider as one floating pill, with no divider line", () => {
+    const toolbar = ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar";
+    const pill = ruleBody(`${toolbar}::before`);
+    expect(pill).toContain(
+      "height: calc(36px * (1 + var(--rail-pill-mode) + var(--rail-pill-density) + var(--rail-pill-create) + var(--rail-pill-hidden-items)) + 6px + var(--rail-pill-filter) * (var(--rail-filter-height) + 23px))");
+    expect(ruleBody(`${toolbar}:not([hidden])`)).toContain("--rail-filter-height: 140px");
+    expect(ruleBody(toolbar)).not.toContain("border-inline-end");
+    // The grid's slider has a fixed height inside the pill instead of filling the rail.
+    const grid = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)';
+    const filter = ruleBody(`${grid} .spatial-reader-semantic-filter`);
+    expect(filter).toContain("flex: none");
+    expect(filter).toContain("height: var(--rail-filter-height)");
+    expect(filter).toContain("margin-block: 6px 12px");
+    expect(ruleBody(`${grid} .spatial-toolbar:has(> .spatial-reader-semantic-filter:not([hidden]))`))
+      .toContain("--rail-pill-filter: 1");
+    // A short window shortens the slider, so the rail's status controls stay visible.
+    expect(mediaBody("@media (max-height: 520px)")).toContain("--rail-filter-height: 90px");
+    // The sketch's firmer track, and a ringed thumb centred whatever its size.
+    const slider = `${grid} .spatial-reader-semantic-filter .br-slider[data-orientation="vertical"]`;
+    expect(ruleBody(`${slider} .br-slider__track`)).toContain("background: var(--br-border-strong)");
+    const thumb = ruleBody(`${slider} .br-slider__thumb`);
+    expect(thumb).toContain("left: 50%");
+    expect(thumb).toContain("translate: -50% 0");
+    // Forced colours draw the track and its fill again.
+    const forced = mediaBody("@media (forced-colors: active)");
+    expect(forced).toContain(`${grid} .spatial-reader-semantic-filter .br-slider__track`);
+    expect(forced).toContain("background: Highlight");
+    // UIKit's coarse-pointer offset is for horizontal thumbs; it no longer pins a vertical one.
+    const preferences = readFileSync(resolve(process.cwd(), "src/brane_uikit/common/foundation/preferences.css"), "utf8");
+    expect(preferences).toContain('.br-slider:not([data-orientation="vertical"]) .br-slider__thumb { top: -.425rem; }');
+    expect(preferences).toContain(".br-slider__thumb { width: 1.1rem; height: 1.1rem; }");
+    // A pressed rail switch carries a solid accent ring.
+    expect(ruleBody(`${toolbar} > :is(.spatial-reader-density, .spatial-feedback-hidden)[aria-pressed="true"]`))
+      .toContain("box-shadow: inset 0 0 0 1.5px var(--br-accent)");
+    expect(pill).toContain("z-index: -1");
+    expect(pill).toContain("pointer-events: none");
+    expect(ruleBody(`${toolbar}:has(> .spatial-feedback-hidden:not([hidden]))`)).toContain("--rail-pill-hidden-items: 1");
+    expect(ruleBody(`${toolbar}:has(> .domain-record-create-menu:not([hidden]))`)).toContain("--rail-pill-create: 1");
+    expect(ruleBody(`${toolbar}:has(> .spatial-reader-density:not([hidden]))`)).toContain("--rail-pill-density: 1");
+    expect(ruleBody(`${toolbar}:has(> .spatial-control--primary[hidden])`)).toContain("--rail-pill-mode: 0");
+    // The density switch stays in the rail rather than among the full-scene controls it hides.
+    expect(CSS).toContain(":not(.spatial-related-status-anchor):not(.spatial-reader-density)");
+  });
+
   test("keeps the detached inspector out of the ordinary reader", () => {
     expect(
       ruleBody(
