@@ -202,6 +202,23 @@
   scrollbar-color: var(--br-warning) transparent;
   max-height: min(24dvh, 16rem);
 }
+/* A complete Core review scrolls by itself, so Approval details stays in
+   view; the body still scrolls if an opened disclosure overflows too. */
+.agentic-operation-approval .ui-approval__body:has(> pre.agentic-operation-approval__command) {
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  max-height: min(36dvh, 24rem);
+  scrollbar-color: var(--br-border-strong) transparent;
+}
+.agentic-operation-approval .ui-approval__body:has(> pre.agentic-operation-approval__command) > * { flex: none; }
+.agentic-operation-approval .ui-approval__body > pre.agentic-operation-approval__command {
+  flex: 0 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--br-border-strong) transparent;
+}
 .agentic-operation-approval .ui-approval__actions { flex: none; }
 .agentic-operation-approval__content > h3,
 .agentic-operation-approval__copy,
@@ -252,6 +269,28 @@
   font-size: 0.73rem;
   line-height: 1.45;
   white-space: pre-wrap;
+}
+
+/* Core's exact review reads as a document. Edge shades appear only while
+   more text lies above or below. */
+.agentic-operation-approval pre.agentic-operation-approval__command {
+  padding: .6rem .75rem;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background:
+    linear-gradient(var(--br-inset) 40%, transparent) top / 100% 1.5rem no-repeat local,
+    linear-gradient(transparent, var(--br-inset) 60%) bottom / 100% 1.5rem no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--br-border-strong) 70%, transparent), transparent) top / 100% .5rem no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--br-border-strong) 70%, transparent)) bottom / 100% .5rem no-repeat scroll,
+    var(--br-inset);
+  line-height: 1.6;
+}
+
+/* The tool review's first line is its headline. */
+.agentic-tool-consent pre.agentic-operation-approval__command::first-line {
+  font-family: var(--br-font-ui);
+  font-size: .8rem;
+  font-weight: 600;
 }
 
 .agentic-operation-approval__actions {

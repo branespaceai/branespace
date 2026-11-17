@@ -9,6 +9,13 @@
 }
 
 .agentic-live-activity {
+  /* UIKit icon paths as masks: these imperatively built rows have no icon slot. */
+  --agentic-icon-check-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3.6 9.3 2.5 2.5 4.8-5.2'/%3E%3C/svg%3E");
+  --agentic-icon-x-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3 6 6 6m0-6-6 6'/%3E%3C/svg%3E");
+  --agentic-icon-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m10 3 7 13H3L10 3ZM10 8v3.5M10 14h.01'/%3E%3C/svg%3E");
+  --agentic-icon-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10H7z'/%3E%3C/svg%3E");
+  --agentic-icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v6m0-10v.01'/%3E%3C/svg%3E");
+  --agentic-icon-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9a8 8 0 1 1 0 7M4 3v6h6'/%3E%3C/svg%3E");
   width: min(100%, 48rem);
   margin: 0 0 0.8rem;
   color: var(--br-text-muted);
@@ -30,17 +37,21 @@
   display: none;
 }
 
+/* A drawn chevron: typed glyphs centre inconsistently across fonts. */
 .agentic-live-activity__summary::after {
-  content: "⌄";
-  color: var(--br-text-muted);
-  font-size: 0.78rem;
-  line-height: 1;
-  transition: transform 120ms ease;
+  content: "";
   flex: 0 0 auto;
+  width: 0.34rem;
+  height: 0.34rem;
+  margin-inline: 0.2rem;
+  border-right: 1.5px solid var(--br-text-muted);
+  border-bottom: 1.5px solid var(--br-text-muted);
+  transform: translateY(-0.1rem) rotate(45deg);
+  transition: transform var(--br-duration-fast) var(--br-ease);
 }
 
 .agentic-live-activity[open] > .agentic-live-activity__summary::after {
-  transform: rotate(180deg);
+  transform: translateY(0.08rem) rotate(225deg);
 }
 
 .agentic-live-activity__summary:hover {
@@ -65,21 +76,77 @@
   letter-spacing: 0.01em;
 }
 
+/* A running job shows a spinner; reduced motion leaves a still dot. */
 .agentic-live-activity__pulse {
   flex: 0 0 auto;
-  width: 0.48rem;
-  height: 0.48rem;
+  box-sizing: border-box;
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 1.5px solid color-mix(in srgb, var(--br-accent) 28%, transparent);
+  border-top-color: var(--br-accent);
   border-radius: 50%;
-  background: var(--br-accent);
-  box-shadow: var(--br-shadow-panel);
-  animation: agentic-activity-pulse 1.8s ease-out infinite;
+  animation: agentic-activity-spin 0.9s linear infinite;
+}
+
+/* Running reads as a quiet neutral shimmer; amber stays for warnings. */
+.agentic-session-turn-state--summary.agentic-session-turn-state--running
+  .agentic-session-turn-state__value {
+  background: linear-gradient(90deg, var(--br-text-muted) 20%, var(--br-text) 50%,
+    var(--br-text-muted) 80%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: agentic-activity-shimmer 2.4s linear infinite;
+}
+
+.agentic-session-turn-state--summary.agentic-session-turn-state--queued
+  .agentic-session-turn-state__value {
+  color: var(--br-text-secondary);
+}
+
+/* Settled states lead with an icon; their words stay the accessible label. */
+.agentic-session-turn-state--summary.agentic-session-turn-state--completed {
+  --agentic-icon: var(--agentic-icon-check-circle);
+  --agentic-state-icon-color: var(--br-success);
+}
+
+.agentic-session-turn-state--summary.agentic-session-turn-state--failed {
+  --agentic-icon: var(--agentic-icon-x-circle);
+}
+
+.agentic-session-turn-state--summary.agentic-session-turn-state--cancelled {
+  --agentic-icon: var(--agentic-icon-stop);
+}
+
+.agentic-session-turn-state--summary.agentic-session-turn-state--outcome_unknown {
+  --agentic-icon: var(--agentic-icon-alert);
+}
+
+.agentic-session-turn-state--summary:is(
+    .agentic-session-turn-state--completed,
+    .agentic-session-turn-state--failed,
+    .agentic-session-turn-state--cancelled,
+    .agentic-session-turn-state--outcome_unknown
+  )
+  .agentic-session-turn-state__value::before {
+  content: "";
+  display: inline-block;
+  width: 0.82rem;
+  height: 0.82rem;
+  margin-inline-end: 0.35rem;
+  vertical-align: -0.15rem;
+  background: var(--agentic-state-icon-color, currentColor);
+  -webkit-mask: var(--agentic-icon) center / contain no-repeat;
+  mask: var(--agentic-icon) center / contain no-repeat;
 }
 
 .agentic-session-activity__time {
-  float: right;
+  float: inline-end;
   margin-inline-start: 0.75rem;
-  font-size: 0.65rem;
   color: var(--br-text-muted);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
 }
 
 .agentic-session-activity__empty,
@@ -90,11 +157,37 @@
   margin-block: 0.6rem;
 }
 
+/* Token coverage is a footnote to the header, not another section. */
+.agentic-session-activity__usage {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  line-height: 1.45;
+}
+
+.agentic-session-activity__usage::before {
+  content: "";
+  flex: none;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-top: 0.06rem;
+  background: currentColor;
+  -webkit-mask: var(--agentic-icon-info) center / contain no-repeat;
+  mask: var(--agentic-icon-info) center / contain no-repeat;
+}
+
 .agentic-session-activity__heading {
   margin: 0.8rem 0 0.4rem;
-  color: var(--br-text-muted);
+  color: var(--br-text-secondary);
   font-size: 0.72rem;
   font-weight: 600;
+}
+
+/* After tool receipts, the timeline starts its own section. */
+.agentic-live-activity > .agentic-session-activity__heading {
+  margin-block: 0.75rem 0.4rem;
+  padding-block-start: 0.7rem;
+  border-block-start: 1px solid var(--br-border);
 }
 
 .agentic-session-activity__timing {
@@ -107,11 +200,25 @@
   margin: 0;
 }
 
+/* Counts read as quiet chips instead of a run of dot-separated text. */
+.agentic-live-activity__tokens,
+.agentic-live-activity__count,
+.agentic-tool-receipts__summary {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 1.3rem;
+  padding: 0 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--br-border) 85%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--br-text) 3%, transparent);
+}
+
 .agentic-live-activity__tokens,
 .agentic-live-activity__count {
   flex: 0 0 auto;
-  color: var(--br-text-muted);
-  font-size: 0.72rem;
+  color: var(--br-text-secondary);
+  font-size: 0.7rem;
   font-weight: 520;
   letter-spacing: 0;
   white-space: nowrap;
@@ -121,29 +228,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-.agentic-live-activity__tokens::before,
-.agentic-live-activity__count::before,
-.agentic-tool-receipts__summary::before {
-  content: "·";
-  margin-inline-end: 0.45rem;
-  color: var(--br-text-muted);
+.agentic-tool-receipts__summary[data-attention="true"] {
+  border-color: color-mix(in srgb, var(--br-warning) 45%, var(--br-border));
+  background: color-mix(in srgb, var(--br-warning) 8%, transparent);
 }
 
 .agentic-session-activity {
   display: grid;
-  gap: 0.38rem;
+  gap: 0.3rem;
   margin: 0.35rem 0 0;
-  padding: 0 0 0 0.2rem;
+  padding: 0;
   list-style: none;
 }
 
 .agentic-session-activity__item {
+  position: relative;
   display: grid;
   grid-template-columns: 1rem minmax(0, 1fr);
-  gap: 0.45rem;
+  gap: 0.55rem;
   align-items: start;
   font-size: 0.76rem;
   line-height: 1.42;
+}
+
+/* The rail joins consecutive steps without crossing their markers. */
+.agentic-session-activity__item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset-block: 1rem -0.46rem;
+  inset-inline-start: calc(0.5rem - 0.5px);
+  width: 1px;
+  background: var(--br-border);
 }
 
 .agentic-session-activity__icon {
@@ -152,69 +267,121 @@
   height: 1rem;
   margin-top: 0.08rem;
   place-items: center;
-  color: var(--br-accent);
+  color: var(--br-text-muted);
 }
 
+/* Drawn markers: a dot for status, a diamond for reasoning, a ring for
+   context work and running tools, and an icon once a tool settles. */
 .agentic-session-activity__icon::before {
-  content: "·";
-  font-size: 1rem;
-  line-height: 1;
+  content: "";
+  box-sizing: border-box;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.agentic-session-activity__item--reasoning_summary .agentic-session-activity__icon,
+.agentic-session-activity__item--tool_started .agentic-session-activity__icon,
+.agentic-session-activity__item--tool_progress .agentic-session-activity__icon {
+  color: var(--br-accent);
 }
 
 .agentic-session-activity__item--reasoning_summary
   .agentic-session-activity__icon::before {
-  content: "◇";
-  font-size: 0.75rem;
+  width: 0.44rem;
+  height: 0.44rem;
+  border: 1.5px solid currentColor;
+  border-radius: 1px;
+  background: transparent;
+  transform: rotate(45deg);
 }
 
+.agentic-session-activity__item--context_compaction
+  .agentic-session-activity__icon::before,
 .agentic-session-activity__item--tool_started
   .agentic-session-activity__icon::before,
 .agentic-session-activity__item--tool_progress
   .agentic-session-activity__icon::before {
-  content: "↻";
-  font-size: 0.72rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 1.5px solid currentColor;
+  background: transparent;
 }
 
-.agentic-session-activity__item--tool_completed
-  .agentic-session-activity__icon::before {
-  content: "✓";
-  font-size: 0.72rem;
+.agentic-session-activity__item--tool_completed .agentic-session-activity__icon {
+  --agentic-icon: var(--agentic-icon-check-circle);
+  color: var(--br-success);
 }
 
-.agentic-session-activity__item--tool_failed
-  .agentic-session-activity__icon::before {
-  content: "!";
+.agentic-session-activity__item--tool_failed .agentic-session-activity__icon {
+  --agentic-icon: var(--agentic-icon-x-circle);
   color: var(--br-danger);
-  font-size: 0.7rem;
-  font-weight: 550;
 }
 
+.agentic-session-activity__item:is(
+    .agentic-session-activity__item--tool_completed,
+    .agentic-session-activity__item--tool_failed
+  )
+  .agentic-session-activity__icon::before {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 0;
+  -webkit-mask: var(--agentic-icon) center / contain no-repeat;
+  mask: var(--agentic-icon) center / contain no-repeat;
+}
+
+/* While the job runs, its newest step carries the live marker. */
+.agentic-live-activity:not(.agentic-live-activity--settled)
+  .agentic-session-activity__item:last-child .agentic-session-activity__icon::before {
+  animation: agentic-activity-ping 1.6s ease-out infinite;
+}
+
+.agentic-live-activity:not(.agentic-live-activity--settled)
+  .agentic-session-activity__item:last-child
+  :is(.agentic-session-activity__label, .agentic-session-activity__text) {
+  color: var(--br-text);
+}
+
+/* Block flow lets the time float to the row end with the text wrapping
+   beside it; a flex row ignores the float. */
 .agentic-session-activity__body {
-  display: flex;
+  display: block;
   min-width: 0;
-  flex-wrap: wrap;
-  gap: 0.18rem 0.45rem;
 }
 
 .agentic-session-activity__label {
-  flex: 0 0 auto;
+  margin-inline-end: 0.35rem;
   color: color-mix(in srgb, var(--br-text) 78%, var(--br-text-muted));
   font-weight: 550;
 }
 
 .agentic-session-activity__text {
-  min-width: 0;
   color: var(--br-text-muted);
   overflow-wrap: anywhere;
 }
 
-@keyframes agentic-activity-pulse {
-  0% {
-    box-shadow: var(--br-shadow-panel);
+@keyframes agentic-activity-spin {
+  to {
+    transform: rotate(1turn);
   }
-  70%,
-  100% {
-    box-shadow: var(--br-shadow-panel);
+}
+
+@keyframes agentic-activity-ping {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--br-accent) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0.3rem color-mix(in srgb, var(--br-accent) 0%, transparent);
+  }
+}
+
+@keyframes agentic-activity-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
   }
 }
 
@@ -232,6 +399,36 @@
   .agentic-live-activity__pulse,
   .agentic-session-message--semantic-target {
     animation: none;
+  }
+  .agentic-live-activity__pulse {
+    border-color: transparent;
+    background: var(--br-accent);
+    transform: scale(0.7);
+  }
+  .agentic-session-turn-state--summary.agentic-session-turn-state--running
+    .agentic-session-turn-state__value {
+    background: none;
+    color: var(--br-text-secondary);
+  }
+}
+
+.br-uikit[data-motion="reduced"] .agentic-live-activity__pulse {
+  border-color: transparent;
+  background: var(--br-accent);
+  transform: scale(0.7);
+}
+
+.br-uikit[data-motion="reduced"] .agentic-session-turn-state--summary.agentic-session-turn-state--running
+  .agentic-session-turn-state__value {
+  background: none;
+  color: var(--br-text-secondary);
+}
+
+@media (forced-colors: active) {
+  .agentic-session-turn-state--summary.agentic-session-turn-state--running
+    .agentic-session-turn-state__value {
+    background: none;
+    color: CanvasText;
   }
 }
 

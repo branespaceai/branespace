@@ -22,4 +22,12 @@
   overflow-wrap: anywhere;
 }
 
+/* A recovery action sits under its explanation instead of splitting it. */
+.agentic-notice__message > .agentic-secondary-action {
+  display: flex;
+  width: fit-content;
+  min-height: 1.875rem;
+  margin-top: 0.55rem;
+}
+
 }

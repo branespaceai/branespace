@@ -8,6 +8,11 @@
 .agentic-queue__card[data-state="running"], .agentic-queue__card[data-state="applied"] { box-shadow: inset 2px 0 var(--br-accent); }
 .agentic-queue__card[data-state="held"] { box-shadow: inset 2px 0 var(--br-warning); }
 .agentic-queue__card[data-state="held"] .agentic-queue__state { color: var(--br-warning); }
+.agentic-queue__card:is([data-state="dispatching"], [data-state="running"]) .agentic-queue__state::before { content: ""; display: inline-block; box-sizing: border-box; width: 9px; height: 9px; margin-inline-end: 5px; vertical-align: -1px; border: 1.5px solid color-mix(in srgb, var(--br-accent) 28%, transparent); border-top-color: var(--br-accent); border-radius: 50%; animation: agentic-activity-spin .9s linear infinite; }
+.br-uikit[data-motion="reduced"] .agentic-queue__card:is([data-state="dispatching"], [data-state="running"]) .agentic-queue__state::before { border-color: transparent; background: var(--br-accent); transform: scale(.7); }
+@media (prefers-reduced-motion: reduce) {
+  .agentic-queue__card:is([data-state="dispatching"], [data-state="running"]) .agentic-queue__state::before { border-color: transparent; background: var(--br-accent); transform: scale(.7); }
+}
 .agentic-queue__review { text-decoration: underline; text-underline-offset: 3px; }
 .agentic-queue__preview { min-width: 0; margin: 0; font-size: 13px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agentic-queue__actions, .agentic-queue__notice, .agentic-queue-details__actions { display: flex; align-items: center; gap: 4px; }
