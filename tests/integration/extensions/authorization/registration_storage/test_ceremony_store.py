@@ -623,6 +623,18 @@ class PostgreSQLCeremonyStoreTests(CeremonyStoreContract, unittest.TestCase):
         session._connection.execute("DELETE FROM relations WHERE id = %s", (relation_id,))
 
     def setUp(self):
+        if self._testMethodName == (
+            "test_history_dependency_batch_keeps_foreign_effect_collision_and_original_reader"
+        ):
+            from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+            from .fixture import RegistrationFixture
+
+            RegistrationFixture.postgres_setup(self)
+            self.assertIsNotNone(self.provider.connection_owner)
+            with self.reopen().session(readonly=True) as session, session.read_snapshot():
+                self.assertIs(type(session._connection), LeaseConnection)
+            return
         storage.PostgreSQLConversationStorageTests.setUp(self)
         self.addCleanup(drop_native_namespace, self.destination)
         self.arrange()

@@ -669,16 +669,8 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
     reopen = storage.SQLiteConversationStorageTests.reopen
 
 
-@unittest.skipUnless(
-    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
-)
-class PostgreSQLOAuthToolTests(OAuthToolContract, unittest.TestCase):
-    setUp = SelectionFixture.postgres_setup
-    reopen = storage.PostgreSQLConversationStorageTests.reopen
-
-
 class NativeOAuthToolContract(OAuthToolContract):
-    """Correct seams for the three new native wrappers; inherited baseline stays intact."""
+    """Correct seams for selected native wrappers; the SQLite baseline stays intact."""
 
     @contextmanager
     def fail_custody_write(self, *, operation, method):
@@ -884,6 +876,14 @@ class NativeOAuthToolContract(OAuthToolContract):
             self.assertEqual(closure["invocation_id"], current.reservation.payload["invocation_id"])
             self.check_use()
             self.assertEqual(self.records(), (current,))
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLOAuthToolTests(NativeOAuthToolContract, unittest.TestCase):
+    setUp = SelectionFixture.postgres_setup
+    reopen = storage.PostgreSQLConversationStorageTests.reopen
 
 
 class MySQLOAuthToolTests(NativeOAuthToolContract, MySQLRestoreFixture):

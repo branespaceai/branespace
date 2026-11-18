@@ -38,6 +38,7 @@ from branespace.data_layer.mysql.governance.permissions.scoped import (
 )
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
@@ -258,7 +259,7 @@ class MySQLAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCer
         return ordinary_reader(
             self,
             store_type=MySQLAuthorizationCeremonyStore,
-            connection_type=Connection,
+            connection_type=(Connection, LeaseConnection),
             transaction_type=MySQLUnitOfWork,
             event_type=MySQLEventStore,
             graph_type=MySQLAuthorizationCeremonyGraph,

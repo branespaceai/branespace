@@ -7,6 +7,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import Context
 from dataclasses import asdict
 from importlib import import_module
 from unittest.mock import patch
@@ -657,9 +658,10 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
                             self.assertIsNot(actual, previous)
                             previous = actual
                             expected_reads = int(index == 0 or not readonly and dialect == "mysql")
-                            self.assertEqual(graph_acquisitions(
-                                meter, window, "/graph_sets/catalogs.py:", "_acquire",
-                            ), expected_reads)
+                            with self.subTest(readonly=readonly, method=method, index=index):
+                                self.assertEqual(graph_acquisitions(
+                                    meter, window, "/graph_sets/catalogs.py:", "_acquire",
+                                ), expected_reads)
         self.assertTrue(meter.report()["valid"])
 
     def test_owned_catalog_writer_refuses_same_head_projection_damage(self):
@@ -851,7 +853,9 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
     def test_foreign_and_late_participant_changes_cannot_escape_the_envelope(self):
         self.prepare()
         before = self.events()
-        with self.reopen().session() as first, self.reopen().session() as second:
+        with self.reopen().session() as first, self.reopen().session(readonly=True) as second:
+            self.assertIsNot(first._connection, second._connection)
+            self.assertIsNot(first.transactions, second.transactions)
             with patch.object(first, "catalog_operations", second.catalog_operations):
                 with self.assertRaises(TransactionScopeError), first.read_snapshot():
                     pass
@@ -966,26 +970,22 @@ class PostgreSQLCatalogJournalTests(SelectedCatalogJournalContract, unittest.Tes
         second, revision = self.observe()
         identities = (first.record.payload["operation_id"], self.record.payload["operation_id"])
         expected = (first, second)
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            execute = storage._connection.execute
-            statements = []
-
-            def counted(sql, params=(), **kwargs):
-                statements.append((sql, params))
-                return execute(sql, params, **kwargs)
-
-            with patch.object(storage._connection, "execute", counted):
+            with meter.enabled(), meter.measure("batch"):
                 self.assertEqual(
                     storage.catalog_operations.get_many(identities * 32), expected * 32
                 )
-            self.assertEqual(len(statements), 1)
-            statements.clear()
-            with patch.object(storage._connection, "execute", counted):
+            self.assertEqual(meter.report()["windows"]["batch"]["product"]["execute"], 1)
+            with meter.enabled(), meter.measure("history"):
                 self.assertEqual(storage.catalog_operations.historical_observation_at(revision), second)
-            self.assertEqual(len(statements), 1)
-            dispatched = self.dispatch(first)
+            self.assertEqual(meter.report()["windows"]["history"]["product"]["execute"], 1)
+            # Commit under a separate root while this exact snapshot stays open.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                dispatched = pool.submit(Context().run, self.dispatch, first).result(timeout=30)
             self.assertEqual(storage.catalog_operations.get_many(identities), expected)
         self.assertEqual(self.read("get_many", identities), (dispatched, second))
+        self.assertTrue(meter.report()["valid"])
 
     def test_native_oauth_admission_requires_canonical_authorization(self):
         from tests.contract.tools.remote.test_catalog_operations import record_payload

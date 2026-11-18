@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import unittest
+from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -14,9 +15,20 @@ from branespace.app.server.features.agents.sequential_agent_run_composition_pres
     AppFunctionToolPresetEndpoint,
 )
 from branespace.app.server.features.extensions.update_setup.endpoint import compose_update_setup
-from branespace.app.services.agents.sequential_presets import function_tool_grant_reviews
+from branespace.app.services.agents.sequential_presets import (
+    function_tool_authority,
+    function_tool_grant_reviews,
+)
+from branespace.app.services.governance.local_access.browser_bindings import (
+    BrowserBindingAuthorityGate,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
+)
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
+    LocalShellBrowserBindingRevocation,
+    SQLiteLocalShellBrowserBindingStore,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -26,8 +38,14 @@ from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.extensions.update_setup.contracts import (
+    UpdateSetupUnavailable,
+)
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
 from tests.integration.extensions.settings import test_http_update_setup as fixture
+from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
+    _registration,
+)
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -206,6 +224,104 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         rejected = self.client.post(PATH + "/review", json=self.context, headers=self.headers)
         self.assertEqual(rejected.status_code, 503, rejected.text)
         self.assertEqual(self.digest(), before)
+        self.assert_no_effects()
+
+    def test_pairing_revoked_after_prechecks_is_read_in_the_exact_grant_writer(self):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        registration = _registration(shell_origin=self.request["shell_origin"])
+        store = SQLiteLocalShellBrowserBindingStore(
+            database_path(self.runtime.home), expected_identity=history.identity,
+            expected_history=history,
+        )
+        binding = store.register(registration, active_binding_limit=16).binding
+        gate = BrowserBindingAuthorityGate(
+            store=store, installation_id=binding.installation_id,
+            shell_origin=binding.shell_origin, expected_history=history,
+        )
+        original_writer = function_tool_authority.grant_writer
+        original_surface = self.endpoint._permissions.require_surface
+        writers, revoked, after_revocation, checked_before, denied = [], [], [], [], []
+        unexpected, expected_denial = [], []
+
+        @contextmanager
+        def revoke_before_writer(provider, expected_history):
+            # The canonical revocation commits after the preliminary checks,
+            # before SQLite acquires its exclusive writer. No row is forged.
+            try:
+                self.assertEqual(len(checked_before), 2)
+                revoked.append(store.revoke(LocalShellBrowserBindingRevocation(
+                    binding.binding_id, str(uuid4()), "user_requested",
+                )).binding)
+                # The grant worker must own its connection, including this read.
+                with closing(connect_readonly_database(database_path(self.runtime.home))) as database:
+                    after_revocation.append(hashlib.sha256(database.serialize()).hexdigest())
+                with original_writer(provider, expected_history) as (storage, scope):
+                    writers.append((storage, scope))
+                    yield storage, scope
+            except BaseException as error:
+                if not expected_denial or error is not expected_denial[0]:
+                    unexpected.append(error)
+                raise
+
+        def require_current_surface(**values):
+            storage = values.get("_storage_session")
+            if storage is None:
+                result = original_surface(**values)
+                checked_before.append(True)
+                return result
+            self.assertEqual(len(writers), 1)
+            self.assertIs(storage, writers[0][0])
+            self.assertTrue(values["mutation"])
+            storage.transactions.require_active(writers[0][1])
+            read = storage.read_browser_binding
+            current = []
+
+            def read_current(identity):
+                value = read(identity)
+                current.append(value)
+                return value
+
+            with (
+                patch.object(storage, "read_browser_binding", side_effect=read_current) as read_binding,
+                self.assertRaises(UpdateSetupUnavailable) as rejected,
+            ):
+                original_surface(**values)
+            expected_denial.append(rejected.exception)
+            read_binding.assert_called_once_with(binding.binding_id)
+            self.assertEqual(current, revoked)
+            self.assertEqual(current[0].lifecycle_state, "revoked")
+            denied.append(storage)
+            raise rejected.exception
+
+        with (
+            patch.object(self.registry, "_binding_authority_validator", gate.allows),
+            patch.object(self.registry, "_binding_observation_validator", gate.allows_preliminary),
+            patch.object(self.registry, "_binding_snapshot_validator", gate.allows_in_storage),
+        ):
+            presenter = self.registry.issue_binding_session(
+                binding_id=binding.binding_id, page_instance_id=str(uuid4()),
+            )
+            self.headers["Branespace-Presenter-Session-Id"] = presenter.presenter_session_id
+            review = self.review()
+            with (
+                patch.object(function_tool_authority, "grant_writer", revoke_before_writer),
+                patch.object(self.endpoint._permissions, "require_surface", require_current_surface),
+                patch.object(ScopedPermissionGrantService, "grant_many_in_current_transaction",
+                             side_effect=AssertionError("revoked pairing reached grant writes")) as grant,
+            ):
+                response = self.authorize(review, self.owner())
+            if unexpected:
+                raise unexpected[0]
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertEqual(len(writers), 1)
+            self.assertEqual(denied, [writers[0][0]])
+            grant.assert_not_called()
+            self.assertEqual(self.digest(), after_revocation[0])
+            self.assertEqual(store.get(binding.binding_id), revoked[0])
+            response = self.authorize(review, self.owner())
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(self.digest(), after_revocation[0])
         self.assert_no_effects()
 
     def test_other_active_presenter_cannot_use_review_and_closed_presenter_cannot_continue(self):
