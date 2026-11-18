@@ -47,6 +47,7 @@ from branespace.kernel.ports.substrate.transactions import (
 _visit_capture = ContextVar("selected_storage_visit_capture", default=None)
 _change_owners = WeakValueDictionary()
 _change_owners_lock = Lock()
+PROMPT_DEPENDENCIES = frozenset({"history", "catalog", "authorization"})
 
 
 class LocalStorageChanges:
@@ -64,7 +65,9 @@ class LocalStorageChanges:
         self._versions, self._writers, self._listeners = {}, set(), set()
         self._reconciliation_listeners = set()
         self._reconciled_clock = None
-        self._prompt_clock, self._prompt_epoch = None, 0
+        self._prompt_clock = None
+        self._prompt_epochs = dict.fromkeys(PROMPT_DEPENDENCIES, 0)
+        self._prompt_seen = dict.fromkeys(PROMPT_DEPENDENCIES)
         self._prompt_listeners = set()
         self._prompt_history_readers = set()
 
@@ -103,13 +106,16 @@ class LocalStorageChanges:
                 raise RuntimeError("Storage mutation signal lost its owner.")
             self._writers.remove(token)
             self._serial += 1
-            before, after, preserved = prompt_interval or (None, None, False)
-            prompt_changed = not (outcome == "committed" and (not changed or preserved
-                                  and before is not None and before == self._prompt_clock))
-            if prompt_changed:
-                self._prompt_epoch += 1
+            before, after, preserved = prompt_interval or (None, None, frozenset())
+            preserved = _prompt_dependencies(preserved)
+            prompt_changed = (frozenset() if outcome == "committed" and not changed else
+                PROMPT_DEPENDENCIES - preserved if outcome == "committed"
+                and before is not None and before == self._prompt_clock else PROMPT_DEPENDENCIES)
+            for dependency in prompt_changed:
+                self._prompt_epochs[dependency] += 1
             if changed or outcome != "committed":
                 self._prompt_clock = after if outcome == "committed" else None
+                self._prompt_seen = dict.fromkeys(PROMPT_DEPENDENCIES, self._prompt_clock)
             changed = changed and outcome != "rolled_back"
             if changed:
                 if dependencies is None or outcome != "committed":
@@ -125,24 +131,36 @@ class LocalStorageChanges:
             callbacks = tuple(self._listeners) if changed else ()
             prompt_callbacks = tuple(self._prompt_listeners) if prompt_changed else ()
         self._notify(callbacks)
-        self._notify(prompt_callbacks)
+        self._notify(lambda callback=callback: callback(prompt_changed) for callback in prompt_callbacks)
 
     def prompt_history_version(self, clock, *, writer=None, interval=None):
-        """Only invalidation versions; no history, content or authority is retained."""
+        return self.prompt_dependency_version(clock, "history", writer=writer, interval=interval)
+
+    def prompt_dependency_version(self, clock, dependency, *, writer=None, interval=None):
+        """Finite invalidation versions; no history, content or authority is retained."""
+        if dependency not in PROMPT_DEPENDENCIES:
+            raise ValueError("Prompt read dependency is unavailable.")
         with self._lock:
             if self._writers - ({writer} if writer is not None else set()):
                 return None
             if writer is not None:
-                before, preserved = interval or (None, False)
-                if clock != self._prompt_clock and not (
-                    preserved and before is not None and before == self._prompt_clock
-                ):
-                    self._prompt_epoch += 1
-                    self._prompt_clock = clock
+                before, preserved = interval or (None, frozenset())
+                preserved = _prompt_dependencies(preserved)
+                if before is not None and before == self._prompt_clock:
+                    if dependency not in preserved and clock != self._prompt_seen[dependency]:
+                        self._prompt_epochs[dependency] += 1
+                        self._prompt_seen[dependency] = clock
+                elif clock != self._prompt_clock:
+                    self._invalidate_prompt_clock(clock)
             elif clock != self._prompt_clock:
-                self._prompt_epoch += 1
-                self._prompt_clock = clock
-            return self._prompt_epoch
+                self._invalidate_prompt_clock(clock)
+            return self._prompt_epochs[dependency]
+
+    def _invalidate_prompt_clock(self, clock):
+        self._prompt_clock = clock
+        for dependency in PROMPT_DEPENDENCIES:
+            self._prompt_epochs[dependency] += 1
+            self._prompt_seen[dependency] = clock
 
     def subscribe_prompt_invalidation(self, callback):
         with self._lock:
@@ -158,7 +176,12 @@ class LocalStorageChanges:
             return bool(self._prompt_history_readers)
 
     def track_prompt_history(self):
-        """Account for local writers only while a prompt actually retains history."""
+        return self.track_prompt_dependency("history")
+
+    def track_prompt_dependency(self, dependency):
+        """Account for local writers only while an explicit owner retains facts."""
+        if dependency not in PROMPT_DEPENDENCIES:
+            raise ValueError("Prompt read dependency is unavailable.")
         token = object()
         with self._lock:
             self._prompt_history_readers.add(token)
@@ -236,6 +259,14 @@ def local_storage_changes(identity):
             changes = LocalStorageChanges()
             _change_owners[identity] = changes
         return changes
+
+
+def _prompt_dependencies(value):
+    # Preserve the original internal history-only command marker during migration.
+    domains = frozenset({"history"}) if value is True else frozenset() if value is False else frozenset(value)
+    if not domains <= PROMPT_DEPENDENCIES:
+        raise ValueError("Prompt command dependency is unavailable.")
+    return domains
 
 
 @contextmanager

@@ -1,7 +1,9 @@
 """The closed initial-consent preparation owns one coherent metadata read."""
 
+import sys
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import wraps
 from unittest.mock import patch
 from uuid import uuid4
@@ -130,6 +132,62 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
               self.assertRaises(initial.FunctionToolInitialConsentUnavailable)):
             initial._prepare_initial_consent(**inputs)
         self.assertEqual(joined, [False])
+
+    def test_web_initial_callbacks_lend_existing_prompt_owner_without_retaining_session(self):
+        from branespace.app.services.agents.runs.function_tools.preparation.authority import (
+            capture_function_tool_initial_authority,
+        )
+
+        observed = self.roles._observations
+        self.assertIsNotNone(observed)
+        preparation_code = initial._prepare_initial_consent_in_storage.__code__
+        binding_code = PreparedFunctionToolProfile.require_binding_current.__code__
+        prepared_sessions, binding_sessions = [], []
+        previous = sys.getprofile()
+
+        def inspect_call(frame, event, arg):
+            if event != "call":
+                return
+            if frame.f_code is preparation_code:
+                session = frame.f_locals.get("_storage_session")
+                self.assertIsNotNone(session)
+                self.assertIs(session._prompt_observations, observed)
+                prepared_sessions.append(session)
+            elif frame.f_code is binding_code:
+                session = frame.f_locals.get("storage_session")
+                if session is not None:
+                    self.assertIs(session._prompt_observations, observed)
+                    binding_sessions.append(session)
+
+        sys.setprofile(inspect_call)
+        try:
+            prepared, _, _ = self.prepare()
+            prepared.require_current()
+            capture_function_tool_initial_authority(prepared)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(len(prepared_sessions), 1)
+        self.assertGreaterEqual(len(binding_sessions), 3)
+        self.assertTrue(all(session._prompt_observations is None
+                            for session in (*prepared_sessions, *binding_sessions)))
+        self.assertFalse(observed._closed)
+
+    def test_web_initial_rejects_prompt_owner_from_another_provider(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        _, inputs, _ = self.prepare()
+        observed = self.roles._observations
+        source = inputs["_conversation_source"]
+        with PreparationObservations(provider=replace(observed.provider), history=observed.history,
+                                     require_local=lambda: None) as foreign:
+            source = replace(source, context_owner=replace(source.context_owner,
+                                                          prompt_observations=foreign))
+            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
+                initial._prepare_initial_consent(**{**inputs, "_conversation_source": source})
+        with self.case.sessions._execution.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
 
 
 class InitialPreparationOwnerTests(unittest.TestCase):

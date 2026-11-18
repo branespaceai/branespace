@@ -449,7 +449,30 @@ class FunctionToolInvocationJournal:
             expected.reservation.approval, lambda: self._revalidate(seal, settlement=True)
         )
 
-    def _revalidate(self, seal, *, settlement=False):
+    def revalidate_bearer(self, seal: _InvocationSeal, *, settlement=False) -> None:
+        """Fresh authority, canonical prefix and credential fence in one owned read."""
+        expected = self.inspect(seal)
+        if expected.dispatch is None or expected.settlement is not None:
+            raise ToolInvocationJournalError("tool_bearer_dispatch_required")
+        if settlement and expected.reservation.approval.remote:
+            return self._revalidate(seal, settlement=True, bearer=True)
+        return self._with_presenter(
+            expected.reservation.approval,
+            lambda: self._revalidate(seal, settlement=settlement, bearer=True),
+        )
+
+    def _acquire_bearer_inputs(self, context):
+        """Compose this exact host's credential inputs inside its fresh read."""
+        if context._owner._journal is not self or not context._provider_open:
+            raise ToolInvocationJournalError("tool_bearer_dispatch_required")
+        expected = self.inspect(context._seal)
+        if expected.dispatch is None or expected.settlement is not None:
+            raise ToolInvocationJournalError("tool_bearer_dispatch_required")
+        return self._with_presenter(expected.reservation.approval, lambda: self._revalidate(
+            context._seal, bearer=True, bearer_context=context,
+        ))
+
+    def _revalidate(self, seal, *, settlement=False, bearer=False, bearer_context=None):
         expected = self.inspect(seal)
         self._busy = True
         try:
@@ -468,6 +491,20 @@ class FunctionToolInvocationJournal:
                     != expected
                 ):
                     raise ToolInvocationJournalError("tool_journal_prefix_changed")
+                if bearer:
+                    if (expected.dispatch is None or expected.settlement is not None
+                            or expected.reservation.approval.payload["authentication_class"]
+                            not in {"static_bearer", "oauth_bearer"}):
+                        raise ToolInvocationJournalError("tool_bearer_dispatch_required")
+                    # No provider, vault or transport callback separates these
+                    # current facts from the existing authority/prefix read.
+                    phase.session.tool_invocations.require_oauth_fence(expected.reservation)
+                if bearer_context is not None:
+                    from branespace.app.services.governance.connections.execution.credentials import (
+                        _read_bearer_inputs,
+                    )
+
+                    return _read_bearer_inputs(bearer_context, phase)
         finally:
             self._busy = False
 
@@ -620,3 +657,10 @@ class FunctionToolInvocationJournal:
             and admission._binding is live._binding
             and admission._execution_facts == live._execution_facts
         )
+
+
+_BEARER_READ_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolInvocationJournal, name)) for name in (
+    "_acquire_bearer_inputs", "_revalidate", "_with_presenter", "_check", "inspect", "_read_record",
+    "_require_storage", "_uses_selected_revalidation", "revalidate_bearer",
+))
+_BEARER_CALLBACK_GATE = plugin_runtime_callback_gate

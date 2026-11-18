@@ -21,6 +21,10 @@ from branespace.data_layer.postgresql.tools.direct_invocations import (
 )
 from branespace.data_layer.postgresql.tools.invocations import PostgreSQLToolInvocationStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    read_phase_authority,
+)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
@@ -93,13 +97,19 @@ def resource_uses(database, transactions, binding_digest):
 
 
 def require_recipient_current(database, transactions, binding_digest):
-    """Read the incrementally maintained denial facts, not every resource history."""
+    """Read denial rows once per unchanged phase; decide on every call."""
     with _snapshot(database, transactions):
-        rejection = database.execute(
-            "SELECT source_event_id FROM oauth_recipient_rejections "
-            "WHERE binding_digest = %s LIMIT 1",
-            (binding_digest,),
-        ).fetchone()
+        def read():
+            row = database.execute(
+                "SELECT source_event_id FROM oauth_recipient_rejections "
+                "WHERE binding_digest = %s LIMIT 1",
+                (binding_digest,),
+            ).fetchone()
+            return None if row is None else dict(row)
+
+        rejection = (read_phase_authority(transactions, database,
+            (__name__, "recipient_rejection", binding_digest), read)
+            if type(binding_digest) is str else read())
         if rejection is not None:
             raise OAuthResourceUseUnavailable
 
@@ -358,3 +368,10 @@ def _require_dispatch_before_disconnect(database, transactions, snapshot, value,
         or _event(rows[0]).payload != dispatch
     ):
         raise OAuthResourceUseUnavailable
+
+
+
+_INVOCATION_COMMAND_IMPLEMENTATIONS = (
+    capture_command_implementations(globals())
+    + capture_command_implementations(require_resource_state.__globals__)
+)

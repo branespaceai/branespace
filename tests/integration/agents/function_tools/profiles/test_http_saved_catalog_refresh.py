@@ -30,6 +30,12 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
     def test_existing_grant_refresh_restores_permissions_and_new_run_roles_without_profile_edit(
         self,
     ):
+        self.exercise_refresh([tool("first"), tool("second")])
+
+    def test_unselected_catalog_addition_preserves_profile_and_grants_without_renewing_old_run(self):
+        self.exercise_refresh([tool("first"), tool("second"), tool("unselected")])
+
+    def exercise_refresh(self, refreshed_tools):
         # The existing fixture saves a real two-tool Profile using the staged
         # gateway. Compose fresh HTTP owners to discard discovery-memory custody.
         f = fixture.FunctionToolGrantHttpTests()
@@ -134,7 +140,7 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
                 self.assertEqual(current_authority["grant_status"], "active")
                 with fault_server(
                     f.f.http,
-                    lambda body, _: reply(body, {"tools": [tool("first"), tool("second")]}),
+                    lambda body, _: reply(body, {"tools": refreshed_tools}),
                 ) as requests:
                     refreshed = client.post(
                         source_path + "/catalog-operations",

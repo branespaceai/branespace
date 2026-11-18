@@ -274,7 +274,16 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         ):
             self.assertTrue(service.inspect(**request).inspection.requirements)
         self.assertGreater(len(observations), 1)
-        self.assertEqual(len({id(value) for value in observations}), len(observations))
+        independent = [value for value in observations if value._refresh_host_changes is None]
+        self.assertGreaterEqual(len(independent), 2)
+        self.assertEqual(len({id(value) for value in independent}), len(independent))
+        # Pure nested host checks share their owner's cut. Callback cuts are
+        # independently acquired and must never borrow that host observation.
+        seen = set()
+        for observation in observations:
+            if id(observation) in seen:
+                self.assertIsNotNone(observation._refresh_host_changes)
+            seen.add(id(observation))
         for observation in observations:
             with self.assertRaises(ValueError):
                 observation.finish()
@@ -307,7 +316,11 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         ):
             self.assertTrue(service.inspect(**request).inspection.requirements)
         self.assertGreaterEqual(len(observations), 2)
-        self.assertEqual(len({id(value) for value in observations}), len(observations))
+        seen = set()
+        for observation in observations:
+            if id(observation) in seen:
+                self.assertIsNotNone(observation._refresh_host_changes)
+            seen.add(id(observation))
         for observation in observations:
             with self.assertRaises(ValueError):
                 observation.finish()

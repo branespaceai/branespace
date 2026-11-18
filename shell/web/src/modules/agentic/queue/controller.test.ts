@@ -116,6 +116,25 @@ describe("Core-owned prompt queue", () => {
     expect(dialog.textContent).toContain("Check the conversation before submitting again");
     expect(ops.enqueue).not.toHaveBeenCalled();
   });
+  it.each([
+    ["routing_catalog_tools_changed", "Tool review needed", "could not be verified against the current tool list"],
+    ["routing_catalog_unavailable", "Tool list unavailable", "could not be prepared or verified"],
+    ["routing_catalog_preparation_expired", "Tool check timed out", "exceeded its time limit"],
+    ["routing_catalog_authorization_required", "Tool permission needed", "permission to refresh"],
+    ["routing_target_authorization_required", "Profile permission needed", "needs permission for this message"],
+    ["routing_target_authorization_unavailable", "Permission check unavailable", "permissions could not be checked"],
+  ])("explains %s without replaying the held prompt", async (reason, label, explanation) => {
+    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason }] });
+    await tick();
+    expect(queue!.panel.textContent).toContain(label);
+    const dialog = await details();
+    expect(dialog.textContent).toContain(explanation);
+    expect(dialog.textContent).toContain("No chat request was sent to that profile");
+    expect(dialog.textContent).toContain("This saved prompt will not run again automatically");
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
+  });
   it("removes completed cards when Core's projection no longer includes them", async () => {
     const { set } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [{ ...item, state: "running" }] });
     await tick(); expect(queue!.panel.textContent).toContain("In progress");

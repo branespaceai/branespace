@@ -54,7 +54,16 @@ class StageTimer:
     """
 
     def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None,
-                 thread_clock=thread_time_ns, process_clock=process_time_ns):
+                 thread_clock=thread_time_ns, process_clock=process_time_ns,
+                 capture_statement_callsites=False, maximum_statement_callsite_frames=64):
+        if type(capture_statement_callsites) is not bool:
+            raise ValueError("Statement callsite capture must be explicitly enabled.")
+        if (type(maximum_statement_callsite_frames) is not int
+                or not 16 <= maximum_statement_callsite_frames <= 256):
+            raise ValueError("Statement callsite depth must be bounded between 16 and 256.")
+        self._capture_statement_callsites = capture_statement_callsites
+        self._maximum_statement_callsite_frames = maximum_statement_callsite_frames
+        self._statement_callsites = Counter()
         self._clock, self._limit = clock, maximum_intervals
         self._thread_clock, self._process_clock = thread_clock, process_clock
         self._cpu_intervals, self._cpu_samples, self._cpu_marks = [], [], {}
@@ -217,6 +226,21 @@ class StageTimer:
                 parents = (*parents, label)
             parents = tuple(dict.fromkeys(parents)) or ("unattributed",)
             stage = parents[-1]
+            acquisition_sites = None
+            if (self._capture_statement_callsites and statement is not None
+                    and label in {"execute", "executemany"}):
+                # Opt-in focused diagnostics only. Ordinary acceptance timing
+                # keeps its original cost and aggregate statement inventory.
+                sites, caller = [], frame.f_back
+                while caller is not None:
+                    module = caller.f_globals.get("__name__", "")
+                    if module.startswith("branespace."):
+                        if len(sites) == self._maximum_statement_callsite_frames:
+                            self._overflow = True
+                            break
+                        sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
+                    caller = caller.f_back
+                acquisition_sites = tuple(sites)
             if statement is not None and (stage, statement) not in self._statement_sites:
                 sites, caller = [], frame.f_back
                 while caller is not None and len(sites) < 8:
@@ -226,7 +250,7 @@ class StageTimer:
                     caller = caller.f_back
                 self._statement_sites[(stage, statement)] = sites
             self._active[identity] = (now, kind, label, stage, statement, thread, parents,
-                                      self._thread_clock())
+                                      self._thread_clock(), acquisition_sites)
             stack.append(identity)
             self._calls[(stage, kind, label)] += 1
 
@@ -256,7 +280,7 @@ class StageTimer:
             current = self._active.pop(identity, None)
             if current is None:
                 return
-            start, kind, label, stage, statement, thread, parents, cpu_start = current
+            start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = current
             cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
             self._stacks[thread].remove(identity)
             if len(self._intervals) >= self._limit:
@@ -271,6 +295,8 @@ class StageTimer:
                     self._thread_statements.append((start, now, thread, stage, statement, label))
                 self._statement_time[(stage, statement)] += now - start
                 self._statements[(stage, statement)] += int(label in {"execute", "executemany"})
+                if acquisition_sites is not None:
+                    self._statement_callsites[(stage, statement, acquisition_sites)] += 1
                 if label in {"execute", "executemany"} and not self._overflow:
                     self._execution_receipts.append((start, stage, statement))
                     self._thread_executions.append((start, thread, stage, statement))
@@ -400,6 +426,11 @@ class StageTimer:
                         statement_ms=round(self._statement_time[(s, d)] / 1e6, 3),
                         rows_fetched=self._statement_rows[(s, d)])
                         for (s, d), n in sorted(self._statements.items())])
+        if self._capture_statement_callsites:
+            result["statement_callsites"] = [
+                dict(stage=stage, statement_sha256=digest, source_sites=sites, executions=count)
+                for (stage, digest, sites), count in sorted(self._statement_callsites.items())
+            ]
         if include_timeline:
             # Explicit live diagnostics can join durable milestones afterwards.
             # Retain only fixed labels, offsets and counts, never arguments/SQL.

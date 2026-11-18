@@ -84,7 +84,7 @@ def selected_route(context, *, attempt_id, session_id, selection, family, conten
 
 def require_routing_admission(context, route):
     if route is None:
-        return
+        return None, None
     target = route.selected_target
     current = context.session.routing_attempts.require_target(
         attempt_id=route.attempt_id,
@@ -98,10 +98,21 @@ def require_routing_admission(context, route):
     )
     if current != route:
         raise RoutingAttemptConflict("routing_target_admission_invalid")
-    parent = _queued_parent(context, route)
+    return bind_routing_queue_input(context, route)
+
+
+def bind_routing_queue_input(context, route):
+    """Return this writer's exact parent after the current routing target check.
+
+    The pair is confined to the caller's accepting writer. Recording the turn,
+    routing receipt and queue link there avoids a later settlement writer; it
+    never supplies authority to another phase or retries a dispatched route.
+    """
+    store, parent = _queued_parent(context, route)
     context.session.intake.require_routed_submission_available(
         route, parent_input=parent, scope=context.scope
     )
+    return store, parent
 
 
 def _queued_parent(context, route):
@@ -113,7 +124,7 @@ def _queued_parent(context, route):
         if routing_digest("pending-input-" + record.input_id) == route.request_key_digest
     )
     if not matches:
-        return None
+        return None, None
     if len(matches) != 1:
         raise RoutingAttemptConflict("routing_queue_parent_invalid")
     (record,) = matches
@@ -127,7 +138,7 @@ def _queued_parent(context, route):
     expected = routing_request(session_id=route.session_id, text_blocks=blocks, **body)
     if routing_digest(expected) != route.request_digest:
         raise RoutingAttemptConflict("routing_queue_parent_invalid")
-    return record
+    return store, record
 
 
 def require_routing_replay(route, turn_id):

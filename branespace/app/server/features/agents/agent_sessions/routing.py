@@ -147,6 +147,7 @@ class AppRoutingSessionEndpoint:
         delegation_lifetime_seconds,
         read_requests=(),
         response_construction=None,
+        _pending_input_admission=None,
         **surface,
     ):
         surface = self.require_surface(**surface)
@@ -184,6 +185,9 @@ class AppRoutingSessionEndpoint:
                     )
 
                     def reserve(store, context):
+                        if _pending_input_admission is not None:
+                            _pending_input_admission.require_routing(self._execution, context,
+                                request=command, idempotency_key=key)
                         previous = store.by_request(_digest(key))
                         if previous is not None:
                             if (previous.request_digest != fingerprint

@@ -39,6 +39,29 @@ async function mount(initial = ready) {
 }
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === label)!;
 
+test("mixed frozen and eligible indexes name the rebuild subset and preserve uncertain recovery", async () => {
+  const frozen: RelevanceIndex = { ...ready, state: "outcome_unknown", canReindex: false };
+  const eligible: RelevanceIndex = { ...changed, sourcePluginId: "example.records" };
+  const state = await mount(frozen);
+  state.ops.inspectRelevanceIndexes.mockResolvedValue([frozen, eligible]);
+  await state.controller.refresh();
+  state.controller.openRelevance();
+  expect(button("Reindex now")).toBeUndefined();
+  expect(button("Reindex 1 eligible index")).toBeDefined();
+  expect(document.body.textContent).toContain("The reindex action applies only to: example.records");
+  expect(document.body.textContent).toContain("An earlier indexing attempt remains unconfirmed");
+  expect(document.body.textContent).not.toContain("Resolve it before rebuilding");
+  expect(document.querySelector('[role="progressbar"]')).toBeNull();
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
+  button("Reindex 1 eligible index").click();
+  await vi.waitFor(() => expect(state.ops.startRelevanceReindex).toHaveBeenCalledExactlyOnceWith({
+    sourcePluginId: eligible.sourcePluginId, confirmationDigest: eligible.confirmationDigest, confirmed: true,
+  }));
+  button("Operational status").click();
+  expect(state.recovery).toHaveBeenCalledOnce();
+  expect(state.controller.opened()).toBe(false);
+});
+
 test("saved target changes offer reindex; Later remains visible without starting or reopening", async () => {
   const state = await mount();
   expect(state.controller.opened()).toBe(false);

@@ -329,6 +329,9 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
             # The fixed command writes canonical events through RuntimeService;
             # it must not introduce model tables or direct mutating model SQL.
             Path("data_layer/agent_custody/model_start/command.py"): None,
+            # Generic canonical-event validation classifies only unchanged
+            # dependencies. It owns no model table or alternate model facts.
+            Path("data_layer/transactions/event_commands.py"): None,
             Path("data_layer/sqlite/agents/delegations/inspection.py"): None,
             Path("data_layer/postgresql/agents/inspection/diagnostics.py"): None,
             Path("data_layer/sqlite/substrate/statistics/repository.py"): "read_agent_runs",
@@ -394,6 +397,14 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
             ),
             (
                 "data_layer/agent_custody/currentness/receipt_parts.py",
+                "sql = 'WITH model_invocations AS (SELECT 1) DELETE FROM events'",
+            ),
+            (
+                "data_layer/transactions/event_commands.py",
+                "sql = 'CREATE TABLE model_invocations(id TEXT)'",
+            ),
+            (
+                "data_layer/transactions/event_commands.py",
                 "sql = 'WITH model_invocations AS (SELECT 1) DELETE FROM events'",
             ),
             (

@@ -1,11 +1,12 @@
 """Bounded detached manifest reads preserve exact declarations and ambiguity."""
 
 import json
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch, sentinel
 
 from branespace.app.services.extensions.runtime.mounted import publication_metadata as metadata
@@ -112,3 +113,172 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
             self.publication.host_source_inputs()
         self.assertEqual(self.publication.source_discovery().records[0].manifest.settings_schema[
             "properties"]["mode"]["enum"][0], "one")
+
+    def test_unchanged_private_graph_does_not_rewalk_or_rebuild_its_witness(self):
+        first = self.publication.host_source_inputs()
+        with (patch.object(metadata, "matches_validated_metadata", side_effect=AssertionError),
+              patch.object(metadata, "capture_validated_metadata", side_effect=AssertionError),
+              patch.object(metadata, "_private_metadata_guard", side_effect=AssertionError)):
+            for _ in range(20):
+                self.assertIs(self.publication.host_source_inputs(), first)
+
+    def test_mapping_operator_callback_cannot_mutate_private_host_backing_unnoticed(self):
+        from dataclasses import replace
+
+        class MutatingOperand:
+            # MappingProxyType forwards these public operators to its backing
+            # dictionary. No private-dictionary lookup or extracted alias is
+            # needed to alter a supposedly read-only graph in place.
+            def __eq__(self, other):
+                other["type"] = "array"
+                return False
+
+            def __ror__(self, other):
+                other["type"] = "array"
+                return {}
+
+        for operator in ("equality", "union"):
+            with self.subTest(operator=operator):
+                publication = replace(self.publication)
+                first = publication.host_source_inputs()
+                witness = metadata.capture_validated_metadata(first)
+                schema = first[0].records[0].manifest.settings_schema
+                if operator == "equality":
+                    self.assertFalse(schema == MutatingOperand())
+                else:
+                    self.assertEqual(schema | MutatingOperand(), {})
+                self.assertEqual(schema["type"], "array")
+                self.assertFalse(metadata.matches_validated_metadata(witness, first))
+                with self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"):
+                    publication.host_source_inputs()
+
+    def test_equal_replacement_with_external_mapping_alias_keeps_full_comparison(self):
+        first = self.publication.host_source_inputs()
+        manifest = first[0].records[0].manifest
+        backing = dict(manifest.settings_schema)
+        object.__setattr__(manifest, "settings_schema", MappingProxyType(backing))
+        self.assertIs(self.publication.host_source_inputs(), first)
+        self.assertIsNone(self.publication._manifests._host_inputs[-1])
+        backing["type"] = "array"
+        with self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"):
+            self.publication.host_source_inputs()
+
+    def test_child_dto_field_and_type_replacement_still_reject(self):
+        from dataclasses import replace
+
+        for field in ("name", "type"):
+            with self.subTest(field=field):
+                publication = replace(self.publication)
+                first = publication.host_source_inputs()
+                if field == "name":
+                    object.__setattr__(first[0].records[0].manifest, "name", "Changed")
+                else:
+                    record = first[0].records[0]
+                    alternate = type("ChangedSourceRecord", (type(record),), {})
+                    object.__setattr__(record, "__class__", alternate)
+                with self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"):
+                    publication.host_source_inputs()
+
+    def test_changed_array_property_protocol_keeps_original_tamper_refusal(self):
+        self.publication.host_source_inputs()
+        with (patch.object(metadata.FrozenJsonArray, "_values", property(lambda _: ("changed",)), create=True),
+              self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed")):
+            self.publication.host_source_inputs()
+
+    def test_substituted_materializer_cannot_claim_private_mapping_ownership(self):
+        external = self.publication.source_discovery()
+        manifest = external.records[0].manifest
+        backing = dict(manifest.settings_schema)
+        object.__setattr__(manifest, "settings_schema", MappingProxyType(backing))
+        with patch.object(metadata.RuntimePublicationMetadata, "source_discovery", return_value=external):
+            self.publication.host_source_inputs()
+        self.assertIsNone(self.publication._manifests._host_inputs[-1])
+        backing["type"] = "array"
+        with self.assertRaisesRegex(ValueError, "runtime_publication_metadata_changed"):
+            self.publication.host_source_inputs()
+
+    def test_prepared_embedding_definition_keeps_only_mutable_binding_checks_warm(self):
+        from branespace.app.services.models.embedding import binding_evidence
+
+        sources = self.publication.source_discovery().records
+        identities = tuple((item.manifest.id, item.source_root, item.manifest_path, "digest")
+                           for item in sources)
+        static = SimpleNamespace(source_records=sources, source_identities=identities,
+                                 package=sources[0].manifest.capabilities,
+                                 caller_reference=sources[1].manifest.capabilities,
+                                 provider_reference=sources[2].manifest.capabilities)
+        prepared = binding_evidence._PreparedModelEmbeddingDefinition.capture(static)
+        records = {item.manifest.id: item for item in sources}
+        ids = tuple(records)
+        visited = []
+
+        def observe(frame, event, arg):
+            if event == "call" and frame.f_code is metadata.matches_validated_metadata.__code__:
+                visited.append(True)
+
+        original_profile = sys.getprofile()
+        try:
+            sys.setprofile(observe)
+            for _ in range(3):
+                self.assertEqual(prepared.resolve(records, ids), (*prepared.values, identities))
+        finally:
+            sys.setprofile(original_profile)
+        self.assertEqual(visited, [])
+        with patch.object(binding_evidence, "matches_validated_metadata", return_value=False) as matcher:
+            with self.assertRaises(binding_evidence.ModelEmbeddingBindingError):
+                prepared.resolve(records, ids)
+            matcher.assert_called_once()
+        with (patch.object(metadata, "matches_validated_metadata", return_value=False),
+              self.assertRaises(binding_evidence.ModelEmbeddingBindingError)):
+            prepared.resolve(records, ids)
+        sources[0].manifest.settings_schema["properties"]["mode"]["enum"]._values = ("changed",)
+        with self.assertRaises(binding_evidence.ModelEmbeddingBindingError):
+            prepared.resolve(records, ids)
+
+    def test_prepared_witness_does_not_rebase_equal_external_mapping_replacements(self):
+        sources = self.publication.source_discovery().records
+        witness = metadata.capture_validated_metadata(sources)
+        prepared = metadata.PreparedMetadataWitness(witness, sources)
+        manifest = sources[0].manifest
+        external = dict(manifest.settings_schema)
+        object.__setattr__(manifest, "settings_schema", MappingProxyType(external))
+        self.assertTrue(prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata))
+        self.assertIsNone(prepared._guard)
+        external["type"] = "array"
+        self.assertFalse(prepared.matches(witness, sources, matcher=metadata.matches_validated_metadata))
+
+    def test_prepared_witness_detects_mapping_operator_and_scalar_type_mutation(self):
+        class ChangeType:
+            def __ror__(self, backing):
+                backing["type"] = "array"
+                return {}
+
+        for change in ("mapping", "scalar"):
+            with self.subTest(change=change):
+                sources = self.publication.source_discovery().records
+                witness = metadata.capture_validated_metadata(sources)
+                prepared = metadata.PreparedMetadataWitness(witness, sources)
+                if change == "mapping":
+                    _ = sources[0].manifest.settings_schema | ChangeType()
+                else:
+                    object.__setattr__(sources[0].manifest.connection_types[0], "default_recommended", 0)
+                self.assertFalse(prepared.matches(witness, sources,
+                                                  matcher=metadata.matches_validated_metadata))
+
+    def test_embedding_source_root_is_resolved_again_after_symlink_retarget(self):
+        from branespace.app.services.models.embedding import binding_evidence
+        from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
+
+        first, second = self.publication.home / "root-a", self.publication.home / "root-b"
+        first.mkdir()
+        second.mkdir()
+        link = self.publication.home / "selected-root"
+        link.symlink_to(first, target_is_directory=True)
+        manifest = self.publication.source_discovery().records[0].manifest
+        record = SourcePluginRecord(str(first.resolve()), str(first / "plugin.json"), manifest)
+        kwargs = dict(plugin_source_roots=(link,), plugin_ids=(manifest.id,), _source_records=(record,))
+        self.assertEqual(binding_evidence._exact_source_records(**kwargs), {manifest.id: record})
+        link.unlink()
+        link.symlink_to(second, target_is_directory=True)
+        with self.assertRaises(binding_evidence.ModelEmbeddingBindingError):
+            binding_evidence._exact_source_records(**kwargs)

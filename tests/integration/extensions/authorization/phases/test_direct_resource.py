@@ -260,6 +260,26 @@ class SQLiteDirectResourceTests(
             self.resource_risk_class = "medium"
         selection_fixture.SelectionFixture.sqlite_setup(self)
 
+    def test_prompt_ceremony_eliminates_repeated_sql_and_rechecks_local_graph_changes(self):
+        from .resource_retention import verify_prompt_ceremony_reuse
+
+        verify_prompt_ceremony_reuse(self)
+
+    def test_prompt_ceremony_rechecks_foreign_graph_changes(self):
+        from .resource_retention import verify_prompt_ceremony_reuse
+
+        verify_prompt_ceremony_reuse(self, foreign=True)
+
+    def test_foreign_graph_write_between_probe_and_resource_guard_is_rejected(self):
+        from .resource_retention import verify_foreign_write_before_resource_guard
+
+        verify_foreign_write_before_resource_guard(self)
+
+    def test_prompt_ceremony_substituted_validator_forces_fresh_replay(self):
+        from .resource_retention import verify_prompt_ceremony_reuse
+
+        verify_prompt_ceremony_reuse(self, substituted=True)
+
     def test_public_journal_signatures_use_native_fences_without_private_arguments(self):
         from branespace.data_layer.authorization_journal.resource.direct_invocations import (
             DirectResourceInvocationJournal,
@@ -469,6 +489,48 @@ class OracleDirectResourceTests(
 ):
     replacement_begin = "SET TRANSACTION READ WRITE"
     savepoint_release = None
+
+    def test_cold_resource_final_statement_keeps_exact_default_selector_bind(self):
+        import hashlib
+        import sys
+
+        from branespace.data_layer.oracle.database.statements import rows
+
+        from .closed_resource_reads import request_for
+
+        with self.ready_resource() as (authorization, _vault):
+            publication = self.runtime._publication_metadata
+            provider, request = publication.storage_provider, request_for(self)
+            seen = []
+            code = rows.__code__
+
+            def observe(_code, _offset):
+                values = sys._getframe(1).f_locals
+                if "resource_default.type_key=:resource_connection_type" in values["statement"]:
+                    seen.append(values["parameters"].get("resource_connection_type"))
+
+            monitoring, event = sys.monitoring, sys.monitoring.events.PY_START
+            for tool_id in range(6):
+                try:
+                    monitoring.use_tool_id(tool_id, "branespace.oracle_resource_default_bind")
+                except ValueError:
+                    continue
+                break
+            else:
+                self.fail("No monitoring tool slot is available for resource bind observation")
+            try:
+                monitoring.register_callback(tool_id, event, observe)
+                monitoring.set_local_events(tool_id, code, event)
+                with provider.oauth_resource_session(expected_history=publication.history) as owner:
+                    self.assertIsNone(owner._reader)
+                    facts = owner.read_current(request)
+                    self.assertEqual(facts.current.authorization_id, authorization.authorization_id)
+                self.assertEqual(seen, [hashlib.sha256(request.connection_type_id.encode()).digest()])
+                self.assertEqual(self.active_storage_leases(provider), 0)
+            finally:
+                monitoring.set_local_events(tool_id, code, 0)
+                monitoring.register_callback(tool_id, event, None)
+                monitoring.free_tool_id(tool_id)
 
     @staticmethod
     def transaction_control_errors():

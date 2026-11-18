@@ -6,6 +6,7 @@ type Lane = Parameters<RelatedReadStatusOutlet["update"]>[0];
 type Observation = NonNullable<Parameters<RelatedReadStatusOutlet["update"]>[1]>;
 const LABELS: Record<Lane, string> = {
   conversations: "Related conversations", records: "Related records", view: "Related-item view",
+  indexing: "Related-item indexing", indexes: "Indexes",
 };
 let nextId = 0;
 
@@ -14,7 +15,7 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
   readonly fallback = document.createElement("div");
   readonly button = document.createElement("button");
   readonly #observations = new Map<Lane, { value: Observation; visible: boolean; timer?: number }>();
-  readonly #rows = new Map<Lane, { root: HTMLElement; message: HTMLElement; retry: HTMLButtonElement }>();
+  readonly #rows = new Map<Lane, { root: HTMLElement; message: HTMLElement; retry: HTMLButtonElement; actions: HTMLElement }>();
   readonly #dialog = createDialogController({ id: `related-read-status-${++nextId}`, title: "Related items",
     description: "Related-item checks do not prevent you from continuing the conversation.", size: "small",
     onCloseAutoFocus: () => {
@@ -60,6 +61,9 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
     if (observation === undefined) {
       window.clearTimeout(previous?.timer);
       this.#observations.delete(lane);
+    } else if (lane === "indexing" || lane === "indexes") {
+      window.clearTimeout(previous?.timer);
+      this.#observations.set(lane, { value: observation, visible: true });
     } else if (previous?.visible) {
       previous.value = observation;
     } else if (observation.refreshing) {
@@ -86,7 +90,11 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
       const focused = document.activeElement === this.button;
       destination.append(this.button);
       this.render();
-      if (focused) this.button.focus({ preventScroll: true });
+      if (focused) {
+        const target = this.button.hidden ? this.fallbackFocus?.() : this.button;
+        if (target?.isConnected && !target.closest("[hidden], [inert], [aria-hidden='true']"))
+          target.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -106,9 +114,13 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
 
   private render(): void {
     const visible = [...this.#observations].filter(([, value]) => value.visible);
-    this.button.hidden = visible.length === 0;
+    const indexingOnly = visible.every(([lane]) => lane === "indexing" || lane === "indexes");
+    // Index maintenance belongs to the semantic toolbar and System settings.
+    // It cannot create a fallback control beside the conversation composer.
+    this.button.hidden = visible.length === 0 || indexingOnly && this.button.parentElement === this.fallback;
     this.fallback.hidden = !this.visibleInFallback;
     const label = visible.length === 0 ? "Related-item check details" :
+      indexingOnly ? "Indexing details" :
       visible.length === 1 ? `${LABELS[visible[0]![0]]} unavailable` : "Related items incomplete";
     this.button.setAttribute("aria-label", label);
     setUiTooltip(this.button, label);
@@ -122,7 +134,10 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
       let row = this.#rows.get(lane);
       if (!row) {
         const root = document.createElement("section"), heading = document.createElement("strong");
-        const message = document.createElement("p"), retry = document.createElement("button");
+        const message = document.createElement("p"), retry = document.createElement("button"), actions = document.createElement("div");
+        actions.addEventListener("click", event => {
+          if (event.target instanceof Element && event.target.closest("button")) this.dismiss();
+        }, { capture: true });
         heading.textContent = LABELS[lane];
         retry.type = "button";
         retry.className = "br-button";
@@ -132,9 +147,9 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
           if (!current?.visible || current.value.refreshing || !current.value.retry) return;
           current.value.retry();
         });
-        root.append(heading, message, retry);
+        root.append(heading, message, retry, actions);
         this.#dialog.body.append(root);
-        row = { root, message, retry };
+        row = { root, message, retry, actions };
         this.#rows.set(lane, row);
       }
       row.root.hidden = false;
@@ -142,6 +157,14 @@ export class RelatedReadStatus implements RelatedReadStatusOutlet {
       row.retry.textContent = observation.value.refreshing ? "Checking…" : `Refresh ${LABELS[lane].toLowerCase()}`;
       row.retry.disabled = observation.value.refreshing || observation.value.retry === undefined;
       row.retry.hidden = observation.value.retry === undefined;
+      // The all-owner review already includes the narrow relevance review.
+      const actions = (observation.value.actions ?? []).filter(action =>
+        !(lane === "indexing" && visible.some(([key]) => key === "indexes") &&
+          action.classList.contains("spatial-indexing-setup")));
+      for (const child of [...row.actions.children]) if (!actions.includes(child as HTMLButtonElement)) child.remove();
+      actions.forEach((action, index) => {
+        if (row!.actions.children[index] !== action) row!.actions.insertBefore(action, row!.actions.children[index] ?? null);
+      });
     }
     this.changed();
     if (this.button.hidden && document.activeElement === this.button) {

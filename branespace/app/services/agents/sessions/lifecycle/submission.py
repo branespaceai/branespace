@@ -727,6 +727,14 @@ def _submit_turn(
                         "this session has an active routing submission."
                     ) from error
 
+                queue_store = queue_record = None
+                if routing_attempt is not None:
+                    from branespace.app.services.agents.routing.storage import (
+                        bind_routing_queue_input,
+                    )
+
+                    queue_store, queue_record = bind_routing_queue_input(context, routing_attempt)
+
                 require_attachments(service, context, normalized_attachments)
 
                 # Publish under the same writer fence as content deletion.
@@ -788,6 +796,8 @@ def _submit_turn(
                         turn_id=record.turn_id,
                         scope=transaction_scope,
                     )
+                if queue_store is not None:
+                    queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
                 if function_tools:
                     record = claim_turn_in_current_transaction(
                         transaction_scope=transaction_scope,

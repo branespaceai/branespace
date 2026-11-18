@@ -214,6 +214,8 @@ class OraclePendingInputContractTests(PersonalPendingContract, SelectedOracleFix
 
 
 class OracleCatalogJournalContractTests(SelectedCatalogJournalContract, SelectedOracleFixture):
+    expected_commit_cleanup_error = "Oracle storage cleanup is unconfirmed."
+
     def setUp(self):
         super().setUp()
         del self.binding

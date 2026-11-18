@@ -75,6 +75,11 @@ def write_graph_fixture(storage, sql, values):
 
 
 def graph_acquisitions(meter, window, source, function):
+    """Count the named SQL producer; callers must not select its memo wrapper.
+
+    Native witness queries beneath a wrapper are separate statement families.
+    They remain in meter.calls and in every full timer/acceptance SQL total.
+    """
     return sum(call["window"] == window and call["method"] == "execute"
                and not call["driver_internal"] and any(
                    source in site and site.endswith(":" + function) for site in call["sites"]
@@ -280,9 +285,15 @@ class SelectionAcquisitionContract:
                     self.assertEqual(graph_acquisitions(
                         meter, str(index), "/graph_sets/selections.py:", "read_selection_snapshot",
                     ), 1)
-            with (patch.object(storage, "remote_client_selections", object()),
-                  self.assertRaises(TransactionScopeError)):
-                read()
+            nested = type(store)(storage._connection, transactions=storage.transactions)
+            self.assertEqual(nested.get(identity), expected)
+            for replacement in (object(), nested):
+                with patch.object(storage, "remote_client_selections", replacement):
+                    with self.assertRaises(TransactionScopeError):
+                        read()
+                    if replacement is nested:
+                        with self.assertRaises(TransactionScopeError):
+                            nested.get(identity)
             with patch.object(store._events, "get_event", return_value=None) as custom:
                 with self.assertRaises(ValueError):
                     read()
@@ -741,6 +752,7 @@ class SQLiteClientSelectionTests(SelectedClientSelectionContract, unittest.TestC
 class PostgreSQLClientSelectionTests(SelectedClientSelectionContract, unittest.TestCase):
     dialect = "postgresql"
     setUp = inbox.PostgreSQLInboxTests.setUp
+
     reopen = inbox.PostgreSQLInboxTests.reopen
 
     def test_real_option_save_clear_and_reopen_preserve_intent_without_network(self):

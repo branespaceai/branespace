@@ -3,6 +3,9 @@
 from threading import get_ident
 
 from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
@@ -229,3 +232,6 @@ class MySQLStructuredContentStore:
 _SCALAR_READ = MySQLStructuredContentStore.read
 
 _BATCH_READ = MySQLStructuredContentStore.read_batch
+
+
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())

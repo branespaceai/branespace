@@ -345,6 +345,7 @@ class OracleConversationSession:
             events=self.events,
             transactions=self.transactions,
             dialect="oracle",
+            write_program=_MODEL_SETTLEMENT,
         )
         self.memory_authorizations = OracleMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
         self.artifact_approvals = OracleComputerArtifactApprovalStore(
@@ -772,7 +773,8 @@ class OracleConversationSession:
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="oracle")
+        return apply_model_move(self, command, scope=scope, dialect="oracle",
+                                write_program=_MODEL_SETTLEMENT)
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -793,6 +795,13 @@ class OracleConversationSession:
         from branespace.data_layer.transactions.observations import observe_prompt_reads
 
         return observe_prompt_reads(self, dialect="oracle", dependency=dependency)
+
+    def _observe_prompt_read_set(self, dependencies):
+        from branespace.data_layer.transactions.observations import observe_prompt_read_set
+
+        return observe_prompt_read_set(
+            self, dialect="oracle", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+        )
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads
@@ -872,6 +881,10 @@ class OracleConversationSession:
         return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
 
 
+_PROMPT_READ_OBSERVER = OracleConversationSession.observe_prompt_reads
+_PROMPT_READ_SET_OBSERVER = OracleConversationSession._observe_prompt_read_set
+
+
 _INVOCATION_GRAPH = InvocationGraphAdapter(
     "oracle",
     OracleFunctionToolTurnStore,
@@ -894,6 +907,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     OracleEventStore,
     OracleFunctionToolTurnStore,
     relation_class=OracleRelationStore,
+    profile_class=OracleSequentialAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

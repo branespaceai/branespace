@@ -92,6 +92,63 @@ def sample_counts(sample):
     )
 
 
+def statement_executions(snapshot, *, stage=None, source_sites=()):
+    """Count real SQL matching every explicit caller, ignoring line numbers.
+
+    Focused tests opt into StageTimer(capture_statement_callsites=True). A
+    shared executor alone is not a semantic family: select its acquisition
+    caller too. No inferred ownership or first-frame attribution is used.
+    """
+    if "statement_callsites" not in snapshot:
+        raise AssertionError("Real statement callsites were not captured.")
+    if (stage is not None and type(stage) is not str
+            or type(source_sites) is not tuple
+            or any(type(site) is not str or site.count(":") != 1 for site in source_sites)):
+        raise ValueError("Select a stage and/or module:function source sites.")
+    required = set(source_sites)
+    return sum(
+        row["executions"] for row in snapshot["statement_callsites"]
+        if (stage is None or row["stage"] == stage)
+        and required <= {site.rsplit(":", 1)[0] for site in row["source_sites"]}
+    )
+
+
+def require_diagnostic_counts(sample, scenario):
+    """Reject one complete queued sample; this is never median acceptance.
+
+    Use the unchanged count ceilings to stop a bad candidate before the full
+    matrix. Wall time is returned for investigation, not judged from one run.
+    """
+    if (scenario not in SCENARIOS or sample.get("scenario") != scenario
+            or sample.get("state") != "completed"
+            or sample.get("timer_mode") != "full"
+            or sample.get("entrypoint") != "asgi_queued_submission"):
+        raise AssertionError("Diagnostic counts require one completed full queued sample.")
+    markers = sample["timer"]["timeline"]["markers_ns"]
+    if not {"send_preparation_started", "request_received", "provider_request_sent",
+            "turn_completed", "final_answer"} <= markers.keys():
+        raise AssertionError("Diagnostic counts require Send preparation through final answer.")
+    counts = sample_counts(sample)
+    failures = []
+    for key in ("executions", "before_send_executions", "rows", "events"):
+        if counts[key] > SCENARIOS[scenario][key]:
+            failures.append(f"{key}: {counts[key]} > {SCENARIOS[scenario][key]}")
+    for stage, count in sorted(counts["stages"].items()):
+        if count > STAGE_EXECUTIONS.get(stage, 0):
+            failures.append(f"stage {stage}: {count} > {STAGE_EXECUTIONS.get(stage, 0)}")
+    if scenario == "routed_mcp" and counts["history_builds_before_send"] > 3:
+        failures.append(f"history_builds_before_send: {counts['history_builds_before_send']} > 3")
+    plans = sample.get("query_plans")
+    if plans is None or any(
+        plan.get("growing_table_scans") or plan.get("error") or plan.get("unverified")
+        for plan in plans
+    ):
+        failures.append("growing-table scans or unverified plans")
+    if failures:
+        raise AssertionError("Diagnostic rejection (not acceptance): " + "; ".join(failures))
+    return counts
+
+
 def require_scenario_budget(samples, scenario, *, scale="small"):
     if scenario not in SCENARIOS or len(samples) != 3:
         raise AssertionError("Budget verification requires one known scenario and three samples.")

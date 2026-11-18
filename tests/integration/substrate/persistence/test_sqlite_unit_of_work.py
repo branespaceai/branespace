@@ -160,6 +160,30 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
         )
         self.assertFalse(self.connection.in_transaction)
 
+    def test_initial_read_proof_refuses_callback_dml_including_savepoint_rollback(self):
+        from branespace.data_layer.transactions.observations import observe_closed_prompt_reads
+
+        for rollback in (False, True):
+            reached_proof = []
+            def acquire(scope, rollback=rollback, reached_proof=reached_proof):
+                self.assertIsNone(scope)
+                self.assertIsNotNone(self.transactions._read_acquisition)
+                if rollback:
+                    self.connection.execute("SAVEPOINT callback")
+                self.connection.execute("UPDATE witness SET value=9 WHERE label='callback'")
+                if rollback:
+                    self.connection.execute("ROLLBACK TO callback")
+                reached_proof.append(True)
+                observe_closed_prompt_reads(self.session, dialect="sqlite",
+                    observation=self.observation, clock=0, dependency="authorization")
+                return self.observation, "must not escape"
+            with (self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
+                  sqlite_observation_phase(self.session, acquire, None)):
+                self.fail("Callback mutation released an acquisition.")
+            self.assertEqual(reached_proof, [True])
+            self.assertIsNone(self.transactions._read_acquisition)
+            self.assertEqual(self.connection.execute("SELECT value FROM witness").fetchone()[0], 0)
+
 
 class SQLiteTransactionIdentityTests(unittest.TestCase):
     def test_generic_snapshot_replacement_reads_fresh_and_preserves_caller_callbacks(self):

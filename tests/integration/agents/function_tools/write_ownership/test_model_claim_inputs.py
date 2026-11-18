@@ -2,6 +2,7 @@
 
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +16,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionCommittedCleanupError,
     TransactionScopeError,
+)
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
 )
 from tests.integration.models.context.test_agent_runtime import AgentContextRuntimeTests
 
@@ -43,6 +47,52 @@ class ModelClaimInputTests(AgentContextRuntimeTests):
             self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
         self.owner_probe = {"claim_calls": calls}
         self.assertEqual(calls, ["__init__", "retire", "__init__", "retire"])
+
+    def test_real_claim_reads_prefix_and_both_policies_in_one_data_statement(self):
+        custody = self.consume()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with meter.enabled(), meter.measure("model_claim"):
+            result = execute_function_tool_cli_turn(custody)
+        self.assertEqual(result.state.value, "completed")
+        self.assertEqual(len(self.source.requests()), 1)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        statements = [call for call in report["calls"]
+                      if call["method"] == "execute" and not call["driver_internal"]
+                      and any("/model_start/facts.py:" in site for site in call["sites"])]
+        data = [call for call in statements
+                if any("/model_start/rowsets.py:" in site for site in call["sites"])]
+        self.assertEqual(len(data), 1)
+        # Admission/exit witnesses stay separate. No old prefix, parent or
+        # policy acquisition remains inside the fixed claim's data read.
+        for call in statements:
+            self.assertFalse(any("/graph_sets/run_policy.py:" in site
+                                 or "acquire_model_prefix" in site for site in call["sites"]))
+
+    def test_substituted_current_policy_reader_keeps_ordinary_claim_dispatch(self):
+        custody = self.consume()
+        writer, called = RunStorage.model_start_writer, []
+
+        @contextmanager
+        def substituted(storage):
+            with writer(storage) as phase:
+                policy = phase.session.agent_run_policy
+                with patch.object(policy, "inspect", wraps=policy.inspect) as reader:
+                    yield phase
+                called.append(reader.call_count)
+
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (patch.object(RunStorage, "model_start_writer", substituted),
+              meter.enabled(), meter.measure("ordinary_claim")):
+            result = execute_function_tool_cli_turn(custody)
+        self.assertEqual(result.state.value, "completed")
+        self.assertEqual(len(called), 1)
+        self.assertGreater(called[0], 0)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertFalse(any(call["method"] == "execute"
+                            and any("/model_start/rowsets.py:" in site for site in call["sites"])
+                            for call in report["calls"]))
 
     def test_two_model_rounds_keep_complete_tool_prefix_and_steering(self):
         with self.claim_calls() as calls:

@@ -8,11 +8,12 @@ Neither authority decisions nor database/transaction objects enter this owner.
 
 from collections import OrderedDict
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from functools import wraps
+from sys import getsizeof
 from threading import Lock, get_ident
+from types import MappingProxyType
 
-from branespace.data_layer.transactions.observations import detached, retained_size
 from branespace.data_layer.transactions.schema_current import SchemaManifest
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSnapshot,
@@ -24,6 +25,15 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )
 from branespace.kernel.domain.substrate.events import Event, EventValidationError, require_non_empty
+from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    ValueDetachmentError as UnretainedObservation,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    detached_value as detached,
+)
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -650,3 +660,126 @@ def retain_session_facts(dialect, *, owner_attribute="connection_owner",
                         scope.publish()
         return retained
     return decorate
+
+
+def retained_size(value, seen=None):
+    if seen is None:
+        seen = set()
+    if id(value) in seen or isinstance(value, type):
+        return 0
+    seen.add(id(value))
+    size = getsizeof(value)
+    if type(value) in (dict, MappingProxyType):
+        if type(value) is MappingProxyType:
+            size += getsizeof(dict(value))
+        children = tuple(value.keys()) + tuple(value.values())
+    elif type(value) is FrozenJsonArray:
+        size += getsizeof(value.__dict__) + getsizeof(value._values)
+        children = tuple(value)
+    elif type(value) in (tuple, list, frozenset):
+        children = value
+    elif is_dataclass(value) and not isinstance(value, type):
+        size += getsizeof(value.__dict__) if hasattr(value, "__dict__") else 0
+        children = tuple(getattr(value, field.name) for field in fields(value))
+    else:
+        children = ()
+    return size + sum(retained_size(item, seen) for item in children)
+
+
+class TransactionObservations:
+    def __init__(self, witness):
+        self._witness = witness
+        self.clear()
+
+    def clear(self):
+        self._token = None
+        self._values = {}
+        self._bytes = 0
+        self._disabled = False
+
+    def invalidate(self):
+        self.clear()
+        self._disabled = True
+
+    def read(self, key, read, *, related=None):
+        try:
+            return self._read(key, read, related=related)
+        except BaseException:
+            self.invalidate()
+            raise
+
+    def read_many(self, keys, read):
+        """Acquire only missing raw records under this same complete witness."""
+        try:
+            if self._disabled:
+                return read(keys)
+            token = self._witness()
+            if token is None:
+                self.invalidate()
+                return read(keys)
+            token = get_ident(), token
+            if token != self._token:
+                self.clear()
+                self._token = token
+            missing = tuple(key for key in keys if key not in self._values)
+            if not missing:
+                return tuple(detached(self._values[key]) for key in keys)
+            acquired = read(missing)
+            if type(acquired) is not tuple or len(acquired) != len(missing):
+                raise ValueError("Observed record set must match its complete selectors.")
+            if token != (get_ident(), self._witness()):
+                # Never combine retained records from one cut with newly read
+                # records from another. The ordinary complete acquisition owns
+                # all selectors after loss of the optional reuse proof.
+                self.invalidate()
+                return read(keys)
+            values = dict(zip(missing, acquired, strict=True))
+            result = tuple(values[key] if key in values else detached(self._values[key]) for key in keys)
+            for key, value in values.items():
+                self._retain(key, value)
+            return result
+        except BaseException:
+            self.invalidate()
+            raise
+
+    def _retain(self, key, value):
+        if len(self._values) >= 64 or key in self._values:
+            return
+        try:
+            size = retained_size(value)
+            if self._bytes + size <= 16 * 1024 * 1024:
+                self._values[key] = detached(value)
+                self._bytes += size
+        except UnretainedObservation:
+            pass
+
+    def _read(self, key, read, *, related=None):
+        if self._disabled:
+            return read()
+        token = self._witness()
+        if token is None:
+            self.invalidate()
+            return read()
+        token = (get_ident(), token)
+        if token != self._token:
+            self.clear()
+            self._token = token
+        if key in self._values:
+            return detached(self._values[key])
+        try:
+            value = read()
+            # The same witness covers set acquisition and its fixed derivation
+            # into individual records; publishing each item must not perform
+            # another native proof round trip.
+            additional = {} if related is None else related(value)
+            if type(additional) is not dict or key in additional:
+                raise ValueError("Related observations must have distinct keys.")
+        except BaseException:
+            self.invalidate()
+            raise
+        if token != (get_ident(), self._witness()):
+            self.invalidate()
+            return value
+        for selected, record in ((key, value), *additional.items()):
+            self._retain(selected, record)
+        return value

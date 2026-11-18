@@ -69,7 +69,7 @@ class RemoteChannelCatalogPreflightAdrTests(unittest.TestCase):
             "never automatically retried",
             "Route/Profile currentness and stop/cancellation",
             "cannot extend an operation's lifetime",
-            "complete, exactly equivalent canonical observation",
+            "complete canonical observation equivalent for every selected definition",
             "fixed 300,000-millisecond observation interval",
             "permanent mismatch quarantine including change-back",
             "an admitted Run retains its pinned witness and original approved Run deadline",
@@ -103,3 +103,11 @@ class RemoteChannelCatalogPreflightAdrTests(unittest.TestCase):
         self.assertIn(
             "2026-09-30 catalog-lifetime amendment", (ADR_DIRECTORY / "README.md").read_text()
         )
+
+    def test_selected_equivalence_is_reciprocal_without_new_remote_authority(self):
+        self.assertIn("2026-11-16", markdown_section(self.channel, "Status"))
+        self.assertIn("owner-approved with ADR-170", markdown_section(self.agent, "Status"))
+        self.assertIn("exactly equivalent selected definitions", self.channel)
+        self.assertIn("changed selected definition or local-command", self.channel)
+        self.assertIn("unrelated catalog changes grant nothing and legacy conflicts stay blocked",
+                      (ADR_DIRECTORY / "README.md").read_text())

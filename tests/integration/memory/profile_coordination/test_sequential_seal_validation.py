@@ -35,6 +35,9 @@ from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeP
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryProfileCoordination,
+)
 from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
     _MemoryProfileCoordinationCurrentnessPhase,
 )
@@ -136,6 +139,62 @@ class SequentialMemorySealValidationTests(unittest.TestCase):
             )
             with self.assertRaises(RuntimeError):
                 recall._revalidate_agent_execution_pair(observe)
+
+    def test_pair_capture_retains_full_recheck_for_substituted_pair_validator(self):
+        with self.arranged() as (fixture, _):
+            proof = fixture.memory_owners.currentness
+            recall, observe = proof._recall_owner, proof._observe_owner
+            original = _PreparedMemoryProfileCoordination._revalidate_agent_execution_pair
+            calls = []
+
+            def changed(owner, counterpart, **kwargs):
+                calls.append(owner)
+                original(owner, counterpart, **kwargs)
+                if len(calls) == 1:
+                    disable_plugin(
+                        home=proof._app_home, plugin_source_roots=proof._source_roots,
+                        plugin_id=proof._recall_plan.participants[0].provider_activation.plugin_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+
+            with (
+                patch.object(_PreparedMemoryProfileCoordination, "_revalidate_agent_execution_pair", changed),
+                self.assertRaises(RuntimeError),
+            ):
+                recall._capture_profile_pair_currentness_seal(counterpart=observe)
+            self.assertEqual(calls, [recall, recall])
+
+    def test_pair_capture_rechecks_mutation_after_final_nested_snapshot(self):
+        with self.arranged() as (fixture, lanes):
+            proof = fixture.memory_owners.currentness
+            recall, observe = proof._recall_owner, proof._observe_owner
+            name = _OWNER + "__revalidate_snapshot"
+            original = getattr(_PreparedMemoryProfileCoordination, name)
+            custody = lanes[0]["capsule"]._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody[0]
+            handler = custody.admission.provider_currentness._evidence.handler
+            # The final plan is an inert, detached custody token. Currentness
+            # consumes the live provider evidence, so mutate that exact input.
+            self.assertIsNot(handler, lanes[0]["plan"].participants[0].handler)
+            original_handler = object.__getattribute__(handler, "handler")
+            calls = []
+
+            def changed(owner, **kwargs):
+                calls.append(owner)
+                original(owner, **kwargs)
+                if len(calls) == 4:
+                    # The first complete pair check has finished its final
+                    # lane validation. Only the next full pair sees this drift.
+                    object.__setattr__(handler, "handler", lambda _request, _context: None)
+
+            try:
+                with (
+                    patch.object(_PreparedMemoryProfileCoordination, name, changed),
+                    self.assertRaises(RuntimeError),
+                ):
+                    recall._capture_profile_pair_currentness_seal(counterpart=observe)
+            finally:
+                object.__setattr__(handler, "handler", original_handler)
+            self.assertGreaterEqual(len(calls), 5)
 
     def test_failed_pair_observation_closes_it_and_retires_both_owners(self):
         with self.arranged() as (fixture, _):

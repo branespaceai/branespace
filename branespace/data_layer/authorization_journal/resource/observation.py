@@ -14,7 +14,11 @@ from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_re
     AuthorizationCurrentFacts,
 )
 from branespace.data_layer.authorization_journal.phase import activation
-from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader, _pins
+from branespace.data_layer.authorization_journal.phase.acquisition import (
+    RefreshPhaseReader,
+    _ClosureChanged,
+    _pins,
+)
 from branespace.data_layer.authorization_journal.phase.components import require_components
 from branespace.data_layer.authorization_journal.source.input_query import (
     binding_input_query_parts,
@@ -25,7 +29,7 @@ from branespace.data_layer.authorization_journal.source.inputs import (
     decode_current_input_records,
 )
 from branespace.data_layer.transactions.observations import UnretainedObservation, retained_size
-from branespace.data_layer.transactions.phase import DeferredStorageSession, fixed_read_boundary
+from branespace.data_layer.transactions.phase import DeferredStorageSession
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantRecord,
@@ -50,7 +54,7 @@ from .permissions import decode_records as decode_permissions
 from .permissions import query_parts as permission_parts
 from .projection_query import before_append_parts, decode_before_append
 from .resource_custody import OAuthResourceUseUnavailable, require_resource_state
-from .retention import MAX_RETAINED_BYTES, admission, copy_facts
+from .retention import MAX_RETAINED_BYTES, admission, authorization_proof
 
 _FACTORY = object()
 _ISSUED_FACTS = WeakValueDictionary()
@@ -180,7 +184,7 @@ def _roots(current):
 class ResourcePhaseReader:
     """Acquire one current resource closure with one bounded raw-fact retention slot."""
 
-    __slots__ = ("_reader", "_selectors", "_thread", "_decoder", "_closed", "_retained", "_pending")
+    __slots__ = ("_reader", "_selectors", "_thread", "_decoder", "_closed", "_retained", "_pending", "_untrack")
 
     def __init__(self, session, components):
         require_components(components)
@@ -188,7 +192,7 @@ class ResourcePhaseReader:
         self._selectors = None
         self._thread = get_ident()
         self._decoder, self._closed = CeremonyDecodeMemo(), False
-        self._retained = self._pending = None
+        self._retained = self._pending = self._untrack = None
 
     def _require(self, storage):
         if self._closed or self._thread != get_ident() or _pins(storage) != self._reader._pins:
@@ -206,13 +210,24 @@ class ResourcePhaseReader:
         if components.mutation_witness is not None:
             witness = components.mutation_witness(storage._connection, storage.transactions)
         try:
-            return self._acquire(storage,
-                connection_type_id=connection_type_id, invocation_id=invocation_id,
-                caller_plugin_id=caller_plugin_id, capability_name=capability_name,
-                plugin_ids=plugin_ids, runtime_cursor=runtime_cursor, cursor=cursor,
-                clock_eligible=components.mutation_witness is None or witness is not None,
-                projection=_projection,
-            )
+            try:
+                return self._acquire(storage,
+                    connection_type_id=connection_type_id, invocation_id=invocation_id,
+                    caller_plugin_id=caller_plugin_id, capability_name=capability_name,
+                    plugin_ids=plugin_ids, runtime_cursor=runtime_cursor, cursor=cursor,
+                    clock_eligible=components.mutation_witness is None or witness is not None,
+                    projection=_projection,
+                )
+            except _ClosureChanged:
+                # A stale candidate is discarded; this only repeats a pure
+                # read, never an invocation or a possibly completed effect.
+                self._retained = self._pending = None
+                return self._acquire(storage, connection_type_id=connection_type_id,
+                    invocation_id=invocation_id, caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name, plugin_ids=plugin_ids,
+                    runtime_cursor=runtime_cursor, cursor=cursor,
+                    clock_eligible=components.mutation_witness is None or witness is not None,
+                    projection=_projection)
         finally:
             if witness is not None:
                 components.mutation_require_witness(
@@ -244,7 +259,15 @@ class ResourcePhaseReader:
         request = connection_type_id, invocation_id, caller_plugin_id, capability_name
         if any(type(value) is not str for value in (*request, *plugin_ids)):
             raise AuthorizationCeremonyUnavailable
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+            ordinary_decoders,
+        )
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            native_access_current,
+        )
+
         components = self._reader._components
+        clock_eligible = clock_eligible and ordinary_decoders() and native_access_current()
         self._pending = None
         if not clock_eligible:
             self._retained = None
@@ -259,27 +282,18 @@ class ResourcePhaseReader:
             if components.mutation_revision is None
             else components.mutation_revision(storage._connection, storage.transactions)
         )
-        key = None if revision is None else (request, plugin_ids, runtime_cursor, revision)
+        key, closure, selected_proof = None, None, None
         retained = self._retained
-        observed = None
-        if checkpoint and retained is not None:
-            observed, revision = admission(
-                self._reader, storage, runtime_cursor, committed_change=True
-            )
-            key = request, plugin_ids, runtime_cursor, revision
-        if key is not None and retained is not None and key == retained[0]:
-            if observed is None:
+        if retained is not None:
+            if checkpoint:
+                observed, revision = admission(self._reader, storage, runtime_cursor, committed_change=True)
+            else:
                 observed = admission(self._reader, storage, runtime_cursor)
-            # Exact head equality also proves the independent exit's supplied
-            # entry cursor. A mismatched cursor takes the full existing proof.
-            if observed == retained[1].storage_observation and (
-                cursor is None or cursor == observed.cursor
-            ):
-                facts = copy_facts(retained[1], observed)
-                self._require(storage)
-                _ISSUED_FACTS[id(facts)] = facts
-                self._pending = key, ref(facts), retained[1]
-                return observed, facts
+            selected_proof = authorization_proof(self._reader, storage, observed, revision)
+            if selected_proof is not None:
+                key = request, plugin_ids, runtime_cursor, selected_proof
+                if key == retained[0]:
+                    closure = retained[1]
         self._retained = None
         access = components.access(storage._connection)
         default_part = default_parts(connection_type_id, bind=access.bind, dialect=access.dialect)
@@ -296,7 +310,7 @@ class ResourcePhaseReader:
             # The ceremony's default locator already binds this parameter. The
             # staged native profiles bind it separately for their final query.
             initial_default = (
-                default_part if access.dialect in ("mysql", "sqlserver")
+                default_part if access.dialect in ("mysql", "oracle", "sqlserver")
                 else (*default_part[:4], {})
             )
             observed, rows, events, graph, grouped, _ = self._reader._read(
@@ -312,9 +326,9 @@ class ResourcePhaseReader:
                     *((before_append_parts(invocation_id, None,
                         bind=access.bind, dialect=access.dialect),) if projection else ()),
                 ),
-                cursor=cursor, clob_parameters=clob_parameters,
+                cursor=cursor, clob_parameters=clob_parameters, closure=closure,
             )
-            ceremony = self._ceremony(observed, rows, events, graph, grouped, options, access)
+            ceremony, candidate = self._ceremony(observed, rows, events, graph, access, closure)
             current = AuthorizationCurrentFacts.from_state(
                 ceremony.authorization_id, ceremony.state
             )
@@ -341,9 +355,9 @@ class ResourcePhaseReader:
                     *((before_append_parts(invocation_id, binding,
                         bind=access.bind, dialect=access.dialect),) if projection else ()),
                 ),
-                cursor=cursor, clob_parameters=clob_parameters,
+                cursor=cursor, clob_parameters=clob_parameters, closure=closure,
             )
-            ceremony = self._ceremony(observed, rows, events, graph, grouped, options, access)
+            ceremony, candidate = self._ceremony(observed, rows, events, graph, access, closure)
             current = AuthorizationCurrentFacts.from_state(
                 ceremony.authorization_id, ceremony.state
             )
@@ -354,7 +368,6 @@ class ResourcePhaseReader:
             raise AuthorizationCeremonyUnavailable
         if checkpoint:
             revision = components.mutation_decode(grouped["committed"])
-            key = request, plugin_ids, runtime_cursor, revision
         elif grouped["committed"]:
             raise AuthorizationCeremonyUnavailable
         inputs = decode_current_input_records(
@@ -398,37 +411,43 @@ class ResourcePhaseReader:
             projected,
         )
         _ISSUED_FACTS[id(facts)] = facts
-        if key is not None:
-            # Capture the validated backing before exposing it to a consumer.
-            # Publication waits for successful exit, but must never copy a DTO
-            # that application code could have mutated while the phase ran.
-            self._decoder.clear()
-            with suppress(UnretainedObservation):
-                candidate = copy_facts(facts, observed)
-                if retained_size((key, candidate)) <= MAX_RETAINED_BYTES:
-                    self._pending = key, ref(facts), candidate
+        if clock_eligible and candidate.guard is not None:
+            proof = authorization_proof(self._reader, storage, observed, revision)
+            if closure is not None and proof != selected_proof:
+                raise _ClosureChanged
+            if proof is not None:
+                key = request, plugin_ids, runtime_cursor, proof
+                # Retain only inert provenance. Permission/resource facts and
+                # issued phase identities belong exclusively to this new read.
+                with suppress(UnretainedObservation):
+                    if retained_size((key[:-1], candidate)) <= MAX_RETAINED_BYTES:
+                        self._pending = key, ref(facts), candidate
         return observed, facts
 
-    def _ceremony(self, observed, rows, events, graph, grouped, options, access):
-        # Derive the complete raw-field inventory from the query owner itself;
-        # additions to that owner's decoder cannot silently miss this key.
-        fields = self._reader._ceremony_parts(access, options)[2]
-        columns = tuple(
-            field.rpartition(" AS ")[2] if " AS " in field else field.removeprefix("k.")
-            for field in fields
+    @staticmethod
+    def _ceremony(observed, rows, events, graph, access, closure):
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+            decode_closure,
         )
-        return self._decoder.decode(
-            records=grouped["ceremony"],
-            columns=columns,
-            observation=observed,
-            read=lambda: self._reader._ceremony(observed, rows, events, graph),
-        )
+        from branespace.data_layer.authorization_journal.phase.facts import CeremonyPhaseFacts
+
+        if closure is None:
+            closure = decode_closure(rows, events, graph, bind=access.bind, dialect=access.dialect)
+        if closure is None:
+            raise AuthorizationCeremonyUnavailable
+        return CeremonyPhaseFacts._from_closure(storage_observation=observed, closure=closure), closure
+
+    def discard(self):
+        self._decoder.clear()
+        self._retained = self._pending = None
+        if self._untrack is not None:
+            self._untrack()
+            self._untrack = None
 
     def close(self):
         self._closed = True
-        self._decoder.clear()
         self._selectors = None
-        self._retained = self._pending = None
+        self.discard()
 
     @staticmethod
     def _options(connection_id, runtime_cursor, plugin_ids):
@@ -465,6 +484,8 @@ class ResourcePhaseReader:
             # native entry replaces the raw-byte memo, sharing its 4MiB budget.
             self._decoder.clear()
             self._retained = pending[0], pending[2]
+            if self._untrack is None:
+                self._untrack = pending[0][-1].local_owner.track_prompt_dependency("authorization")
 
     def confirm(self, provider, facts, *, plugin_ids, cursor):
         """Read independently through the same captured provider, then retire it.
@@ -480,37 +501,32 @@ class ResourcePhaseReader:
                 raise AuthorizationCeremonyUnavailable
             session = owner._session
             self._require(session)
-            owner._entered = True
-            proof = session._idle_proof
             reader = ResourcePhaseReader(session, self._reader._components)
             reader._decoder = self._decoder
-            reader._retained = self._retained
+            pending = self._pending
+            # Confirmation runs only after the entry phase's native validation
+            # and cleanup. Its fresh proof may reuse that private inert seed;
+            # no result is published to the logical owner before confirmation.
+            reader._retained = ((pending[0], pending[2])
+                if pending is not None and pending[1]() is facts else self._retained)
             reader.accept_selectors(facts)
-            try:
-                if proof is not None:
-                    proof.begin_snapshot()
-                with fixed_read_boundary(session, self._reader._components.dialect):
-                    _, current = reader.acquire(
-                        session,
-                        connection_type_id=facts.connection_type_id,
-                        invocation_id=facts.invocation_id,
-                        caller_plugin_id=facts.caller_plugin_id,
-                        capability_name=facts.capability_name,
-                        plugin_ids=plugin_ids,
-                        runtime_cursor=facts.runtime_cursor,
-                        cursor=cursor,
-                    )
+            def acquire(storage, scope):
+                if scope is not None or storage is not session:
+                    raise AuthorizationCeremonyUnavailable
+                return reader.acquire(storage,
+                    connection_type_id=facts.connection_type_id,
+                    invocation_id=facts.invocation_id,
+                    caller_plugin_id=facts.caller_plugin_id,
+                    capability_name=facts.capability_name,
+                    plugin_ids=plugin_ids, runtime_cursor=facts.runtime_cursor, cursor=cursor)
+
+            # Use the existing native acquisition owner; it retains the
+            # original entry/exit witness before the phase is installed. This
+            # fixed confirmation has no application callback or recursive exit.
+            with owner.observation_phase(acquire, None) as (_, _, current):
                 self._require(session)
                 if owner._closed:
                     raise AuthorizationCeremonyUnavailable
-                if proof is not None:
-                    proof.settle_snapshot()
-            except BaseException:
-                if proof is not None:
-                    proof.fail()
-                raise
-            finally:
-                owner._entered = False
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is not None and cleanup.confirmed is not True:
             self.close()

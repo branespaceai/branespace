@@ -40,6 +40,7 @@ class PersonalQueueSnapshotFacts:
     control: PersonalQueueControl
     route_since_control: RoutingAttempt | None
     turns: tuple[tuple[str, AgentSessionTurnRecord | None], ...]
+    latest_route: RoutingAttempt | None = None
 
 
 class PersonalPendingInputReader(Protocol):

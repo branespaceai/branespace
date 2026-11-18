@@ -415,9 +415,9 @@ class RefreshPhaseReader:
             dialect=self._components.dialect,
         )
 
-    def _read(self, connection, options, extra_parts, *, cursor=None, clob_parameters=()):
+    def _read(self, connection, options, extra_parts, *, cursor=None, clob_parameters=(), closure=None):
         access = self._components.access(connection)
-        part = self._ceremony_parts(access, options)
+        part = self._ceremony_parts(access, options) if closure is None else closure.guard.part
         # Keep the original published runtime generation fence at every gate.
         # The independent exit also checks its newer entry coordinate exactly.
         runtime_cursor = options["runtime_cursor"] or cursor
@@ -444,7 +444,7 @@ class RefreshPhaseReader:
             checkpoint = (_cursor_parts(cursor, access),)
         first_part = part
         ceremony_records = None
-        if self._components.dialect in ("mysql", "oracle", "sqlserver"):
+        if closure is None and self._components.dialect in ("mysql", "oracle", "sqlserver"):
             from branespace.data_layer.authorization_journal.ceremony.acquisition.actor_witnesses import (
                 acquire_actor_witnesses,
             )
@@ -502,6 +502,16 @@ class RefreshPhaseReader:
         require_observation(
             observation, identity=self._pins[0], revision=self._pins[1], history=self._pins[2]
         )
+        if closure is not None:
+            from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+                guard_records,
+            )
+            if grouped["ceremony"] or not guard_records(closure.guard, grouped["guard"], prefix="guard_"):
+                raise _ClosureChanged
+            grouped["guard"] = ()
+            return observation, closure.rows, closure.events, closure.graph, grouped, records
+        if grouped["guard"]:
+            raise AuthorizationCeremonyUnavailable
         parameters = part[4]
         if "connection_type_id" in options:
             from branespace.data_layer.authorization_journal.resource.observation_queries import (
@@ -690,3 +700,7 @@ class RefreshPhaseReader:
             confirmation,
             receipt,
         )
+
+
+class _ClosureChanged(Exception):
+    """Internal fresh-row disagreement; reacquire ordinary canonical facts."""

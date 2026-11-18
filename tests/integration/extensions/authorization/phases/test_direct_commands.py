@@ -230,3 +230,113 @@ class ClosedDirectCommandTests(unittest.TestCase):
         self.assertNotIn("COMMIT", statements)
         with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def _prompt_domains(self):
+        provider = self.fixture.runtime._publication_metadata.storage_provider
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            result = {kind: session.observe_prompt_reads(dependency=kind)
+                      for kind in ("history", "catalog", "authorization")}
+        self.assertTrue(all(value is not None for value in result.values()))
+        return result
+
+    def _track_prompt_domains(self):
+        provider = self.fixture.runtime._publication_metadata.storage_provider
+        for kind in ("history", "catalog", "authorization"):
+            self.addCleanup(provider.local_changes.track_prompt_dependency(kind))
+        return self._prompt_domains()
+
+    def test_fixed_resource_append_keeps_provenance_and_reads_new_custody(self):
+        permissions = self.facts.permissions
+        before = self._track_prompt_domains()
+        result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        after = self._prompt_domains()
+        self.assertEqual(after["catalog"], before["catalog"])
+        self.assertEqual(after["authorization"], before["authorization"])
+        self.assertNotEqual(after["history"], before["history"])
+        current = self.logical_owner.read_current(self.read_request)
+        self.assertEqual(current.invocation, result)
+        self.assertEqual(len(current.invocation.events), 1)
+        self.assertEqual(current.permissions, permissions)
+
+    def test_fixed_resource_append_failure_invalidates_domains_and_rolls_back(self):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            _DirectProjectionWitness,
+        )
+
+        before = self._track_prompt_domains()
+        with (patch.object(_DirectProjectionWitness, "require_consumed",
+                           side_effect=RuntimeError("synthetic append acknowledgement failure")),
+              self.assertRaises(RuntimeError)):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        after = self._prompt_domains()
+        self.assertTrue(all(after[kind] != before[kind] for kind in before))
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def test_generic_resource_journal_still_invalidates_all_domains(self):
+        before = self._track_prompt_domains()
+        with self.fixture.reopen().session() as session:
+            result = session.direct_resource_invocations.reserve(
+                base=self.base, reservation=self.reservation, require_current=lambda: None,
+            )
+        after = self._prompt_domains()
+        self.assertTrue(all(after[kind] != before[kind] for kind in before))
+        self.assertEqual(len(result.events), 1)
+
+    def _assert_substituted_append_invalidates(self, target, name, mutation):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        provider = self.fixture.runtime._publication_metadata.storage_provider
+        observed = self.enterContext(PreparationObservations(
+            provider=provider, history=self.fixture.runtime._publication_metadata.history,
+            require_local=lambda: None,
+        ))
+        reads = []
+
+        def checked_connections():
+            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                def read():
+                    reads.append(True)
+                    return session.connections.list_records()
+                return observed.read_in_session(session, "direct-connections", read, dependency="catalog")
+
+        before = checked_connections()
+        domains = self._track_prompt_domains()
+        with patch.object(target, name, mutation):
+            result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        self.assertEqual(len(result.events), 1)
+        after = self._prompt_domains()
+        self.assertNotEqual(after["catalog"], domains["catalog"])
+        self.assertNotEqual(after["authorization"], domains["authorization"])
+        self.assertNotEqual(checked_connections(), before)
+        self.assertEqual(len(reads), 2)
+
+    def test_substituted_journal_append_does_not_preserve_old_connection_facts(self):
+        from branespace.data_layer.authorization_journal.resource.direct_invocations import (
+            DirectResourceInvocationJournal,
+        )
+
+        original = DirectResourceInvocationJournal._append_owned
+
+        def changed(journal, *args, **kwargs):
+            result = original(journal, *args, **kwargs)
+            journal._connection.execute("UPDATE connections SET display_name='changed by custom append'")
+            return result
+
+        self._assert_substituted_append_invalidates(
+            DirectResourceInvocationJournal, "_append_owned", changed,
+        )
+
+    def test_substituted_event_projection_does_not_preserve_old_connection_facts(self):
+        from branespace.data_layer.sqlite.substrate.events import store
+
+        original = store.project_resource_event
+
+        def changed(connection, *args, **kwargs):
+            result = original(connection, *args, **kwargs)
+            connection.execute("UPDATE connections SET display_name='changed by custom projection'")
+            return result
+
+        self._assert_substituted_append_invalidates(store, "project_resource_event", changed)

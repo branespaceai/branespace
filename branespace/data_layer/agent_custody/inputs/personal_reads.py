@@ -11,7 +11,11 @@ from itertools import groupby
 from types import FunctionType
 
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder, selector_table
+from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
 from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+from branespace.data_layer.transactions.phase import StorageObservationPhase, read_observed_record
+from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
@@ -75,6 +79,7 @@ def _rows(connection, query, parameters, dialect):
 class PersonalInputReadAdapter:
     def __init__(self, cls, dialect, decode):
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)
+        self.routing = RoutingReadAdapter(cls, dialect)
         self.methods = tuple(
             (name, value)
             for name, value in vars(cls).items()
@@ -118,6 +123,41 @@ class PersonalInputReadAdapter:
         identities = tuple(dict.fromkeys(validate_uuid("input_id", value) for value in identities))
         if not identities:
             return ()
+        key = ("canonical_input_set", identities)
+
+        def individual(values):
+            if values is NotImplemented:
+                return {}
+            # A recovery-only negative may mean another principal or deleted
+            # owner. Publish only fully checked local records to ordinary reads.
+            result = {("canonical_input_set", (identity,), False): (value,)
+                      for identity, value in zip(identities, values, strict=True)
+                      if not recovery or value[0] is not None}
+            if recovery and all(value[0] is not None for value in values):
+                result[(*key, False)] = values
+            result.pop((*key, recovery), None)
+            return result
+
+        return self.observe(store, (*key, recovery),
+                            lambda: self._read(store, identities, recovery=recovery), related=individual)
+
+    def observe(self, store, key, read, *, related=None):
+        phase = getattr(store._transactions, "_storage_phase", None)
+        if (type(phase) is not StorageObservationPhase or not self.eligible(store)
+                or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+            return read()
+        return read_observed_record(store, participant="personal_inputs",
+            key=(store._principal_scope, key), read=read, related=None if related is None else
+            lambda value: {(store._principal_scope, child): fact for child, fact in related(value).items()})
+
+    def route(self, store, attempt_id):
+        try:
+            return self.observe(store, ("canonical_route", attempt_id),
+                                lambda: self.routing.get(store, attempt_id, queue=True))
+        except RoutingAttemptConflict as error:
+            raise PendingInputConflict("Personal route contradicts canonical facts.") from error
+
+    def _read(self, store, identities, *, recovery):
         native, dialect = _Native(self.dialect), self.dialect
         cte, parameters = selector_table(
             "inputs",
@@ -369,6 +409,13 @@ class PersonalInputReadAdapter:
 
 
 def read_personal_list(store, session_id, *, active, adapter):
+    if type(session_id) is not str or type(active) is not bool:
+        return _read_personal_list(store, session_id, active=active, adapter=adapter)
+    return adapter.observe(store, ("input_inventory", session_id, active),
+        lambda: _read_personal_list(store, session_id, active=active, adapter=adapter))
+
+
+def _read_personal_list(store, session_id, *, active, adapter):
     if store._deleted(session_id):
         return ()
     store._owner(session_id)

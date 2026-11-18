@@ -38,7 +38,8 @@ class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
         planner._authorization_inputs = Mock(side_effect=AssertionError("Uncertain build was replanned"))
         storage = Mock()
         storage.projections.get_build_for_source.return_value = SimpleNamespace(
-            lifecycle_state=RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+            lifecycle_state=RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
+            job_id="fixture.frozen",
         )
         with self.assertRaisesRegex(RelevanceHostProjectionMaintenanceUnavailable, "exact recovery"):
             planner.prepare_reconciliation_inputs(source=SimpleNamespace(source_plugin_id="fixture.source"),

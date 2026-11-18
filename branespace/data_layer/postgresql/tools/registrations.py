@@ -12,6 +12,15 @@ from contextlib import contextmanager, nullcontext
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.authorization_journal.source.current_slot import read_current_slot
+from branespace.data_layer.authorization_journal.source.provenance import (
+    provenance_dependencies,
+    provenance_readers_match,
+    read_provenance,
+)
+from branespace.data_layer.authorization_journal.source.selection_history import (
+    publications,
+)
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
@@ -95,10 +104,14 @@ class PostgreSQLAuthorizationRegistrationStore:
             return None if slot.current is None else records[slot.current.registration_id][0]
 
     def get_registration(self, registration_id):
+        verified = self._validated_record(registration_id)
+        return None if verified is None else verified[0]
+
+    def _validated_record(self, registration_id):
         identity(registration_id)
-        return read_graph_observation(
+        return read_provenance(
             self, ("registration", registration_id), lambda: self._read_registration(registration_id),
-            participant=None, implementations=_GRAPH_READERS,
+            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
         )
 
     def _read_registration(self, registration_id):
@@ -112,7 +125,7 @@ class PostgreSQLAuthorizationRegistrationStore:
                 self, {registration_id: (record, event)}, "registration_id"
             )
             self._require_graph(record, event, graph=graph)
-            return record
+            return record, event
 
     def publish(self, *, scope, expected, registration, actor_id):
         """Idempotency returns historical metadata; it never makes a retired record current."""
@@ -175,6 +188,8 @@ class PostgreSQLAuthorizationRegistrationStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        if not provenance_readers_match(_PROVENANCE_READERS):
+            return self._read_checked_slot(slot_digest)
         return read_graph_observation(
             self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
             participant=None, implementations=_GRAPH_READERS,
@@ -226,13 +241,10 @@ class PostgreSQLAuthorizationRegistrationStore:
         ).fetchall()
         return tuple(_event(row) for row in rows)
 
-    def _read_checked_slot(self, slot_digest):
-        heads = self._head(slot_digest)
-        row = self._connection.execute(
-            "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
-            "FROM external_authorization_registration_slots WHERE slot_digest = %s",
-            (slot_digest,),
-        ).fetchone()
+    def _read_checked_slot(self, slot_digest, *, _current=None):
+        heads, row = _current if _current is not None else read_current_slot(
+            self, slot_digest, kind="registration", dialect="postgresql", event=_event,
+        )
         if not heads:
             if row is not None:
                 raise RegistrationPersistenceUnavailable
@@ -283,11 +295,9 @@ class PostgreSQLAuthorizationRegistrationStore:
         if publication.source != REGISTRATION_EVENT_SOURCE:
             raise RegistrationPersistenceUnavailable
         self._require_actor(record, publication.actor_id)
-        if self._publication(record.payload["registration_id"]) != publication:
+        if self._validated_record(record.payload["registration_id"]) != (record, publication):
             raise RegistrationPersistenceUnavailable
         records = {record.payload["registration_id"]: (record, publication)}
-        graph = read_registration_graph(self, records, "registration_id")
-        self._require_graph(record, publication, graph=graph)
         return slot, records, head
 
     def _audit_slot(self, slot_digest):
@@ -324,13 +334,37 @@ class PostgreSQLAuthorizationRegistrationStore:
             if registration is not None:
                 self._require_actor(registration, event.actor_id)
                 identity = registration.payload["registration_id"]
-                if identity in records or self._publication(identity) != event:
+                if identity in records:
                     raise RegistrationPersistenceUnavailable
                 records[identity] = (registration, event)
             elif event.actor_id != "local.node.operator":
                 raise RegistrationPersistenceUnavailable
             last = event
+        published = self._publications(records)
+        if any(published[identity] != fact for identity, (_, fact) in records.items()):
+            raise RegistrationPersistenceUnavailable
         return current, records, last
+
+    def _publications(self, identities):
+        if type(self)._publication is not _PUBLICATION_READER or "_publication" in vars(self):
+            return {identity: self._publication(identity) for identity in identities}
+        return publications(self, identities, kind="registration", dialect="postgresql", event=_event)
+
+    def _historical_records(self, identities):
+        """Audit each distinct parent slot once; publication identity is a set read."""
+        published = self._publications(identities)
+        slots, result = {}, {}
+        for registration_id, publication in published.items():
+            if publication is None:
+                raise RegistrationPersistenceUnavailable
+            slot = publication.payload["slot_digest"]
+            if slot not in slots:
+                slots[slot] = self._audit_slot(slot)[1]
+            saved = slots[slot].get(registration_id)
+            if saved is not None and saved[1] != publication:
+                raise RegistrationPersistenceUnavailable
+            result[registration_id] = None if saved is None else saved[0]
+        return result
 
     def _publication(self, registration_id):
         rows = self._connection.execute(
@@ -627,6 +661,11 @@ class PostgreSQLOAuthClientSetupStore:
         return self.get(value.payload["id"])
 
 
+_PUBLICATION_READER = PostgreSQLAuthorizationRegistrationStore._publication
+
+
 _GRAPH_READERS = graph_reader_implementations(
     PostgreSQLAuthorizationRegistrationStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
 )
+
+_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

@@ -3,15 +3,66 @@ from __future__ import annotations
 import unittest
 from collections.abc import Mapping
 from types import MappingProxyType
+from unittest.mock import patch
 
 from branespace.kernel.domain.substrate.json_values import (
     FrozenJsonArray,
     JsonValueValidationError,
+    detached_value,
+    freeze_json_like,
+    owned_json_unchanged,
+    owned_json_witness,
     to_json_compatible,
 )
 
 
 class JsonNormalizationSnapshotTests(unittest.TestCase):
+    def test_owned_witness_survives_private_detachment_without_aliasing_source(self):
+        value = freeze_json_like({"items": [{"value": 1}]})
+        witness = owned_json_witness(value)
+        copied, proof = detached_value((value, witness))
+        self.assertTrue(owned_json_unchanged(witness, value))
+        self.assertTrue(owned_json_unchanged(proof, copied))
+        copied["items"]._values = ()
+        self.assertFalse(owned_json_unchanged(proof, copied))
+        self.assertTrue(owned_json_unchanged(witness, value))
+        del value["items"]._values
+        self.assertFalse(owned_json_unchanged(witness, value))
+
+    def test_equal_replacement_does_not_acquire_private_backing_ownership(self):
+        value = freeze_json_like({"items": [{"value": 1}]})
+        witness = owned_json_witness(value)
+        external = {"value": 1}
+        value["items"]._values = (MappingProxyType(external),)
+        self.assertFalse(owned_json_unchanged(witness, value))
+        external["value"] = 2
+        self.assertFalse(owned_json_unchanged(witness, value))
+
+    def test_proxy_callback_cannot_change_scalar_binding_behind_owned_witness(self):
+        value = freeze_json_like({"items": [{"value": 1}]})
+        witness = owned_json_witness(value)
+
+        class ChangeBinding:
+            def __eq__(self, backing):
+                backing["value"] = 2
+                return False
+
+        _ = value["items"][0] == ChangeBinding()
+        self.assertEqual(value["items"][0]["value"], 2)
+        self.assertFalse(owned_json_unchanged(witness, value))
+
+    def test_substituted_array_reader_cannot_claim_equality_with_original(self):
+        value = freeze_json_like({"items": [1]})
+        witness = owned_json_witness(value)
+
+        class Reader:
+            def __eq__(self, _other):
+                raise AssertionError("reader pins compare identity")
+
+        with patch.object(FrozenJsonArray, "__iter__", Reader()):
+            self.assertFalse(owned_json_unchanged(witness, value))
+            self.assertIsNone(owned_json_witness(value))
+
     def test_exact_proxy_still_reads_its_custom_backing_once(self):
         class Source(Mapping):
             calls = 0

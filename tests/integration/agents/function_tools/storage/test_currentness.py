@@ -137,9 +137,10 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
         )
 
     def assert_grant_phase_reads(self, request, *, provider):
-        from dataclasses import asdict
+        from dataclasses import asdict, replace
 
         from branespace.data_layer.transactions import admission_rows, fact_readers
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 
         # Retained grant and identity readers need an admitted shared owner;
         # standalone providers keep their original fresh scalar reads.
@@ -168,7 +169,25 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                         self.assertEqual(phase.session.local_identity.read(), identity)
                     self.assertEqual(expected, (first,))
                     self.assertEqual(batch.call_count, 1)
-                    self.assertEqual(scalar.call_count, 1)
+                    compose = native.scope is None or fixed_writer_reads_excluded(phase.session)
+                    self.assertEqual(scalar.call_count, 0 if compose else 1)
+                    absent = tuple(replace(request.grants[0], capability_name=f"fixture.phase.absent.{i}")
+                                   for i in range(2))
+                    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                    with meter.enabled(), meter.measure("overlapping_grants"):
+                        self.assertEqual(store.get_current_set_with_event_revisions(
+                            grants=(request.grants[0], absent[0])), (first, (None, None)))
+                        self.assertEqual(store.get_current_set_with_event_revisions(grants=absent),
+                                         ((None, None), (None, None)))
+                        self.assertEqual(store.get_current_set_with_event_revisions(
+                            grants=(absent[1], request.grants[0], absent[0])), ((None, None), first, (None, None)))
+                    self.assertTrue(meter.report()["valid"])
+                    if self.dialect == "sqlite":
+                        self.assertEqual(meter.report()["windows"]["overlapping_grants"]["product"]["execute"], 2)
+                    self.assertEqual(batch.call_count, 3 if compose else 4)
+                    if compose:
+                        self.assertEqual(tuple(call.args[1] for call in batch.call_args_list),
+                                         (request.grants, (absent[0],), (absent[1],)))
 
     def current_boundary(self, scope, selected, *, phase):
         return self.outer.read_current_boundary(scope, selected, phase=phase)
@@ -655,20 +674,33 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
 class InvocationRowsContract:
     def test_read_phase_shares_detached_invocation_facts_but_next_phase_reads_again(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
         from branespace.data_layer.agent_custody.currentness import invocation_graph
 
         self.arrange()
         request = self.invocation_request()
+        observed = self.enterContext(PreparationObservations(
+            provider=self.storage.provider, history=self.history, require_local=lambda: None))
+        with self.storage.read("fixture_prompt_history") as phase:
+            observed.read_in_session(phase.session, "fixture.history", lambda: (), dependency="history")
         with patch.object(invocation_graph, "_read", wraps=invocation_graph._read) as acquire:
-            for index in range(2):
-                with self.storage.read("fixture_same_phase_graph") as phase:
+            acquisitions = 0
+            for open_phase in (self.storage.read, self.storage.write) * 2:
+                with open_phase("fixture_same_phase_graph") as phase:
                     read = phase.session.read_function_tool_invocation_currentness
-                    first = read(request, scope=None)
+                    first = read(request, scope=phase.scope)
                     payload = dict(first.job.payload)
                     object.__setattr__(first.job, "payload", {"consumer": "changed"})
-                    second = read(request, scope=None)
+                    second = read(request, scope=phase.scope)
                     self.assertEqual(second.job.payload, payload)
-                    self.assertEqual(acquire.call_count, index + 1)
+                    # Independent writer getters retain their original fresh
+                    # graph acquisition on every engine. Only a read snapshot
+                    # shares its facts; the explicit invocation-parent owner is
+                    # tested separately below, with its original 2/3 guards.
+                    acquisitions += 1 if phase.scope is None else 2
+                    self.assertEqual(acquire.call_count, acquisitions)
                     self.assertIsNot(first.turn, second.turn)
 
     def test_invocation_facts_match_original_writer_and_readback_without_reopening(self):
@@ -684,6 +716,7 @@ class InvocationRowsContract:
             ("readback", self.storage._tool_revalidation_readback),
             ("read", lambda: self.storage.read("fixture_invocation")),
         ):
+            rows = None
             with self.subTest(owner=name), open_phase() as phase:
                 session = phase.session
                 expected = (
@@ -746,8 +779,9 @@ class InvocationRowsContract:
                     self.assertIsNone(rows.facts)
                 with self.assertRaises(TransactionScopeError):
                     session.read_function_tool_invocation_currentness(request, scope=object())
-            with self.assertRaises(TransactionScopeError):
-                rows.read()
+            if rows is not None:
+                with self.assertRaises(TransactionScopeError):
+                    rows.read()
 
     def test_read_invocation_rejects_foreign_and_expired_native_checkpoints(self):
         from copy import copy

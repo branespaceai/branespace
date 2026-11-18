@@ -1,5 +1,7 @@
 """Bounded canonical admission rows and fixed dependency acquisitions."""
 
+from contextlib import contextmanager
+
 from branespace.data_layer.transactions.admission import (
     CurrentAdmissionEvidence,
     StorageReceiptEvidence,
@@ -76,9 +78,9 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
     supplied = grant_set_inputs(store, grants, dialect=dialect)
     if supplied is not NotImplemented:
         return supplied
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
     from branespace.data_layer.transactions.phase import (
         StorageObservationPhase,
-        read_observed_record,
     )
 
     def acquire():
@@ -86,9 +88,55 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
 
     phase = getattr(store._transactions, "_storage_phase", None)
     if type(phase) is StorageObservationPhase:
+        if phase.scope is None or fixed_writer_reads_excluded(phase.session):
+            # Different overlapping tuples share each selector's raw facts;
+            # missing selectors still arrive together in one native cut.
+            return read_observed_set(store, participant="scoped_permissions", keys=grants,
+                read=lambda missing: _acquire_current_grant_set(store, missing, dialect=dialect))
         return read_observed_record(store, participant="scoped_permissions",
                                     key=("current_grant_set", dialect, grants), read=acquire)
     return acquire()
+
+
+def initial_writer_admission(phase):
+    """Lend entry admission only while its protected writer is still unchanged."""
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+    if phase._accepted != phase._initial or not fixed_writer_reads_excluded(phase.session):
+        return None
+    original = phase.checkpoint(phase.scope)
+    if original != phase._initial:
+        return None
+    transactions = phase.session.transactions
+    if (type(transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work"
+            and not transactions._writer_change_tracking()):
+        return None
+    phase.require_unchanged(phase.scope, original)
+    return phase.observation
+
+
+def writer_clock_observation(session, scope, components, checkpoint):
+    """Identify one freshly checked native cut that excludes every other writer."""
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    if checkpoint is None:
+        return None
+    transactions, connection = session.transactions, session._connection
+    phase = transactions._storage_phase
+    if type(phase) is not StorageObservationPhase:
+        return None  # Standalone and closed-command writers keep their fresh path.
+    if (phase.session is not session or phase.scope is not scope or scope is None or transactions._scope is not scope
+            or transactions._connection is not connection or type(checkpoint) is not tuple
+            or len(checkpoint) != 2 or checkpoint[0] is not phase or checkpoint[1] is None
+            or checkpoint[1] != phase._record_checkpoint):
+        raise TransactionScopeError("Writer clock differs from its current native observation.")
+    phase.require_scope(scope)
+    if not fixed_writer_reads_excluded(session):
+        return None
+    return phase, (session, connection, transactions, scope, checkpoint,
+                   components, components.clock, components.read)
 
 
 def _acquire_current_grant_set(store, grants, *, dialect):
@@ -305,8 +353,9 @@ def _acquire_current_preparation_frontier(
     if supplied is not NotImplemented:
         observation, evidence = supplied
     elif observation is not None:
-        # A caller-owned immutable snapshot already proved this exact admission.
-        # Read only the relevant suffix in that same snapshot.
+        # This exact immutable cut or unchanged protected writer admitted it.
+        if observation.cursor == cursor:
+            return observation, ProfilePreparationChanges(cursor, frozenset(), False, None)
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)
     elif components.storage_acquire is not None:
@@ -504,3 +553,92 @@ def decode_current_admission_rows(
         )
     except ValueError, TypeError, KeyError, AttributeError:
         raise CoreStorageUnavailable("Current storage evidence is unavailable.") from None
+
+
+def read_observed_record(reader, *, participant, key, read, related=None):
+    """Share raw facts within one unchanged segment of an admitted stage.
+
+    Native mutation checks remain at the phase's acquisition, participant and
+    release boundaries. Calling them again for every getter would turn a cache
+    hit into another database round trip. Writer fragments and callback
+    mutations invalidate the segment; unchanged checkpoints retain raw facts.
+    Subsequent phases start empty and boundary authority is still read fresh.
+    """
+    observations = _record_observations(reader, participant)
+    if observations is None:
+        return read()
+    return observations.read((participant, key), read, related=None if related is None else
+        lambda value: {(participant, child): fact for child, fact in related(value).items()})
+
+
+def read_observed_set(reader, *, participant, keys, read):
+    """Compose overlapping sets from raw records in the same protected cut."""
+    observations = _record_observations(reader, participant)
+    if observations is None:
+        return read(keys)
+    return observations.read_many(tuple((participant, key) for key in keys),
+                                  lambda missing: read(tuple(key for _, key in missing)))
+
+
+def _record_observations(reader, participant):
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    transactions = reader._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is None:
+        return None
+    if type(phase) is not StorageObservationPhase:
+        raise TransactionScopeError("Record observation has no valid storage owner.")
+    registered = getattr(phase.session, participant, None)
+    if (
+        type(registered) is not type(reader)
+        or registered._transactions is not transactions
+        or registered._connection is not reader._connection
+        or phase.session.transactions is not transactions
+        or phase.session._connection is not reader._connection
+        or transactions._connection is not reader._connection
+    ):
+        raise TransactionScopeError("Record observation belongs to another storage owner.")
+    phase.require_scope(phase.scope)
+    if phase._repository_write_depth:
+        return None
+    return phase._read_records
+
+
+@contextmanager
+def repository_write(store, scope, *, history_unchanged=False, prompt_unchanged=()):
+    """Acknowledge only a fixed adapter operation's successful writes.
+
+    Check for prior unowned changes before entering its savepoint. A failed
+    operation cannot erase mutation evidence even if its savepoint rolls back.
+    This boundary never encloses callbacks; ordinary transactions stay unchanged.
+    """
+    from .phase import StorageObservationPhase
+
+    transactions = store._transactions
+    tracked = None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
+    phase = None if transactions is None else transactions._storage_phase
+    if phase is not None:
+        phase.require_scope(scope)
+        phase.finish()
+        if type(phase) is StorageObservationPhase:
+            phase._read_records.clear()
+            phase._repository_write_depth += 1
+    if tracked is not None:
+        domains = frozenset(prompt_unchanged) | ({"history"} if history_unchanged else set())
+        tracked.enter(tracked.command_domains(store, domains))
+    try:
+        yield
+    except BaseException:
+        if tracked is not None:
+            tracked.safe = False
+        raise
+    finally:
+        if type(phase) is StorageObservationPhase:
+            phase._repository_write_depth -= 1
+            phase._read_records.clear()
+        if tracked is not None:
+            tracked.leave()
+    if phase is not None:
+        transactions.accept_phase_owned_writes(scope)

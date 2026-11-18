@@ -1,6 +1,6 @@
 """Canonical conversation custody for one independently admitted routing attempt."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from branespace.app.services.agents.routing.inspection import RouterBinding
 from branespace.app.services.agents.routing_profiles.authority import (
@@ -30,6 +30,7 @@ class RoutingContextOwner:
     binding: object
     generation_id: str
     progress_sink: object = None
+    prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def model_id(self):

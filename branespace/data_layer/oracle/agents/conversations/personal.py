@@ -571,7 +571,7 @@ class OraclePersonalTurnStore:
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             self._require_selected(record, allowed_profiles)
             self._validate(record, self._facts(record.turn_id), principal_scope, current)
-            with repository_write(self, scope):
+            with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
                 return self._turns.insert_queued(
                     record, attachment_relation_ids=attachment_relation_ids
                 )
@@ -607,7 +607,9 @@ class OraclePersonalTurnStore:
                 before_sequence=values["event_sequence"],
             )
             self._require_selected(previous, allowed_profiles)
-            with repository_write(self, scope), self._atomic_projection():
+            with repository_write(
+                self, scope, prompt_unchanged=("catalog", "authorization"),
+            ), self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
                 return acknowledge_personal_write(self, result, principal_scope, current)
 

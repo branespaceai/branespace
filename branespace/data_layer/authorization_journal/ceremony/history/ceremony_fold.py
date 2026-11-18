@@ -60,8 +60,12 @@ def _copy(value, *, budget, memo=None):
     elif kind is tuple:
         result = tuple(_copy(item, budget=budget, memo=memo) for item in value)
     elif kind is FrozenJsonArray:
-        budget[0] -= getsizeof(value.__dict__) + getsizeof(value._values)
-        result = FrozenJsonArray(_copy(item, budget=budget, memo=memo) for item in value)
+        budget[0] -= getsizeof(value.__dict__)
+        if type(value._values) is tuple:
+            result = FrozenJsonArray(_copy(value._values, budget=budget, memo=memo))
+        else:
+            budget[0] -= getsizeof(value._values)
+            result = FrozenJsonArray(_copy(item, budget=budget, memo=memo) for item in value)
     elif (
         is_dataclass(value)
         and not isinstance(value, type)

@@ -13,6 +13,7 @@ from branespace.data_layer.sqlite.governance.connections.remote_sources import (
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.tools.remote.sources import (
     REMOTE_SOURCE_EVENT_SOURCE,
+    REMOTE_SOURCE_EVENTS,
     remote_source_event_payload,
 )
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
@@ -117,6 +118,36 @@ class RemoteSourceCurrentTests(unittest.TestCase):
                 self.store._relations.get_relation(self.source.relation_id).source_event_id,
                 relation_event,
             )
+
+    def test_cold_source_set_keeps_all_evidence_in_one_statement(self):
+        statements = []
+        self.database.set_trace_callback(statements.append)
+        try:
+            self.assertEqual(self.store.get(self.source.source_brane_id), self.source)
+        finally:
+            self.database.set_trace_callback(None)
+        reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+        self.assertEqual(len(reads), 1, reads)
+        self.assertIn("source_graph_connection_creation", reads[0])
+        self.assertIn("source_graph_adjacency", reads[0])
+
+    def test_batched_source_rejects_participant_overflow(self):
+        with self.transactions.transaction():
+            self.database.execute(
+                "INSERT INTO relation_participants (relation_id,position,role,target_type,target_id) "
+                "VALUES (?,3,'unexpected','brane',?)",
+                (self.source.relation_id, self.fixture.registration.payload["registration_id"]),
+            )
+        with self.assertRaises(RemoteSourcePersistenceError):
+            self.store.get(self.source.source_brane_id)
+
+    def test_batched_source_preserves_unexpected_current_event_identity(self):
+        with self.transactions.transaction():
+            self.fixture.events.append(event_type=REMOTE_SOURCE_EVENTS[1],
+                source="fixture.unexpected", actor_id="local.node.operator",
+                payload={"source_brane_id": self.source.source_brane_id})
+        with self.assertRaises(RemoteSourcePersistenceError):
+            self.store.get(self.source.source_brane_id)
 
     def test_projection_and_current_relation_corruption_fail_closed(self):
         self.update()

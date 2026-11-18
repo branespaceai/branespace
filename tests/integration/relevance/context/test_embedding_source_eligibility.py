@@ -243,6 +243,40 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertFalse(case.call_log.exists())
             self.assertEqual(case._embedding_facts(attempt.job_id)[2:], (("aborted",), 0))
 
+    def test_unstarted_settlement_retry_preserves_live_no_entry_proof(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        with self.worker() as (case, service, message_id):
+            transaction = SelectedProjectionStateController.with_transaction
+            phase, attempts = _BoundEmbeddingOperation._phase, []
+
+            def checkpoint(controller, callback):
+                result = transaction(controller, callback)
+                if callback.__name__ == "_dispatch":
+                    self.mutate_and_prove(case, message_id, archived=True)
+                return result
+
+            @contextmanager
+            def contend(operation, **options):
+                if operation.state == "settling":
+                    attempts.append(True)
+                    if len(attempts) == 1:
+                        raise TransactionAdmissionBusy("synthetic unstarted writer")
+                with phase(operation, **options) as values:
+                    yield values
+
+            with (
+                patch.object(SelectedProjectionStateController, "with_transaction", checkpoint),
+                patch.object(_BoundEmbeddingOperation, "_phase", contend),
+            ):
+                attempt = service.run_once()
+            self.assertEqual(str(attempt.state), "invalidated", attempt)
+            self.assertEqual(len(attempts), 2)
+            self.assertFalse(case.call_log.exists())
+            self.assertEqual(case._embedding_facts(attempt.job_id),
+                             ((1, 0, 1), 1, ("aborted",), 0))
+            case._no_embedding_replay(service)
+
     def _assert_late_archive_uncertain(self, fault):
         from contextlib import ExitStack
 

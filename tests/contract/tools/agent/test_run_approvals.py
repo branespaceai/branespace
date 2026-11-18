@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import sys
 import unittest
+from unittest.mock import patch
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.remote_channels import RemoteRouteBinding
@@ -8,6 +10,8 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolDelegationAllowance,
     ToolOperationApproval,
+    replay_tool_approval_transition,
+    tool_approval_transition_fact,
 )
 from branespace.kernel.domain.tools.agent.authority.run_admission import (
     ToolLeafConsumerRequirement,
@@ -27,6 +31,7 @@ from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 
 from .test_binding_authority import (
@@ -134,6 +139,77 @@ def approval_payload(bindings=None, origin="local.http"):
 
 
 class RunToolApprovalContractTests(unittest.TestCase):
+    def test_replay_snapshots_the_incoming_event_only_once(self):
+        prepared = ToolOperationApproval(approval_payload())
+        approved = prepared.transition(
+            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+        )
+        consumed = approved.transition("consumed", expected_revision=2, now=NOW)
+        for previous, incoming, instant, expected_snapshots in (
+            (None, prepared, ISSUED, 2),
+            (prepared, approved, NOW, 3),
+            (approved, consumed, NOW, 3),
+        ):
+            fact = tool_approval_transition_fact(previous, incoming, transitioned_at=instant)
+            calls = []
+
+            def observe(frame, event, arg, calls=calls):
+                if event == "call" and frame.f_code is bounded_json_value.__code__:
+                    calls.append(frame.f_locals["maximum_bytes"])
+
+            old_profile = sys.getprofile()
+            try:
+                sys.setprofile(observe)
+                replayed = replay_tool_approval_transition(previous, fact)
+            finally:
+                sys.setprofile(old_profile)
+            self.assertEqual(replayed, incoming)
+            self.assertEqual(calls.count(32_768), 1)
+            self.assertEqual(len(calls), expected_snapshots)
+
+    def test_replay_rejects_forged_metadata_and_changed_predecessors(self):
+        prepared = ToolOperationApproval(approval_payload())
+        approved = prepared.transition(
+            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+        )
+        fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
+        for mutation in (
+            {"schema_version": True}, {"revision": True}, {"expected_revision": True},
+            {"schema_version": 2}, {"revision": 3}, {"expected_revision": 0},
+            {"approval_id": OTHER_IDENTITY}, {"from_state": "approved"},
+            {"to_state": "consumed"}, {"record_digest": OTHER_DIGEST},
+            {"run_id": IDENTITY}, {"source_model_move_id": OTHER_IDENTITY},
+            {"transitioned_at": DEADLINE}, {"unexpected": None},
+            {"record": dict(approved.payload) | {"revision": True}},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(AgentToolContractValidationError):
+                replay_tool_approval_transition(prepared, dict(fact) | mutation)
+        for mutation in (
+            {"schema_version": True}, {"canonical_request_digest": OTHER_DIGEST},
+            {"presenter_session_id": OTHER_IDENTITY},
+        ):
+            predecessor = object.__new__(ToolOperationApproval)
+            object.__setattr__(predecessor, "payload", dict(prepared.payload) | mutation)
+            with self.subTest(predecessor=mutation), self.assertRaises(AgentToolContractValidationError):
+                replay_tool_approval_transition(predecessor, fact)
+        with self.assertRaises(AgentToolContractValidationError):
+            replay_tool_approval_transition(approved, fact)
+
+    def test_replay_keeps_substituted_approval_and_transition_validators(self):
+        prepared = ToolOperationApproval(approval_payload())
+        approved = prepared.transition(
+            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST,
+        )
+        fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
+        for method in ("__post_init__", "transition", "require_successor"):
+            with (
+                self.subTest(method=method),
+                patch.object(ToolOperationApproval, method,
+                             side_effect=AgentToolContractValidationError("substituted")),
+                self.assertRaisesRegex(AgentToolContractValidationError, "substituted"),
+            ):
+                replay_tool_approval_transition(prepared, fact)
+
     def test_remote_format_is_distinct_and_cannot_inherit_local_or_remembered_authority(self):
         route = RemoteRouteBinding(
             IDENTITY,

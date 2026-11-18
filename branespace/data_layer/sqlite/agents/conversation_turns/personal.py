@@ -640,7 +640,7 @@ class SQLitePersonalTurnStore:
                 record, self._facts(record.turn_id), principal_scope, current, projected=False
             )
             require_current(record, current)
-            with repository_write(self, scope):
+            with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
                 return self._turns.insert_queued(
                     record, attachment_relation_ids=attachment_relation_ids
                 )
@@ -684,7 +684,9 @@ class SQLitePersonalTurnStore:
             )
             self._require_selected(previous, allowed_profiles)
             require_current(previous, current)
-            with repository_write(self, scope), self._atomic_projection():
+            with repository_write(
+                self, scope, prompt_unchanged=("catalog", "authorization"),
+            ), self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
                 return acknowledge_personal_write(self, result, principal_scope, current)
 

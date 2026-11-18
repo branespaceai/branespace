@@ -9,6 +9,13 @@ from dataclasses import asdict
 
 from oracledb import Error
 
+from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+    binding_guard_ready,
+    saved_binding_guard,
+)
+from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
+    selected_currentness_query,
+)
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_catalog_batch,
     read_historical_catalog,
@@ -70,6 +77,7 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
+from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogCompareAndSetLost,
     CatalogObservationChanged,
@@ -126,7 +134,7 @@ class OracleCatalogOperationStore:
         )
         lineages, parent_sequences = (defaultdict(list), set())
         for row in rows:
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32768)
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
             lineages[fact["operation_id"]].append(row)
         for lineage in lineages.values():
             if len(lineage) > 3:
@@ -227,11 +235,13 @@ class OracleCatalogOperationStore:
                 raise ValueError
             return current
 
-    def public_saved_binding_facts(self, revision, *, source_id, readiness_revision, scope=None):
+    def public_saved_binding_facts(
+        self, revision, *, source_id, readiness_revision, scope=None, selected_definitions=None,
+    ):
         """Complete public metadata in the existing exact read or writer phase."""
         return read_public_saved_binding_facts(
             self, revision, source_id=source_id, readiness_revision=readiness_revision,
-            scope=scope, dialect='oracle', implementations=_SAVED_READERS,
+            scope=scope, selected_definitions=selected_definitions, dialect='oracle', implementations=_SAVED_READERS,
         )
 
     def historical_observation_at(self, revision: int) -> CatalogOperation:
@@ -278,7 +288,7 @@ class OracleCatalogOperationStore:
             )
             if row is None:
                 return None
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32768)
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
             result = self.get(fact["operation_id"])
             if result is None or (
                 result.record.payload["authority_scope"]["remote_source_id"],
@@ -287,14 +297,31 @@ class OracleCatalogOperationStore:
                 raise ValueError
             return result
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None):
+    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision
+            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions
         )
         return (original, revision, readiness)
 
+    def saved_observation_lineage(self, revision, *, readiness_revision=None, selected_definitions=None):
+        return self.saved_observation_with_readiness_and_authorization(
+            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+            _lineage_only=True)[:3]
+
+    def require_saved_observation_authorization(self, original):
+        with self._read_snapshot():
+            if type(original) is not CatalogOperation or original.state != "observed":
+                raise ValueError("Saved catalog lineage is unavailable.")
+            return self._require_recipient(original.record, observation=True)
+
+    def can_read_saved_binding_guard(self):
+        return binding_guard_ready(self, dialect="oracle", implementations=_SAVED_READERS)
+
+    def saved_binding_guard(self, original):
+        return saved_binding_guard(self, original, dialect="oracle", implementations=_SAVED_READERS)
+
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None
+        self, revision: int, *, readiness_revision=None, selected_definitions=None, _lineage_only=False
     ):
         """Retain selected lineage and join one equivalent admitted readiness fact.
 
@@ -304,7 +331,9 @@ class OracleCatalogOperationStore:
         """
         with self._read_snapshot():
             original = self.historical_observation_at(revision)
-            original_revision, authorization = self._require_loaded_observation_current(original)
+            original_revision, authorization = self._require_loaded_observation_current(
+                original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
+            )
             if original_revision != revision:
                 raise ValueError
             value = original.record.payload
@@ -343,8 +372,9 @@ class OracleCatalogOperationStore:
                 or readiness.record.payload["connection_revision"] != value["connection_revision"]
                 or (readiness.record.grant != original.record.grant)
                 or (
-                    readiness.terminal_fact["catalog_digest"]
-                    != original.terminal_fact["catalog_digest"]
+                    not catalog_selection_matches(
+                    readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
+                )
                 )
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
@@ -363,7 +393,9 @@ class OracleCatalogOperationStore:
                 raise ValueError
             return self._require_loaded_observation_current(expected)
 
-    def _require_loaded_observation_current(self, expected: CatalogOperation):
+    def _require_loaded_observation_current(
+        self, expected: CatalogOperation, *, selected_definitions=None, _lineage_only=False,
+    ):
         """Check currentness after canonical loading in this same snapshot.
 
         A later observed mismatch permanently invalidates this observation.
@@ -376,15 +408,15 @@ class OracleCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            authorization = self._require_recipient(expected.record, observation=True)
-            ctes, query, parameters = _currentness_parts(expected)
+            authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
+            ctes, query, parameters = _currentness_parts(expected, selected_definitions=selected_definitions)
             currentness = native_row(
                 self._connection, "WITH " + ctes + " " + query, parameters,
             )
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32768)
+                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
@@ -518,7 +550,7 @@ class OracleCatalogOperationStore:
             current = replay_catalog_event(
                 current,
                 event.event_type,
-                parse_bounded_json(row["payload_json"], maximum_bytes=32768),
+                parse_bounded_json(row["payload_json"], maximum_bytes=32_768),
             )
             if current.record.payload["operation_id"] != identity:
                 raise ValueError
@@ -710,10 +742,10 @@ def _reserved_catalog_join():
     )
 
 
-def _currentness_parts(expected):
+def _currentness_parts(expected, *, selected_definitions=None):
     """The ordinary complete observed-sequence/permanent-conflict query."""
     value = expected.record.payload
-    return (
+    parts = (
         (
             'selected_observation AS (SELECT /*+ INDEX(events events_catalog_operation_identity) */ '
             'sequence FROM events WHERE (' + CATALOG_OPERATION_LOOKUP + ") IN (:sc_operation,'?') AND event_type IN ( "
@@ -745,6 +777,16 @@ def _currentness_parts(expected):
             "sc_digest": expected.terminal_fact["catalog_digest"],
         },
     )
+
+    if selected_definitions is not None and not catalog_selection_matches(
+        expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
+    ):
+        raise ValueError("Selected definitions do not belong to the saved observation.")
+    ctes, query, parameters = parts
+    ctes, parameters = selected_currentness_query(
+        ctes, parameters, selected_definitions=selected_definitions, dialect="oracle",
+    )
+    return ctes, query, parameters
 
 
 _GRAPH_READERS = graph_reader_implementations(

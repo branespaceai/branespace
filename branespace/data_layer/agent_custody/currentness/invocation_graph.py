@@ -265,7 +265,10 @@ class InvocationGraphAdapter:
         # These are canonical native facts, never an invocation admission. Each
         # caller still checks its request and its own fresh boundary. An owned
         # callback mutation retires the phase's observation segment. Writers
-        # retain their caller's existing acquisition and checkpoint pairing.
+        # always acquire fresh facts here. Their bounded invocation-parent owner
+        # already owns any exact callback-interval handoff; layering a second
+        # writer memo adds native checks and cannot prove foreign-write absence
+        # on READ COMMITTED engines.
         # Replaced native readers took the ordinary path above on every access.
         return read_observed_record(function, participant="function_tool_turns", key=(
             "invocation_graph", self.dialect, request.history, request.job_id, request.run_id,

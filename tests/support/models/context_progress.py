@@ -153,3 +153,108 @@ def history_pin_is_not_rebased(case):
     case.assertEqual(journal.read_status(), before)
     result = case.provider.record_context_progress(command, expected_history=history)
     case.assertEqual(journal.read_status(), result)
+
+
+def fixed_set_statement_budget(case):
+    from pathlib import Path
+
+    from branespace.data_layer.agent_custody.context_journal import progress
+    from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
+        SQLiteConversationStorageProvider,
+    )
+    from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+        PortableDriverCalls,
+    )
+
+    journal = case.begin()
+    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[3])
+    ordinary_progress = CompactionProgress(journal.operation_id, "compacting", input_tokens=10)
+    fixed_progress = CompactionProgress(journal.operation_id, "compacting", input_tokens=20)
+    with (meter.enabled(), meter.measure("ordinary"),
+          patch.object(progress, "read_progress_events", return_value=NotImplemented)):
+        ordinary_result = journal.record_progress(ordinary_progress)
+    with meter.enabled(), meter.measure("fixed"):
+        fixed_result = journal.record_progress(fixed_progress)
+    case.assertEqual(replace(ordinary_result, revision=None), ordinary_progress)
+    case.assertEqual(replace(fixed_result, revision=None), fixed_progress)
+    case.assertEqual(journal.read_status(), fixed_result)
+    report = meter.report()
+    case.assertTrue(report["valid"])
+    acquisitions = {"ordinary": 0, "fixed": 0}
+    for call in report["calls"]:
+        if call["method"] != "execute" or call["driver_internal"] or call["fixture"]:
+            continue
+        # Count the immediate query producer, not a distant progress frame:
+        # native custody/control reads keep their own producer and cannot count.
+        wrappers = {
+            (f"branespace/data_layer/{call['engine']}/database/statements.py", "rows"),
+            (f"branespace/data_layer/{call['engine']}/database/statements.py", "_execute"),
+        }
+        sites = [(path, name) for path, _, name in
+                 (site.rsplit(":", 2) for site in call["sites"])
+                 if path != "branespace/data_layer/transactions/leased_handles.py"
+                 and (path, name) not in wrappers]
+        if sites[:2] == [
+            ("branespace/data_layer/agent_custody/graph_sets/read.py", "_rows"),
+            ("branespace/data_layer/agent_custody/context_journal/progress_reads.py", "read_progress_events"),
+        ]:
+            acquisitions[call["window"]] += 1
+    case.assertEqual(acquisitions, {"ordinary": 0, "fixed": 1})
+    if type(case.provider) is SQLiteConversationStorageProvider:
+        ordinary = report["windows"]["ordinary"]["product"]["execute"]
+        fixed = report["windows"]["fixed"]["product"]["execute"]
+        case.assertEqual(ordinary - fixed, 5)
+        case.assertLessEqual(fixed, 17)
+
+
+def fixed_set_rejects_changed_relation(case):
+    from branespace.app.services.models.context.journal import _link
+    from branespace.kernel.domain.model_context.persistence import CONVERSATION_CONTEXT_OPERATION
+
+    journal = case.begin()
+    before = journal.read_status()
+    with case.provider.session() as session, session.transaction() as scope:
+        _link(session, scope, CONVERSATION_CONTEXT_OPERATION, None,
+              ("wrong-role", "brane", case.conversation), ("operation", "brane", journal.operation_id))
+    with case.assertRaises(ResourceAuthorityError):
+        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
+    with case.provider.session(readonly=True) as session, session.read_snapshot():
+        events = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
+                                                    operation_id=journal.operation_id)
+    from branespace.kernel.domain.model_context.persistence import context_operation_status
+    case.assertEqual(context_operation_status(events, journal.operation_id), before)
+
+
+def fixed_set_supplied_ownership_reader_is_not_bypassed(case):
+    journal = case.begin()
+    with case.provider.session(readonly=True) as session:
+        ownership_type = type(session.ownership)
+    with (patch.object(ownership_type, "get_owned", side_effect=ResourceAuthorityError("supplied owner")) as read,
+          case.assertRaisesRegex(ResourceAuthorityError, "supplied owner")):
+        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
+    case.assertEqual(read.call_count, 1)
+
+
+def fixed_set_keeps_foreign_status_rejection(case):
+    journal = case.begin()
+    payload = asdict(CompactionProgress(journal.operation_id, "compacting"))
+    payload = {key: value for key, value in payload.items() if value is not None}
+    with case.provider.session() as session, session.transaction():
+        session.events.append(event_type=CONTEXT_OPERATION_STATUS, actor_id=None,
+                              source="another.operation", payload=payload)
+    with case.assertRaisesRegex(ContextBudgetError, "status evidence invalid"):
+        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
+
+
+def fixed_set_overflow_keeps_unbounded_status_validation(case):
+    journal = case.begin()
+    payload = {key: value for key, value in asdict(CompactionProgress(
+        journal.operation_id, "compacting")).items() if value is not None}
+    with case.provider.session() as session, session.transaction():
+        for _ in range(260):
+            session.events.append(event_type=CONTEXT_OPERATION_STATUS, actor_id=None,
+                                  source=CONTEXT_EVENT_SOURCE, payload=payload)
+        session.events.append(event_type=CONTEXT_OPERATION_STATUS, actor_id=None,
+                              source="another.operation", payload=payload)
+    with case.assertRaisesRegex(ContextBudgetError, "status evidence invalid"):
+        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))

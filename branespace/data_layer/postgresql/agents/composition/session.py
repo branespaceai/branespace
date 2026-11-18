@@ -367,6 +367,7 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
             events=self.events,
             transactions=self.transactions,
             dialect="postgresql",
+            write_program=_MODEL_SETTLEMENT,
         )
         self.memory_authorizations = PostgreSQLMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
         self.artifact_approvals = PostgreSQLComputerArtifactApprovalStore(
@@ -783,7 +784,8 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="postgresql")
+        return apply_model_move(self, command, scope=scope, dialect="postgresql",
+                                write_program=_MODEL_SETTLEMENT)
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -804,6 +806,13 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
         from branespace.data_layer.transactions.observations import observe_prompt_reads
 
         return observe_prompt_reads(self, dialect="postgresql", dependency=dependency)
+
+    def _observe_prompt_read_set(self, dependencies):
+        from branespace.data_layer.transactions.observations import observe_prompt_read_set
+
+        return observe_prompt_read_set(
+            self, dialect="postgresql", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+        )
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads
@@ -893,6 +902,10 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
 
     def pending_tool_approval_inputs(self, *, scope, **selectors):
         return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
+
+
+_PROMPT_READ_OBSERVER = PostgreSQLConversationSession.observe_prompt_reads
+_PROMPT_READ_SET_OBSERVER = PostgreSQLConversationSession._observe_prompt_read_set
 
 
 _CONSENT_READS, _PENDING_REVIEW_INPUTS = conversation_adapters(PostgreSQLConversationSession)

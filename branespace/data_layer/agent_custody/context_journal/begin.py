@@ -3,7 +3,10 @@
 from dataclasses import asdict
 from uuid import uuid4
 
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.transactions.observations import detached, prompt_domain_command
 from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
@@ -30,6 +33,7 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 from .graph import project_operation
+from .publication_graph import preserved_context_domains
 
 
 def begin_context_operation(provider, command, *, dialect, expected_history=None):
@@ -83,7 +87,10 @@ def apply_context_begin(session, command, *, scope, dialect):
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
-        result = _write(fixed, command, dialect=dialect)
+        with prompt_domain_command(session.transactions, preserved=preserved_context_domains(
+            session, dialect, _COMMAND_IMPLEMENTATIONS,
+        )):
+            result = _write(fixed, command, dialect=dialect)
         session._require_read_participants()
         witness = fixed.witness()
         session.transactions._storage_phase = admitted
@@ -143,3 +150,6 @@ def _write(phase, command, *, dialect):
     })
     project_operation(phase, command, operation_id, creation, tuple(relations), dialect=dialect)
     return operation_id
+
+
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(globals())

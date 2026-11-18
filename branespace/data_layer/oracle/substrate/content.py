@@ -5,6 +5,9 @@ from threading import get_ident
 from oracledb import DB_TYPE_CLOB
 
 from branespace.data_layer.oracle.database.statements import _raw_json_text, execute, row
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
@@ -290,3 +293,6 @@ class OracleStructuredContentStore:
 _SCALAR_READ = OracleStructuredContentStore.read
 
 _BATCH_READ = OracleStructuredContentStore.read_batch
+
+
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())

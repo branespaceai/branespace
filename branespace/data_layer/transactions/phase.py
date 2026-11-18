@@ -5,6 +5,18 @@ from dataclasses import dataclass
 from threading import get_ident
 
 from branespace.data_layer.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.transactions.admission_rows import (
+    initial_writer_admission,
+)
+from branespace.data_layer.transactions.admission_rows import (
+    read_observed_record as read_observed_record,
+)
+from branespace.data_layer.transactions.admission_rows import (
+    read_observed_set as read_observed_set,
+)
+from branespace.data_layer.transactions.admission_rows import (
+    repository_write as repository_write,
+)
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
@@ -302,9 +314,8 @@ def require_read_observation(transactions, connection, *, allow_writer=False):
 def observed_preparation_cursor(reader):
     """Lend admission and the event head to the same phase's invalidation reader.
 
-    Writers use fresh SQL so their own changes remain visible. Standalone
-    readers acquire fresh admission; only this exact immutable participant can
-    consume the already acquired history and head.
+    Changed writers and standalone readers acquire fresh admission. An exact
+    immutable cut or unchanged protected writer may lend its entry history.
     """
     transactions = reader._transactions
     if transactions is not None and (
@@ -323,9 +334,9 @@ def observed_preparation_cursor(reader):
     ):
         raise TransactionScopeError("Preparation observation belongs to another storage owner.")
     phase.require_scope(phase.scope)
-    if phase.scope is not None:
+    observation = phase.observation if phase.scope is None else initial_writer_admission(phase)
+    if observation is None:
         return None
-    observation = phase.observation
     for expected, actual in (
         (getattr(reader, "_expected_identity", None), observation.history.identity),
         (getattr(reader, "_expected_store_id", None), observation.history.identity.store_id),
@@ -335,37 +346,6 @@ def observed_preparation_cursor(reader):
         if expected is not None and expected != actual:
             raise CoreStorageUnavailable("Preparation observation changed its storage admission.")
     return observation
-
-
-def read_observed_record(reader, *, participant, key, read):
-    """Share raw facts within one unchanged segment of an admitted stage.
-
-    Native mutation checks remain at the phase's acquisition, participant and
-    release boundaries. Calling them again for every getter would turn a cache
-    hit into another database round trip. Writer fragments and callback
-    mutations invalidate the segment; unchanged checkpoints retain raw facts.
-    Subsequent phases start empty and boundary authority is still read fresh.
-    """
-    transactions = reader._transactions
-    phase = getattr(transactions, "_storage_phase", None)
-    if phase is None:
-        return read()
-    if type(phase) is not StorageObservationPhase:
-        raise TransactionScopeError("Record observation has no valid storage owner.")
-    registered = getattr(phase.session, participant, None)
-    if (
-        type(registered) is not type(reader)
-        or registered._transactions is not transactions
-        or registered._connection is not reader._connection
-        or phase.session.transactions is not transactions
-        or phase.session._connection is not reader._connection
-        or transactions._connection is not reader._connection
-    ):
-        raise TransactionScopeError("Record observation belongs to another storage owner.")
-    phase.require_scope(phase.scope)
-    if phase._repository_write_depth:
-        return read()
-    return phase._read_records.read((participant, key), read)
 
 
 @contextmanager
@@ -378,42 +358,6 @@ def poison_failed_fragment(phase):
         phase.close()
         raise
     phase.require_scope(phase.scope)
-
-
-@contextmanager
-def repository_write(store, scope, *, history_unchanged=False):
-    """Acknowledge only a fixed adapter operation's successful writes.
-
-    Check for prior unowned changes before entering its savepoint. A failed
-    operation cannot erase mutation evidence even if its savepoint rolls back.
-    This boundary must never enclose provider or caller-supplied callbacks.
-    Ordinary sessions retain their existing transaction behavior.
-    """
-    transactions = store._transactions
-    tracked = None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
-    phase = None if transactions is None else transactions._storage_phase
-    if phase is not None:
-        phase.require_scope(scope)
-        phase.finish()
-        if type(phase) is StorageObservationPhase:
-            phase._read_records.clear()
-            phase._repository_write_depth += 1
-    if tracked is not None:
-        tracked.enter(history_unchanged)
-    try:
-        yield
-    except BaseException:
-        if tracked is not None:
-            tracked.safe = False
-        raise
-    finally:
-        if type(phase) is StorageObservationPhase:
-            phase._repository_write_depth -= 1
-            phase._read_records.clear()
-        if tracked is not None:
-            tracked.leave()
-    if phase is not None:
-        transactions.accept_phase_owned_writes(scope)
 
 
 class _AdmittedReadCompletion:
@@ -763,6 +707,19 @@ class StorageObservationPhase:
     def __init__(self, *, session, scope, observation, observe, active, _acquired_witness=None):
         self.session, self.scope, self.observation = session, scope, observation
         self._admission = _storage_admission_pin(session)
+        previous = getattr(session.transactions, "_storage_phase", None)
+        if type(previous) is StorageObservationPhase:
+            if previous.session is not session:
+                raise TransactionScopeError("Nested graph readers changed their storage owner.")
+            previous._require_lifetime(previous.scope)
+            self._graph_participants = dict(previous._graph_participants)
+        else:
+            self._graph_participants = {name: getattr(session, name, None) for name in (
+                "catalog_operations", "remote_client_selections", "remote_sources",
+            )}
+        if any(getattr(session, name, None) is not original
+               for name, original in self._graph_participants.items()):
+            raise TransactionScopeError("Nested graph readers changed a registered participant.")
         self._observe, self._active = observe, active
         self._thread = get_ident()
         self._closed = False
@@ -780,13 +737,21 @@ class StorageObservationPhase:
             self._accepted = self, _acquired_witness
         self._initial = self._accepted
         from .event_commands import begin_stored_event_decoding
-        self._event_decoding = begin_stored_event_decoding()
+        self._event_decoding = begin_stored_event_decoding(session)
 
     def _require_lifetime(self, scope):
         if self._closed or get_ident() != self._thread or scope is not self.scope:
             raise TransactionScopeError("Storage observation is outside its owned phase.")
         if _storage_admission_pin(self.session) != self._admission:
             raise TransactionScopeError("Storage observation changed its captured admission.")
+
+    def graph_participant(self, name):
+        """Resolve only a named graph facet captured before caller exposure."""
+        self._require_lifetime(self.scope)
+        original = self._graph_participants.get(name)
+        if original is None or getattr(self.session, name, None) is not original:
+            raise TransactionScopeError("Graph facts changed their registered participant.")
+        return original
 
     def _read_record_witness(self):
         self.require_scope(self.scope)
@@ -849,6 +814,7 @@ class StorageObservationPhase:
     def close(self):
         self._closed = True
         self._read_records.invalidate()
+        self._graph_participants.clear()
         self._event_decoding.close()
 
 

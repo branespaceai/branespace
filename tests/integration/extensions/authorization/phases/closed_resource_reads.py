@@ -105,14 +105,19 @@ def verify_closed_read_failure(case):
         with provider.oauth_resource_session(expected_history=publication.history) as owner:
             original = ResourcePhaseReader.acquire
             acquired = []
+            failure = ValueError("synthetic fixed acquisition failure")
 
             def fail(reader, session, **values):
                 result = original(reader, session, **values)
                 acquired.append(result)
-                raise ValueError("synthetic fixed acquisition failure")
+                raise failure
 
-            with patch.object(ResourcePhaseReader, "acquire", fail), case.assertRaises(ValueError):
+            with (
+                patch.object(ResourcePhaseReader, "acquire", fail),
+                case.assertRaises(ValueError) as raised,
+            ):
                 owner.read_current(request)
+            case.assertIs(raised.exception, failure)
             case.assertEqual(len(acquired), 1)
             case.assertEqual(case.active_storage_leases(provider), 0)
             with case.assertRaises(TransactionScopeError):
@@ -129,14 +134,20 @@ def verify_closed_read_cleanup(case):
         original = getattr(type(provider), native_phase)
 
         for latched in (False, True):
+            reached = []
+            failure = RuntimeError("synthetic completed lease cleanup failure")
+
             @contextmanager
-            def fail_cleanup(native, *, latched=latched, **options):
+            def fail_cleanup(
+                native, *, latched=latched, reached=reached, failure=failure, **options
+            ):
                 with original(native, **options) as session:
                     yield session
+                reached.append(latched)
                 if latched:
                     session._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
                 else:
-                    raise RuntimeError("synthetic completed lease cleanup failure")
+                    raise failure
 
             with (
                 case.subTest(latched=latched),
@@ -145,20 +156,25 @@ def verify_closed_read_cleanup(case):
                 error = AuthorizationCeremonyUnavailable if latched else RuntimeError
                 with (
                     patch.object(type(provider), native_phase, fail_cleanup),
-                    case.assertRaises(error),
+                    case.assertRaises(error) as raised,
                 ):
                     owner.read_current(request)
+                case.assertEqual(reached, [latched])
+                if not latched:
+                    case.assertIs(raised.exception, failure)
                 case.assertEqual(case.active_storage_leases(provider), 0)
                 with case.assertRaises(TransactionScopeError):
                     owner.read_current(request)
 
         original_confirmation = type(provider).phase_session
+        confirmation_cleanup = []
 
         @contextmanager
         def latch_confirmation_cleanup(native, **options):
             with original_confirmation(native, **options) as session:
                 yield session
             session._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+            confirmation_cleanup.append(True)
 
         with provider.oauth_resource_session(expected_history=publication.history) as owner:
             facts = owner.read_current(request)
@@ -171,6 +187,7 @@ def verify_closed_read_cleanup(case):
                     provider, facts._facts, plugin_ids=request.plugin_ids,
                     cursor=facts.runtime_cursor,
                 )
+            case.assertEqual(confirmation_cleanup, [True])
             case.assertTrue(reader._closed)
             case.assertEqual(case.active_storage_leases(provider), 0)
 

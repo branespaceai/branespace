@@ -166,7 +166,7 @@ describe("Conversation index recovery", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  test("combines reindexing and a failed lookup without confusing their recovery or duplicating alerts", async () => {
+  test("keeps indexing and failed lookup recovery in compact details without composer alerts", async () => {
     const index = noticeSource();
     const session = spatialAgentSession();
     const target = secondaryAgentSession();
@@ -189,17 +189,23 @@ describe("Conversation index recovery", () => {
     try {
       releaseInitial();
       await vi.advanceTimersByTimeAsync(0);
-      expect(host.textContent).toContain("Reindexing needed (4)");
+      expect(host.querySelector('.agentic-notice')).toBeNull();
+      expect(host.querySelector<HTMLButtonElement>('[aria-label="Indexing details"]')?.hidden).toBe(false);
       expect(host.textContent).not.toContain("Related conversations could not be checked.");
       await vi.advanceTimersByTimeAsync(5_000);
       expect(host.textContent).not.toContain("Related conversations could not be checked.");
-      expect(host.querySelector<HTMLButtonElement>('[aria-label="Related conversations unavailable"]')?.hidden).toBe(false);
+      expect(host.querySelector<HTMLButtonElement>('[aria-label="Related items incomplete"]')?.hidden).toBe(false);
     } finally { vi.useRealTimers(); }
     const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
     expect(panel.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
-    expect(panel.textContent).toContain("Reindexing needed (4)");
-    expect(panel.querySelectorAll(".agentic-notice")).toHaveLength(1);
-    const review = panel.querySelector<HTMLButtonElement>(".conversation-indexing-review")!;
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelectorAll(".agentic-notice")).toHaveLength(0);
+    const trigger = host.querySelector<HTMLButtonElement>('.related-read-status-button')!;
+    trigger.click();
+    await waitFor(() => document.querySelector('[role="dialog"]') !== null);
+    let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("4 indexes need rebuilding");
+    const review = dialog.querySelector<HTMLButtonElement>(".conversation-indexing-review")!;
     review.focus();
     index.update(4);
     expect(document.activeElement).toBe(review);
@@ -210,30 +216,30 @@ describe("Conversation index recovery", () => {
     index.update(0);
     expect(panel.textContent).not.toContain("Reindexing needed");
     expect(panel.querySelector(".agentic-notice")).toBeNull();
-    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Related conversations unavailable"]')!;
+    expect(trigger.getAttribute('aria-label')).toBe("Related conversations unavailable");
     expect(trigger.hidden).toBe(false);
     expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledOnce();
     index.update(4);
     trigger.click();
     await waitFor(() => document.querySelector('[role="dialog"]') !== null);
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("Related conversations could not be checked.");
     expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledOnce();
     unavailable = false;
     Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.textContent === "Refresh related conversations")!.click();
-    await waitFor(() => trigger.hidden === true);
+    await waitFor(() => trigger.getAttribute('aria-label') === "Indexing details");
     expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledTimes(2);
-    expect(panel.hidden).toBe(false);
-    expect(panel.textContent).toContain("Reindexing needed (4)");
-    expect(panel.querySelector('[role="status"]')).not.toBeNull();
+    expect(panel.hidden).toBe(true);
+    expect(dialog.textContent).toContain("4 indexes need rebuilding");
+    expect(panel.querySelector('.agentic-notice')).toBeNull();
     index.update(0);
     expect(panel.hidden).toBe(true);
     dispose();
     await waitFor(() => index.listeners.size === 0);
   });
 
-  test("retains index review on an empty conversation with spatial disabled, enabled, and disabled again", async () => {
+  test("keeps indexing out of the composer when spatial is disabled and restores review only in its toolbar", async () => {
     const index = noticeSource();
     const session = { ...spatialAgentSession(), turns: [] };
     sessionWorkspace.listAgentSessions = vi.fn(async () => ({ sessions: [session.summary] }));
@@ -243,17 +249,25 @@ describe("Conversation index recovery", () => {
     const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
       indexingNotice={index.source} utilityRequest={utility()} />, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.textContent?.includes("Reindexing needed (4)") === true);
+    await waitFor(() => host.querySelector<HTMLButtonElement>('[aria-label="Indexing details"]') !== null);
     const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
-    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector('.agentic-notice')).toBeNull();
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelector<HTMLButtonElement>('.related-read-status-button')!.hidden).toBe(true);
     setUtility({ id: 1, command: "toggle-spatial" });
     await waitFor(() => host.querySelector(".spatial-enhancement") !== null);
-    expect(panel.hidden).toBe(false);
+    expect(panel.hidden).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('.spatial-toolbar .related-read-status-button')!.hidden).toBe(false);
     setUtility({ id: 2, command: "toggle-spatial" });
     await waitFor(() => host.querySelector(".spatial-enhancement") === null);
-    expect(panel.hidden).toBe(false);
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelector<HTMLButtonElement>('.related-read-status-button')!.hidden).toBe(true);
     expect(host.querySelectorAll(".conversation-recovery")).toHaveLength(1);
-    panel.querySelector<HTMLButtonElement>(".conversation-indexing-review")!.click();
+    setUtility({ id: 3, command: "toggle-spatial" });
+    await waitFor(() => host.querySelector(".spatial-enhancement") !== null);
+    host.querySelector<HTMLButtonElement>('.spatial-toolbar .related-read-status-button')!.click();
+    await waitFor(() => document.querySelector('.related-read-status-details') !== null);
+    document.querySelector<HTMLButtonElement>(".conversation-indexing-review")!.click();
     expect(index.source.review).toHaveBeenCalledTimes(1);
   });
 });

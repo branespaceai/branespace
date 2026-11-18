@@ -24,6 +24,7 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
 )
+from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogObservationChanged,
     CatalogOperation,
@@ -60,6 +61,8 @@ def saved_binding_implementations(catalog, selection, connection, events, branes
     classes = (catalog, events, branes, relations, selection, events, branes, relations, connection)
     namespaces = tuple(dict.fromkeys(cls.__module__ for cls in classes)) + (
         __name__, "branespace.data_layer.agent_custody.graph_sets.selections",
+        "branespace.data_layer.agent_custody.graph_sets.catalog_selection",
+        "branespace.data_layer.agent_custody.graph_sets.catalog_bindings",
     )
     dependencies = tuple(
         (vars(import_module(name)), key, value)
@@ -85,9 +88,9 @@ def _saved_readers_match(owners, implementations, dependencies, connection):
     )
 
 
-def _saved_catalog_part(original, *, dialect, catalog, connections):
+def _saved_catalog_part(original, *, dialect, catalog, connections, selected_definitions=None):
     """Compose the existing currentness query and exact lifecycle projection."""
-    ctes, currentness, parameters = catalog._currentness_parts(original)
+    ctes, currentness, parameters = catalog._currentness_parts(original, selected_definitions=selected_definitions)
     value = original.record.payload
     connection_values = (
         connections.CONNECTION_EVENT_SOURCE, connections.CONNECTION_CREATED_EVENT_TYPE,
@@ -116,7 +119,7 @@ def _saved_catalog_part(original, *, dialect, catalog, connections):
 
 
 def read_public_saved_binding_facts(
-    store, revision, *, source_id, readiness_revision, scope, dialect, implementations,
+    store, revision, *, source_id, readiness_revision, scope, dialect, implementations, selected_definitions=None,
 ):
     """Two finite acquisitions in one already admitted phase, without callbacks.
 
@@ -139,7 +142,9 @@ def read_public_saved_binding_facts(
     if type(phase) is not StorageObservationPhase:
         return NotImplemented
     session, connection = phase.session, object.__getattribute__(store, "_connection")
-    selections, connections = session.remote_client_selections, session.connections
+    phase.graph_participant("catalog_operations")
+    selections = phase.graph_participant("remote_client_selections")
+    connections = session.connections
     if type(selections) is not readers[4][0] or type(connections) is not readers[8][0]:
         return NotImplemented
     catalog_fields = object.__getattribute__(store, "__dict__")
@@ -173,6 +178,7 @@ def read_public_saved_binding_facts(
         identity = remote_client_selection_id(source_id=source_id, connection_id=value["connection_id"])
         query, parameters, event = _selection_query(identity, dialect, catalog_parts=_saved_catalog_part(
             original, dialect=dialect, catalog=catalog, connections=connection_module,
+            selected_definitions=selected_definitions,
         ))
         cursor = (connection.execute(query, parameters) if dialect in ("sqlite", "postgresql") else
                   import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
@@ -213,7 +219,9 @@ def read_public_saved_binding_facts(
             or readiness.record.payload["connection_id"] != value["connection_id"]
             or readiness.record.payload["connection_revision"] != value["connection_revision"]
             or readiness.record.grant != original.record.grant
-            or readiness.terminal_fact["catalog_digest"] != original.terminal_fact["catalog_digest"]
+            or not catalog_selection_matches(
+                readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
+            )
         ):
             raise CatalogPersistenceUnavailable("catalog_observation_changed")
         if not _saved_readers_match(owners, readers, dependencies, connection):

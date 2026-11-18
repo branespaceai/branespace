@@ -243,7 +243,7 @@ class SQLiteScopedPermissionGrantStore:
             _require_non_empty("granted_by", granted_by)
         authority_scope_json = encode_canonical_json(authority_scope)
 
-        with prompt_history_command(self, preserved=True):
+        with prompt_history_command(self, preserved=True, prompt_unchanged=("catalog",)):
             self._connection.execute(
                 """
                 INSERT INTO scoped_permission_grants (
@@ -324,7 +324,7 @@ class SQLiteScopedPermissionGrantStore:
         )
         if revoked_by is not None:
             _require_non_empty("revoked_by", revoked_by)
-        with prompt_history_command(self, preserved=True):
+        with prompt_history_command(self, preserved=True, prompt_unchanged=("catalog",)):
             self._connection.execute(
                 """
                 UPDATE scoped_permission_grants

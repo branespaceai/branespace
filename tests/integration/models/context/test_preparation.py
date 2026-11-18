@@ -1,21 +1,56 @@
 """Full request accounting and publication through the shared owner pipeline."""
 
+import tempfile
 import unittest
 from dataclasses import replace
 from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.models.context.journal import _journal_transaction
 from branespace.app.services.models.context.preparation import (
     NativeRequestBudget,
     prepare_context_request,
 )
 from branespace.app.services.models.context.readback import read_generation
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.agent_custody.context_journal import begin, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextFacts
-from branespace.kernel.domain.model_context.compaction import ContextTextReference
+from branespace.kernel.domain.model_context.compaction import (
+    CompactionProgress,
+    ContextTextReference,
+    ContextUnit,
+    SummaryDerivation,
+)
 from branespace.kernel.domain.model_context.native_request import prepared_native_model_request
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.support.models import context_begin
 
 from . import test_journal as journal_fixture
+
+
+def _catalog_probe(case, provider):
+    """Retain actual connection rows to expose a falsely preserved command."""
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PreparationObservations,
+    )
+
+    with provider.session() as session, session.transaction():
+        session.connections.create(connection_id="conn_" + "a" * 32, display_name="1",
+            connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
+            connection_type_digest="sha256:" + "a" * 64, settings={}, secret_refs={})
+    with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
+        observed = case.enterContext(PreparationObservations(provider=provider, history=history,
+                                                             require_local=lambda: None))
+
+    def read():
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            return tuple(observed.read_in_session(session, kind,
+                lambda: int(session._connection.execute("SELECT display_name FROM connections").fetchone()[0]),
+                dependency=kind) for kind in ("catalog", "authorization"))
+    return read
 
 
 class MeasurementFixture:
@@ -318,3 +353,227 @@ class ContextPreparationTests(unittest.TestCase):
         self.assertEqual(resolved.source, "module_fallback")
         self.assertEqual(payload["generation"]["max_output_tokens"], 1024)
         self.assertEqual(plan.facts.runtime_context_tokens, 8192)
+
+
+class ContextPromptDomainTests(unittest.TestCase):
+    def setUp(self):
+        journal_fixture.ContextJournalTests.setUp(self)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.provider = replace(self.provider, expected_history=history)
+
+    begin = journal_fixture.ContextJournalTests.begin
+    validate = journal_fixture.ContextJournalTests.validate
+    read_source = journal_fixture.ContextJournalTests.read_source
+    def command(self, **changes):
+        from .test_tool_retention import ToolSourceContract
+        return ToolSourceContract.command(self, **changes)
+
+    def prepare_provider(self):
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
+        initialize_selected_core(home)
+        selected = select_core_storage(home)
+        self.addCleanup(selected.close)
+        self.provider = selected.conversation_storage()
+        for dependency in ("history", "catalog", "authorization"):
+            self.addCleanup(self.provider.local_changes.track_prompt_dependency(dependency))
+
+    def observations(self):
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            result = {kind: session.observe_prompt_reads(dependency=kind)
+                      for kind in ("history", "catalog", "authorization")}
+        self.assertTrue(all(value is not None for value in result.values()))
+        return result
+
+    def assert_domains_preserved(self, action):
+        before = self.observations()
+        result = action()
+        after = self.observations()
+        self.assertEqual(after["catalog"], before["catalog"])
+        self.assertEqual(after["authorization"], before["authorization"])
+        self.assertNotEqual(after["history"], before["history"])
+        return result
+
+    def test_context_begin_preserves_catalog_and_authorization(self):
+        self.assert_domains_preserved(lambda: self.provider.begin_context_operation(context_begin.command(self)))
+
+    def test_context_progress_preserves_catalog_and_authorization(self):
+        journal = self.begin()
+        self.assert_domains_preserved(lambda: journal.record_progress(
+            CompactionProgress(journal.operation_id, "compacting", input_tokens=100, count_kind="measured")))
+
+    def test_context_publication_preserves_catalog_and_authorization(self):
+        journal = self.begin()
+        self.assert_domains_preserved(lambda: journal.publish(
+            (self.original,), (), self.measurement, budget=self.budget, validate_source=self.validate,
+            require_authority=lambda session, **_: session.require_coherent_read(),
+        ))
+
+    def test_summary_publication_preserves_catalog_and_authorization(self):
+        journal = self.begin()
+        summary = ContextUnit("summary", "Original facts.", "summary", (self.source,), True, False)
+        self.assert_domains_preserved(lambda: journal.publish(
+            (summary,), (SummaryDerivation(summary, (self.original,)),), self.measurement,
+            budget=self.budget, validate_source=self.validate,
+            require_authority=lambda session, **_: session.require_coherent_read(),
+        ))
+
+    def test_tool_source_publication_preserves_catalog_and_authorization(self):
+        def publish():
+            with _journal_transaction(self.provider, admitted=True) as (session, scope):
+                return session.apply_context_tool_sources(self.command(), scope=scope)
+        self.assert_domains_preserved(publish)
+
+    def test_failed_projection_invalidates_all_domains_and_rolls_back(self):
+        before, original = self.observations(), publication_graph._insert
+
+        def broken(phase, dialect, table, columns, values):
+            original(phase, dialect, table, columns, values)
+            if table == "relation_participants":
+                raise RuntimeError("synthetic projection failure")
+
+        with (patch.object(publication_graph, "_insert", broken), self.assertRaises(RuntimeError),
+              _journal_transaction(self.provider, admitted=True) as (session, scope)):
+            session.apply_context_tool_sources(self.command(), scope=scope)
+        after = self.observations()
+        self.assertTrue(all(after[kind] != before[kind] for kind in before))
+
+    def test_mutation_before_fixed_begin_is_not_acknowledged(self):
+        before, original = self.observations(), begin.apply_context_begin
+
+        def changed(session, *args, **kwargs):
+            session.events.append(event_type="fixture.unowned", source="fixture", actor_id=None, payload={})
+            return original(session, *args, **kwargs)
+
+        with patch.object(begin, "apply_context_begin", changed), self.assertRaises(TransactionScopeError):
+            self.provider.begin_context_operation(context_begin.command(self))
+        after = self.observations()
+        self.assertTrue(all(after[kind] != before[kind] for kind in before))
+
+    def test_substituted_context_write_executes_but_cannot_retain_connection_facts(self):
+        read, original = _catalog_probe(self, self.provider), begin._write
+        self.assertEqual(read(), (1, 1))
+
+        def write(phase, *args, **kwargs):
+            result = original(phase, *args, **kwargs)
+            phase.session._connection.execute("UPDATE connections SET display_name='0'")
+            return result
+
+        with patch.object(begin, "_write", write):
+            result = self.provider.begin_context_operation(context_begin.command(self))
+        self.assertIsNotNone(result)
+        self.assertEqual(read(), (0, 0))
+
+    def test_substituted_graph_fragment_cannot_retain_connection_facts(self):
+        read, original = _catalog_probe(self, self.provider), publication_graph._insert
+        self.assertEqual(read(), (1, 1))
+
+        def insert(phase, *args, **kwargs):
+            result = original(phase, *args, **kwargs)
+            phase.session._connection.execute("UPDATE connections SET display_name='0'")
+            return result
+
+        with (patch.object(publication_graph, "_insert", insert),
+              _journal_transaction(self.provider, admitted=True) as (session, scope)):
+            result = session.apply_context_tool_sources(self.command(), scope=scope)
+        self.assertTrue(result)
+        self.assertEqual(read(), (0, 0))
+
+    def test_substituted_content_fragment_cannot_retain_connection_facts(self):
+        read = _catalog_probe(self, self.provider)
+        self.assertEqual(read(), (1, 1))
+        with self.provider.session(readonly=True) as session:
+            content = type(session.structured_content)
+        original = content.publish
+
+        def publish(store, *args, **kwargs):
+            result = original(store, *args, **kwargs)
+            store._connection.execute("UPDATE connections SET display_name='0'")
+            return result
+
+        with (patch.object(content, "publish", publish),
+              _journal_transaction(self.provider, admitted=True) as (session, scope)):
+            result = session.apply_context_tool_sources(self.command(), scope=scope)
+        self.assertTrue(result)
+        self.assertEqual(read(), (0, 0))
+
+
+def model_context_reuses_only_its_same_cut_agent_profile(self):
+    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+        CurrentnessFactsContract,
+    )
+    from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+        PortableDriverCalls,
+    )
+
+    request = CurrentnessFactsContract.request_facts(self)
+    owner, context = self.context_request(request)
+    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+    with meter.enabled(), meter.measure("joint_profile"):
+        facts = owner.storage_provider.function_tool_currentness_facts(replace(request, context=context))
+    self.assertEqual(facts.profile, self.profile.record)
+    self.assertEqual(facts.context.owner.profile, facts.profile)
+    report = meter.report()
+    self.assertTrue(report["valid"])
+    repeated = [call for call in report["calls"] if call["method"] == "execute"
+                and not call["fixture"] and not call["driver_internal"]
+                and any("currentness/profiles.py:" in site and site.endswith(":_read")
+                        for site in call["sites"])]
+    self.assertEqual(repeated, [])
+
+def model_context_keeps_supplied_agent_profile_reader(self):
+    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+        CurrentnessFactsContract,
+    )
+
+    request = CurrentnessFactsContract.request_facts(self)
+    owner, context = self.context_request(request)
+    with owner.storage_provider.session(readonly=True) as session:
+        reader = type(session.agent_profile_presets)
+    with (patch.object(reader, "get", side_effect=ValueError("supplied profile reader")) as supplied,
+          self.assertRaisesRegex(ValueError, "supplied profile reader")):
+        owner.storage_provider.function_tool_currentness_facts(replace(request, context=context))
+    supplied.assert_called_once_with(context.owner.claimed.selection.preset_id)
+
+
+def model_context_rejects_profile_fact_from_another_phase(self):
+    from importlib import import_module
+
+    from branespace.data_layer.agent_custody.context_currentness.read import (
+        read_context_currentness,
+    )
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+        CurrentnessFactsContract,
+    )
+
+    model = CurrentnessFactsContract.request_facts(self)
+    owner, request = self.context_request(model)
+    provider = owner.storage_provider
+    with (provider.phase_session(readonly=True, expected_history=request.history) as selected,
+          selected.admitted_read() as (session, _)):
+        carried = session.transactions._storage_phase, model.expected_profile.preset_id, model.expected_profile
+    with (provider.phase_session(readonly=True, expected_history=request.history) as selected,
+          selected.admitted_read() as (session, _)):
+        adapter = import_module(type(session).__module__)._CONTEXT_GRAPH
+        with self.assertRaisesRegex(TransactionScopeError, "original read phase"):
+            read_context_currentness(session, request, dialect=self.dialect, graph_adapter=adapter,
+                                     profile_fact=carried)
+
+
+def model_context_keeps_family_filter(self):
+    from branespace.data_layer.agent_custody.currentness import read
+    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+        CurrentnessFactsContract,
+    )
+
+    request = CurrentnessFactsContract.request_facts(self)
+    owner, context = self.context_request(request)
+    ordinary = read.read_context_currentness
+    def legacy_reader(session, *args, **kwargs):
+        with patch.object(session.agent_profile_presets, "_legacy_only", True):
+            return ordinary(session, *args, **kwargs)
+    with patch.object(read, "read_context_currentness", legacy_reader):
+        result = owner.storage_provider.function_tool_currentness_facts(replace(request, context=context))
+    self.assertEqual(result.profile, self.profile.record)
+    self.assertIsNone(result.context.owner.profile)

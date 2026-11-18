@@ -22,6 +22,7 @@ from tests.support.architecture.import_references import (
     imports_forbidden_prefix,
     imports_forbidden_prefix_unless_allowed,
     normalized_dependency_name,
+    prompt_decode_composition_imports,
     sqlite_boundary_reasons,
 )
 from tests.support.architecture.paths import (
@@ -36,6 +37,28 @@ from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
 class ImportReferenceTests(unittest.TestCase):
+    def test_prompt_decode_composition_admits_only_exact_inert_helpers(self):
+        source = (
+            "from branespace.data_layer.transactions.connections import PROMPT_DEPENDENCIES\n"
+            "from branespace.data_layer.transactions.event_commands import "
+            "StoredEventDecodeMemo, bind_stored_event_decoding\n"
+        )
+        self.assertEqual(len(prompt_decode_composition_imports(source)), 5)
+        rejected = (
+            source.replace("StoredEventDecodeMemo,", "StoredEventDecodeMemo as substituted,"),
+            source + "from branespace.data_layer.transactions.phase import StorageObservationPhase\n",
+            source + "import branespace.data_layer.transactions.event_commands\n",
+            source.replace("StoredEventDecodeMemo, bind_stored_event_decoding", "*"),
+            source.replace("StoredEventDecodeMemo,", "read_stored_event, StoredEventDecodeMemo,"),
+            source + "open('unexpected.db')\n",
+            source + "query = 'SELECT * FROM events'\n",
+            source + "cursor.execute(statement)\n",
+        )
+        for candidate in (*rejected, *(source + f"import {driver}\n" for driver in (
+                "sqlite3", "psycopg", "psycopg2", "oracledb", "pymysql", "mysql.connector", "pyodbc"))):
+            with self.subTest(source=candidate):
+                self.assertEqual(prompt_decode_composition_imports(candidate), frozenset())
+
     def test_sqlite_detector_accepts_confirmation_prefixes_and_non_executable_text(self) -> None:
         for source in (
             'confirmation_prefix = "SELECT "',
@@ -784,7 +807,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "app/runtime/storage_setup/profiles.py",
             }:
                 continue  # Explicit personal/managed/setup composition roots.
+            composition_imports = frozenset()
+            if relative.as_posix() == "app/services/agents/tools/preparation/observations.py":
+                # ADR-175/AGENTS permit app composition of these exact pure
+                # adapter helpers; the selected provider still owns every row.
+                composition_imports = prompt_decode_composition_imports(path.read_text())
+                self.assertTrue(composition_imports, "Prompt decoder composition escaped its inert imports")
             for name in imported_module_names(path):
+                if name in composition_imports:
+                    continue
                 if relative.as_posix() == "app/runtime/storage/package_manifest.py" and name in {
                     "branespace.data_layer.native_files",
                     "branespace.data_layer.native_files.resources",

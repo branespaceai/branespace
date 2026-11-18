@@ -2,12 +2,18 @@
 
 import os
 import unittest
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation import owner as owners
 from branespace.app.services.agents.runs.sequential.preparation.initial import persistence
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionRollbackOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetRevisionConflict,
 )
@@ -29,6 +35,88 @@ class ImplicitOwnerContract(fixture.ProfileFixture):
     prepare_web_owner = test_live_owner.LiveOwnerContract.prepare_web_owner
     read = test_live_owner.LiveOwnerContract.read
     no_run = test_live_owner.LiveOwnerContract.no_run
+
+    def phase_check_failure(self, error):
+        owner = self.prepare_web_owner(per_operation=True)
+        apply = owners.apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt
+        initial = self.read()
+
+        def fail_check(**arguments):
+            validate = arguments["storage_authority_revalidator"]
+            with ExitStack() as stack:
+                def revalidate(storage, scope):
+                    validate(storage, scope)
+                    stack.enter_context(patch.object(
+                        type(storage.transactions), "require_phase_unchanged", side_effect=error
+                    ))
+                return apply(**(arguments | {"storage_authority_revalidator": revalidate}))
+
+        with patch.object(owners,
+                "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt", fail_check):
+            result = owner.consume_web_without_effect_delegation()
+        self.assertEqual(self.read(), initial)
+        self.no_run()
+        self.assertIsNone(result.custody)
+        with self.assertRaises(owners.FunctionToolInitialOwnerUnavailable):
+            owner.consume_web_without_effect_delegation()
+        return result
+
+    def test_implicit_phase_check_failure_preserves_known_precommit_diagnostic(self):
+        result = self.phase_check_failure(TransactionScopeError("synthetic private detail"))
+        self.assertEqual(result.state.value, "unavailable")
+        self.assertEqual(result.failure_code, "initial_storage_check_failed")
+        self.assertNotIn("private detail", repr(result))
+
+    def test_arbitrary_phase_check_error_does_not_claim_a_storage_cause(self):
+        result = self.phase_check_failure(ValueError("synthetic unrelated error"))
+        self.assertEqual(result.state.value, "unavailable")
+        self.assertIsNone(result.failure_code)
+
+    def test_lost_rollback_overrides_the_provisional_storage_check_diagnostic(self):
+        writer = persistence._challenge_writer
+
+        @contextmanager
+        def lost_rollback(*args):
+            try:
+                with writer(*args) as value:
+                    yield value
+            except persistence.SequentialRunInitialChallengeStorageCheckFailed:
+                raise TransactionRollbackOutcomeUnknownError("synthetic rollback acknowledgement loss") from None
+
+        with patch.object(persistence, "_challenge_writer", lost_rollback):
+            result = self.phase_check_failure(TransactionScopeError("synthetic check failure"))
+        self.assertEqual(result.state.value, "outcome_unknown")
+        self.assertIsNone(result.failure_code)
+
+    def test_committed_approval_cleanup_loss_never_becomes_storage_refusal(self):
+        owner = self.prepare_web_owner(per_operation=True)
+        writer = persistence._challenge_writer
+
+        @contextmanager
+        def lost_cleanup(*args):
+            with writer(*args) as value:
+                yield value
+            raise TransactionCommittedCleanupError("synthetic committed cleanup loss")
+
+        with patch.object(persistence, "_challenge_writer", lost_cleanup):
+            result = owner.consume_web_without_effect_delegation()
+        self.assertEqual(self.read().state.value, "approved")
+        self.assertEqual(result.state.value, "outcome_unknown")
+        self.assertIsNone(result.failure_code)
+        self.assertIsNone(result.custody)
+        self.no_run()
+
+    def test_start_failure_diagnostic_is_closed_and_unavailable_only(self):
+        state = owners.SequentialRunInitialChallengeState
+        for selected, code in (
+            (state.OUTCOME_UNKNOWN, "initial_storage_check_failed"),
+            (state.INITIALIZED, "initial_storage_check_failed"),
+            (state.DENIED, "initial_storage_check_failed"),
+            (state.UNAVAILABLE, "private/internal/detail"),
+            (state.UNAVAILABLE, 1),
+        ):
+            with self.subTest(state=selected, code=code), self.assertRaises(TypeError):
+                owners.FunctionToolInitialStartResult(selected, failure_code=code)
 
     def revoke(self, role="conversation_context"):
         review = self.web_grants.inspect()

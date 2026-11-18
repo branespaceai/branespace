@@ -34,7 +34,10 @@ from branespace.app.services.agents.sessions.lifecycle.commands import AgentSess
 from branespace.app.services.agents.sessions.personal.sequential_completion import (
     sequential_turn_session,
 )
-from branespace.app.services.agents.sessions.personal.storage import personal_operation
+from branespace.app.services.agents.sessions.personal.storage import (
+    PersonalExecutionStorage,
+    personal_operation,
+)
 from branespace.app.services.agents.sessions.projections.activity import (
     _AgentSessionAnswerSnapshotPublisher,
 )
@@ -50,6 +53,7 @@ def fail_unpublished_function_tool_turn(
     initial_approval_expired=False,
     context_permission_required=False,
     context_storage_busy=False,
+    initial_storage_check_failed=False,
 ):
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
@@ -90,6 +94,8 @@ def fail_unpublished_function_tool_turn(
         if context_permission_required
         else "function_tool_context_storage_busy"
         if context_storage_busy
+        else "function_tool_initial_storage_check_failed"
+        if initial_storage_check_failed
         else "function_tool_initial_unavailable",
         reason=(
             "The Run outcome could not be proven. Inspect the turn before submitting another request."
@@ -106,6 +112,11 @@ def fail_unpublished_function_tool_turn(
                 "Your message was saved. Send it again when you’re ready."
             )
             if context_storage_busy
+            else (
+                "Core stopped this attempt because an internal startup storage check failed. "
+                "No Agent Run was created. Your message remains saved; it was not retried."
+            )
+            if initial_storage_check_failed
             else "The Agent Run could not start. The cause has not been established."
         ),
         agent_run_invocation_id=current.agent_run_invocation_id,
@@ -230,7 +241,8 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
     history = custody._prepared.computer._storage_history
     service = AgentSessionService(
-        app_home=profile.home, plugin_source_roots=profile.source_roots, storage_provider=provider
+        app_home=profile.home, plugin_source_roots=profile.source_roots, storage_provider=provider,
+        execution_storage=PersonalExecutionStorage(provider, expected_history=history),
     )
     construction = (
         FunctionToolTurnConstruction(custody)

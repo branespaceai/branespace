@@ -5,6 +5,7 @@ Selectors and rows are physically chunked; customized graphs retain ordinary rea
 """
 
 from collections import defaultdict
+from functools import lru_cache
 from uuid import UUID, uuid5
 
 from branespace.kernel.domain.substrate.branes import Brane
@@ -43,6 +44,51 @@ class ReplayGraph:
 _MAX_GRAPH_KEYS = 4096
 _MAX_GRAPH_ROWS = 32768
 _BIND_BATCH = 900
+_SET_ROWS = 512
+_BRANE_COLUMNS = ("id", "brane_type", "source_event_id", "created_at")
+_RELATION_COLUMNS = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
+_PARTICIPANT_COLUMNS = ("relation_id", "position", "role", "target_type", "target_id")
+_ADJACENCY_COLUMNS = ("anchor_target_type", "anchor_target_id", "relation_type", "source_event_sequence",
+    "relation_id", "peer_role", "peer_target_type", "peer_target_id", "relation_created_at", "source_event_id")
+
+
+@lru_cache(maxsize=128)
+def _set_statement(counts, adjacency, named_percent):
+    """Compile a bounded shape, never values; payloads are not UNION operands."""
+    bind = (lambda name: "%(" + name + ")s") if named_percent else lambda name: ":" + name
+    parameters = {}
+    branes, anchors, expected = (tuple(range(count)) for count in counts)
+    selected_branes = _predicate("id", branes, parameters, "gb", bind)
+    selected_relations = _predicate("id", expected, parameters, "gr", bind)
+    touching = _predicate("p.target_id", anchors, parameters, "ga", bind)
+    matched = " UNION ".join(
+        (["SELECT id FROM relations WHERE " + selected_relations] if expected else [])
+        + (["SELECT p.relation_id AS id FROM relation_participants p WHERE p.target_type='brane' AND "
+            + touching] if anchors else []))
+    keys = (["SELECT 'b' AS record_role,id AS record_key,0 AS record_position FROM branes WHERE "
+             + selected_branes] if branes else [])
+    if matched:
+        keys.extend((
+            "SELECT 'r' AS record_role,r.id AS record_key,0 AS record_position FROM ("
+            + matched + ") matched JOIN relations r ON r.id=matched.id",
+            "SELECT 'p' AS record_role,p.relation_id AS record_key,p.position AS record_position "
+            "FROM relation_participants p WHERE p.relation_id IN (SELECT r.id FROM ("
+            + matched + ") matched JOIN relations r ON r.id=matched.id)",
+        ))
+    columns = [("b", _BRANE_COLUMNS), ("r", _RELATION_COLUMNS), ("p", _PARTICIPANT_COLUMNS)]
+    joins = ["LEFT JOIN branes b ON k.record_role='b' AND b.id=k.record_key",
+             "LEFT JOIN relations r ON k.record_role='r' AND r.id=k.record_key",
+             "LEFT JOIN relation_participants p ON k.record_role='p' AND p.relation_id=k.record_key "
+             "AND p.position=k.record_position"]
+    if adjacency and expected:
+        selected = _predicate("relation_id", expected, parameters, "gr", bind)
+        keys.append("SELECT 'a',relation_id,rowid FROM relation_adjacency WHERE " + selected)
+        columns.append(("a", _ADJACENCY_COLUMNS))
+        joins.append("LEFT JOIN relation_adjacency a ON k.record_role='a' AND a.rowid=k.record_position")
+    return ("SELECT k.record_role,k.record_key,k.record_position," + ",".join(
+        f"{alias}.{column} AS {alias}_{column}" for alias, names in columns for column in names)
+        + " FROM (" + " UNION ALL ".join(keys) + ") k " + " ".join(joins)
+        + " ORDER BY k.record_role,k.record_key,k.record_position")
 
 
 def prefetch_graph(graph, *, branes, relations, repair, replay_type, read, decode, bind):
@@ -148,6 +194,10 @@ class _GraphReadBatch:
     def load(self):
         branes, anchors, expected = self._keys
         self.branes, self.relation_rows = {}, {}
+        self.participants, self.touching, self.adjacency = (defaultdict(list) for _ in range(3))
+        if self._load_set():
+            self._index_touching()
+            return True
         for offset in range(0, len(branes), _BIND_BATCH):
             parameters = {}
             predicate = _predicate(
@@ -176,9 +226,6 @@ class _GraphReadBatch:
                 parameters, ("created_at", "id"),
             )
             self.relation_rows.update((row["id"], row) for row in records)
-        self.participants, self.touching, self.adjacency = (
-            defaultdict(list) for _ in range(3)
-        )
         ids = tuple(sorted(self.relation_rows))
         for offset in range(0, len(ids), _BIND_BATCH):
             parameters = {}
@@ -193,17 +240,7 @@ class _GraphReadBatch:
                 self.participants[row["relation_id"]].append(
                     {key: value for key, value in row.items() if key != "relation_id"}
                 )
-        for row in sorted(
-            self.relation_rows.values(), key=lambda value: (value["created_at"], value["id"])
-        ):
-            targets = {
-                participant["target_id"]
-                for participant in self.participants[row["id"]]
-                if participant["target_type"] == "brane"
-                and participant["target_id"] in self.anchors
-            }
-            for identity in targets:
-                self.touching[identity].append(row["id"])
+        self._index_touching()
         if self._with_adjacency:
             for offset in range(0, len(expected), _BIND_BATCH):
                 parameters = {}
@@ -222,6 +259,49 @@ class _GraphReadBatch:
                         tuple(value for key, value in row.items() if key != "adjacency_rowid")
                     )
         return True
+
+    def _load_set(self):
+        branes, anchors, expected = self._keys
+        # The same key appears in both relation and participant selectors.
+        # Count physical bindings, not merely the number of distinct names.
+        bindings = len(branes) + 2 * len(anchors) + (2 + self._with_adjacency) * len(expected)
+        if not bindings or bindings > min(_BIND_BATCH, 900):
+            return False
+        placeholder = self._bind("probe")
+        if placeholder not in (":probe", "%(probe)s"):
+            return False
+        statement = _set_statement(tuple(map(len, self._keys)), self._with_adjacency,
+                                   placeholder == "%(probe)s")
+        parameters = {f"{prefix}_{index}": key for prefix, keys in
+                      (("gb", branes), ("ga", anchors), ("gr", expected))
+                      for index, key in enumerate(keys)}
+        limit = min(_SET_ROWS, _MAX_GRAPH_ROWS)
+        rows = self._read_rows(statement, parameters, limit + 1)
+        if len(rows) > limit:
+            # This is an acquisition optimization, never a new evidence bound.
+            # Discard the prefix and use the original complete paged readers.
+            return False
+        for row in rows:
+            kind, key = row["record_role"], row["record_key"]
+            if kind == "b":
+                self.branes[key] = {name: row["b_" + name] for name in _BRANE_COLUMNS}
+            elif kind == "r":
+                self.relation_rows[key] = {name: row["r_" + name] for name in _RELATION_COLUMNS}
+            elif kind == "p":
+                self.participants[key].append({name: row["p_" + name]
+                                               for name in _PARTICIPANT_COLUMNS[1:]})
+            elif kind == "a":
+                self.adjacency[key].append(tuple(row["a_" + name] for name in _ADJACENCY_COLUMNS))
+            else:
+                raise ValueError("Graph row has an invalid role.")
+        return True
+
+    def _index_touching(self):
+        for row in sorted(self.relation_rows.values(), key=lambda value: (value["created_at"], value["id"])):
+            targets = {participant["target_id"] for participant in self.participants[row["id"]]
+                       if participant["target_type"] == "brane" and participant["target_id"] in self.anchors}
+            for identity in targets:
+                self.touching[identity].append(row["id"])
 
     def invalidate(self):
         """Retire every row before the first graph repair mutates native state."""

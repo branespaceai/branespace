@@ -15,7 +15,8 @@ describe("semantic source notices", () => {
       { sourcePluginId: "example.erp", state: "incomplete", providerState: "ready", coverage: "lagging", freshness: "stale" },
     ]), name);
     expect(result).toMatchObject({
-      message: "Permission to search Customer records could not be confirmed. Some related items from Inventory may be missing.",
+      message: "Permission to search Customer records could not be confirmed.",
+      indexingMessage: "Some related items from Inventory may be missing.",
       permissions: true, indexing: true,
     });
     expect(result.message).not.toContain("example.");
@@ -208,12 +209,38 @@ describe("generic semantic status stability", () => {
     expect(details().textContent).toContain("Related records could not be checked");
   });
 
-  test.each(["permission_needed", "source_unavailable", "indexing_needs_attention"] as const)("keeps definite %s immediately actionable while a generic failure is settling", problem => {
+  test.each(["permission_needed", "source_unavailable"] as const)("keeps definite %s immediately actionable while a generic failure is settling", problem => {
     const { chrome, update } = fixture();
     update(projection([], "unavailable"), problem);
     expect(chrome.status.hidden).toBe(false);
     expect(chrome.status.querySelector("button")).not.toBeNull();
     expect(chrome.status.textContent).not.toContain("Related records could not be checked");
+  });
+
+  test("keeps indexing recovery in semantic details without a composer warning", () => {
+    const { chrome, update, details, retry } = fixture();
+    update(projection([], "unavailable"), "indexing_needs_attention");
+    expect(chrome.status.hidden).toBe(true);
+    expect(chrome.status.querySelector(".agentic-notice")).toBeNull();
+    const dialog = details();
+    expect(dialog.textContent).toContain("Related-item indexing is unavailable");
+    expect(dialog.querySelector(".spatial-indexing-setup")).toBeNull();
+    expect(dialog.querySelector(".spatial-relevance-permissions")?.textContent).toBe("Operational status");
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  test("per-source frozen indexing has operational recovery without a second generic failure", async () => {
+    const { chrome, update, details, retry } = fixture();
+    update(projection([{ sourcePluginId: "example.crm", state: "failed",
+      failureCode: "relevance.indexing_needs_attention" }], "unavailable"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(chrome.status.hidden).toBe(true);
+    const dialog = details();
+    expect(dialog.textContent).toContain("Indexing needs attention for Customer records");
+    expect(dialog.textContent).not.toContain("Related records could not be checked");
+    expect(dialog.querySelector(".spatial-indexing-setup")).toBeNull();
+    expect(dialog.querySelector(".spatial-relevance-permissions")?.textContent).toBe("Operational status");
+    expect(retry).not.toHaveBeenCalled();
   });
 
   test("keeps a definite permission explanation beside an already visible generic failure", async () => {

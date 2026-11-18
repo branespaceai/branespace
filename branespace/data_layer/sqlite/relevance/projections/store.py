@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
 from branespace.data_layer.sqlite.relevance.projections._records import (
     COLUMN_NAMES,
@@ -61,6 +62,12 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             self._connection, after_job_id=after_job_id, limit=limit
         )
 
+    def automatic_recovery_available(self, record):
+        return recovery.automatic_recovery_available(self, dialect="sqlite", record=record)
+
+    def claim_automatic_recovery(self, *, scope, record):
+        return recovery.claim_automatic_recovery(self, dialect="sqlite", scope=scope, record=record)
+
     def append_abandonment(
         self,
         *,
@@ -71,6 +78,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         request_digest,
         provider_receipt_digest,
         provider_runtime_artifact_digest,
+        automatic_recovery_claim_id=None,
     ):
         from .abandonments import append_abandonment
 
@@ -84,6 +92,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             request_digest=request_digest,
             provider_receipt_digest=provider_receipt_digest,
             provider_runtime_artifact_digest=provider_runtime_artifact_digest,
+            automatic_recovery_claim_id=automatic_recovery_claim_id,
         )
 
     def read_abandonment(self, record):

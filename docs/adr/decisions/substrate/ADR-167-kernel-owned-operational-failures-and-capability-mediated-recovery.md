@@ -6,6 +6,7 @@ Date: 2026-09-17
 
 Accepted
 
+Owner-approved in-place amendment with ADR-161, 2026-11-16: exact abandonment proof also admits its bounded automatic local recovery instead of requiring operator action for every interrupted index; uncertain effect history and generic status ownership remain unchanged.
 Amended with owner approval 2026-11-10: a verified current projection remains
 readable alongside incomplete historical reporting. Explicit audited acceptance
 of that exact coverage gap may restore current status, without claiming recovery
@@ -25,7 +26,7 @@ uncertainty. ADR-156 owns that query boundary; receipts grant no replay authorit
 On 2026-09-27, clarified exact-custody reporting reconciliation, mandatory provider
 independence, and ADR-161's exact non-dispatch closure preserving proved completed
 effects. Unrelated success cannot clear lost reports; missing proof or unresolved
-effects forbid automatic successors and replay. The rules below retain these choices.
+effects forbid replay; only ADR-161's exact retirement exception permits successors.
 
 Amends: ADR-004, ADR-156, ADR-161
 
@@ -155,9 +156,9 @@ not non-dispatch proof. This owner-specific rule adds no generic retry authority
 A fresh authorized generation may recompute confirmed embedding work; it cannot
 replay the exact closed operation or an uncertain effect.
 
-For host-local relevance only, the explicit abandonment proof defined by ADR-161
-may resolve the exact indexing-availability incident. It records the operator's
-decision and confirmed retirement of the unfinished generation; it does not
+For host-local relevance only, the abandonment proof defined by ADR-161 may resolve
+the exact indexing-availability incident. It records the operator decision or bounded
+automatic local recovery and confirmed retirement of the unfinished generation; it does not
 settle or rewrite the historical model-effect outcome. Resolution retains that
 history and is conditional on the captured failure revision. A replacement
 index's success alone remains insufficient. Rebuilding uses a separately admitted
@@ -289,7 +290,6 @@ guarantee, and does not change event-bus fail-fast or Core integrity semantics.
 - Federate views: fewer shared facts, but no common durable episode/recovery fence.
 - Process-local state: restart or competing commands lose truth and ownership.
 - Universal repair: duplicates execution and risks replaying uncertain effects.
-- Defer: preserves fragmented notices and misses uncooperative-plugin failures.
 - Permanently block the list after anonymous loss: hides verified failures indefinitely.
   Audited acknowledgement retains the limitation; it cannot reconstruct missing facts.
 

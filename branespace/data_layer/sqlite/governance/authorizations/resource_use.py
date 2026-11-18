@@ -23,6 +23,10 @@ from branespace.data_layer.sqlite.governance.connections.oauth_registration_sele
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    read_phase_authority,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_RESERVED_EVENT,
@@ -91,14 +95,18 @@ def resource_uses(database, transactions, binding_digest):
 
 
 def require_recipient_current(database, transactions, binding_digest):
-    """Read bounded denial evidence; operation history and custody are separate checks."""
-    if (
-        database.execute(
+    """Read denial rows once per unchanged phase; decide on every call."""
+    def read():
+        row = database.execute(
             "SELECT 1 FROM oauth_recipient_rejections WHERE binding_digest = ? LIMIT 1",
             (binding_digest,),
         ).fetchone()
-        is not None
-    ):
+        return None if row is None else dict(row)
+
+    rejection = (read_phase_authority(transactions, database,
+        (__name__, "recipient_rejection", binding_digest), read)
+        if type(binding_digest) is str else read())
+    if rejection is not None:
         raise OAuthResourceUseUnavailable
 
 
@@ -398,3 +406,10 @@ def _resource_reservation_state(
             database, transactions, binding
         ),
     )
+
+
+
+_INVOCATION_COMMAND_IMPLEMENTATIONS = (
+    capture_command_implementations(globals())
+    + capture_command_implementations(require_resource_state.__globals__)
+)

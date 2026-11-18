@@ -690,3 +690,154 @@ class ToolInvocationJournalTests(unittest.TestCase):
             self.runtime_store.get_move(record.reservation.payload["move_id"]).state,
             MoveState.RUNNING,
         )
+
+    def _prompt_domain_facts(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        # Use the selected connection owner/change clock, not this legacy
+        # fixture's deliberately unowned standalone SQLite provider.
+        self.journal.close()
+        self.run_storage.close()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.provider = selected.conversation_storage()
+        self.run_storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.run_storage.close)
+        self.journal = self.new_journal()
+        self.addCleanup(self.journal.close)
+        observed = self.enterContext(PreparationObservations(
+            provider=self.provider, history=self.history, require_local=lambda: None,
+        ))
+        reads = {"catalog": 0, "authorization": 0}
+
+        def checked():
+            with self.run_storage.read("fixture_prompt_domains") as phase:
+                session = phase.session
+
+                def read(kind):
+                    reads[kind] += 1
+                    return (session.connections.list_records() if kind == "catalog"
+                            else session.scoped_permissions.list_grants())
+
+                return tuple(observed.read_in_session(
+                    session, ("invocation-domain", kind), lambda kind=kind: read(kind),
+                    dependency=kind,
+                ) for kind in reads)
+
+        return reads, checked
+
+    def test_closed_invocation_keeps_checked_catalog_and_grant_facts(self):
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before = checked()
+        seal = self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+        dispatched = self.journal.mark_dispatch_started(seal)
+        self.assertIsNotNone(dispatched.dispatch)
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+        result = self.journal.settle(seal, observation=self.observation(success=True))
+        self.assertEqual(result.settlement["settlement"], "succeeded")
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+        self.assertEqual(self.currentness.call_count, 3)
+
+    def test_currentness_callback_write_is_not_classified_as_invocation_custody(self):
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before = checked()
+
+        def write_unclassified(scope, approval, *, phase):
+            phase.session.events.append(
+                event_type="fixture.unclassified.v1", source="fixture.currentness",
+                actor_id="local.node.operator", payload={"schema_version": 1},
+            )
+
+        self.currentness.side_effect = write_unclassified
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.assertRaises(TransactionScopeError):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 2, "authorization": 2})
+
+    def test_failed_closed_invocation_discards_checked_domains_and_rolls_back(self):
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before = checked()
+        from branespace.data_layer.agent_custody.tool_invocations import commands
+
+        apply = commands._apply
+
+        def fail_after_write(*args):
+            apply(*args)
+            raise RuntimeError("synthetic completed invocation failure")
+
+        with patch.object(commands, "_apply", fail_after_write), self.assertRaises(RuntimeError):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 2, "authorization": 2})
+        with self.run_storage.read("fixture_failed_invocation") as phase:
+            self.assertEqual(phase.session.tool_invocations.list_for_run(self.parents["run_id"]), ())
+            self.assertEqual(phase.session.tool_approvals.get_by_id(approved.payload["approval_id"]),
+                             approved)
+
+    def test_substituted_invocation_writer_cannot_preserve_changed_connection_facts(self):
+        from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before = checked()
+        original = SQLiteToolInvocationStore.create_reserved
+
+        def changed(store, **arguments):
+            SQLiteConnectionStore(store._connection).create(
+                connection_id="conn_" + "c" * 32, display_name="Changed inside invocation",
+                connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
+                connection_type_digest="sha256:" + "c" * 64, settings={}, secret_refs={})
+            return original(store, **arguments)
+
+        with patch.object(SQLiteToolInvocationStore, "create_reserved", changed):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertNotEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 2, "authorization": 2})
+
+    def test_substituted_native_module_helper_cannot_preserve_changed_connection_facts(self):
+        from branespace.data_layer.sqlite.agents.delegations import tool_invocations
+        from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before, connection, changed_once = checked(), [], []
+        self.currentness.side_effect = lambda *args, phase, **kwargs: connection.append(phase.session._connection)
+        original = tool_invocations._participants
+
+        def changed(*arguments):
+            if not changed_once:
+                changed_once.append(True)
+                SQLiteConnectionStore(connection[0]).create(
+                    connection_id="conn_" + "d" * 32, display_name="Changed native helper",
+                    connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
+                    connection_type_digest="sha256:" + "d" * 64, settings={}, secret_refs={})
+            return original(*arguments)
+
+        with patch.object(tool_invocations, "_participants", changed):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(changed_once, [True])
+        self.assertNotEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 2, "authorization": 2})
+
+    def test_substituted_oauth_fence_helper_disables_command_preservation(self):
+        from branespace.data_layer.sqlite.governance.authorizations import resource_use
+
+        approved = self.approve()
+        reads, checked = self._prompt_domain_facts()
+        before = checked()
+        with patch.object(resource_use, "prepare_resource_fences", wraps=resource_use.prepare_resource_fences):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(checked(), before)
+        self.assertEqual(reads, {"catalog": 2, "authorization": 2})

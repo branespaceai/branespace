@@ -7,6 +7,11 @@ from functools import partial
 from threading import get_ident
 from time import time_ns
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import (
     StorageObservationPhase,
     repository_write,
@@ -437,7 +442,13 @@ def execute_fixed_resource(owner, command, *, environment, request):
 
                 journal = session.direct_resource_invocations
                 projection = _DirectProjectionWitness(phase, facts, trace)
-                event = journal._append_owned(trace, scope, _projection=projection)
+                # This fixed append changes invocation custody only. Source,
+                # ceremony, connection and grant facts are outside its write set.
+                with prompt_domain_command(
+                    session.transactions,
+                    preserved=_direct_append_preserved(journal), fragments=(journal,),
+                ):
+                    event = journal._append_owned(trace, scope, _projection=projection)
                 projection.require_consumed(event)
                 prefix = () if facts.invocation is None else facts.invocation.events
                 result = replay_direct_resource_invocation((*prefix, event))
@@ -461,3 +472,32 @@ def execute_fixed_resource(owner, command, *, environment, request):
         owner._entered = False
         if reader is not None:
             reader.close()
+
+
+def capture_direct_append_implementations(namespace, journal_type, event_type, *, dialect):
+    """Pin this adapter's complete append implementation at native import."""
+    from importlib import import_module
+    from sys import modules
+
+    from branespace.data_layer.authorization_journal.ceremony.projection import access
+    from branespace.data_layer.transactions import event_commands
+
+    from . import current_facts, current_projection
+
+    namespaces = (namespace, globals(), vars(modules[event_type.__module__]),
+                  vars(current_projection), vars(current_facts), vars(access), vars(event_commands))
+    if dialect in ("mysql", "oracle", "sqlserver"):
+        namespaces += (vars(import_module(f"branespace.data_layer.{dialect}.database.statements")),)
+    return journal_type, tuple(binding for item in namespaces
+                               for binding in capture_command_implementations(item))
+
+
+def _direct_append_preserved(journal):
+    from sys import modules
+
+    module = modules.get(type(journal).__module__)
+    captured = None if module is None else vars(module).get("_DIRECT_APPEND_IMPLEMENTATIONS")
+    if (captured is None or type(journal) is not captured[0]
+            or not command_implementations_current(captured[1], participants=(journal,))):
+        return ()
+    return ("catalog", "authorization")

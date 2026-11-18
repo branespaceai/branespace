@@ -484,14 +484,26 @@ class FunctionToolModelMoves:
             move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
         if moves[: len(self._prefix)] != self._prefix:
             raise ValueError("function_tool_model_prefix_changed")
+        identities = tuple(move.payload["invocation_id"] for move in moves
+                           if move.move_type == TOOL_INVOCATION_MOVE_TYPE)
+        store = phase.session.tool_invocations
+        get_many = getattr(store, "get_many", None)
+        records = None
+        if callable(get_many):
+            acquired = get_many(identities)
+            if type(acquired) is not tuple or len(acquired) != len(identities):
+                raise ValueError("function_tool_model_tool_prefix_invalid")
+            records = iter(acquired)
         for ordinal, move in enumerate(moves, 1):
             if move.sequence != ordinal or move.state is not MoveState.COMPLETED:
                 raise ValueError("function_tool_model_prefix_incomplete")
             if move.move_type == TOOL_INVOCATION_MOVE_TYPE:
-                record = phase.session.tool_invocations.get(move.payload["invocation_id"])
+                record = (next(records) if records is not None
+                          else store.get(move.payload["invocation_id"]))
                 if (
                     record is None
                     or record.settlement is None
+                    or record.reservation.payload["invocation_id"] != move.payload["invocation_id"]
                     or record.reservation.payload["move_id"] != move.id
                     or record.reservation.approval.payload["run_id"] != self._bound.identity.run_id
                     or record.reservation.approval.payload["job_id"] != self._bound.identity.job_id

@@ -55,6 +55,11 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
     resource_risk_class = "low"
     initial = SelectedRefreshContract.initial
 
+    def test_changed_proof_after_resource_guard_reacquires_canonical_facts(self):
+        from .resource_retention import verify_changed_resource_guard_proof
+
+        verify_changed_resource_guard_proof(self)
+
     def test_closed_resource_read_releases_leases_and_reacquires_authority_facts(self):
         from .closed_resource_reads import verify_closed_resource_read
 

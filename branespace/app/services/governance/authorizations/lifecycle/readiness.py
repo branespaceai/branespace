@@ -424,14 +424,20 @@ def _resolve_saved_catalog_snapshot(
     source_inputs,
     readiness_revision=None,
     maintenance=False,
+    selected_definitions=None,
+    lineage=None,
 ):
     """Own saved lineage and recipient validation in one selected coherent read."""
     _require_catalog_read(storage, selection)
-    journal, current_revision, readiness, authorization = (
-        storage.catalog_operations.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision
+    if lineage is None:
+        journal, current_revision, readiness, authorization = (
+            storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+                revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+            )
         )
-    )
+    else:
+        journal, current_revision, readiness = lineage
+        authorization = storage.catalog_operations.require_saved_observation_authorization(journal)
     snapshot, metadata = authorization
     resource = _resolve_catalog_authorization(
         storage=storage,

@@ -135,91 +135,94 @@ class PreparedFunctionToolInitialConsent:
 
                 if require_consent_in_owned_read(self, now=now):
                     return
-            issued = _instant(now)
-            plan = self.prepare_result.plan.payload
-            agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
-            if self.construction is not None:
-                self.construction.require_current()
-                if self.construction.display != plan.get("response_construction"):
+            from .initial_observation import bind_initial_prompt_observations
+
+            with bind_initial_prompt_observations(self.profile, self.conversation_source, _storage_session):
+                issued = _instant(now)
+                plan = self.prepare_result.plan.payload
+                agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
+                if self.construction is not None:
+                    self.construction.require_current()
+                    if self.construction.display != plan.get("response_construction"):
+                        raise ValueError
+                elif "response_construction" in plan:
                     raise ValueError
-            elif "response_construction" in plan:
-                raise ValueError
-            if self.owner_thread != get_ident() or not (
-                plan["issued_at"] <= _timestamp(issued) < plan["challenge_expires_at"]
-            ):
-                raise ValueError
-            self.profile.require_binding_current(
-                self.binding, computer=self.computer, memory=self.memory,
-                **({} if _storage_session is None else {"storage_session": _storage_session}),
-                **({} if _transaction_scope is None else {"transaction_scope": _transaction_scope}),
-                **({} if _readiness is None else {"_readiness": _readiness}),
-            )
-            if self.execution_facts is not None and (
-                type(self.execution_facts) is not FunctionToolExecutionFacts
-                or canonical_json_bytes(self.binding.payload) != self.execution_facts.binding_bytes
-            ):
-                raise ValueError
-            if (
-                self.profile.record.preset_id != plan["saved_profile_id"]
-                or self.profile.record.revision != plan["saved_profile_revision"]
-                or self.computer._challenge_token_for_currentness()
-                != self.prepare_result.challenge_packet.challenge_token.to_transport_value()
-            ):
-                raise ValueError
-            if self.computer_plan != _computer_plan(self.prepare_result):
-                raise ValueError
-            delegations = prepare_function_tool_delegations(
-                self.profile,
-                self.prepare_result.challenge_packet.prepare_request.payload.get(
-                    "function_tool_delegations", ()
-                ),
-            )
-            if delegations != plan.get("function_tool_delegations", ()):
-                raise ValueError
-            if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or not (
-                function_tool_profile_accepts_artifacts(
-                    self.binding.payload["execution_profile"], bool(self.artifact_inputs)
+                if self.owner_thread != get_ident() or not (
+                    plan["issued_at"] <= _timestamp(issued) < plan["challenge_expires_at"]
+                ):
+                    raise ValueError
+                self.profile.require_binding_current(
+                    self.binding, computer=self.computer, memory=self.memory,
+                    **({} if _storage_session is None else {"storage_session": _storage_session}),
+                    **({} if _transaction_scope is None else {"transaction_scope": _transaction_scope}),
+                    **({} if _readiness is None else {"_readiness": _readiness}),
                 )
-            ):
-                raise ValueError
-            if self.binding.payload["memory_mode"] == "bound":
-                if type(self.memory_owner) is not SequentialBoundMemoryInitialOwner:
+                if self.execution_facts is not None and (
+                    type(self.execution_facts) is not FunctionToolExecutionFacts
+                    or canonical_json_bytes(self.binding.payload) != self.execution_facts.binding_bytes
+                ):
                     raise ValueError
-                self.memory_owner._exact_plans_for_consumption_fence(
+                if (
+                    self.profile.record.preset_id != plan["saved_profile_id"]
+                    or self.profile.record.revision != plan["saved_profile_revision"]
+                    or self.computer._challenge_token_for_currentness()
+                    != self.prepare_result.challenge_packet.challenge_token.to_transport_value()
+                ):
+                    raise ValueError
+                if self.computer_plan != _computer_plan(self.prepare_result):
+                    raise ValueError
+                delegations = prepare_function_tool_delegations(
+                    self.profile,
+                    self.prepare_result.challenge_packet.prepare_request.payload.get(
+                        "function_tool_delegations", ()
+                    ),
+                )
+                if delegations != plan.get("function_tool_delegations", ()):
+                    raise ValueError
+                if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or not (
+                    function_tool_profile_accepts_artifacts(
+                        self.binding.payload["execution_profile"], bool(self.artifact_inputs)
+                    )
+                ):
+                    raise ValueError
+                if self.binding.payload["memory_mode"] == "bound":
+                    if type(self.memory_owner) is not SequentialBoundMemoryInitialOwner:
+                        raise ValueError
+                    self.memory_owner._exact_plans_for_consumption_fence(
+                        prepare_result=self.prepare_result,
+                        binding=self.binding,
+                        authority_scope=self.authority,
+                    )
+                elif self.memory is not None or self.memory_owner is not None:
+                    raise ValueError
+                presenter = self.computer._web_presenter_context_for_operation_approval()
+                remote = self.computer._remote_presenter_context_for_operation_approval()
+                if remote is not self.remote or (remote is not None and presenter is not None):
+                    raise ValueError
+                if remote is not None:
+                    remote.require_current()
+                    if plan.get("remote_channel") != remote.context:
+                        raise ValueError
+                if plan["presenter_session_id"] != (
+                    remote.session.presenter_session_id
+                    if remote is not None
+                    else None
+                    if presenter is None
+                    else presenter.session.presenter_session_id
+                ):
+                    raise ValueError
+                _require_initial_composition(
+                    authority_scope=f"app_home:{self.profile.home}",
                     prepare_result=self.prepare_result,
                     binding=self.binding,
-                    authority_scope=self.authority,
+                    computer_policy=self.computer.policy,
+                    computer_limits=self.computer.limits,
+                    expected_command_origin="remote.channel"
+                    if remote is not None
+                    else "local.cli"
+                    if presenter is None
+                    else "local.http",
                 )
-            elif self.memory is not None or self.memory_owner is not None:
-                raise ValueError
-            presenter = self.computer._web_presenter_context_for_operation_approval()
-            remote = self.computer._remote_presenter_context_for_operation_approval()
-            if remote is not self.remote or (remote is not None and presenter is not None):
-                raise ValueError
-            if remote is not None:
-                remote.require_current()
-                if plan.get("remote_channel") != remote.context:
-                    raise ValueError
-            if plan["presenter_session_id"] != (
-                remote.session.presenter_session_id
-                if remote is not None
-                else None
-                if presenter is None
-                else presenter.session.presenter_session_id
-            ):
-                raise ValueError
-            _require_initial_composition(
-                authority_scope=f"app_home:{self.profile.home}",
-                prepare_result=self.prepare_result,
-                binding=self.binding,
-                computer_policy=self.computer.policy,
-                computer_limits=self.computer.limits,
-                expected_command_origin="remote.channel"
-                if remote is not None
-                else "local.cli"
-                if presenter is None
-                else "local.http",
-            )
         except Exception:
             raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
 
@@ -329,7 +332,8 @@ def _prepare_initial_consent_in_storage(
             from .initial_observation import prepare_policy_binding
 
             model_policy, binding = prepare_policy_binding(
-                profile, computer, memory, expected_turn=_expected_unbound_turn)
+                profile, computer, memory, expected_turn=_expected_unbound_turn,
+                conversation_source=_conversation_source)
         else:
             model_policy = _storage_session.agent_run_policy.inspect()
             # The closed owner constructs detached candidates, then validates

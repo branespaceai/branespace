@@ -2,12 +2,15 @@
 
 from dataclasses import asdict, replace
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.transactions.event_commands import _enter
 from branespace.data_layer.transactions.fact_retention import (
     initial_event_admission,
     remember_event_prefix,
 )
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.observations import detached, prompt_domain_command
 from branespace.data_layer.transactions.phase import _ClosedCommandPhase
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.persistence import (
@@ -25,6 +28,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
+
+from .progress_reads import read_progress_events
+from .publication_graph import preserved_context_domains
 
 
 def record_context_progress(provider, command, *, dialect, expected_history=None):
@@ -70,12 +76,16 @@ def _execute(owner, command, *, dialect):
             with initial_event_admission(transactions):
                 observation = owner._acquire_current()
                 remember_event_prefix(transactions, observation)
-            _require_operation(session, command)
-            previous = context_operation_status(
-                session.events.list_events_by_type(
+            events = read_progress_events(session, command, observation, dialect=dialect,
+                                          implementations=_COMMAND_IMPLEMENTATIONS)
+            if events is NotImplemented:
+                _require_operation(session, command)
+                events = session.events.list_events_by_type(
                     event_types=(CONTEXT_OPERATION_STATUS,), operation_id=command.progress.operation_id,
-                ), command.progress.operation_id,
-            )
+                )
+            else:
+                _require_operation_link(session, command.conversation_id, command.progress.operation_id)
+            previous = context_operation_status(events, command.progress.operation_id)
             append = context_progress_needs_append(previous, command.progress)
             session._require_read_participants()
             if _native_witness(transactions, dialect) != original:
@@ -87,10 +97,13 @@ def _execute(owner, command, *, dialect):
                 if append:
                     payload = {key: value for key, value in asdict(command.progress).items()
                                if value is not None and key != "revision"}
-                    event = session.events.append_in_current_transaction(
-                        scope=scope, event_type=CONTEXT_OPERATION_STATUS, actor_id=command.actor_id,
-                        source=CONTEXT_EVENT_SOURCE, payload=payload,
-                    )
+                    with prompt_domain_command(transactions, preserved=preserved_context_domains(
+                        session, dialect, _COMMAND_IMPLEMENTATIONS,
+                    )):
+                        event = session.events.append_in_current_transaction(
+                            scope=scope, event_type=CONTEXT_OPERATION_STATUS, actor_id=command.actor_id,
+                            source=CONTEXT_EVENT_SOURCE, payload=payload,
+                        )
                     result = replace(command.progress, revision=event.sequence)
                 else:
                     result = previous
@@ -120,6 +133,10 @@ def _require_operation(session, command, *, operation_id=None):
     ):
         if session.ownership.get_owned(resource_id, command.principal, brane_type=kind) is None:
             raise ResourceAuthorityError("Context resource is unavailable.")
+    _require_operation_link(session, command.conversation_id, operation_id)
+
+
+def _require_operation_link(session, conversation_id, operation_id):
     entries = session.relations.read_adjacency_window(
         anchor_target_type="brane", anchor_target_id=operation_id,
         relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,
@@ -135,7 +152,10 @@ def _require_operation(session, command, *, operation_id=None):
         relation, None if relation is None else session.events.get_event(relation.source_event_id),
         relation_type=CONVERSATION_CONTEXT_OPERATION,
         participants=(
-            RelationParticipant("conversation", RelationTargetType.BRANE, command.conversation_id, 1),
+            RelationParticipant("conversation", RelationTargetType.BRANE, conversation_id, 1),
             RelationParticipant("operation", RelationTargetType.BRANE, operation_id, 2),
         ),
     )
+
+
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(globals())

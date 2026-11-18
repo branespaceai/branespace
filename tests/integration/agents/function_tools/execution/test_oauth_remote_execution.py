@@ -7,6 +7,8 @@ seams. Resource HTTP, canonical authorization, grants and journals are real.
 import asyncio
 import json
 import shutil
+import subprocess
+import sys
 import time
 import unittest
 from contextlib import ExitStack, closing, contextmanager, nullcontext
@@ -33,6 +35,7 @@ from branespace.app.services.governance.connections.catalog.bindings import (
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
+from branespace.app.services.governance.connections.execution.tools import _InvokeContext
 from branespace.data_layer.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
@@ -48,6 +51,7 @@ from branespace.data_layer.sqlite.governance.authorizations.resource_use import 
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.agent_run_policy import (
@@ -62,6 +66,8 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 from tests.integration.agents.function_tools.execution import test_remote as execution
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth
+from tests.support.agents.performance.budgets import statement_executions
+from tests.support.agents.performance.timer import StageTimer
 from tests.support.connections.sqlite_contention import pending_commit
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
@@ -227,12 +233,12 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         source = PreparedRemoteFunctionTool._require_admitted_run_current_with_observations
         checks, active, modes = [], [], []
 
-        def checkpoint(context, *, settlement=False):
+        def checkpoint(context, *, settlement=False, bearer=False):
             active.append((len(checks), context._prepared))
             checks.append(0)
             modes.append(settlement)
             try:
-                return current(context, settlement=settlement)
+                return current(context, settlement=settlement, bearer=bearer)
             finally:
                 active.pop()
 
@@ -265,8 +271,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         current = self.f.executor._require_current
         expired = []
 
-        def expire_after_checkpoint(context, *, settlement=False):
-            result = current(context, settlement=settlement)
+        def expire_after_checkpoint(context, *, settlement=False, bearer=False):
+            result = current(context, settlement=settlement, bearer=bearer)
             if context._acknowledged and context._bearer is None:
                 context._cutoff = 0
                 expired.append(True)
@@ -296,11 +302,11 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         current = self.f.executor._require_current
         revoked = []
 
-        def revoke_before_checkpoint(context, *, settlement=False):
+        def revoke_before_checkpoint(context, *, settlement=False, bearer=False):
             if context._acknowledged and not revoked:
                 self.f.revoke(authority=self.f.leaves[0])
                 revoked.append(True)
-            return current(context, settlement=settlement)
+            return current(context, settlement=settlement, bearer=bearer)
 
         with (
             patch.object(self.f.executor, "_require_current", side_effect=revoke_before_checkpoint),
@@ -315,12 +321,14 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         self.f.assert_unknown_prefix(command)
 
     def test_revocation_during_vault_read_withholds_bearer_from_transport(self):
-        self.prepare()
+        self.prepare(selected_storage=True)
         command = self.f.proposal(index=0)
         read = self.base.vault.read_secret
         reads = []
 
         def revoke_after_read(reference):
+            self.assertIsNone(self.h.run_storage._phase)
+            self.assertEqual(self.h.run_storage.provider.connection_owner.state().active, 0)
             value = read(reference)
             self.f.revoke(authority=self.f.leaves[0])
             reads.append(True)
@@ -335,6 +343,89 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         self.assertEqual(reads, [True])
         self.assertEqual(seen, [])
         self.f.assert_unknown_prefix(command)
+
+    def test_foreign_revocation_during_vault_read_withholds_bearer_from_transport(self):
+        self.prepare(selected_storage=True)
+        command = self.f.proposal(index=0)
+        read, revoked = self.base.vault.read_secret, []
+        provider = self.h.run_storage.provider
+        leaf = self.f.leaves[0]
+        fields = dict(caller_plugin_id=execution.model_fixture.AGENT_PLUGIN,
+            capability_name="mcp.tool.invoke", risk_class=execution.RiskClass.CRITICAL.value,
+            authority_scope_schema_id=leaf.schema_id, authority_scope_digest=leaf.digest,
+            actor_id="local.node.operator")
+        script = """import json,sys
+from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+home,fields=json.loads(sys.stdin.read())
+with sqlite_storage_provider(Path(home)).session() as writer:
+ result=ScopedPermissionGrantService(grants=writer.scoped_permissions,
+  events=writer.events,transactions=writer).revoke(**fields)
+ assert result.grant_found and not result.already_revoked
+"""
+
+        def revoke_after_read(reference):
+            self.assertIsNone(self.h.run_storage._phase)
+            self.assertEqual(provider.connection_owner.state().active, 0)
+            value = read(reference)
+            generation = provider.local_changes.prompt_generation
+            subprocess.run([sys.executable, "-c", script], input=json.dumps(
+                [str(self.h.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+            self.assertEqual(provider.local_changes.prompt_generation, generation)
+            revoked.append(True)
+            return value
+
+        with (patch.object(self.base.vault, "read_secret", revoke_after_read),
+              fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+              self.assertRaises(ToolInvocationOutcomeUnknown)):
+            self.f.executor.invoke(**command)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(seen, [])
+        self.f.assert_unknown_prefix(command)
+
+    def test_supplied_run_boundary_keeps_independent_credential_authority(self):
+        self.prepare(selected_storage=True)
+        command = self.f.proposal(index=0)
+        timer = StageTimer(capture_statement_callsites=True)
+        timer.watch(_InvokeContext.require_oauth_access_token,
+                    kind="stage", label="oauth_credential_request")
+        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+        timer.watch(self.f.journal._revalidate, kind="count", label="bearer_authority")
+        with (fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+              timer):
+            result = self.f.executor.invoke(**command)
+        snapshot = timer.snapshot()
+        calls = sum(row["calls"] for row in snapshot["calls"]
+                    if row["stage"] == "oauth_credential_request"
+                    and row["boundary"] == "bearer_authority")
+        self.credential_statement_count = statement_executions(
+            snapshot, stage="oauth_credential_request")
+        self.assertEqual(calls, 5, f"credential SQL executions: {self.credential_statement_count}")
+        self.assertGreater(self.credential_statement_count, 0)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertEqual(len(seen), 1)
+
+    def test_supplied_vault_reader_keeps_independent_before_read_authority(self):
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+
+        self.prepare(selected_storage=True)
+        command = self.f.proposal(index=0)
+        original, before = OAuthCredentialVault.read_candidate, []
+
+        def supplied(vault, **fields):
+            before.append(fields.get("require_before_read"))
+            self.assertIsNone(before[-1])
+            return original(vault, **fields)
+
+        with (patch.object(OAuthCredentialVault, "read_candidate", supplied),
+              fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen):
+            result = self.f.executor.invoke(**command)
+        self.assertEqual(before, [None])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
 
     def test_oauth_preparation_releases_its_reader_before_rechecking_runtime_frontier(self):
         self.prepare()

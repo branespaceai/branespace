@@ -21,13 +21,15 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         fixture.create_profile()
         return fixture
 
-    def deferred_history(self, fixture):
+    def deferred_history(self, fixture, *, prompt_observations=None):
         from dataclasses import replace
         from hashlib import sha256
 
         from branespace.app.services.models.context.sources import conversation_units
 
         source = fixture.context_source(("First private message", "Second private message"))
+        source = replace(source, context_owner=replace(
+            source.context_owner, prompt_observations=prompt_observations))
         messages = tuple(replace(
             message, text_blocks=(),
             text_metadata=(len(message.text_blocks[0]), len(message.text_blocks[0].encode()),
@@ -684,6 +686,52 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         self.assertEqual(len(fixture.model_calls()), 1)
         self.assertIsNone(captured[0].request)
         self.assertIsNone(captured[0].vault)
+
+    def test_prompt_graph_owner_closes_after_success_cancellation_failure_and_denial(self):
+        fixture = self.fixture()
+        captured, original = [], invocation._RoutingContext.__init__
+
+        def capture(context, **kwargs):
+            original(context, **kwargs)
+            captured.append(context)
+
+        cancelled = Event()
+        cancelled.set()
+        with patch.object(invocation._RoutingContext, "__init__", capture):
+            self.assertEqual(fixture.invoke().state, "selected")
+            self.assertEqual(fixture.invoke(cancellation=cancelled).state, "cancelled")
+            self.assertEqual(fixture.invoke(deadline_ns=monotonic_ns() - 1).state, "failed")
+            fixture.configure("malformed", "act")
+            self.assertEqual(fixture.invoke().state, "failed")
+            with patch.object(invocation._RoutingContext, "require_current", side_effect=ValueError):
+                self.assertEqual(fixture.invoke().state, "failed")
+        self.assertEqual(len(captured), 5)
+        for context in captured:
+            self.assertIsNotNone(context._graph_observations)
+            self.assertTrue(context._graph_observations._closed)
+            self.assertFalse(context._graph_observations._prompt_answers)
+            self.assertIsNone(context.context_source)
+
+    def test_routing_graph_reuse_keeps_current_classifier_permission(self):
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+
+        fixture = self.fixture()
+        observed = self.enterContext(PreparationObservations(
+            provider=fixture.storage_provider, history=fixture.binding().runtime._publication_metadata.history,
+            require_local=lambda: None))
+        _, units = self.deferred_history(fixture, prompt_observations=observed)
+        with patch.object(graph_read, "_read", wraps=graph_read._read) as graphs:
+            first = history_text(units)
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(graphs.call_count, 1)
+            fixture.revoke("classifier_model")
+            with self.assertRaises(RoutingProfileUnavailable):
+                history_text(units)
 
     def test_pre_cancelled_and_expired_attempts_have_no_model_egress(self):
         fixture = self.fixture()

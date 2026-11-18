@@ -13,6 +13,7 @@ from branespace.data_layer.transactions.canonical_commands import (
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
+    prompt_domain_command,
     same_canonical_facts,
 )
 from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
@@ -194,7 +195,12 @@ class ModelSettlementAdapter:
             fixed = _ClosedCommandPhase(session, scope, admitted.observation, self.dialect)
             session.transactions._storage_phase = fixed
             move = _parents(session, command, dialect=self.dialect)
-            result = _write(fixed, command, move)
+            # The complete native write program was pinned above. It appends
+            # this Move's model facts/relationship and settles the Move only.
+            # Its trace shares the authorization invocation-id selector, so
+            # authorization proofs are deliberately invalidated even here.
+            with prompt_domain_command(session.transactions, preserved=("catalog",)):
+                result = _write(fixed, command, move)
             if not self.matches(session):
                 raise TransactionScopeError("Model settlement changed its native participants.")
             witness = fixed.witness()

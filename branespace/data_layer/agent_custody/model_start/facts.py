@@ -28,28 +28,37 @@ def prepare_model_start(session, *, job_id, run_id, delegation_id, scope, dialec
 
         owned = claim_reads(session, scope)
         parents = None if owned is None else owned.parents(job_id, run_id, delegation_id)
+        rows = None if owned is None else owned.model_start_rows()
         fixed = MoveStartPhase(session, scope, admitted.observation, dialect)
         transactions._storage_phase = fixed
-        head = session.sequential_delegations.get_move_prefix(run_id)
-        if head is None or head.delegation_id != delegation_id or head.run_id != run_id:
-            raise TransactionScopeError("Model claim has no canonical prefix.")
-        selectors = SimpleNamespace(job_id=job_id, run_id=run_id,
-            delegation_id=delegation_id, prefix_read_limit=head.move_count + 1)
-        if parents is None:
-            job, run, delegation, moves, prefix = acquire_parents(session, selectors, dialect=dialect)
-        else:
-            from branespace.data_layer.agent_custody.currentness.parents import acquire_model_prefix
-
-            moves, prefix = acquire_model_prefix(session, selectors, dialect=dialect)
+        if rows is not None:
+            moves, captured, current = rows.read(session, parents)
             job, run, delegation = parents
-        if (prefix != head or head.move_count != len(moves)
-                or head.last_move_id != (None if not moves else moves[-1].id)
-                or head.last_move_state != (None if not moves else moves[-1].state)):
-            raise TransactionScopeError("Model claim prefix contradicts its canonical summary.")
+            if not rows.eligible(session):
+                raise TransactionScopeError("Model claim acquisition dispatch changed.")
+        else:
+            head = session.sequential_delegations.get_move_prefix(run_id)
+            if head is None or head.delegation_id != delegation_id or head.run_id != run_id:
+                raise TransactionScopeError("Model claim has no canonical prefix.")
+            selectors = SimpleNamespace(job_id=job_id, run_id=run_id,
+                delegation_id=delegation_id, prefix_read_limit=head.move_count + 1)
+            if parents is None:
+                job, run, delegation, moves, prefix = acquire_parents(session, selectors, dialect=dialect)
+            else:
+                from branespace.data_layer.agent_custody.currentness.parents import (
+                    acquire_model_prefix,
+                )
+
+                moves, prefix = acquire_model_prefix(session, selectors, dialect=dialect)
+                job, run, delegation = parents
+            if (prefix != head or head.move_count != len(moves)
+                    or head.last_move_id != (None if not moves else moves[-1].id)
+                    or head.last_move_state != (None if not moves else moves[-1].state)):
+                raise TransactionScopeError("Model claim prefix contradicts its canonical summary.")
+            captured = session.agent_run_policy.read_captured(run_id=run_id, require_capture=True)
+            current = session.agent_run_policy.inspect()
         facts = FunctionToolModelStartFacts(
-            admitted.observation.history, job, run, delegation, moves,
-            session.agent_run_policy.read_captured(run_id=run_id, require_capture=True),
-            session.agent_run_policy.inspect(),
+            admitted.observation.history, job, run, delegation, moves, captured, current,
         )
         session._require_read_participants()
         fixed.require_admitted_checkpoint(admitted)

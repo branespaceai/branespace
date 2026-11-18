@@ -60,6 +60,27 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             self.revision, self.snapshot_id, **kwargs
         )
 
+    def test_oauth_selected_equivalence_retains_lineage_and_rejects_change_back(self):
+        selected = (("saved", self.journal.terminal_fact["tool_definition_digests"][0]),)
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})):
+            refreshed = self.f.discover()
+        self.assertEqual(refreshed.status, "observed")
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Readiness rediscovered")):
+            fresh = self.read(_selected_definitions=selected)
+        self.assertEqual(fresh.journal, self.journal)
+        self.assertGreater(fresh.readiness_revision, self.revision)
+        # The unselected addition is harmless, but description remains part of
+        # the exact reviewed definition and its change cannot be erased later.
+        changed = tool("saved") | {"description": "A changed remote tool description"}
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [changed, tool("extra")]})):
+            self.assertEqual(self.f.discover().status, "observed")
+        with self.assertRaises(discovery.RemoteCatalogObservationChanged):
+            self.read(_selected_definitions=selected)
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})):
+            self.assertEqual(self.f.discover().status, "observed")
+        with self.assertRaises(discovery.RemoteCatalogObservationChanged):
+            self.read(_selected_definitions=selected)
+
     def test_each_saved_read_joins_authorization_once_and_retains_exact_observation(self):
         original_read = SQLiteAuthorizationCeremonyStore.get_for_binding_digest
         provider = self.f.catalog._provider

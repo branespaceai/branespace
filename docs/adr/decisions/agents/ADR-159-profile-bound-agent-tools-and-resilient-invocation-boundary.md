@@ -24,6 +24,7 @@ Current amendment metadata (owner-approved unless identified as a clarification)
 
 | Date / coordinating ADR | Scope and preserved boundary |
 | --- | --- |
+| 2026-11-16, owner-approved with ADR-170 | Selected-tool equivalence replaces whole-catalog equality: unrelated tool changes no longer invalidate a Profile. Selected definitions, exact authority and permanent observed selected-mismatch quarantine stay binding; legacy missing evidence fails closed. |
 | 2026-11-05, clarification with ADR-175 | Cache retention limits do not select a different operation-ownership path; an uncached consumer captures its own inert metadata outside storage. |
 | 2026-10-04, ADR-134 | Host-owned operator updates enter at model boundaries; pending inputs retain canonical lineage, never Engine-instruction or tool-result status. |
 | 2026-10-04, ADR-150/153/154 | Core-local source identity excludes ordinary settings revision; owner-proved equivalent legacy bindings retain their bytes. Historical result disclosure uses capture provenance, independently of live-tool preparation. |
@@ -222,9 +223,9 @@ Clarification on 2026-09-07: a saved binding's positive catalog revision is the 
 event sequence, not its three-transition operation revision or an in-memory counter. It identifies evidence
 and grants no authority.
 
-Amended 2026-09-13 and corrected with owner approval on 2026-09-30: exactly equivalent complete catalog evidence must be fresh through new Run admission.
+Amended 2026-09-13/30 and 2026-11-16: complete catalog evidence must be fresh through new Run admission; equivalence covers every saved selected tool's exact definition, including description, rather than unrelated tools.
 The 300-second window still bounds preparation; admitted immutable selections use the original finite approved Run/delegation lifetime.
-Catalog age alone cannot shorten invocation or settlement. Approval/operation deadlines, current authority, recipient checks and permanent observed-mismatch quarantine remain binding.
+Catalog age alone cannot shorten invocation or settlement. Approval/operation deadlines, current authority, recipient checks and permanent observed selected-mismatch quarantine remain binding. A legacy differing catalog without selected-definition evidence fails closed.
 No saved identity, grant, consent, historical Run or already issued deadline changes. A later read cannot renew a live Run; discovery keeps its separate grant.
 The tradeoff is unobserved remote change remaining undetected for the original Run lifetime. MCP has no atomic schema precondition;
 per-call rediscovery adds latency and failure points without removing that race. The companion fixes the admission and retained-lineage checks.
@@ -238,7 +239,7 @@ The companion preserves independent metadata admission, exact joins, the 300-sec
 With ADR-170, the 2026-09-27 remote preflight amendment permits bounded host preflight before a new task from the exact live paired route,
 using its unchanged saved Profile and existing catalog grants. Only valid canonical saved lineage with expired or at most 60 seconds' readiness
 may refresh; missing, changed or unknown authority fails closed. Private route-affine custody admits no generic remote catalog command,
-local impersonation, changed catalog adoption, automatic uncertain retry or renewal of an existing Run.
+local impersonation, changed selected-definition adoption, automatic uncertain retry or renewal of an existing Run.
 
 Clarification on 2026-09-07: initial consent consumption for a function-tool turn atomically records its exact
 Job, Run, invocation, and approved binding before worker launch. The existing turn projection derives that

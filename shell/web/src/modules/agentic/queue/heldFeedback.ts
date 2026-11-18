@@ -3,6 +3,20 @@ import type { PendingInput } from "../../../contracts/agents/pendingInputs";
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
   switch (item.reason) {
+    case "routing_catalog_tools_changed": return { label: "Tool review needed",
+      explanation: "The selected destination profile’s saved tool definitions could not be verified against the current tool list. No chat request was sent to that profile. Open Settings → Profiles, review and save that destination’s tools, then review its permissions." };
+    case "routing_catalog_authorization_required": return { label: "Tool permission needed",
+      explanation: "The selected destination profile needs permission to refresh its connection’s tool list. No chat request was sent to that profile. Review the connection’s Tools setup in Settings → Profiles." };
+    case "routing_catalog_unavailable": return { label: "Tool list unavailable",
+      explanation: "The selected destination profile’s tool list could not be prepared or verified. No chat request was sent to that profile. Check the connection’s status and Tools setup in Settings → Profiles." };
+    case "routing_catalog_preparation_expired": return { label: "Tool check timed out",
+      explanation: "The selected destination profile’s tool check exceeded its time limit. No chat request was sent to that profile. Check the connection’s status and Tools setup in Settings → Profiles." };
+    case "routing_target_authorization_required": return { label: "Profile permission needed",
+      explanation: "The selected destination profile needs permission for this message’s model, conversation context or tools. No chat request was sent to that profile. Review that destination’s permissions in Settings → Profiles." };
+    case "routing_target_authorization_unavailable": return { label: "Permission check unavailable",
+      explanation: "The selected destination profile’s permissions could not be checked. No chat request was sent to that profile. Refresh that destination’s permission review in Settings → Profiles." };
+    case "routing_classifier_max_output_tokens": return { label: "Router output limit reached",
+      explanation: "The routing model reached its output limit before choosing a destination. Review the router’s model and output limit in Settings → Profiles." };
     case "routing_failed": return { label: "Could not start",
       explanation: "The routed request stopped before a chat response could start. Check the router configuration and the destination profiles’ availability and permissions in Settings → Profiles." };
     case "routing_cancelled": return { label: "Routing cancelled",

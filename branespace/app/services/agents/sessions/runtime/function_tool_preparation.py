@@ -112,12 +112,14 @@ class PreparedFunctionToolRunRoles:
                 storage_session.require_coherent_read()
             else:
                 storage_session.require_participant_lifetime(transaction_scope)
-        self._require_context_current(storage_session=storage_session, preliminary=preliminary)
-        self.profile.require_binding_current(
-            self.binding, computer=self.computer, memory=self.memory,
-            storage_session=storage_session, transaction_scope=transaction_scope,
-            _readiness=readiness, _preliminary=preliminary,
-        )
+        with (nullcontext() if self._observations is None or storage_session is None
+              else self._observations.bind_session(storage_session)):
+            self._require_context_current(storage_session=storage_session, preliminary=preliminary)
+            self.profile.require_binding_current(
+                self.binding, computer=self.computer, memory=self.memory,
+                storage_session=storage_session, transaction_scope=transaction_scope,
+                _readiness=readiness, _preliminary=preliminary,
+            )
 
     def _require_context_current(self, *, storage_session=None, preliminary=False):
         if self._owner_thread != get_ident():

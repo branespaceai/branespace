@@ -37,10 +37,23 @@ def read_abandonment(
         if row is None:
             return None
         event = SQLServerEventStore(connection, transactions).get_event(row["event_id"])
-        return abandonment_from_rows(row, event, record)
+        claim_id = None if event is None else event.payload.get("automatic_recovery_claim_id")
+        claim = promotion = None
+        if claim_id is not None:
+            from branespace.data_layer.relevance.commands.automatic_recovery import (
+                require_automatic_recovery_claim,
+            )
+
+            from .projections import SQLServerRelevanceHostProjectionCoordinationStore
+
+            claim, promotion = require_automatic_recovery_claim(
+                SQLServerRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
+                dialect="sqlserver", record=record, claim_id=claim_id, include_promotion=True,
+            )
+        return abandonment_from_rows(row, event, record, claim, promotion)
 
 
-def abandonment_from_rows(row, event, record):
+def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_proof=None):
     if row is None:
         if event is not None:
             raise ValueError("index retirement projection is unavailable")
@@ -74,6 +87,11 @@ def abandonment_from_rows(row, event, record):
         )
     ):
         raise ValueError("index retirement proof is unavailable")
+    from branespace.data_layer.relevance.commands.automatic_recovery import (
+        validate_abandonment_claim,
+    )
+
+    validate_abandonment_claim(event, record, automatic_claim, promotion_proof)
     return event
 
 
@@ -88,6 +106,7 @@ def append_abandonment(
     request_digest: str,
     provider_receipt_digest: str,
     provider_runtime_artifact_digest: str,
+    automatic_recovery_claim_id: str | None = None,
 ) -> Event:
     from .projections import SQLServerRelevanceHostProjectionCoordinationStore
 
@@ -101,12 +120,22 @@ def append_abandonment(
         != record
     ):
         raise ValueError("index retirement target changed")
+    if automatic_recovery_claim_id is not None:
+        from branespace.data_layer.relevance.commands.automatic_recovery import (
+            require_automatic_recovery_claim,
+        )
+
+        require_automatic_recovery_claim(
+            SQLServerRelevanceHostProjectionCoordinationStore(connection, transactions=transactions),
+            dialect="sqlserver", record=record, claim_id=automatic_recovery_claim_id,
+        )
     previous = read_abandonment(connection, record, transactions=transactions)
     if previous is not None:
         return previous
     event = SQLServerEventStore(connection, transactions).append(
         event_type=ABANDONED,
-        actor_id="kernel.operational.operator",
+        actor_id=("kernel.operational.operator" if automatic_recovery_claim_id is None
+                  else "kernel.relevance.projection_maintenance.automatic"),
         source=SOURCE,
         payload={
             "schema_version": 1,
@@ -121,6 +150,8 @@ def append_abandonment(
             "provider_receipt_digest": provider_receipt_digest,
             "provider_runtime_artifact_digest": provider_runtime_artifact_digest,
             "previous_effect_outcome": "outcome_unknown",
+            **({} if automatic_recovery_claim_id is None else
+               {"automatic_recovery_claim_id": automatic_recovery_claim_id}),
         },
     )
     native_execute(

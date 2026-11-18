@@ -358,8 +358,8 @@ def submit_turn(
                 session.intake.require_scheduled_submission_available(
                     scheduled, route=route, scope=scope
                 )
-            else:
-                require_routing_admission(context, route)
+            elif route is not None:
+                queue_store, queue_record = require_routing_admission(context, route)
             if session.turns.active_for_conversation(session_id) is not None:
                 raise AgentSessionBusy("this session already has a queued or running turn.")
             require_attachments(service, context, attachments)

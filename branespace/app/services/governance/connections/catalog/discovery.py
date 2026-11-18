@@ -37,6 +37,9 @@ from branespace.app.services.governance.connections.catalog.runtime_observation 
     report_catalog_review_failure,
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
+    _SavedBindingObservation as _SavedBindingObservation,
+)
+from branespace.app.services.governance.connections.catalog.saved_observations import (
     saved_binding_observation,
 )
 from branespace.app.services.governance.connections.network.policy import (
@@ -135,21 +138,6 @@ class _Observation:
     route: object
     journal: object
     cutoff_ns: int
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _SavedBindingObservation:
-    """Current lineage metadata only; no recovered catalog or dispatch custody."""
-
-    selection: object
-    generation: object
-    recipient: object
-    authority: object
-    journal: object
-    readiness_revision: int
-    cutoff_ns: int
-    expires_at_epoch_ms: int
-    observed_at_epoch_ms: int
 
 
 class RemoteCatalogDiscovery:
@@ -819,6 +807,7 @@ class RemoteCatalogDiscovery:
         readiness_revision=None,
         _storage_session=None, _transaction_scope=None,
         _source_inputs=None, _source_id=None, _prompt_observations=None,
+        _selected_definitions=None,
     ):
         """Require current readiness without recovering discovery contents."""
         return saved_binding_observation(
@@ -830,11 +819,13 @@ class RemoteCatalogDiscovery:
             require_readiness=True,
             storage_session=_storage_session, transaction_scope=_transaction_scope,
             source_inputs=_source_inputs, source_id=_source_id, prompt_observations=_prompt_observations,
+            selected_definitions=_selected_definitions,
         )
 
     def _saved_run_source_observation_at(
         self, revision, snapshot_id, *, readiness_revision, maintenance=False,
         _storage_session=None, _transaction_scope=None, _source_inputs=None, _source_id=None, _prompt_observations=None,
+        _selected_definitions=None,
     ):
         """Read an admitted Run's exact lineage; never renew its original lease."""
         return saved_binding_observation(
@@ -846,11 +837,13 @@ class RemoteCatalogDiscovery:
             require_readiness=False,
             storage_session=_storage_session, transaction_scope=_transaction_scope,
             source_inputs=_source_inputs, source_id=_source_id, prompt_observations=_prompt_observations,
+            selected_definitions=_selected_definitions,
         )
 
     def _saved_result_source_observation_at(
         self, revision, snapshot_id, *, readiness_revision,
         _storage_session=None, _transaction_scope=None, _source_inputs=None, _source_id=None, _prompt_observations=None,
+        _selected_definitions=None,
     ):
         """Revalidate a completed result's pinned lineage, never invocation readiness.
 
@@ -861,6 +854,7 @@ class RemoteCatalogDiscovery:
             revision, snapshot_id, readiness_revision=readiness_revision, maintenance=True,
             _storage_session=_storage_session, _transaction_scope=_transaction_scope,
             _source_inputs=_source_inputs, _source_id=_source_id, _prompt_observations=_prompt_observations,
+            _selected_definitions=_selected_definitions,
         )
 
     def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):

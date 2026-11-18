@@ -12,7 +12,9 @@ class SubmissionWrites:
 
     @contextmanager
     def fragment(self):
-        with poison_failed_fragment(self.phase), repository_write(self, self.phase.scope):
+        with poison_failed_fragment(self.phase), repository_write(
+            self, self.phase.scope, prompt_unchanged=("catalog", "authorization"),
+        ):
             yield
 
     def append(self, **values):

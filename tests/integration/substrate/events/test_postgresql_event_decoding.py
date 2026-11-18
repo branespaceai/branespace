@@ -58,21 +58,66 @@ class EventMaterializerParityTests(unittest.TestCase):
         finally:
             owner.close()
 
+    @contextmanager
+    def decoder_calls(self):
+        """Observe the real program without replacing its eligibility pins."""
+        decode = event_commands._decode_stored_event.__code__
+        classify = event_commands.is_secret_key.__code__
+        previous, calls = sys.getprofile(), {"decode": [], "classify": []}
+
+        def observe(frame, event, argument):
+            if event == "call":
+                if frame.f_code is decode:
+                    calls["decode"].append(True)
+                elif frame.f_code is classify:
+                    calls["classify"].append(frame.f_locals["key"])
+            if previous is not None:
+                previous(frame, event, argument)
+
+        sys.setprofile(observe)
+        try:
+            yield calls
+        finally:
+            sys.setprofile(previous)
+
     def test_all_adapters_share_one_parse_and_secret_scan_of_each_exact_phase_row(self):
         record = row('{"nested":[{"label":"valid"}],"label":"valid"}')
-        decode = event_commands._decode_stored_event
-        classify = event_commands.is_secret_key
-        with (self.decoding_phase() as owner,
-                patch.object(event_commands, "_decode_stored_event", wraps=decode) as scans,
-                patch.object(event_commands, "is_secret_key", wraps=classify) as keys):
+        with self.decoding_phase() as owner, self.decoder_calls() as calls:
             for read in self.readers():
                 self.assertEqual(read(record), event_from_row(record))
-            self.assertEqual(scans.call_count, 1)
-            self.assertEqual([call.args[0] for call in keys.call_args_list], ["nested", "label"])
+            self.assertEqual(len(calls["decode"]), 1)
+            self.assertEqual(calls["classify"], ["nested", "label"])
             self.assertTrue(owner._rows._entries)
         self.assertFalse(owner._rows._entries)
         self.assertFalse(owner._keys)
         self.assertIsNone(event_commands._event_decoding.get())
+
+    def test_substituted_decoder_is_dispatched_for_every_exact_row(self):
+        record = row('{"value":"ordinary"}')
+        original, calls = event_commands._decode_stored_event, []
+
+        def substitute(columns, classify):
+            calls.append(True)
+            event = original(columns, classify)
+            object.__setattr__(event, "source", "substitute-" + str(len(calls)))
+            return event
+
+        with self.decoding_phase() as owner:
+            self.assertEqual(event_from_row(record).source, record["source"])
+            with patch.object(event_commands, "_decode_stored_event", substitute):
+                self.assertEqual(event_from_row(record).source, "substitute-1")
+                self.assertEqual(event_from_row(record).source, "substitute-2")
+            self.assertFalse(owner._rows._entries)
+            self.assertEqual(event_from_row(record).source, record["source"])
+
+    def test_changed_secret_classifier_does_not_reuse_an_earlier_valid_row(self):
+        record = row('{"value":"ordinary"}')
+        with self.decoding_phase() as owner:
+            event_from_row(record)
+            with (patch.object(event_commands, "is_secret_key", return_value=True),
+                  self.assertRaises(EventValidationError)):
+                event_from_row(record)
+            self.assertFalse(owner._rows._entries)
 
     def test_every_consumed_column_is_part_of_the_exact_row_key(self):
         record = row('{"nested":["original"]}')

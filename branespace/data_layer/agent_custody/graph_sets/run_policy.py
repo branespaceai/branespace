@@ -117,18 +117,30 @@ def read_captured_policy(connection, *, run_id, require_capture, dialect):
         raise AgentRunPolicyCaptureError("agent_run_policy_parent_missing")
     decode_run, decode_job, decode_event = _decoders(dialect)
     run, job = decode_run(_value(rows[0], "run")), decode_job(_value(rows[0], "job"))
-    if job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
+    return captured_policy_from_roots(
+        job, run,
+        tuple((row["event_role"], _value(row, "event")) for row in rows
+              if row["event_role"] is not None),
+        require_capture=require_capture, decode_event=decode_event,
+    )
+
+
+def captured_policy_from_roots(job, run, roots, *, require_capture, decode_event):
+    """Validate already acquired roots against the same cut's parent records."""
+    if job is None or run is None:
         raise AgentRunPolicyCaptureError("agent_run_policy_parent_missing")
-    roots = {"run": [], "job": []}
-    for row in rows:
-        role = row["event_role"]
-        if role is not None:
-            roots[role].append(row)
+    if run.job_id != job.id or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
+        raise AgentRunPolicyCaptureError("agent_run_policy_parent_missing")
+    grouped = {"run": [], "job": []}
+    for role, row in roots:
+        if role not in grouped:
+            raise AgentRunPolicyCaptureError("agent_run_policy_parent_inconsistent")
+        grouped[role].append(row)
     events = {}
     for role in ("run", "job"):
-        if len(roots[role]) != 1:
+        if len(grouped[role]) != 1:
             raise AgentRunPolicyCaptureError("agent_run_policy_parent_not_unique")
-        event = decode_event(_value(roots[role][0], "event"))
+        event = decode_event(grouped[role][0])
         if event.source != RUNTIME_EVENT_SOURCE:
             raise AgentRunPolicyCaptureError("agent_run_policy_parent_source_invalid")
         events[role] = event

@@ -33,6 +33,19 @@ from tests.integration.substrate.restore.mysql.test_relevance_contracts import (
 class _MySQLAuthorizationFixture(SelectedMySQLFixture):
     def setUp(self):
         super().setUp()
+        if self.storage.resources is None:
+            from tests.integration.relevance.storage.fixture import (
+                select_initialized_native_provider,
+            )
+
+            revision = self.storage.expected_revision
+            self.storage = select_initialized_native_provider(
+                self, self.storage, engine="mysql", identity=self.identity,
+            )
+            self.assertEqual(self.storage.expected_revision, revision)
+            self.assertEqual(self.storage.expected_history, self.history)
+            self.assertIsNotNone(self.storage.local_changes)
+            self.binding = {"storage_provider": self.storage, "expected_history": self.history}
         self.provider = self.storage
         self.arrange()
 

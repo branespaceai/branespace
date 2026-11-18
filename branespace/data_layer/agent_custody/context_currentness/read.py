@@ -24,7 +24,7 @@ from branespace.kernel.ports.models.currentness import (
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
-def _owner_facts(session, request, *, graph=None):
+def _owner_facts(session, request, *, graph=None, profile_fact=None):
     selected = request.owner
     if type(selected) is ConversationContextSelector:
         claimed, function_turn = selected.claimed, None
@@ -51,7 +51,9 @@ def _owner_facts(session, request, *, graph=None):
             )
         profile = session.presets.get(claimed.selection.preset_id)
         if profile is None:
-            profile = session.agent_profile_presets.get(claimed.selection.preset_id)
+            profile = (profile_fact[1] if profile_fact is not None
+                       and profile_fact[0] == claimed.selection.preset_id
+                       else session.agent_profile_presets.get(claimed.selection.preset_id))
         return ConversationContextFacts(turn, profile, function_turn)
     return RoutingContextFacts(
         session.routing_attempts.get(selected.attempt_id),
@@ -59,7 +61,7 @@ def _owner_facts(session, request, *, graph=None):
     )
 
 
-def read_context_currentness(session, request, *, dialect, graph_adapter, scope=None):
+def read_context_currentness(session, request, *, dialect, graph_adapter, scope=None, profile_fact=None):
     """Read the complete context set inside its caller's fixed acquisition."""
     authority = acquire_runtime_authority(session, request.authority, dialect=dialect, scope=scope)
     graph = graph_adapter.acquire(session, request, identity=authority.identity)
@@ -70,8 +72,21 @@ def read_context_currentness(session, request, *, dialect, graph_adapter, scope=
         creation = None if conversation is None else session.events.get_event(conversation.source_event_id)
     else:
         ownership, conversation, creation = graph.ownership, graph.conversation, graph.creation
+    # The enclosing model metadata set may already have read this exact saved
+    # Agent profile in this immutable cut. Keep the model-only preset lookup:
+    # its precedence/collision semantics are independent of that Agent record.
+    if profile_fact is not None:
+        phase = session.transactions._storage_phase
+        if (type(profile_fact) is not tuple or len(profile_fact) != 3
+                or type(phase) is not StorageObservationPhase or phase is not profile_fact[0]
+                or phase.session is not session or phase.scope is not None
+                or phase.observation.history != request.history):
+            raise TransactionScopeError("Composed profile facts lost their original read phase.")
+        phase.require_scope(None)
+        profile_fact = profile_fact[1:] if graph_adapter.current_profile_program(session) else None
     return ContextCurrentnessFacts(
-        request, authority, ownership, conversation, creation, _owner_facts(session, request, graph=graph),
+        request, authority, ownership, conversation, creation,
+        _owner_facts(session, request, graph=graph, profile_fact=profile_fact),
     )
 
 

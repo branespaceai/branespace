@@ -3,6 +3,7 @@ from contextlib import closing
 
 from pyodbc import Connection, IntegrityError
 
+from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
 from branespace.data_layer.sqlserver.database.statements import iter_rows
@@ -64,6 +65,12 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
             self._connection, after_job_id=after_job_id, limit=limit
         )
 
+    def automatic_recovery_available(self, record):
+        return recovery.automatic_recovery_available(self, dialect="sqlserver", record=record)
+
+    def claim_automatic_recovery(self, *, scope, record):
+        return recovery.claim_automatic_recovery(self, dialect="sqlserver", scope=scope, record=record)
+
     def append_abandonment(
         self,
         *,
@@ -74,6 +81,7 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
         request_digest,
         provider_receipt_digest,
         provider_runtime_artifact_digest,
+        automatic_recovery_claim_id=None,
     ):
         from .abandonments import append_abandonment
 
@@ -87,6 +95,7 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
             request_digest=request_digest,
             provider_receipt_digest=provider_receipt_digest,
             provider_runtime_artifact_digest=provider_runtime_artifact_digest,
+            automatic_recovery_claim_id=automatic_recovery_claim_id,
         )
 
     def read_abandonment(self, record):

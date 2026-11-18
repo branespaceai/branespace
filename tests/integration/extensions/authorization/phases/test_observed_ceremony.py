@@ -624,5 +624,80 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
         self.assertEqual(current.operations, before.operations)
 
 
+class RecipientPhaseRowsTests(unittest.TestCase):
+    setUpClass = classmethod(ObservedCeremonyTests.setUpClass.__func__)
+    setUp = ObservedCeremonyTests.setUp
+    phase = ObservedCeremonyTests.phase
+
+    @contextmanager
+    def recipient_statements(self):
+        statements = []
+        self.database.set_trace_callback(lambda sql: statements.append(sql)
+            if "FROM oauth_recipient_rejections" in sql else None)
+        try:
+            yield statements
+        finally:
+            self.database.set_trace_callback(None)
+
+    def rejection(self, binding):
+        event = self.database.execute("SELECT id FROM events ORDER BY sequence DESC LIMIT 1").fetchone()[0]
+        self.database.execute(
+            "INSERT INTO oauth_recipient_rejections(binding_digest,source_event_id) VALUES (?,?)",
+            (binding, event),
+        )
+
+    def test_repeated_recipient_check_reads_one_raw_row_per_phase(self):
+        binding = "sha256:" + "4" * 64
+        with self.recipient_statements() as statements:
+            with self.phase():
+                self.store.require_recipient_current(binding)
+                self.store.require_recipient_current(binding)
+                self.assertEqual(len(statements), 1)
+            with self.phase():
+                self.store.require_recipient_current(binding)
+                self.assertEqual(len(statements), 2)
+
+    def test_new_phase_observes_rejection_and_rechecks_denial_on_each_call(self):
+        binding = "sha256:" + "4" * 64
+        with self.phase():
+            self.store.require_recipient_current(binding)
+        with self.transactions.transaction():
+            self.rejection(binding)
+        with self.recipient_statements() as statements, self.phase():
+            for _ in range(2):
+                with self.assertRaises(AuthorizationCeremonyUnavailable):
+                    self.store.require_recipient_current(binding)
+            self.assertEqual(len(statements), 1)
+            self.store.require_recipient_current("sha256:" + "5" * 64)
+            self.assertEqual(len(statements), 2)
+
+    def test_mutated_phase_cannot_reuse_prior_recipient_absence(self):
+        binding = "sha256:" + "4" * 64
+        with self.assertRaises(TransactionScopeError), self.phase():
+            self.store.require_recipient_current(binding)
+            self.rejection(binding)
+            # A fixed read validates its native witness before releasing facts.
+            # The enclosing phase must refuse this unacknowledged mutation.
+            self.store.require_recipient_current(binding)
+        # The unacknowledged write rolls back and the next phase reads again.
+        with self.recipient_statements() as statements, self.phase():
+            self.store.require_recipient_current(binding)
+            self.assertEqual(len(statements), 1)
+
+    def test_writer_mutation_rereads_recipient_row_and_refuses_release(self):
+        binding = "sha256:" + "4" * 64
+        with (
+            self.recipient_statements() as statements,
+            self.assertRaises(TransactionScopeError),
+            self.transactions.transaction() as scope,
+            self.phase(scope),
+        ):
+            self.store.require_recipient_current(binding)
+            self.rejection(binding)
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                self.store.require_recipient_current(binding)
+            self.assertEqual(len(statements), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

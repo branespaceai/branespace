@@ -666,13 +666,13 @@ class ToolDelegationAllowance:
         _invalid()
 
 
-def tool_approval_transition_fact(
+def _tool_approval_transition_fields(
     previous: ToolOperationApproval | None,
     replacement: ToolOperationApproval,
     *,
     transitioned_at: str,
 ) -> Mapping[str, Any]:
-    """Complete replay metadata. The approval id is its subject brane id."""
+    """Derive complete fields after the same public successor validation."""
     if type(replacement) is not ToolOperationApproval:
         _invalid()
     _time(transitioned_at)
@@ -686,20 +686,30 @@ def tool_approval_transition_fact(
         previous.require_successor(replacement, now=transitioned_at)
     else:
         _invalid()
+    return {
+        "schema_version": 1,
+        "revision": replacement.payload["revision"],
+        "approval_id": replacement.payload["approval_id"],
+        "expected_revision": 0 if previous is None else previous.payload["revision"],
+        "from_state": None if previous is None else previous.payload["state"],
+        "to_state": replacement.payload["state"],
+        "record_digest": replacement.digest,
+        "record": replacement.payload,
+        "run_id": replacement.payload["run_id"],
+        "source_model_move_id": replacement.payload["source_model_move_id"],
+        "transitioned_at": transitioned_at,
+    }
+
+
+def tool_approval_transition_fact(
+    previous: ToolOperationApproval | None,
+    replacement: ToolOperationApproval,
+    *,
+    transitioned_at: str,
+) -> Mapping[str, Any]:
+    """Complete replay metadata. The approval id is its subject brane id."""
     return bounded_json_value(
-        {
-            "schema_version": 1,
-            "revision": replacement.payload["revision"],
-            "approval_id": replacement.payload["approval_id"],
-            "expected_revision": 0 if previous is None else previous.payload["revision"],
-            "from_state": None if previous is None else previous.payload["state"],
-            "to_state": replacement.payload["state"],
-            "record_digest": replacement.digest,
-            "record": replacement.payload,
-            "run_id": replacement.payload["run_id"],
-            "source_model_move_id": replacement.payload["source_model_move_id"],
-            "transitioned_at": transitioned_at,
-        },
+        _tool_approval_transition_fields(previous, replacement, transitioned_at=transitioned_at),
         maximum_bytes=32_768,
     )
 
@@ -715,7 +725,10 @@ def replay_tool_approval_transition(
     ):
         _invalid()
     replacement = ToolOperationApproval(value["record"])
-    expected = tool_approval_transition_fact(
+    # The incoming envelope already passed the complete bounded snapshot above.
+    # Compare its exact derived fields without snapshotting and encoding that
+    # same envelope again. Public successor/approval validation remains intact.
+    expected = _tool_approval_transition_fields(
         previous, replacement, transitioned_at=value["transitioned_at"]
     )
     if value != expected:

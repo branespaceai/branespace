@@ -357,6 +357,7 @@ class SQLServerConversationSession(SessionAuthorityReaders):
             events=self.events,
             transactions=self.transactions,
             dialect="sqlserver",
+            write_program=_MODEL_SETTLEMENT,
         )
         self.memory_authorizations = SQLServerMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
         self.artifact_approvals = SQLServerComputerArtifactApprovalStore(
@@ -774,7 +775,8 @@ class SQLServerConversationSession(SessionAuthorityReaders):
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="sqlserver")
+        return apply_model_move(self, command, scope=scope, dialect="sqlserver",
+                                write_program=_MODEL_SETTLEMENT)
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -795,6 +797,13 @@ class SQLServerConversationSession(SessionAuthorityReaders):
         from branespace.data_layer.transactions.observations import observe_prompt_reads
 
         return observe_prompt_reads(self, dialect="sqlserver", dependency=dependency)
+
+    def _observe_prompt_read_set(self, dependencies):
+        from branespace.data_layer.transactions.observations import observe_prompt_read_set
+
+        return observe_prompt_read_set(
+            self, dialect="sqlserver", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+        )
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads
@@ -868,6 +877,10 @@ class SQLServerConversationSession(SessionAuthorityReaders):
         )
 
 
+_PROMPT_READ_OBSERVER = SQLServerConversationSession.observe_prompt_reads
+_PROMPT_READ_SET_OBSERVER = SQLServerConversationSession._observe_prompt_read_set
+
+
 _INVOCATION_GRAPH = InvocationGraphAdapter(
     "sqlserver",
     SQLServerFunctionToolTurnStore,
@@ -890,6 +903,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     SQLServerEventStore,
     SQLServerFunctionToolTurnStore,
     relation_class=SQLServerRelationStore,
+    profile_class=SQLServerSequentialAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

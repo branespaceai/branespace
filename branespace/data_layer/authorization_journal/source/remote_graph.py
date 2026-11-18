@@ -1,0 +1,167 @@
+"""One bounded native acquisition of a custom source's complete current graph.
+
+Only inert rows are packed. The ordinary source, connection and relation
+validators still decide whether those rows describe an admissible source.
+"""
+
+from dataclasses import dataclass
+from functools import lru_cache
+from uuid import UUID, uuid5
+
+from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows, unpack
+from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
+from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_CONNECTION_RELATION
+from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
+
+from .current import source_head, validate_source_current
+from .input_query import INPUT_COLUMNS, _bounded
+
+_EVENT = ("id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at")
+_SETS = (
+    ("projection", INPUT_COLUMNS["input_source_projection"], 1),
+    ("heads", _EVENT, 4),
+    ("first", _EVENT, 1),
+    ("relation_event", _EVENT, 1),
+    ("connection_creation", _EVENT, 2),
+    ("brane", INPUT_COLUMNS["input_branes"], 1),
+    ("relation", INPUT_COLUMNS["input_relations"], 1),
+    ("participants", INPUT_COLUMNS["input_participants"], 3),
+    ("adjacency", INPUT_COLUMNS["input_adjacency"], 3),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceGraphFacts:
+    source: object
+    head_rows: tuple
+
+
+@lru_cache(maxsize=5)
+def source_graph_query(dialect):
+    native = _Native(dialect)
+    bind, table = native.bind, native.table
+    identity, relation = bind("source_identity"), bind("source_relation")
+    events = table("events")
+    queries = {
+        "projection": "SELECT * FROM " + table("agent_tool_remote_sources")
+        + " WHERE source_brane_id=" + identity,
+        # Use the ordinary indexed identity without further source/actor filters:
+        # every indexed match must reach the unchanged canonical validator.
+        "heads": _bounded("SELECT * FROM " + events + " WHERE remote_source_id=" + identity
+                          + " ORDER BY sequence DESC", 4, dialect),
+        "first": _bounded("SELECT * FROM " + events + " WHERE remote_source_id=" + identity
+                          + " ORDER BY sequence", 1, dialect),
+        "relation_event": "SELECT * FROM " + events
+        + " WHERE id IN (SELECT relation_event_id FROM source_graph_projection)",
+        "connection_creation": _bounded("SELECT * FROM " + events
+            + " WHERE oauth_connection_id IN (SELECT connection_id FROM source_graph_projection)"
+            + " AND event_type=" + bind("source_connection_created") + " ORDER BY sequence", 2, dialect),
+        "brane": "SELECT * FROM " + table("branes") + " WHERE id=" + identity,
+        "relation": "SELECT * FROM " + table("relations") + " WHERE id=" + relation,
+        "participants": _bounded("SELECT * FROM " + table("relation_participants")
+                                  + " WHERE relation_id=" + relation + " ORDER BY position", 3, dialect),
+    }
+    if dialect == "sqlite":
+        queries["adjacency"] = _bounded("SELECT * FROM relation_adjacency WHERE relation_id="
+                                         + relation + " ORDER BY rowid", 3, dialect)
+    ctes = ["source_graph_" + name + " AS (" + query + ")" for name, query in queries.items()]
+    columns = [packed_rows(tuple((field, "SUBSTR(v." + field + ",1)"
+                                  if dialect == "oracle" and field == "content_json" else "v." + field)
+                                 for field in fields),
+                           "source_graph_" + name + " v", "1=1", dialect=dialect) + " AS " + name + "_rows"
+               for name, fields, _ in _SETS if name in queries]
+    return "WITH " + ",".join(ctes) + " SELECT " + ",".join(columns) + (
+        " FROM dual" if dialect == "oracle" else ""
+    )
+
+
+def source_graph_eligible(store, implementations):
+    return command_implementations_current(SOURCE_GRAPH_PROGRAM) and native_readers_match(
+        (store, store._events, store._branes, store._relations), implementations, store._connection
+    )
+
+
+def _one(rows, *, optional=False):
+    if optional and not rows:
+        return None
+    if len(rows) != 1:
+        raise RemoteSourcePersistenceError("remote_source_current_evidence_invalid")
+    return rows[0]
+
+
+def _records(store, identity, dialect):
+    parameters = {
+        "source_identity": identity,
+        "source_relation": str(uuid5(UUID(identity), REMOTE_SOURCE_CONNECTION_RELATION)),
+        "source_connection_created": CONNECTION_CREATED_EVENT_TYPE,
+    }
+    result = _read(store._connection, source_graph_query(dialect), parameters, dialect=dialect, bound=1)
+    raw = _one(result)
+    groups = {}
+    for name, fields, maximum in _SETS:
+        rows = [] if name == "adjacency" and dialect != "sqlite" else unpack(raw[name + "_rows"])
+        if len(rows) > maximum or any(set(row) != set(fields) for row in rows):
+            raise RemoteSourcePersistenceError("remote_source_current_evidence_invalid")
+        # SQL aggregate order is not an ordering guarantee. Preserve the scalar
+        # readers' exact event and participant order explicitly after unpacking.
+        if name in {"heads", "first", "connection_creation"}:
+            rows.sort(key=lambda row: row["sequence"], reverse=name == "heads")
+        elif name == "participants":
+            rows.sort(key=lambda row: row["position"])
+        groups[name] = rows
+    return groups
+
+
+def _result(value, groups, with_head):
+    if not with_head:
+        return value
+    fields = INPUT_COLUMNS["input_source_projection"]
+    row = _one(groups["projection"], optional=True)
+    source = tuple(None if row is None else row[name] for name in fields)
+    heads = groups["heads"] or [{name: None for name in _EVENT}]
+    rows = tuple(source + tuple(head[name] for name in _EVENT) for head in heads)
+    if any(type(value) not in (type(None), str, int, bytes) for row in rows for value in row):
+        raise RemoteSourcePersistenceError("remote_source_current_evidence_invalid")
+    return SourceGraphFacts(value, rows)
+
+
+def read_source_graph(store, identity, *, dialect, event, with_head=False):
+    groups = _records(store, identity, dialect)
+    row = _one(groups["projection"], optional=True)
+    heads = tuple(event(value) for value in groups["heads"])
+    current = source_head(heads)
+    brane_row = _one(groups["brane"], optional=True)
+    brane = None if brane_row is None else Brane(**brane_row)
+    if current is None:
+        if row is not None or brane is not None:
+            raise RemoteSourcePersistenceError("remote_source_lineage_missing")
+        return _result(None, groups, with_head)
+    if row is None:
+        raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
+    first = event(_one(groups["first"]))
+    relation_row = _one(groups["relation_event"], optional=True)
+    relation_event = None if relation_row is None else event(relation_row)
+    current = validate_source_current(identity, row, heads, first, relation_event,
+        store._connection_creation(current.connection_id, _rows=groups["connection_creation"]))
+    relation_row = _one(groups["relation"], optional=True)
+    relation = None if relation_row is None else Relation(**relation_row, participants=tuple(
+        RelationParticipant(**{name: value for name, value in participant.items() if name != "relation_id"})
+        for participant in groups["participants"]
+    ))
+    facts = {"brane": brane, "relation": relation, "relation_event": relation_event,
+             "adjacency": tuple(tuple(row[name] for name in INPUT_COLUMNS["input_adjacency"])
+                                for row in groups["adjacency"])}
+    store._require_brane(current, first.id, _facts=facts)
+    store._require_relation(current, relation_event.id, _facts=facts)
+    return _result(current, groups, with_head)
+
+
+SOURCE_GRAPH_PROGRAM = capture_command_implementations(globals())

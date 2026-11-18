@@ -32,6 +32,7 @@ from branespace.data_layer.mysql.extensions.plugins import project_activation_ev
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.data_layer.transactions.event_commands import (
     ObservedEventCommands,
+    capture_event_implementations,
     read_stored_event,
 )
 from branespace.data_layer.transactions.fact_retention import retain_event_read
@@ -378,3 +379,6 @@ def _read_result(record: dict) -> EventReadResult:
         event=event,
         error=error,
     )
+
+
+_EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="mysql")

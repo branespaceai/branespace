@@ -452,7 +452,7 @@ class OracleTurnGraphTests(TurnGraphContract, OracleRestoreFixture):
     dialect = "oracle"
 
     def test_relation_set_plan_uses_indexed_complete_participant_joins(self):
-        from hashlib import sha256
+        from oracledb import DB_TYPE_CLOB
 
         from branespace.data_layer.agent_custody.graph_sets.read import _query
 
@@ -465,16 +465,19 @@ class OracleTurnGraphTests(TurnGraphContract, OracleRestoreFixture):
             selectors = (RelationMatch(relation.relation_type, relation.participants),
                 RelationTargetWindow("brane", turn.turn_id, (relation.relation_type,), 2)) * 900
             self.assertEqual(session.relations.read_matches(selectors), ((relation,),) * 1800)
-        sql, _ = _query(selectors, "oracle")
-        with self.native.admin() as connection, connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
-                "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
-                "WHERE s.parsing_schema_name=:owner "
-                "AND LOWER(RAWTOHEX(DBMS_CRYPTO.HASH(s.sql_fulltext,4)))=:digest",
-                owner=self.operator.namespace, digest=sha256(sql.encode()).hexdigest(),
-            )
-            plan = cursor.fetchall()
+            sql, _ = _query(selectors, "oracle")
+            # Compare the complete statement as character data while its
+            # originating connection still owns the prepared cursor cache.
+            with self.native.admin() as connection, connection.cursor() as cursor:
+                cursor.setinputsizes(expected_sql=DB_TYPE_CLOB)
+                cursor.execute(
+                    "SELECT p.operation,p.options,p.object_name FROM v$sql s JOIN v$sql_plan p "
+                    "ON p.sql_id=s.sql_id AND p.child_number=s.child_number "
+                    "WHERE s.parsing_schema_name=:owner "
+                    "AND DBMS_LOB.COMPARE(s.sql_fulltext,:expected_sql)=0",
+                    owner=self.operator.namespace, expected_sql=sql,
+                )
+                plan = cursor.fetchall()
         self.assertTrue(plan)
         self.assertFalse([row for row in plan if row[1] in ("FULL", "FAST FULL SCAN")
                           and row[2] in ("RELATIONS", "RELATION_PARTICIPANTS")])

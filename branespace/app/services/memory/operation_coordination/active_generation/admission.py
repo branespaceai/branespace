@@ -333,12 +333,17 @@ class _MemoryProfileAdmissionFence:
                     (*self.admission_lease._runtime_publications(), *publications)))
 
     @contextmanager
-    def host_read(self, publications):
+    def host_read(self, publications, *, read_settings=True):
         """One admitted snapshot for pure preparation and its settings reads."""
         from branespace.app.services.extensions.runtime.mounted.observations import (
             observe_runtime_publications,
         )
 
+        if not read_settings and self.host_observations is not None:
+            with self.host_runtime(publications) as observed:
+                if observed is not None:
+                    yield None, observed
+                    return
         publication = self.runtime._publication_metadata
         if publication is None:
             with observe_runtime_publications(tuple(publications)) as observed:

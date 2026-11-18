@@ -698,8 +698,8 @@ class ObservedHistorySessionTests(unittest.TestCase):
                     self.assertIs(phase.observation.history, self.history)
 
     def test_foreign_closed_inactive_or_cross_thread_phase_cannot_be_reused(self):
-        for engine, session in self.sessions():
-            for invalid in ("foreign", "closed", "inactive", "cross_thread"):
+        for invalid in ("foreign", "closed", "inactive", "cross_thread"):
+            for engine, session in self.sessions():
                 with self.subTest(engine=engine, invalid=invalid):
                     active = [True]
                     phase = self.phase(session, active=lambda active=active: active[0])
@@ -788,7 +788,7 @@ class NativePhaseWitnessTests(unittest.TestCase):
     def test_missing_witness_cannot_match_a_supplied_empty_checkpoint(self):
         witness = Mock(return_value=0)
         phase = StorageObservationPhase(
-            session=None, scope=None, observation=None, observe=witness, active=lambda: True
+            session=self.session, scope=None, observation=None, observe=witness, active=lambda: True
         )
         self.addCleanup(phase.close)
         witness.return_value = None

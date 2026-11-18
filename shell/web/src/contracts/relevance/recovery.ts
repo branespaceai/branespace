@@ -18,10 +18,12 @@ export interface ConversationRecoveryOutlet {
 /** Optional background coverage, separate from actionable conversation warnings. */
 export interface RelatedReadStatusOutlet {
   readonly button: HTMLButtonElement;
-  update(lane: "conversations" | "records" | "view", observation: {
+  update(lane: "conversations" | "records" | "view" | "indexing" | "indexes", observation: {
     readonly message: string;
     readonly refreshing: boolean;
     readonly retry?: () => void;
+    /** Explicit review controls; presenting them never starts maintenance. */
+    readonly actions?: readonly HTMLButtonElement[];
   } | undefined): void;
   place(anchor?: HTMLElement): void;
   dismiss(): void;

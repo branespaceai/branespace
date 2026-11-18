@@ -17,6 +17,10 @@ from branespace.data_layer.oracle.relevance.abandonments import (
     abandonment_from_rows,
 )
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
+from branespace.data_layer.relevance.current.abandonment import (
+    decode_promotion_parts,
+    promotion_query_parts,
+)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )
@@ -413,14 +417,25 @@ def current_operation_query_parts(request, *, known_grant_head=None):
             "operation_abandonment_event." + name + " AS operation_abandonment_event_" + name
             for name in EVENT_COLUMNS
         )
+        columns.extend(
+            "operation_automatic_claim." + name + " AS operation_automatic_claim_" + name
+            for name in EVENT_COLUMNS
+        )
         joins.extend(
             (
                 "LEFT JOIN relevance_host_projection_abandonments operation_abandoned "
                 "ON k.record_role='operation_abandoned' AND operation_abandoned.job_id=k.record_key",
                 "LEFT JOIN events operation_abandonment_event ON k.record_role='operation_abandoned' "
                 "AND operation_abandonment_event.id=operation_abandoned.event_id",
+            "LEFT JOIN events operation_automatic_claim ON k.record_role='operation_abandoned' "
+            "AND operation_automatic_claim.id="
+                "JSON_VALUE(operation_abandonment_event.payload_json,"
+                "'$.automatic_recovery_claim_id.stringOnly()' RETURNING VARCHAR2(512))",
             )
         )
+        promotion_columns, promotion_joins = promotion_query_parts("oracle", COLUMN_NAMES, EVENT_COLUMNS)
+        columns.extend(promotion_columns)
+        joins.extend(promotion_joins)
     return ctes, keys, columns, joins, parameters
 
 
@@ -471,8 +486,15 @@ def decode_current_operation_records(records, request, *, retained_grant=None):
             for name in EVENT_COLUMNS
         }
         event = None if event_row["id"] is None else event_from_row(event_row)
+        claim_row = {
+            name: groups["abandoned"][0]["operation_automatic_claim_" + name]
+            for name in EVENT_COLUMNS
+        }
+        claim = None if claim_row["id"] is None else event_from_row(claim_row)
+        promotion = decode_promotion_parts(groups["abandoned"][0], COLUMN_NAMES, EVENT_COLUMNS,
+                                           record_from_row, event_from_row)
         abandoned = abandonment_from_rows(
-            row if row["event_id"] is not None else None, event, request.record
+            row if row["event_id"] is not None else None, event, request.record, claim, promotion
         )
     elif groups["abandoned"]:
         raise ValueError("Ordinary operation cannot acquire retirement evidence.")

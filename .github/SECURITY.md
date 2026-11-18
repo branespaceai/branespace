@@ -1612,6 +1612,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retirement; preserve historical dispatch bookkeeping in the terminal tombstone.
   Generic failures, lost cleanup and restart cannot supply that proof, and old
   `effect_unresolved` terminals remain immutable.
+- ADR-161 permits one automatic unfinished-index retirement per source since
+  successful promotion for the same currently authorized local embedding target.
+  A durable allowance and exact content-free provider retirement proof fence races
+  and restart; source, model and maintenance grants are checked fresh. Unknown
+  effects remain unknown. A successor has new identities and current authority;
+  external recipients, changed targets and repeated failures require operator review.
 - A bundled provider manager may inspect only whether one exact declared
   required credential is configured and may submit a replacement through the
   trusted local command boundary. It receives no connection id, secret ref,
@@ -1657,7 +1663,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configuration facts never cache active permission, credential-use authority,
   catalog readiness extensions or per-Run resource custody. Revocation and
   exact grant matching remain live checks at execution boundaries.
-- Catalog evidence must be fresh through new Agent Run admission. The admitted
+- Complete catalog evidence must be fresh through new Agent Run admission;
+  equivalence covers each selected tool's full definition, including description.
+  Unselected tool changes do not invalidate a Profile; selected change-back stays
+  quarantined. Legacy differing catalogs without per-tool evidence fail closed.
+  The admitted
   Run retains its exact selected definitions and observation lineage within its
   original approved finite lifetime; catalog age alone does not shorten an
   invocation or its settlement. No issued Run or operation is extended. Per-call

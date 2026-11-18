@@ -18,6 +18,7 @@ from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
 from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.sqlite.agents.pending_inputs.commands import capture_preserved_domains
 from branespace.data_layer.sqlite.agents.pending_inputs.personal_controls import (
     read_control,
     write_control,
@@ -27,6 +28,7 @@ from branespace.data_layer.sqlite.agents.pending_inputs.personal_queries import 
     _rows,
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
@@ -384,6 +386,9 @@ class SQLitePersonalPendingInputStore:
             )
 
     def _current_input(self, record):
+        if _INPUT_READS.eligible(self):
+            observed, current = _INPUT_READS.read(self, (record.input_id,))[0]
+            return observed == record and current
         first, latest = self._history_pair(INPUT_EVENT, "input_id", record.input_id)
         historical = self._history.fact_history(
             first.sequence, last_sequence=latest.sequence, scope=self._scope
@@ -599,8 +604,9 @@ class SQLitePersonalPendingInputStore:
             )
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
+        preserved = capture_preserved_domains(self)
         with self._atomic():
-            with repository_write(self, self._scope):
+            with repository_write(self, self._scope, prompt_unchanged=preserved):
                 event = self._events.append(
                     event_type=INPUT_EVENT,
                     source=INPUT_SOURCE,
@@ -615,11 +621,17 @@ class SQLitePersonalPendingInputStore:
                         record.input_id, "conversation", record.session_id, event.id
                     )
             if content is not None:
-                if record.mode == "steer":
-                    self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
-                else:
-                    self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
-            with repository_write(self, self._scope):
+                # This exact personal envelope was detached and checked above.
+                # Only its fixed content/snapshot writers inherit these domains.
+                with prompt_domain_command(
+                    self._transactions, preserved=preserved,
+                    fragments=(self._content, self._commands, self._steering),
+                ):
+                    if record.mode == "steer":
+                        self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                    else:
+                        self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+            with repository_write(self, self._scope, prompt_unchanged=preserved):
                 if previous is None or record.command_object_id != previous.command_object_id:
                     self._create_relation(
                         record.input_id,
@@ -774,6 +786,8 @@ class SQLitePersonalPendingInputStore:
     def _routing(self, attempt_id):
         self._require()
         validate_uuid("attempt_id", attempt_id)
+        if _INPUT_READS.eligible(self):
+            return _INPUT_READS.route(self, attempt_id)
         row = self._connection.execute(
             "SELECT * FROM conversation_routing_attempts WHERE attempt_id = ?", (attempt_id,)
         ).fetchone()

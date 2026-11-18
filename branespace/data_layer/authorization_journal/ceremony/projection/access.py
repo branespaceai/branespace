@@ -63,6 +63,12 @@ class ProjectionAccess:
             cursor.close()
 
 
+_NATIVE_ACCESS = (ProjectionAccess.read, ProjectionAccess.bind, ProjectionAccess.write)
+
+def native_access_current():
+    return (ProjectionAccess.read, ProjectionAccess.bind, ProjectionAccess.write) == _NATIVE_ACCESS
+
+
 def current_projection(journal, *, dialect, event):
     from .owner import CurrentCeremonyProjection
 
@@ -92,7 +98,8 @@ def ordinary_projection(journal, *, dialect, event, _history=False):
         return False
     access = projection._read.__self__
     if (
-        type(access) is not ProjectionAccess
+        not native_access_current()
+        or type(access) is not ProjectionAccess
         or access.connection is not journal._db
         or access.event is not event
         or vars(access)
@@ -185,3 +192,32 @@ def current_records(projection, authorization_id, operation_id, **selectors):
     phase.require_scope(phase.scope)
     return phase._read_records.read(("ceremony_current_rows", projection._dialect,
         projection._event, authorization_id, operation_id, tuple(sorted(selectors.items()))), read)
+
+
+def prompt_current(projection, authorization_id, operation_id, **selectors):
+    """Use only an explicitly bound prompt owner and the original native readers."""
+    from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+        ordinary_decoders,
+        read_prompt_current,
+    )
+    from branespace.data_layer.transactions.canonical_commands import eligible_fixed_observation
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    journal = projection._journal
+    phase = journal._transactions._storage_phase
+    if ((type(phase) is not StorageObservationPhase
+            and eligible_fixed_observation(journal._transactions) is None) or not ordinary_decoders()
+            or not journal._ordinary_reader()
+            or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)
+            or any(value is not None and type(value) is not str
+                   for value in (authorization_id, operation_id, *selectors.values()))):
+        return False, None
+    session = phase.session
+    observations = getattr(session, "_prompt_observations", None)
+    if observations is None:
+        return False, None
+    if session.transactions is not journal._transactions or session._connection is not journal._db:
+        raise AuthorizationCeremonyUnavailable
+    phase.require_scope(phase.scope)
+    return True, read_prompt_current(projection, session, observations,
+                                    authorization_id, operation_id, selectors)

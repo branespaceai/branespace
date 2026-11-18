@@ -34,7 +34,7 @@ import {
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
 
-  test("reviews an authorized index needing rebuild and clears the warning after completion without reloading", async () => {
+  test("reviews an authorized index from compact details and recovers without a composer warning or reload", async () => {
     const focus = spatialAgentSession(), target = secondaryAgentSession();
     let index: RelevanceIndex = {
       sourcePluginId: "example.conversations", ownerPluginId: "example.relevance",
@@ -71,13 +71,15 @@ describe("Shell contribution workspace", () => {
       </>;
     }, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.textContent?.includes("Semantic indexing needs attention") === true);
+    await waitFor(() => host.querySelector<HTMLButtonElement>('[aria-label="Indexing details"]')?.hidden === false);
     const alert = host.querySelector(".conversation-recovery")!;
-    expect(alert.textContent).toContain("Reindexing needed (1)");
+    expect(alert.textContent).not.toContain("Reindexing needed");
     expect(alert.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
-    expect(alert.querySelectorAll(".agentic-notice")).toHaveLength(1);
+    expect(alert.querySelectorAll(".agentic-notice")).toHaveLength(0);
     expect(alert.querySelector(".spatial-indexing-setup")).toBeNull();
-    host.querySelector<HTMLButtonElement>(".conversation-indexing-review")!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Indexing details"]')!.click();
+    await waitFor(() => document.querySelector('.related-read-status-details') !== null);
+    document.querySelector<HTMLButtonElement>(".conversation-indexing-review")!.click();
     await waitFor(() => document.body.textContent?.includes("The model or plugin setup has changed.") === true);
     expect(permissions).not.toHaveBeenCalled();
     expect(indexingOperations.startRelevanceReindex).not.toHaveBeenCalled();

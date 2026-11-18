@@ -3,7 +3,9 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.tools.remote.catalog import (
     McpCatalogReadRequest,
@@ -18,10 +20,12 @@ from branespace.kernel.domain.tools.remote.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
+from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from tests.contract.tools.agent.test_binding_authority import (
     mcp_scope_payload,
     remote_binding_payload,
 )
+from tests.contract.tools.remote.test_mcp_contracts import definition
 
 
 def record_payload(authentication="none"):
@@ -61,6 +65,56 @@ def dispatch(current):
 
 
 class CatalogOperationContractTests(unittest.TestCase):
+    def test_selected_inventory_is_complete_canonical_and_description_sensitive(self):
+        current = dispatch(reservation())
+        original = definition()
+        response = McpCatalogReadResponse.from_definitions([
+            {key: value for key, value in original.items() if key != "definition_digest"}
+        ])
+        fact = catalog_observed_fact(current, response=response, observed_at_epoch_ms=1_000_002,
+                                     response_admission_digest=None)
+        observed = replay_catalog_event(current, CATALOG_EVENTS[2], fact)
+        selected = ((original["remote_tool_id"], original["definition_digest"]),)
+        self.assertTrue(catalog_selection_matches(observed, selected))
+        self.assertEqual(fact["schema_version"], 2)
+        self.assertNotIn("public_description", repr(fact))
+        changed = dict(original)
+        changed.pop("definition_digest")
+        changed["public_description"] = "A changed permission-relevant description"
+        changed_fact = catalog_observed_fact(current, response=McpCatalogReadResponse.from_definitions([changed]),
+            observed_at_epoch_ms=1_000_002, response_admission_digest=None)
+        self.assertFalse(catalog_selection_matches(
+            replay_catalog_event(current, CATALOG_EVENTS[2], changed_fact), selected,
+        ))
+        for mutation in (
+            {"tool_inventory_digest": "sha256:" + "0" * 64},
+            {"tool_definition_digests": []},
+            {"tool_definition_digests": fact["tool_definition_digests"] * 2, "accepted_count": 2},
+            {"tool_definition_digests": ["bad"]},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(AgentToolContractValidationError):
+                replay_catalog_event(current, CATALOG_EVENTS[2], fact | mutation)
+        legacy = {key: value for key, value in fact.items()
+                  if key not in {"tool_definition_digests", "tool_inventory_digest"}} | {"schema_version": 1}
+        old = replay_catalog_event(current, CATALOG_EVENTS[2], legacy)
+        self.assertTrue(catalog_selection_matches(old, selected, legacy["catalog_digest"]))
+        self.assertFalse(catalog_selection_matches(old, selected, changed_fact["catalog_digest"]))
+
+    def test_inventory_bound_accepts_maximum_control_escaped_remote_id_set(self):
+        current = dispatch(reservation())
+        fields = [{key: value for key, value in definition("\u0001" * 252 + f"{i:03}").items()
+                   if key != "definition_digest"} for i in range(128)]
+        fact = catalog_observed_fact(current, response=McpCatalogReadResponse.from_definitions(fields),
+            observed_at_epoch_ms=1_000_002, response_admission_digest=None)
+        self.assertLess(len(canonical_json_bytes(fact)), 32_768)
+        self.assertNotIn("\\u0001", canonical_json_bytes(fact).decode())
+        self.assertEqual(replay_catalog_event(current, CATALOG_EVENTS[2], fact).terminal_fact["accepted_count"], 128)
+        items = list(reversed(fact["tool_definition_digests"]))
+        unordered = fact | {"tool_definition_digests": items,
+                            "tool_inventory_digest": tool_value_digest("agent.tool.remote_catalog_inventory.v1", items)}
+        with self.assertRaises(AgentToolContractValidationError):
+            replay_catalog_event(current, CATALOG_EVENTS[2], unordered)
+
     def test_closed_records_snapshot_inputs_and_have_no_effect_or_replay_authority(self):
         value = record_payload()
         record = CatalogOperationRecord(value)

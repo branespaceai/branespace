@@ -4,12 +4,11 @@ import { feedbackNotice } from "../ui/feedbackNotice";
 import { RelatedReadStatus } from "./relatedReadStatus";
 import "./conversationRecovery.css";
 
-/** One conversation alert combines independent index and retrieval observations. */
+/** Conversation warnings and compact, independently owned related-item details. */
 export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
   readonly element = document.createElement("div");
   readonly relatedReads: RelatedReadStatus;
   readonly #notice = feedbackNotice("", "warning");
-  readonly #heading = document.createElement("strong");
   readonly #message = this.#notice.querySelector<HTMLElement>(".agentic-notice__message")!;
   readonly #actions = document.createElement("div");
   readonly #review = document.createElement("button");
@@ -29,10 +28,11 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
     this.#review.dataset.variant = "primary";
     this.#review.textContent = "Review affected indexes";
     this.#review.addEventListener("click", () => source?.review(this.#message.textContent !== ""));
-    content.append(this.#heading, this.#message, this.#actions);
+    content.append(this.#message, this.#actions);
     this.#notice.append(content);
     this.element.append(this.#notice, this.relatedReads.fallback);
-    this.#subscription = source?.subscribe(() => this.render());
+    this.#subscription = source?.subscribe(() => this.updateIndexes());
+    this.updateIndexes();
     this.render();
   }
 
@@ -49,11 +49,15 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
     this.element.remove();
   }
 
-  private render(): void {
+  private updateIndexes(): void {
     const count = this.source?.neededCount() ?? 0;
-    const title = count > 0 ? `Reindexing needed (${count})` : "";
-    if (this.#heading.textContent !== title) this.#heading.textContent = title;
-    this.#heading.hidden = count === 0;
+    this.relatedReads.update("indexes", count > 0 ? {
+      message: `${count} ${count === 1 ? "index needs" : "indexes need"} rebuilding. Review the affected indexes for their current status.`,
+      refreshing: false, actions: [this.#review],
+    } : undefined);
+  }
+
+  private render(): void {
     this.#message.hidden = this.#message.textContent === "";
     const tone = this.#error ? "error" : "warning";
     if (this.#notice.dataset.tone !== tone) {
@@ -64,15 +68,12 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
       this.#notice.setAttribute("aria-live", this.#error ? "assertive" : "polite");
     }
     // Reuse controls during polling so focus and live announcements stay stable.
-    // The all-owner review includes the narrower relevance review when needed.
-    const actions = count > 0
-      ? [this.#review, ...this.#relatedActions.filter(action => !action.classList.contains("spatial-indexing-setup"))]
-      : this.#relatedActions;
+    const actions = this.#relatedActions;
     for (const child of [...this.#actions.children]) if (!actions.includes(child as HTMLButtonElement)) child.remove();
     actions.forEach((action, index) => {
       if (this.#actions.children[index] !== action) this.#actions.insertBefore(action, this.#actions.children[index] ?? null);
     });
-    const warningHidden = count === 0 && this.#message.hidden;
+    const warningHidden = this.#message.hidden;
     this.element.hidden = warningHidden && !this.relatedReads.visibleInFallback;
     if (warningHidden) this.#notice.remove();
     else if (!this.#notice.parentElement) this.element.append(this.#notice);

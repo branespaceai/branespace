@@ -126,6 +126,7 @@ def report_maintenance_failure(record, error: Exception, *, stage: str) -> None:
             "settle_receipt",
             "recover_receipt",
             "report_resolution",
+            "automatic_retirement",
         }:
             return
         families, sites, database_errors = failure_evidence(error)

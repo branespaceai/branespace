@@ -9,14 +9,19 @@ from branespace.app.services.governance.permissions.commands import (
     grant_permission,
     revoke_permission,
 )
+from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
+from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import CeremonyClosure
 from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
-from branespace.data_layer.authorization_journal.resource.retention import copy_facts
+from branespace.data_layer.authorization_journal.resource import observation
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from tests.integration.extensions.authorization.registration_storage.typed_selection_fixture import (
     TypedSelectionFixture,
 )
+
+from .closed_resource_reads import request_for
 
 
 def verify_resource_retention(case):
@@ -91,9 +96,19 @@ def verify_resource_retention(case):
             return result
 
         original = RefreshPhaseReader._read
-        with patch.object(
-            RefreshPhaseReader, "_read", autospec=True, side_effect=original
-        ) as payload:
+        native = LeaseConnection._invoke_native
+        guard_queries = []
+
+        def execute(connection, call, *args, **kwargs):
+            if (getattr(call, "__name__", None) in {"execute", "executemany"}
+                    and args and type(args[0]) is str and "ceremony_guard_keys" in args[0]):
+                guard_queries.append(args[0])
+            return native(connection, call, *args, **kwargs)
+
+        with (
+            patch.object(RefreshPhaseReader, "_read", autospec=True, side_effect=original) as payload,
+            patch.object(LeaseConnection, "_invoke_native", autospec=True, side_effect=execute),
+        ):
             try:
                 with case.assertRaises(ConsumerAbort):
                     acquire(abort=True)
@@ -103,20 +118,27 @@ def verify_resource_retention(case):
                 first = acquire(mutate_returned=True)
                 case.assertEqual(payload.call_count, 2)  # entry and independent exit
                 case.assertEqual(len(first.permissions), 1)
-                # The detached retained representation must be supported even
-                # on the two adapters deliberately using fresh-row fallback.
-                case.assertEqual(
-                    copy_facts(first, first.storage_observation).frontier, first.frontier
-                )
-                native_clock = reader._reader._components.mutation_revision is not None
-                if native_clock:
-                    case.assertIsNotNone(reader._retained)
+                # Only inert canonical provenance survives. Permission results,
+                # issued phase facts and their native observations do not.
+                retaining = reader._retained is not None
+                if (reader._reader._components.dialect == "sqlite"
+                        or reader._reader._components.mutation_revision is not None):
+                    case.assertTrue(retaining, "The admitted protected clock must enable closure reuse.")
+                if retaining:
+                    case.assertIs(type(reader._retained[1]), CeremonyClosure)
                 payload.reset_mock()
+                guard_queries.clear()
                 warm = acquire()
                 case.assertTrue(warm.ceremony.rows)
                 case.assertEqual(warm.frontier, first.frontier)
                 case.assertIsNot(warm.storage_observation, first.storage_observation)
-                case.assertEqual(payload.call_count, 0 if native_clock else 2)
+                # Both entry and independent exit still acquire current
+                # authority. A retained closure replaces only canonical SQL.
+                case.assertEqual(payload.call_count, 2)
+                case.assertEqual(sum(call.kwargs.get("closure") is not None
+                                     for call in payload.call_args_list), 2 if retaining else 0)
+                case.assertEqual(len(guard_queries), 2 if retaining else 0)
+                case.assertTrue(all("permission_grants" in query for query in guard_queries))
 
                 # A separate ordinary committed writer changes an actual raw
                 # grant dependency; the cached ACTIVE fact must disappear.
@@ -126,8 +148,10 @@ def verify_resource_retention(case):
                 case.assertEqual(revoked.permissions, ())
                 case.assertEqual(payload.call_count, 2)
                 payload.reset_mock()
+                guard_queries.clear()
                 case.assertEqual(acquire().permissions, ())
-                case.assertEqual(payload.call_count, 0 if native_clock else 2)
+                case.assertEqual(payload.call_count, 2)
+                case.assertEqual(len(guard_queries), 2 if retaining else 0)
 
                 # Raw graph change without a canonical event still advances
                 # the protected clock and must force canonical revalidation.
@@ -163,3 +187,183 @@ def verify_resource_retention(case):
             finally:
                 if reader is not None:
                     reader.close()
+
+
+def verify_prompt_ceremony_reuse(case, *, foreign=False, substituted=False):
+    """Repeated public reads omit canonical SQL but never stale graph authority."""
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PreparationObservations,
+    )
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+    from tests.support.agents.performance.budgets import statement_executions
+    from tests.support.agents.performance.timer import StageTimer
+
+    def denied(*args, **kwargs):
+        raise AssertionError("Read-only ceremony fixture invoked a writer callback")
+
+    with case.ready_resource() as (authorization, _vault):
+        publication = case.runtime._publication_metadata
+        provider = publication.storage_provider
+        with PreparationObservations(provider=provider, history=publication.history,
+                                     require_local=lambda: None) as observations:
+            def acquire():
+                timer = StageTimer(capture_statement_callsites=True)
+                timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                with timer, observations.stage() as stage:
+                    store = stage.session.authorization_ceremony_store(
+                        require_parents_current=denied, require_presenter_decision=denied,
+                        require_coordinator_start=denied)
+                    result = store.get_current(authorization.authorization_id)
+                return result, timer.snapshot()
+
+            initial, cold = acquire()
+            current, warm = acquire()
+            case.assertEqual(initial, current)
+            source = "branespace.data_layer.authorization_journal.ceremony.acquisition.current:load"
+            guard = "branespace.data_layer.authorization_journal.ceremony.acquisition.reuse:guard_current"
+            case.assertGreater(statement_executions(cold, source_sites=(source,)), 0)
+            case.assertEqual(statement_executions(warm, source_sites=(source,)), 0)
+            case.assertEqual(statement_executions(warm, source_sites=(guard,)), 1)
+            # New callers receive detached records, never the cached state.
+            with case.assertRaises(TypeError):
+                current.binding["connection_id"] = "foreign"
+            again, _ = acquire()
+            case.assertEqual(initial, again)
+            if substituted:
+                from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
+                    CurrentCeremonyGraph,
+                )
+
+                with (patch.object(CurrentCeremonyGraph, "_connection_creation",
+                                   side_effect=AuthorizationCeremonyUnavailable),
+                      case.assertRaises(AuthorizationCeremonyUnavailable)):
+                    acquire()
+                return
+            if foreign:
+                import json
+                import subprocess
+                import sys
+
+                generation = provider.local_changes.prompt_generation
+                script = """import json,sqlite3,sys
+path,identity=json.loads(sys.stdin.read())
+with sqlite3.connect(path) as connection:
+ connection.execute('UPDATE branes SET brane_type=? WHERE id=?',('fixture.invalid.authorization',identity))
+"""
+                subprocess.run([sys.executable, "-c", script], input=json.dumps(
+                    [str(provider.path), authorization.authorization_id]), text=True,
+                    check=True, capture_output=True, timeout=10)
+                case.assertEqual(provider.local_changes.prompt_generation, generation)
+            else:
+                with provider.session(readonly=False) as storage, storage.transactions.transaction():
+                    from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+                        ProjectionAccess,
+                    )
+                    access = ProjectionAccess(storage._connection, "sqlite", None)
+                    access.write("UPDATE branes SET brane_type=:kind WHERE id=:identity",
+                                 {"kind": "fixture.invalid.authorization", "identity": authorization.authorization_id})
+            with case.assertRaises(AuthorizationCeremonyUnavailable):
+                acquire()
+
+
+def verify_changed_resource_guard_proof(case):
+    """A changed final proof discards the guarded candidate on every adapter."""
+    with case.ready_resource():
+        publication = case.runtime._publication_metadata
+        provider, request = publication.storage_provider, request_for(case)
+        with provider.oauth_resource_session(expected_history=publication.history) as owner:
+            before = owner.read_current(request)
+            case.assertIsNotNone(owner._reader._retained)
+            original_read = RefreshPhaseReader._read
+            original_proof = observation.authorization_proof
+            closures, minted, changed = [], [], []
+            original_ceremony = observation.ResourcePhaseReader._ceremony
+
+            def read(reader, *args, **kwargs):
+                result = original_read(reader, *args, **kwargs)
+                closures.append(kwargs.get("closure"))
+                return result
+
+            def proof(*args, **kwargs):
+                result = original_proof(*args, **kwargs)
+                if closures and not changed:
+                    # Only the post-guard proof differs. This is a controlled
+                    # dependency result, not a claim that an immutable native
+                    # snapshot observes a foreign commit midway through it.
+                    case.assertIsNotNone(result)
+                    changed.append(True)
+                    return replace(result, local_generation=result.local_generation + 1)
+                return result
+
+            def ceremony(*args, **kwargs):
+                result = original_ceremony(*args, **kwargs)
+                minted.append(result[0])
+                return result
+
+            with (patch.object(RefreshPhaseReader, "_read", read),
+                  patch.object(observation, "authorization_proof", proof),
+                  patch.object(observation.ResourcePhaseReader, "_ceremony", staticmethod(ceremony))):
+                after = owner.read_current(request)
+            case.assertEqual(changed, [True])
+            case.assertEqual(len(closures), 2)
+            case.assertIsNotNone(closures[0])
+            case.assertIsNone(closures[1])
+            case.assertEqual(len(minted), 2)
+            case.assertIsNot(after._facts.ceremony, minted[0])
+            case.assertIs(after._facts.ceremony, minted[1])
+            case.assertEqual(after.current, before._facts.current)
+            case.assertEqual(case.active_storage_leases(provider), 0)
+
+
+def verify_foreign_write_before_resource_guard(case):
+    """SQLite's final statement sees a real commit after the initial probe."""
+    import json
+    import subprocess
+    import sys
+
+    with case.ready_resource() as (authorization, _vault):
+        publication = case.runtime._publication_metadata
+        provider, request = publication.storage_provider, request_for(case)
+        with provider.oauth_resource_session(expected_history=publication.history) as owner:
+            owner.read_current(request)
+            case.assertIsNotNone(owner._reader._retained)
+            original = RefreshPhaseReader._read
+            closures, changed, guards = [], [], []
+            generation = provider.local_changes.prompt_generation
+            original_guard = reuse.guard_records
+
+            def guard(*args, **kwargs):
+                result = original_guard(*args, **kwargs)
+                guards.append(result)
+                return result
+
+            def read(reader, *args, **kwargs):
+                closure = kwargs.get("closure")
+                closures.append(closure)
+                if closure is not None and not changed:
+                    # The completed first probe is one statement snapshot; the
+                    # subsequent guard is another. This commit changes only a
+                    # canonical graph row, so its direct-row guard still agrees.
+                    script = """import json,sqlite3,sys
+path,identity=json.loads(sys.stdin.read())
+with sqlite3.connect(path) as connection:
+ connection.execute('UPDATE branes SET brane_type=? WHERE id=?',('fixture.invalid.authorization',identity))
+"""
+                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
+                        [str(provider.path), authorization.authorization_id]), text=True,
+                        check=True, capture_output=True, timeout=10)
+                    changed.append(True)
+                    case.assertEqual(provider.local_changes.prompt_generation, generation)
+                return original(reader, *args, **kwargs)
+
+            with (patch.object(RefreshPhaseReader, "_read", read),
+                  patch.object(reuse, "guard_records", guard),
+                  case.assertRaises(AuthorizationCeremonyUnavailable)):
+                owner.read_current(request)
+            case.assertEqual(changed, [True])
+            case.assertEqual(guards, [True])
+            case.assertEqual(len(closures), 2)
+            case.assertIsNotNone(closures[0])
+            case.assertIsNone(closures[1])
+            case.assertTrue(owner._closed)
+            case.assertEqual(case.active_storage_leases(provider), 0)

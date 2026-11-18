@@ -14,7 +14,8 @@ from branespace.app.services.governance.authorizations.registration.observation 
 from branespace.app.services.governance.authorizations.registration.sources import (
     OAuthSourceOrigin,
     oauth_selection_parents,
-    resolve_oauth_source_registration,
+    read_oauth_source_registration,
+    resolve_oauth_source_origin,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
@@ -129,7 +130,7 @@ def inspect_oauth_discovery_source(
             _source_inputs=_source_inputs,
             _activation_facts=_activation_facts,
         )
-        origin, registration = resolve_oauth_source_registration(
+        origin = resolve_oauth_source_origin(
             database=database,
             storage_session=storage_session,
             home=home,
@@ -137,22 +138,22 @@ def inspect_oauth_discovery_source(
             runtime=runtime,
             source_id=source_id,
             revision=revision,
-            callback_uri=callback_uri,
             connection_id=connection_id,
             consumer_class=consumer_class,
             _source_observation=observation,
             _current_inputs=_current_inputs,
             _observed_history=_observed_history,
         )
+        selections = None if _current_inputs is not None else storage_session.registration_selection_store(
+            require_choice_current=_inspection_only
+        )
+        registration, selection = read_oauth_source_registration(
+            origin=origin, database=database, storage_session=storage_session,
+            roots=plugin_source_roots, callback_uri=callback_uri, observation=observation,
+            _current_inputs=_current_inputs, selections=selections,
+        )
         expected = oauth_selection_parents(origin, registration)
         slot_digest = registration_selection_slot(expected)
-        if _current_inputs is None:
-            selections = storage_session.registration_selection_store(
-                require_choice_current=_inspection_only
-            )
-            selection = selections.get_current(slot_digest)
-        else:
-            selection = _current_inputs.selection
         if type(selection) is not OAuthClientRegistrationSelection:
             raise OAuthDiscoverySourceUnavailable
         value = selection.payload

@@ -11,6 +11,15 @@ from branespace.data_layer.authorization_journal.source.current import (
     source_projection,
     validate_source_current,
 )
+from branespace.data_layer.authorization_journal.source.provenance import provenance_readers_match
+from branespace.data_layer.authorization_journal.source.remote_current import (
+    read_prompt_source,
+    source_dependencies,
+)
+from branespace.data_layer.authorization_journal.source.remote_graph import (
+    read_source_graph,
+    source_graph_eligible,
+)
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -23,7 +32,6 @@ from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -67,13 +75,19 @@ class OracleRemoteSourceStore:
 
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
-        return read_graph_observation(
-            self, ("source", source_brane_id), lambda: self._read_current(source_brane_id),
-            participant="remote_sources", implementations=_GRAPH_READERS,
+        return read_prompt_source(
+            self, source_brane_id, lambda: self._read_current(source_brane_id),
+            implementations=_GRAPH_READERS, dependencies=_SOURCE_DEPENDENCIES, dialect="oracle",
         )
 
-    def _read_current(self, source_brane_id):
+    def _read_current(self, source_brane_id, *, _with_head=False):
         with self._read_boundary():
+            if (provenance_readers_match(_SOURCE_DEPENDENCIES)
+                    and source_graph_eligible(self, _GRAPH_READERS)):
+                return read_source_graph(self, source_brane_id,
+                    dialect="oracle", event=_event, with_head=_with_head)
+            if _with_head:
+                return NotImplemented
             row = native_row(
                 self._connection,
                 "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = :1",
@@ -259,14 +273,16 @@ class OracleRemoteSourceStore:
                     first = event.id
         return (current, first, latest, relation_event)
 
-    def _connection_creation(self, connection_id):
+    def _connection_creation(self, connection_id, *, _rows=None):
         validate_connection_id(connection_id)
-        rows = native_rows(
-            self._connection,
-            "SELECT * FROM events WHERE oauth_connection_id = :1 "
-            "AND event_type = :2 ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
-            (connection_id, CONNECTION_CREATED_EVENT_TYPE),
-        )
+        rows = _rows
+        if rows is None:
+            rows = native_rows(
+                self._connection,
+                "SELECT * FROM events WHERE oauth_connection_id = :1 "
+                "AND event_type = :2 ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
+                (connection_id, CONNECTION_CREATED_EVENT_TYPE),
+            )
         if len(rows) != 1:
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         event = _event(rows[0])
@@ -289,16 +305,18 @@ class OracleRemoteSourceStore:
         ).id != source.connection_created_event_id:
             raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
 
-    def _require_brane(self, source, first):
-        brane = self._branes.get_brane(source.source_brane_id)
+    def _require_brane(self, source, first, *, _facts=None):
+        brane = (self._branes.get_brane(source.source_brane_id)
+                 if _facts is None else _facts["brane"])
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
             first,
         ):
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
-    def _require_relation(self, source, event_id, *, audit=False):
-        relation = self._relations.get_relation(source.relation_id)
+    def _require_relation(self, source, event_id, *, audit=False, _facts=None):
+        relation = (self._relations.get_relation(source.relation_id)
+                    if _facts is None else _facts["relation"])
         if relation is None or (
             relation.relation_type,
             relation.participants,
@@ -391,3 +409,5 @@ class OracleRemoteSourceStore:
 _GRAPH_READERS = graph_reader_implementations(
     OracleRemoteSourceStore, OracleEventStore, OracleBraneStore, OracleRelationStore,
 )
+
+_SOURCE_DEPENDENCIES = source_dependencies(_GRAPH_READERS)

@@ -154,6 +154,47 @@ class FunctionToolCliReviewTests(unittest.TestCase):
         self.h.invoke()
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 2)
 
+    def test_terminal_entry_discards_facts_repopulated_by_refresh_on_shared_owners(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        storage = self.h.run_storage
+        owners = tuple(self.enterContext(PreparationObservations(
+            provider=storage.provider, history=storage.history, require_local=lambda: None,
+        )) for _ in range(2))
+        self.enterContext(storage.observe_prompt(owners[0]))
+        self.enterContext(patch.object(self.h.admission, "_prompt_observations", owners[0]))
+        self.enterContext(patch.object(self.h.admission, "_history_observations", owners[1]))
+        refresh, entered = self.owner._refresh, []
+
+        def warmed_refresh():
+            result = refresh()
+            with (storage.provider.phase_session(readonly=True, expected_history=storage.history) as native,
+                  native.admitted_read() as (session, _)):
+                for owner, domain in zip(owners, ("catalog", "history"), strict=True):
+                    owner.read_in_session(session, domain, session.connections.list_records, dependency=domain)
+                    self.assertTrue(owner._prompt_answers)
+            return result
+
+        def terminal(*_args, **_kwargs):
+            self.assertIs(storage._prompt_observations, owners[0])
+            for owner in owners:
+                owner.require_open()
+                self.assertEqual(owner._prompt_answers, {})
+            entered.append(True)
+            return False
+
+        with (patch.object(self.owner, "_refresh", warmed_refresh),
+              patch("branespace.app.services.agents.runs.function_tools.execution.cli_presenter."
+                    "_confirm_exact_cli_review", terminal)):
+            result = self.presenter.present(**self.command)
+        self.assertEqual(entered, [True])
+        self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
+        for owner in owners:
+            owner.require_open()
+        self.assert_no_tool_call()
+
     def test_noninteractive_use_invalidates_the_proposal_without_a_tool_move(self):
         with patch(
             "branespace.app.services.agents.runs.function_tools.execution.cli_presenter."

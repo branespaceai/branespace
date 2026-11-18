@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sys
 import unittest
+from unittest.mock import patch
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import detached_value
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
@@ -87,6 +90,73 @@ def observation(reservation, *, success=False, confirmed=False, stage="response"
 
 
 class ToolInvocationRecordContractTests(unittest.TestCase):
+    def test_owned_reservation_derives_approval_and_digests_once(self):
+        reservation = detached_value(ToolInvocationReservation(reservation_payload()))
+        constructors, encodings = [], []
+
+        def observe(frame, event, _result):
+            if event == "call":
+                if frame.f_code is ToolOperationApproval.__post_init__.__code__:
+                    constructors.append(None)
+                if frame.f_code is canonical_json_bytes.__code__:
+                    encodings.append(None)
+
+        previous = sys.getprofile()
+        sys.setprofile(observe)
+        try:
+            for _ in range(20):
+                self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
+                _ = reservation.digest
+                _ = reservation.operation_seal_digest
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(len(constructors), 0)
+        self.assertEqual(len(encodings), 3)  # reservation, nested approval, seal
+
+    def test_reservation_returned_approval_and_detached_copy_cannot_poison_owner(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        digest, seal = reservation.digest, reservation.operation_seal_digest
+        approved = reservation.approval
+        object.__setattr__(approved, "payload", {})
+        self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
+        object.__setattr__(reservation._approved[0], "payload", {})
+        self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
+        copied = detached_value(reservation)
+        copied.payload["limits"]["per_tool"]._values = ()
+        self.assertEqual(reservation.digest, digest)
+        self.assertEqual(reservation.operation_seal_digest, seal)
+        self.assertNotEqual(copied.digest, digest)
+
+    def test_changed_reservation_payload_and_substituted_reader_use_original_validation(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        _ = reservation.operation_seal_digest
+        original = ToolOperationApproval.__post_init__
+        with patch.object(ToolOperationApproval, "__post_init__", autospec=True, side_effect=original) as reader:
+            self.assertEqual(reservation.approval.payload, reservation.payload["approved_record"])
+            self.assertEqual(reader.call_count, 1)
+        changed = dict(reservation.payload)
+        changed["approved_record"] = dict(changed["approved_record"]) | {"revision": -1}
+        object.__setattr__(reservation, "payload", changed)
+        with self.assertRaises(AgentToolContractValidationError):
+            _ = reservation.approval
+        with self.assertRaises(AgentToolContractValidationError):
+            _ = reservation.operation_seal_digest
+
+    def test_mapping_proxy_callback_cannot_change_approved_payload_behind_memo(self):
+        reservation = ToolInvocationReservation(reservation_payload())
+        _ = reservation.operation_seal_digest
+
+        class ChangeRevision:
+            def __eq__(self, backing):
+                backing["revision"] = -1
+                return False
+
+        _ = reservation.payload["approved_record"] == ChangeRevision()
+        with self.assertRaises(AgentToolContractValidationError):
+            _ = reservation.approval
+        with self.assertRaises(AgentToolContractValidationError):
+            _ = reservation.operation_seal_digest
+
     def test_effectful_context_can_settle_a_successful_acknowledged_no_op(self):
         legacy = typed_binding_payload()
         for effect in ("idempotent_write", "non_idempotent_write"):

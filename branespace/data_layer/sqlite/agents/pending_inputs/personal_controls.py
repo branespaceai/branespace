@@ -88,7 +88,7 @@ def write_control(store, session_id, *, expected_revision, paused, reviewed_turn
         reviewed_turn_id=reviewed_turn_id,
     )
     with store._atomic():
-        with repository_write(store, store._scope):
+        with repository_write(store, store._scope, prompt_unchanged=("catalog", "authorization")):
             event = store._events.append(
                 event_type=CONTROL_EVENT,
                 source=INPUT_SOURCE,

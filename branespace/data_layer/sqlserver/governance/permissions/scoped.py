@@ -174,7 +174,7 @@ class SQLServerScopedPermissionGrantStore:
         )
         key = record.to_grant()
         encoded = encode(record.authority_scope)
-        with prompt_history_command(self, preserved=True):
+        with prompt_history_command(self, preserved=True, prompt_unchanged=("catalog",)):
             self._rows.grant(key, granted_by=record.granted_by, authority_scope_json=encoded)
             return self._required(key)
 
@@ -200,7 +200,7 @@ class SQLServerScopedPermissionGrantStore:
             not isinstance(revoked_by, str) or not revoked_by or revoked_by != revoked_by.strip()
         ):
             raise ScopedPermissionValidationError("revoked_by must not be empty or padded.")
-        with prompt_history_command(self, preserved=True):
+        with prompt_history_command(self, preserved=True, prompt_unchanged=("catalog",)):
             self._rows.revoke(key, revoked_by=revoked_by)
             return self._required(key)
 

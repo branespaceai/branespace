@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field as private_field
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
+    detached_value,
+    owned_json_unchanged,
+    owned_json_witness,
+)
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
@@ -41,6 +47,8 @@ TOOL_INVOCATION_MOVE_TYPE = "agent.run.tool_invocation.v1"
 TOOL_INVOCATION_RESERVATION_SCHEMA_ID = "agent.run.tool_invocation.reservation.v1"
 TOOL_INVOCATION_RELATION_TYPE = "agent.run.tool_invocation.causal.v1"
 TOOL_RUN_LIMITS_SCHEMA_ID = "agent.run.tool_limits.v1"
+_APPROVAL_READER = ToolOperationApproval, ToolOperationApproval.__init__, ToolOperationApproval.__post_init__
+_RESERVATION_ENCODER = tool_value_digest
 _LIMIT_FIELDS = frozenset({"maximum_calls", "maximum_argument_bytes", "maximum_result_bytes"})
 _LIMIT_CEILINGS = (
     MAX_TOOL_CALLS,
@@ -134,6 +142,12 @@ def validate_tool_proposal_rejection_fact(payload: Any) -> Mapping[str, Any]:
     if value["binding_digest"] is not None:
         require_digest(value["binding_digest"])
     return value
+
+
+def _original_approval_reader():
+    return (ToolOperationApproval is _APPROVAL_READER[0]
+            and ToolOperationApproval.__init__ is _APPROVAL_READER[1]
+            and ToolOperationApproval.__post_init__ is _APPROVAL_READER[2])
 
 
 def _invalid() -> None:
@@ -247,6 +261,9 @@ class ToolInvocationReservation:
     """Replayable intent metadata. The host's one-use seal has separate identity custody."""
 
     payload: Mapping[str, Any]
+    _derivation_witness: object = private_field(default=None, init=False, repr=False, compare=False)
+    _approved: object = private_field(default=None, init=False, repr=False, compare=False)
+    _digests: object = private_field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         value = bounded_json_value(self.payload, maximum_bytes=32_768)
@@ -298,18 +315,40 @@ class ToolInvocationReservation:
         elif any(item is not None for item in oauth.values()):
             _invalid()
         object.__setattr__(self, "payload", value)
+        object.__setattr__(self, "_derivation_witness", owned_json_witness(value))
+        object.__setattr__(self, "_approved", (approved, owned_json_witness(approved.payload)))
 
     @property
     def approval(self) -> ToolOperationApproval:
+        if (owned_json_unchanged(self._derivation_witness, self.payload)
+                and _original_approval_reader()
+                and type(self._approved) is tuple and len(self._approved) == 2
+                and type(self._approved[0]) is ToolOperationApproval
+                and owned_json_unchanged(self._approved[1], self._approved[0].payload)):
+            # The constructor already validated this record. The retained DTO
+            # stays private; callers receive independent mutable backing.
+            return detached_value(self._approved[0])
         return ToolOperationApproval(self.payload["approved_record"])
 
     @property
     def digest(self) -> str:
+        if (tool_value_digest is _RESERVATION_ENCODER
+                and owned_json_unchanged(self._derivation_witness, self.payload)):
+            memo = self._digests
+            if memo is None:
+                memo = (tool_value_digest(TOOL_INVOCATION_RESERVATION_SCHEMA_ID, self.payload), None)
+                object.__setattr__(self, "_digests", memo)
+            return memo[0]
         return tool_value_digest(TOOL_INVOCATION_RESERVATION_SCHEMA_ID, self.payload)
 
     @property
     def operation_seal_digest(self) -> str:
-        return tool_value_digest(
+        reusable = (tool_value_digest is _RESERVATION_ENCODER
+                    and owned_json_unchanged(self._derivation_witness, self.payload)
+                    and _original_approval_reader())
+        if reusable and self._digests is not None and self._digests[1] is not None:
+            return self._digests[1]
+        result = tool_value_digest(
             "agent.run.tool_invocation.operation_seal.v1",
             {
                 "reservation": self.payload,
@@ -318,6 +357,9 @@ class ToolInvocationReservation:
                 "dispatch_fence_revision": 1,
             },
         )
+        if reusable:
+            object.__setattr__(self, "_digests", (self.digest, result))
+        return result
 
     @property
     def tool_alias(self) -> str:

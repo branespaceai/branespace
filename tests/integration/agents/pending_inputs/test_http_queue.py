@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -16,12 +17,18 @@ from branespace.app.server.features.agents.agent_sessions.composition import App
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
-from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
+from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.sessions.personal.storage import (
+    PersonalExecutionStorage,
+    personal_turn_session,
+)
+from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
     SQLitePersonalPendingInputStore,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.surfaces.http.application.asgi import create_asgi_app
+from tests.integration.agents.pending_inputs import test_queue
 from tests.integration.agents.sessions import http_session_fixtures as http
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
 
@@ -61,7 +68,7 @@ class HttpQueueTests(unittest.TestCase):
         ):
             self.endpoint._poll_once()
         self.assertEqual([call.kwargs for call in visits.call_args_list],
-                         [{"readonly": True}, {"wait_for_locks": False}])
+                         [{"wait_for_locks": False}])
         dispatch.assert_called_once()
         self.assertEqual(
             self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "dispatching"
@@ -749,3 +756,238 @@ class HttpQueueTests(unittest.TestCase):
                 routing=None,
                 execution=replace(self.service._execution),
             )
+
+
+class QueuePromptDomainTests(unittest.TestCase):
+    initialize = test_queue.PersonalPendingContract.initialize
+    args = test_queue.PersonalPendingContract.args
+    conversation = test_queue.PersonalPendingContract.conversation
+    record = test_queue.PersonalPendingContract.record
+    transaction = test_queue.PersonalPendingContract.transaction
+
+    def setUp(self):
+        test_queue.SQLitePersonalPendingTests.setUp(self)
+        self.addCleanup(self.storage.connection_owner.close)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.storage = replace(self.storage, expected_history=history)
+        for kind in ("history", "catalog", "authorization"):
+            self.addCleanup(self.storage.local_changes.track_prompt_dependency(kind))
+
+    def observations(self):
+        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            result = {kind: session.observe_prompt_reads(dependency=kind)
+                      for kind in ("history", "catalog", "authorization")}
+        self.assertTrue(all(value is not None for value in result.values()))
+        return result
+
+    def test_owned_queue_stage_acquires_input_graph_once_until_write(self):
+        from branespace.data_layer.agent_custody.inputs import personal_reads
+
+        record = self.record()
+        other = self.record(record.session_id)
+        with self.transaction() as (_, store, __):
+            store.put(record, content=self.input_content)
+            store.put(other, content=self.input_content)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution) as current:
+            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
+            with patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs:
+                self.assertEqual(store.sessions(), (record.session_id,))
+                self.assertEqual(set(store.list(record.session_id)), {record, other})
+                self.assertEqual(store.get(record.input_id), record)
+                self.assertEqual(store.get(other.input_id), other)
+                self.assertTrue(store._current_input(record))
+                self.assertEqual(store.command(record), json.loads(self.input_content))
+                self.assertEqual(graphs.call_count, 1)
+                changed = store.advance(record, state="dispatching")
+                self.assertEqual(store.get(record.input_id), changed)
+                self.assertEqual(graphs.call_count, 2)
+        with (personal_turn_session(execution, readonly=True) as current,
+              current.session.personal_inputs.reader(current.principal_scope) as store,
+              patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs):
+            self.assertEqual(store.get(record.input_id), changed)
+            self.assertEqual(graphs.call_count, 1)
+
+    def test_owned_queue_route_uses_one_graph_and_keeps_replacement_reader(self):
+        from branespace.data_layer.agent_custody.inputs import routing_reads
+        from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
+
+        conversation = self.conversation()
+        route = RoutingAttempt(str(uuid4()), conversation, "preset_" + "a" * 32,
+            "rev_" + "b" * 32, "sha256:" + "c" * 64, "sha256:" + "d" * 64, "e" * 64)
+        with self.transaction() as (session, _, scope):
+            session.routing_attempts.reserve(route, scope=scope)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution) as current:
+            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
+            with patch.object(routing_reads, "_read", wraps=routing_reads._read) as graphs:
+                self.assertEqual(store.route_by_request(route.request_key_digest), route)
+                self.assertEqual(store.active_route(conversation), route)
+                self.assertEqual(store._routing(route.attempt_id)[0], route)
+                self.assertEqual(graphs.call_count, 1)
+                with (patch.object(store._relations, "get_relation", return_value=None) as replaced,
+                      self.assertRaises(PendingInputConflict)):
+                    store._routing(route.attempt_id)
+                replaced.assert_called()
+
+    def test_owned_queue_graph_refuses_mutation_before_next_read(self):
+        import subprocess
+        import sys
+
+        from branespace.data_layer.sqlite.database.manager import database_path
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        record = self.record()
+        with self.transaction() as (_, store, __):
+            store.put(record, content=self.input_content)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with self.assertRaises(TransactionScopeError), personal_turn_session(execution) as current:
+            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
+            self.assertEqual(store.get(record.input_id), record)
+            current.session._connection.execute(
+                "UPDATE conversation_pending_inputs SET position=2 WHERE input_id=?", (record.input_id,))
+            with self.assertRaises(PendingInputConflict):
+                store.get(record.input_id)
+        subprocess.run([sys.executable, "-c", "import sqlite3,sys; "
+            "db=sqlite3.connect(sys.argv[1]); "
+            "db.execute('UPDATE conversation_pending_inputs SET position=3 WHERE input_id=?', "
+            "(sys.argv[2],)); db.commit(); db.close()", str(database_path(self.home)), record.input_id],
+            check=True, capture_output=True, timeout=10)
+        with (self.assertRaises(PendingInputConflict),
+              personal_turn_session(execution, readonly=True) as current,
+              current.session.personal_inputs.reader(current.principal_scope) as store):
+            store.get(record.input_id)
+
+    def test_closed_queue_inventory_uses_one_admitted_history(self):
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+        from tests.support.agents.performance.timer import StageTimer
+
+        record = self.record()
+        with self.transaction() as (_, store, __):
+            store.put(record, content=self.input_content)
+            store.advance(record, state="removed")
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        timer = StageTimer()
+        timer.watch(SQLiteHistoryReader.fact_history, kind="count", label="history_interval")
+        with (personal_turn_session(execution, readonly=True) as current,
+              current.session.personal_inputs.reader(current.principal_scope) as store,
+              timer):
+            self.assertEqual(store.sessions(), ())
+            self.assertEqual(store.list(record.session_id), ())
+        self.assertFalse(any(row["boundary"] == "history_interval" for row in timer.snapshot()["calls"]))
+        with (personal_turn_session(execution, readonly=True) as current,
+              current.session.personal_inputs.reader(current.principal_scope) as store,
+              patch.object(current.session.history, "fact_history", side_effect=ValueError("substituted")),
+              self.assertRaisesRegex(ValueError, "substituted")):
+            store.list(record.session_id)
+
+    def test_recovery_audits_readonly_then_rechecks_actual_changes_in_writer(self):
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        inputs = PendingInputs(self.home, execution=execution)
+        with patch.object(inputs, "content_transaction", wraps=inputs.content_transaction) as visits:
+            inputs.recover()
+        self.assertEqual([call.kwargs for call in visits.call_args_list],
+                         [{"readonly": True, "wait_for_locks": True}])
+        record = self.record()
+        with self.transaction() as (_, store, __):
+            store.put(record, content=self.input_content)
+        with patch.object(inputs, "content_transaction", wraps=inputs.content_transaction) as visits:
+            inputs.recover()
+        self.assertEqual([call.kwargs["readonly"] for call in visits.call_args_list], [True, False])
+        with inputs.transaction(readonly=True) as store:
+            self.assertTrue(store.control(record.session_id)["paused"])
+            self.assertEqual(store.get(record.input_id), record)
+
+    def assert_preserved(self, action):
+        before = self.observations()
+        action()
+        after = self.observations()
+        self.assertEqual(after["catalog"], before["catalog"])
+        self.assertEqual(after["authorization"], before["authorization"])
+        self.assertNotEqual(after["history"], before["history"])
+
+    def test_queue_control_retains_unrelated_domains(self):
+        conversation = self.conversation()
+
+        def pause():
+            with self.transaction() as (_, store, __):
+                store.set_control(conversation, expected_revision=0, paused=True)
+        self.assert_preserved(pause)
+
+    def test_queue_reorder_retains_unrelated_domains(self):
+        record = self.record()
+        with self.transaction() as (_, store, __):
+            store.put(record, content=self.input_content)
+
+        def reorder():
+            with self.transaction() as (_, store, __):
+                store.advance(record, position=2)
+        self.assert_preserved(reorder)
+
+    def test_enqueue_and_claim_keep_checked_connection_and_grant_facts(self):
+        record = self.record()
+        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(
+            self.storage, expected_history=self.storage.expected_history,
+        ))
+        self.addCleanup(inputs.close)
+        observed = self.enterContext(PreparationObservations(
+            provider=self.storage, history=self.storage.expected_history, require_local=lambda: None,
+        ))
+        reads = {"catalog": 0, "authorization": 0}
+
+        def checked_facts():
+            with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                def read(kind):
+                    reads[kind] += 1
+                    return (session.connections.list_records() if kind == "catalog"
+                            else session.scoped_permissions.list_grants())
+                return tuple(observed.read_in_session(
+                    session, ("queue-domain", kind), lambda kind=kind: read(kind), dependency=kind,
+                ) for kind in reads)
+
+        before = checked_facts()
+        queued = inputs.enqueue(session_id=record.session_id, input_id=record.input_id,
+            mode="queue", command=json.loads(self.input_content))
+        self.assertEqual(queued.state, "pending")
+        self.assertEqual(checked_facts(), before)
+        self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+        claimed = inputs.claim(record.session_id)
+        self.assertEqual(claimed.state, "dispatching")
+        self.assertEqual(claimed.input_id, record.input_id)
+        self.assertEqual(checked_facts(), before)
+        self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+
+    def test_failed_personal_capture_invalidates_domains_and_rolls_back(self):
+        record = self.record()
+        before = self.observations()
+        with self.storage.session(readonly=True) as session:
+            commands = type(session.personal_inputs._commands)
+        capture = commands.capture_fields
+
+        def failed(store, *args, **kwargs):
+            capture(store, *args, **kwargs)
+            raise RuntimeError("synthetic completed capture failure")
+
+        with (patch.object(commands, "capture_fields", failed), self.assertRaises(RuntimeError),
+              self.transaction() as (_, store, __)):
+            store.put(record, content=self.input_content)
+        after = self.observations()
+        self.assertTrue(all(after[kind] != before[kind] for kind in before))
+        with self.transaction() as (_, store, __):
+            self.assertIsNone(store.get(record.input_id))
+
+    def test_substituted_capture_executes_but_reloads_connection_facts(self):
+        from tests.integration.models.context.test_preparation import _catalog_probe
+        record, read = self.record(), _catalog_probe(self, self.storage)
+        self.assertEqual(read(), (1, 1))
+        with self.storage.session(readonly=True) as session:
+            commands = type(session.personal_inputs._commands)
+        original = commands.capture_fields
+        def capture(store, *args, **kwargs):
+            result = original(store, *args, **kwargs)
+            store._connection.execute("UPDATE connections SET display_name='0'")
+            return result
+        with patch.object(commands, "capture_fields", capture), self.transaction() as (_, store, __):
+            self.assertEqual(store.put(record, content=self.input_content), record)
+        self.assertEqual(read(), (0, 0))

@@ -11,6 +11,7 @@ from branespace.app.services.governance.capabilities.invocations.prepared_checks
 )
 from branespace.kernel.domain.capabilities.provider_failures import provider_failure_code_or_default
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
@@ -255,7 +256,7 @@ class _BoundEmbeddingOperation:
         self.state = "settling"
         with (
             self.inputs.binding_seal._route._publication._currentness_read_scope(),
-            self._phase() as (session, scope, inputs),
+            self._settlement_phase() as (session, scope, inputs),
         ):
             # Revocation withholds vectors, but does not erase an already
             # dispatched effect's actual outcome or authorize another attempt.
@@ -279,6 +280,24 @@ class _BoundEmbeddingOperation:
         _require_clean(session)
         self.state = "settled"
         return release_state
+
+    @contextmanager
+    def _settlement_phase(self):
+        # A proved admission refusal made no local write and did not enter this
+        # body. Retry only this terminal writer once, retaining the same model
+        # result; provider execution is outside this scope and is never replayed.
+        # A fresh phase rechecks release authority. Body, commit and cleanup
+        # failures cannot take this path, even if they carry the busy marker.
+        for attempt in range(2):
+            entered = False
+            try:
+                with self._phase() as values:
+                    entered = True
+                    yield values
+                return
+            except TransactionAdmissionBusy as error:
+                if entered or type(error) is not TransactionAdmissionBusy or attempt:
+                    raise
 
 
 def _require_clean(session):

@@ -115,6 +115,67 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.assertEqual(notices(self.home), first)
         self.assertIsNone(self.service.claim_next_turn(generation_id=new_worker_generation_id()))
 
+    def test_completion_writer_uses_captured_history_with_one_current_head_read(self):
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
+        from tests.support.agents.performance.timer import StageTimer
+
+        submitted = self.submit()
+        with patch(PUBLICATION, side_effect=RuntimeError("delivery unavailable")):
+            terminal = self.cancel(submitted).turn
+        with self.provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+            terminal = storage.turns.get(terminal.turn_id)
+        self.assertIsNotNone(terminal)
+        publish_agent_turn_completion(
+            terminal.turn_id, storage_provider=self.provider,
+            expected_history=replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
+        )
+        self.assertEqual(notices(self.home), ())
+        timer = StageTimer()
+        timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
+        with timer:
+            publish_agent_turn_completion(
+                terminal.turn_id, storage_provider=self.provider, expected_history=history,
+            )
+        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+                             if row["boundary"] == "history_heads"), 1)
+        items = notices(self.home)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].source_key, f"{terminal.turn_id}:{terminal.latest_event_id}")
+
+    def test_supplied_phase_transaction_retains_two_item_iterable_dispatch(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        submitted = self.submit()
+        with patch(PUBLICATION, side_effect=RuntimeError("delivery unavailable")):
+            terminal = self.cancel(submitted).turn
+        with self.provider.session(readonly=True) as storage, storage.read_snapshot():
+            terminal = storage.turns.get(terminal.turn_id)
+        self.assertIsNotNone(terminal)
+        provider, entered = self.provider, []
+
+        class SuppliedProvider:
+            @contextmanager
+            def phase_session(self, **options):
+                with provider.phase_session(**options) as phase:
+                    @contextmanager
+                    def transaction():
+                        with phase.transaction() as pair:
+                            entered.append(True)
+                            yield iter(pair)
+
+                    yield SimpleNamespace(transaction=transaction)
+
+        publish_agent_turn_completion(terminal.turn_id, storage_provider=SuppliedProvider())
+        self.assertEqual(entered, [True])
+        items = notices(self.home)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].source_key, f"{terminal.turn_id}:{terminal.latest_event_id}")
+
     def test_requested_cancellation_is_not_a_notice_and_restart_preserves_unknown(self):
         submitted = self.submit()
         self.service.claim_next_turn(generation_id=new_worker_generation_id())

@@ -18,6 +18,9 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     selected_binding_observations as _observations,
 )
+from branespace.app.services.governance.connections.catalog.saved_observations import (
+    selected_definition_groups,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.remote_channels import text_commitment
 from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
@@ -122,11 +125,9 @@ class _ChannelCatalogRefresh:
                 and latest.record.payload["operation_id"] != self._operation_id
             ):
                 raise ChannelCatalogPreflightUnavailable("outcome_unknown")
-            for revision in dict.fromkeys(
-                binding.payload["observed_catalog_revision"] for binding in self.target.bindings
-            ):
+            for (revision, _), definitions in selected_definition_groups(self.target.bindings).items():
                 original, _, _, _ = store.saved_observation_with_readiness_and_authorization(
-                    revision
+                    revision, selected_definitions=definitions,
                 )
                 value = original.record.payload
                 if (value["authority_scope"]["remote_source_id"], value["connection_id"]) != (

@@ -10,6 +10,27 @@ import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFi
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
+  test("describes an internal pre-Run storage failure without profile repair or replay", async () => {
+    const failed = { ...functionToolSessionTurn("failed"),
+      reasonCode: "function_tool_initial_storage_check_failed", reason: "private database diagnostic" };
+    const tools = functionToolOperations();
+    const open = vi.fn<NonNullable<AgenticModuleBindings["onOpenFunctionToolProfileDetails"]>>();
+    const { host, operations } = await renderAgentic({ functionTools: tools,
+      durableSession: sessionWithTurn(emptySession(), failed), onOpenFunctionToolProfileDetails: open });
+    const message = host.querySelector('.agentic-session-message--assistant')!;
+    expect(message.textContent).toContain("an internal startup storage check failed");
+    expect(message.textContent).toContain("No Agent Run was created");
+    expect(message.textContent).toContain("it was not retried");
+    expect(message.textContent).not.toContain("private database diagnostic");
+    expect(message.querySelector('[data-message-action="review-profile"]')).toBeNull();
+    expect(message.textContent).not.toContain("Review permissions");
+    expect(open).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
   test.each([
     ["function_tool_initial_unavailable", "Review profile", "Core couldn’t start the Agent, and the cause has not been established."],
     ["function_tool_context_permission_required", "Review permissions", "This earlier attempt did not start because it needed model or conversation-context permission."],

@@ -17,8 +17,10 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
 from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
+from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
+    _InvokeContext,
 )
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
@@ -30,6 +32,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as preparation,
 )
 from tests.integration.agents.function_tools.execution import test_remote as fixture
+from tests.support.agents.performance.timer import StageTimer
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
@@ -304,6 +307,13 @@ class StaticHostedToolConversationTests(unittest.TestCase):
 
         with patch.object(preparation.RemoteFunctionToolPreparationTests, "setUp", static_setup):
             case.setUp()
-        case.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
+        timer = StageTimer()
+        timer.watch(_InvokeContext.require_secret, kind="stage", label="static_credential_request")
+        timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                    kind="count", label="composed_bearer")
+        with timer:
+            case.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
+        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+            if row["stage"] == "static_credential_request" and row["boundary"] == "composed_bearer"), 1)
         self.assertEqual(case.f.f.f.vault.read_refs, [preparation.STATIC_REFERENCE] * 2)
         self.assertNotIn(preparation.STATIC_TOKEN, repr(case.h.requests()))

@@ -300,6 +300,13 @@ class RelevanceHostProjectionMaintenanceService:
 
     def run_once_more_work(self) -> bool:
         """Continue promptly only after a completed durable transition."""
+        from .abandonment import recover_scheduled_frozen_index
+
+        if recover_scheduled_frozen_index(self):
+            # Retirement releases quarantine; ordinary reconciliation selects the
+            # compatible promoted base and creates a separately authorized Job.
+            self.reconcile()
+            return True
         attempt = self.run_once()
         return attempt.more_work and attempt.state not in {
             RelevanceHostProjectionMaintenanceState.IDLE,

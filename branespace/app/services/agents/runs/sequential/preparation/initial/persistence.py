@@ -47,8 +47,10 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScope,
+    TransactionScopeError,
 )
 
 
@@ -58,6 +60,21 @@ class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
 
 class SequentialRunInitialChallengePersistenceOutcomeUnknownError(RuntimeError):
     """A challenge commit or its cleanup could not be acknowledged."""
+
+
+class SequentialRunInitialChallengeStorageCheckFailed(
+    SequentialRunInitialChallengePersistenceUnavailableError
+):
+    """An implicit-approval phase check failed and its writer did not commit."""
+
+
+def _require_implicit_phase_unchanged(session, scope, checkpoint):
+    try:
+        session.transactions.require_phase_unchanged(scope, checkpoint)
+    except TransactionScopeError:
+        # The surrounding writer must still prove rollback. Lost rollback or
+        # cleanup replaces this provisional detail with outcome uncertainty.
+        raise SequentialRunInitialChallengeStorageCheckFailed from None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -478,7 +495,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
             if remote:
                 _remote_turn.require_in_session(session)
             storage_authority_revalidator(session, scope)
-            session.transactions.require_phase_unchanged(scope, checkpoint)
+            _require_implicit_phase_unchanged(session, scope, checkpoint)
             transaction_now = _transaction_utc_timestamp(session, scope)
             accessed = store.access(
                 scope=scope,
@@ -499,7 +516,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                     prepare_result=prepare_result,
                     transitioned_at=transaction_now,
                 )
-                session.transactions.require_phase_unchanged(scope, checkpoint)
+                _require_implicit_phase_unchanged(session, scope, checkpoint)
                 written = store.compare_and_set(
                     scope=scope,
                     expected=exact,
@@ -515,8 +532,10 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 challenge=written, applied=applied
             )
         return receipt
-    except TransactionOutcomeUnknownError:
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except SequentialRunInitialChallengeStorageCheckFailed:
+        raise
     except Exception:
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
 
@@ -631,6 +650,7 @@ __all__ = (
     "SequentialRunCliChallengeDecisionReceipt",
     "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
     "SequentialRunInitialChallengePersistenceUnavailableError",
+    "SequentialRunInitialChallengeStorageCheckFailed",
     "SequentialRunImplicitChallengeDecisionReceipt",
     "SequentialRunWebChallengeDecisionReceipt",
     "access_durable_sequential_run_challenge",

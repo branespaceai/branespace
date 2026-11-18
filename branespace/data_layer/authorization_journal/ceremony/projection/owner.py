@@ -13,7 +13,10 @@ from branespace.data_layer.authorization_journal.ceremony.commands.disconnect im
     REQUESTED,
 )
 from branespace.data_layer.authorization_journal.ceremony.projection import codec, schema
-from branespace.data_layer.authorization_journal.ceremony.projection.access import current_records
+from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+    current_records,
+    prompt_current,
+)
 from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_records import (
     AuthorizationCurrentFacts,
 )
@@ -325,17 +328,18 @@ class CurrentCeremonyProjection:
             # A phase has a closed exact closure. A miss is not permission to
             # query another head or silently reconstruct older state.
             raise AuthorizationCeremonyUnavailable
-        rows, events, graph_facts = current_records(
-            self,
-            authorization_id,
-            operation_id,
-            **selectors,
-        )
-        if not rows[schema.HEAD]:
-            return authorization_id, None
-        auth = next(iter(rows[schema.HEAD]))
-        state = codec.decode_state(rows, events, authorization_id=auth)
-        self._graph.validate(state, facts=graph_facts)
+        reusable, closure = prompt_current(self, authorization_id, operation_id, **selectors)
+        if reusable:
+            if closure is None:
+                return authorization_id, None
+            auth, state, rows = closure.authorization_id, closure.state, closure.rows
+        else:
+            rows, events, graph_facts = current_records(self, authorization_id, operation_id, **selectors)
+            if not rows[schema.HEAD]:
+                return authorization_id, None
+            auth = next(iter(rows[schema.HEAD]))
+            state = codec.decode_state(rows, events, authorization_id=auth)
+            self._graph.validate(state, facts=graph_facts)
         entry = _Entry(self._reducer(auth, state), rows)
         if self._depth or self._source_phase is not None:
             prior = self._entries.get(auth)

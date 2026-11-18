@@ -245,9 +245,9 @@ class RelevanceHostProjectionPlanner:
             source_plugin_id=source.source_plugin_id,
         )
         if build is not None and build.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "relevance maintenance requires exact recovery"
-            )
+            from .contracts import RelevanceFrozenProjectionObserved
+
+            raise RelevanceFrozenProjectionObserved(build.job_id)
         if not any(
             relevance_host_projection_maintenance_scope_matches_route(
                 authority_scope=scope,

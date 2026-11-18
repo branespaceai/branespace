@@ -406,6 +406,127 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
 
     reopen = test_profile.SQLiteProfileTests.reopen
 
+    def _prompt_domains(self):
+        with (self.provider.phase_session(readonly=True, expected_history=self.history) as owner,
+              owner.admitted_read() as (session, _)):
+            values = {name: session.observe_prompt_reads(dependency=name)
+                      for name in ("catalog", "authorization", "history")}
+        self.assertTrue(all(value is not None for value in values.values()))
+        return values
+
+    def _observe_model_writers(self, *, substituted_start=False):
+        from branespace.data_layer.agent_custody.model_start import command as start
+
+        self.arrange()
+        for name in ("catalog", "authorization", "history"):
+            self.addCleanup(self.provider.local_changes.track_prompt_dependency(name))
+        original, records = RunStorage.write, {}
+
+        @contextmanager
+        def writer(owner, operation):
+            before = self._prompt_domains()
+            with original(owner, operation) as phase:
+                yield phase
+            after = self._prompt_domains()
+            records[operation] = before, after
+
+        def forwarded(phase, command):
+            return ordinary(phase, command)
+
+        ordinary = start._write
+        with patch.object(RunStorage, "write", writer):
+            if substituted_start:
+                with patch.object(start, "_write", forwarded):
+                    result = self.invoke()
+            else:
+                result = self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertEqual(self.durable_moves(), (result.move,))
+        return records
+
+    def test_fixed_model_writers_preserve_only_connection_domains(self):
+        records = self._observe_model_writers()
+        for operation in ("model_move_start_command", "model_move_settle"):
+            with self.subTest(operation=operation):
+                before, after = records[operation]
+                self.assertEqual(after["catalog"], before["catalog"])
+                if operation == "model_move_settle":
+                    self.assertNotEqual(after["authorization"], before["authorization"])
+                else:
+                    self.assertEqual(after["authorization"], before["authorization"])
+                self.assertNotEqual(after["history"], before["history"])
+
+    def test_substituted_start_program_cannot_preserve_connection_domains(self):
+        before, after = self._observe_model_writers(substituted_start=True)["model_move_start_command"]
+        for name in before:
+            self.assertNotEqual(after[name], before[name])
+
+    def _standalone_model_record(self, *, extra_fields=False, substituted=False, foreign=False, trace=False):
+        from branespace.data_layer.sqlite.substrate.events import store as events
+        from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+            CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        )
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        )
+
+        self.arrange()
+        self.invoke()
+        kind = CAPABILITY_INVOCATION_TRACED_EVENT_TYPE if trace else MODEL_INVOCATION_STARTED_EVENT_TYPE
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            event = session.events.list_events_by_type(event_types=(kind,))[-1]
+        for name in ("catalog", "authorization", "history"):
+            self.addCleanup(self.provider.local_changes.track_prompt_dependency(name))
+        before = self._prompt_domains()
+        if foreign:
+            import subprocess
+            import sys
+
+            from branespace.data_layer.sqlite.database.manager import database_path
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
+                "r=c.execute(\"UPDATE jobs SET updated_at=updated_at||' changed' WHERE id=?\",(sys.argv[2],)); "
+                "assert r.rowcount==1; c.commit()",
+                str(database_path(self.home)), self.claim.job.id], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        payload = dict(event.payload)
+        if extra_fields:
+            payload["operation_id"] = "foreign-operation"
+        original = events.SQLiteEventStore._append_record
+        def forwarded(owner, fields):
+            return original(owner, fields)
+        from contextlib import nullcontext
+        with ((patch.object(events.SQLiteEventStore, "_append_record", forwarded) if substituted else nullcontext()),
+              self.provider.phase_session(expected_history=self.history) as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            session.events.append_in_current_transaction(scope=scope, event_type=kind,
+                source=event.source, actor_id=event.actor_id, payload=payload)
+        return before, self._prompt_domains()
+
+    def test_exact_model_record_preserves_only_connection_domains(self):
+        before, after = self._standalone_model_record()
+        self.assertEqual(after["catalog"], before["catalog"])
+        self.assertEqual(after["authorization"], before["authorization"])
+        self.assertNotEqual(after["history"], before["history"])
+
+    def test_model_record_with_foreign_operation_fields_invalidates_every_domain(self):
+        before, after = self._standalone_model_record(extra_fields=True)
+        self.assertTrue(all(after[name] != before[name] for name in before))
+
+    def test_substituted_native_event_program_invalidates_every_domain(self):
+        before, after = self._standalone_model_record(substituted=True)
+        self.assertTrue(all(after[name] != before[name] for name in before))
+
+    def test_foreign_counter_change_is_not_hidden_by_known_model_record(self):
+        before, after = self._standalone_model_record(foreign=True)
+        self.assertTrue(all(after[name] != before[name] for name in before))
+
+    def test_duplicate_trace_invalidates_authorization_even_with_model_invocation_id(self):
+        before, after = self._standalone_model_record(trace=True)
+        self.assertEqual(after["catalog"], before["catalog"])
+        self.assertNotEqual(after["authorization"], before["authorization"])
+        self.assertNotEqual(after["history"], before["history"])
+
 
 class ModelSettlementAdapterTests(unittest.TestCase):
     """Exact real compositions and fallback admission, without native I/O."""

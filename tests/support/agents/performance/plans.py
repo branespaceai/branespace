@@ -8,6 +8,75 @@ import re
 from copy import deepcopy
 from hashlib import sha256
 
+# SQLite's plan labels omit SQL scopes. Bytecode is used only to corroborate
+# ambiguous aliases, never to excuse a physical scan or a LIMIT predicate.
+_CURSOR_NEUTRAL = frozenset({
+    "Init", "Goto", "Gosub", "Return", "InitCoroutine", "EndCoroutine", "Yield", "Halt", "HaltIfNull", "Once",
+    "If", "IfNot", "IfNullRow", "IfPos", "IfNotZero", "IfSmaller", "DecrJumpZero", "Jump", "Integer", "Int64",
+    "Real", "String", "String8", "Blob", "Null", "SoftNull", "Variable", "Move", "Copy", "SCopy", "IntCopy",
+    "Column", "ColumnsUsed", "Rowid", "IdxRowid", "RowData", "Sequence", "NewRowid", "MakeRecord", "ResultRow",
+    "Insert", "IdxInsert", "Delete", "IdxDelete", "ResetSorter", "SorterInsert", "SorterData", "NullRow",
+    "SeekGE", "SeekGT", "SeekLE", "SeekLT", "SeekRowid", "NotExists", "Found", "NotFound", "NoConflict",
+    "IdxGE", "IdxGT", "IdxLE", "IdxLT", "DeferredSeek", "FinishSeek", "SeekEnd", "Next", "Prev", "Sort",
+    "SorterNext", "SorterSort", "SorterCompare", "Close", "SeekHit", "IfNotOpen", "SequenceTest", "Add",
+    "Subtract", "Multiply", "Divide", "Remainder", "Concat", "BitAnd", "BitOr", "ShiftLeft", "ShiftRight",
+    "AddImm", "MustBeInt", "RealAffinity", "Cast", "Affinity", "ApplyType", "TypeCheck", "Eq", "Ne", "Lt", "Le",
+    "Gt", "Ge", "ElseEq", "IsNull", "NotNull", "And", "Or", "Not", "BitNot", "ZeroOrNull", "Compare", "IsTrue",
+    "Function", "Function0", "PureFunc", "CollSeq", "AggStep", "AggStep1", "AggInverse", "AggValue", "AggFinal",
+    "Transaction", "TableLock", "ReadCookie", "VerifyCookie", "Expire", "Noop", "Explain", "OffsetLimit",
+    "Offset", "IfNoHope", "FilterAdd", "Filter", "BloomFilter", "RowSetAdd", "RowSetRead", "RowSetTest",
+    "BeginSubrtn", "ReleaseReg", "ClrSubtype", "GetSubtype", "SetSubtype",
+})
+
+
+def _physical_scan_tables(program, roots):
+    """Prove absence only for recognized cursor ownership and scan opcodes."""
+    owners, scans, errors = {}, set(), []
+    for row in program:
+        _, opcode, cursor, value, database, *_ = row
+        if opcode in {"OpenRead", "ReopenIdx"}:
+            # Unknown P5 modes could interpret P2 as a register, not a rootpage.
+            owner = roots.get(value) if database == 0 and row[6] in (0, 2) else None
+            if owner is None:
+                errors.append("unresolved physical cursor")
+            owners.setdefault(cursor, set()).add(owner or "?")
+        elif opcode in {"OpenEphemeral", "OpenAutoindex", "OpenPseudo", "SorterOpen"}:
+            owners.setdefault(cursor, set()).add(None)
+        elif opcode == "OpenDup":
+            source = owners.get(value)
+            if source is None:
+                errors.append("unresolved duplicate cursor")
+            owners.setdefault(cursor, set()).update(source or {"?"})
+        elif opcode in {"Rewind", "Last", "Count"}:
+            scans.add(cursor)
+        elif opcode not in _CURSOR_NEUTRAL:
+            errors.append("unrecognized opcode: " + opcode)
+    if any(len(values) != 1 for values in owners.values()):
+        errors.append("ambiguous reused cursor")
+    if scans - owners.keys():
+        errors.append("unresolved scan cursor")
+    return {table for cursor in scans for table in owners.get(cursor, ())
+            if table is not None and table != "?"}, sorted(set(errors))
+
+
+def _source_bindings(sql, physical):
+    # Do not mistake a literal or comment for a FROM/JOIN declaration. All
+    # candidate bindings are retained: nested aliases must never overwrite one
+    # another. Unsupported/ambiguous bytecode cannot remove a scan flag.
+    clean = re.sub(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
+    bindings = {name: {name} for name in physical}
+    for match in re.finditer(
+        r"\b(?:FROM|JOIN)\s+([a-z_][a-z_0-9]*)\s+(?:AS\s+)?([a-z_][a-z_0-9]*)",
+        clean, re.I,
+    ):
+        name, alias = (value.lower() for value in match.groups())
+        if alias.upper() not in {
+            "WHERE", "ON", "JOIN", "LEFT", "RIGHT", "CROSS", "INNER", "ORDER",
+            "GROUP", "LIMIT", "UNION", "INDEXED", "NOT", "HAVING", "EXCEPT", "INTERSECT",
+        }:
+            bindings.setdefault(alias, set()).add(name)
+    return bindings
+
 
 class ReadPlans:
     def __init__(self):
@@ -36,10 +105,11 @@ class ReadPlans:
 
     def explain(self, connection):
         rows = []
-        physical = {
-            row[0]
-            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
+        schema = tuple(connection.execute(
+            "SELECT type,name,tbl_name,rootpage FROM sqlite_master WHERE type IN ('table','index')"
+        ))
+        physical = {row[1].lower() for row in schema if row[0] == "table"}
+        roots = {row[3]: row[2].lower() for row in schema if row[3] > 0}
         bounded = {
             "core_bootstrap_receipt",
             "core_storage_changes",
@@ -60,35 +130,42 @@ class ReadPlans:
                 except Exception as error:
                     rows.append(dict(statement_sha256=digest, error=type(error).__name__))
                 else:
-                    aliases = {name: name for name in physical}
-                    for match in re.finditer(
-                        r"\b(?:FROM|JOIN)\s+([a-z_][a-z_0-9]*)\s+(?:AS\s+)?([a-z_][a-z_0-9]*)",
-                        sql,
-                        re.I,
-                    ):
-                        name, alias = match.groups()
-                        if name in physical and alias.upper() not in {
-                            "WHERE",
-                            "ON",
-                            "JOIN",
-                            "LEFT",
-                            "RIGHT",
-                            "CROSS",
-                            "INNER",
-                            "ORDER",
-                            "GROUP",
-                            "LIMIT",
-                            "UNION",
-                            "INDEXED",
-                        }:
-                            aliases[alias] = name
-                    scans = [
-                        detail
-                        for detail in plan
-                        if (match := re.match(r"SCAN (\w+)(?:\s|$)", detail))
-                        and aliases.get(match[1]) in physical - bounded
-                    ]
-                    rows.append(dict(statement_sha256=digest, plan=plan, growing_table_scans=scans))
+                    aliases = _source_bindings(sql, physical)
+                    for detail in plan:
+                        if materialized := re.match(r"(?:MATERIALIZE|CO-ROUTINE) (\w+)$", detail):
+                            name = materialized[1].lower()
+                            # A CTE used without an outer alias has no FROM alias
+                            # declaration. Its actual plan producer is evidence
+                            # of a nonphysical candidate, not proof of which
+                            # identically named SCAN consumed it.
+                            aliases.setdefault(name, set()).add("<plan:" + name + ">")
+                    scans, cte_scans, uncertain, bytecode = [], [], [], None
+                    for detail in plan:
+                        match = re.match(r"SCAN (\w+)(?:\s|$)", detail)
+                        names = set() if match is None else aliases.get(match[1].lower(), set())
+                        candidates = names & (physical - bounded)
+                        if not candidates:
+                            continue
+                        if len(names) > 1:
+                            if bytecode is None:
+                                try:
+                                    bytecode = _physical_scan_tables(
+                                        connection.execute("EXPLAIN " + sql, bindings), roots,
+                                    )
+                                except Exception as error:
+                                    bytecode = set(), [type(error).__name__]
+                            actual, errors = bytecode
+                            if not errors and not candidates & actual:
+                                cte_scans.append(detail)
+                                continue
+                            uncertain.append(dict(scan=detail, reasons=errors or ["ambiguous SQL alias"]))
+                        scans.append(detail)
+                    result = dict(statement_sha256=digest, plan=plan, growing_table_scans=scans)
+                    if cte_scans:
+                        result["proven_nonphysical_alias_scans"] = cte_scans
+                    if uncertain:
+                        result["unverified"] = uncertain
+                    rows.append(result)
         finally:
             self._reads.clear()
         return rows

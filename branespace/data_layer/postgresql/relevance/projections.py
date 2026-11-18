@@ -27,6 +27,7 @@ from branespace.data_layer.postgresql.relevance.projection_records import (
 from branespace.data_layer.postgresql.relevance.projection_writes import projection_write
 from branespace.data_layer.postgresql.relevance.source_settings import read_source_settings_at_job
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
@@ -58,16 +59,15 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             self._connection, after_job_id=after_job_id, limit=limit
         )
 
+    def automatic_recovery_available(self, record):
+        return recovery.automatic_recovery_available(self, dialect="postgresql", record=record)
+
+    def claim_automatic_recovery(self, *, scope, record):
+        return recovery.claim_automatic_recovery(self, dialect="postgresql", scope=scope, record=record)
+
     def append_abandonment(
-        self,
-        *,
-        scope,
-        record,
-        failure_id,
-        failure_revision,
-        request_digest,
-        provider_receipt_digest,
-        provider_runtime_artifact_digest,
+        self, *, scope, record, failure_id, failure_revision, request_digest,
+        provider_receipt_digest, provider_runtime_artifact_digest, automatic_recovery_claim_id=None,
     ):
         from .abandonments import append_abandonment
 
@@ -81,6 +81,7 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             request_digest=request_digest,
             provider_receipt_digest=provider_receipt_digest,
             provider_runtime_artifact_digest=provider_runtime_artifact_digest,
+            automatic_recovery_claim_id=automatic_recovery_claim_id,
         )
 
     def read_abandonment(self, record):

@@ -690,6 +690,7 @@ class PreparationObservationTests(unittest.TestCase):
             @contextmanager
             def admitted_read(inner):
                 yield SimpleNamespace(require_coherent_read=lambda: None,
+                    admitted_history=history,
                     observe_prompt_reads=inner.observe_prompt_reads,
                     _fact_cleanup_receipt=SimpleNamespace(confirmed=True)), history
         self.provider = Provider()
@@ -748,7 +749,8 @@ class PreparationObservationTests(unittest.TestCase):
             changes.settle(changes.begin(), outcome="committed", dependencies=())
             return "fact"
         self.read.side_effect = read
-        self.answer()
+        with self.assertRaisesRegex(ValueError, "observation_discarded"):
+            self.answer()
         self.assertEqual(self.owner._answers, {})
 
     def test_existing_deadline_failure_and_end_of_preparation_cannot_extend_reuse(self):
@@ -778,3 +780,47 @@ class PreparationObservationTests(unittest.TestCase):
         self.owner.discard_prompt_facts()
         self.answer()
         self.assertEqual(self.read.call_count, 6)
+
+    def test_discard_during_prompt_read_does_not_republish_inflight_value(self):
+        def read():
+            self.owner.discard_prompt_facts()
+            return "before wait"
+        with self.provider.admitted_read() as (session, _):
+            with self.assertRaisesRegex(ValueError, "observation_discarded"):
+                self.owner.read_in_session(session, "one", read, dependency="catalog")
+            self.assertEqual(self.owner._prompt_answers, {})
+            current = Mock(return_value="after wait")
+            self.assertEqual(self.owner.read_in_session(session, "one", current,
+                dependency="catalog"), "after wait")
+            current.assert_called_once()
+
+    def test_discard_during_stage_clears_pending_and_prevents_republication(self):
+        with self.owner.stage() as stage:
+            stage.answer("one", dependencies=(), read=self.read, require_local=self.local)
+            self.owner.discard_prompt_facts()
+            self.assertEqual(stage._pending, {})
+            self.read.return_value = "after wait"
+            with self.assertRaisesRegex(ValueError, "observation_discarded"):
+                stage.answer("one", dependencies=(), read=self.read, require_local=self.local)
+        self.assertEqual(self.owner._answers, {})
+        self.assertEqual(self.read.call_count, 1)
+
+    def test_discard_in_stage_read_callback_does_not_publish(self):
+        def read(_session):
+            self.owner.discard_prompt_facts()
+            return "before wait"
+        self.read.side_effect = read
+        with self.assertRaisesRegex(ValueError, "observation_discarded"):
+            self.answer()
+        self.assertEqual(self.owner._answers, {})
+
+    def test_nested_capacity_discard_cannot_republish_outer_read(self):
+        with self.provider.admitted_read() as (session, _):
+            for index in range(32):
+                self.owner.read_in_session(session, index, lambda: "fact", dependency="catalog")
+            def nested():
+                self.owner.read_in_session(session, "nested", lambda: "fact", dependency="catalog")
+                return "outer value before discard"
+            with self.assertRaisesRegex(ValueError, "observation_discarded"):
+                self.owner.read_in_session(session, "outer", nested, dependency="catalog")
+        self.assertEqual(self.owner._prompt_answers, {})

@@ -10,6 +10,15 @@ from branespace.data_layer.authorization_journal.source.current import (
     source_projection,
     validate_source_current,
 )
+from branespace.data_layer.authorization_journal.source.provenance import provenance_readers_match
+from branespace.data_layer.authorization_journal.source.remote_current import (
+    read_prompt_source,
+    source_dependencies,
+)
+from branespace.data_layer.authorization_journal.source.remote_graph import (
+    read_source_graph,
+    source_graph_eligible,
+)
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
@@ -17,7 +26,6 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -62,13 +70,19 @@ class SQLiteRemoteSourceStore:
 
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
-        return read_graph_observation(
-            self, ("source", source_brane_id), lambda: self._read_current(source_brane_id),
-            participant="remote_sources", implementations=_GRAPH_READERS,
+        return read_prompt_source(
+            self, source_brane_id, lambda: self._read_current(source_brane_id),
+            implementations=_GRAPH_READERS, dependencies=_SOURCE_DEPENDENCIES, dialect="sqlite",
         )
 
-    def _read_current(self, source_brane_id):
+    def _read_current(self, source_brane_id, *, _with_head=False):
         with self._read_boundary():
+            if (provenance_readers_match(_SOURCE_DEPENDENCIES)
+                    and source_graph_eligible(self, _GRAPH_READERS)):
+                return read_source_graph(self, source_brane_id,
+                    dialect="sqlite", event=event_from_row, with_head=_with_head)
+            if _with_head:
+                return NotImplemented
             row = self._connection.execute(
                 "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = ?",
                 (source_brane_id,),
@@ -246,13 +260,15 @@ class SQLiteRemoteSourceStore:
                 first = event.id
         return current, first, latest, relation_event
 
-    def _connection_creation(self, connection_id):
+    def _connection_creation(self, connection_id, *, _rows=None):
         validate_connection_id(connection_id)
-        rows = self._connection.execute(
-            "SELECT * FROM events WHERE oauth_connection_id = ? AND event_type = ? "
-            "ORDER BY sequence LIMIT 2",
-            (connection_id, CONNECTION_CREATED_EVENT_TYPE),
-        ).fetchall()
+        rows = _rows
+        if rows is None:
+            rows = self._connection.execute(
+                "SELECT * FROM events WHERE oauth_connection_id = ? AND event_type = ? "
+                "ORDER BY sequence LIMIT 2",
+                (connection_id, CONNECTION_CREATED_EVENT_TYPE),
+            ).fetchall()
         if len(rows) != 1:
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         event = event_from_row(rows[0])
@@ -275,16 +291,18 @@ class SQLiteRemoteSourceStore:
         ).id != source.connection_created_event_id:
             raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
 
-    def _require_brane(self, source, first):
-        brane = self._branes.get_brane(source.source_brane_id)
+    def _require_brane(self, source, first, *, _facts=None):
+        brane = (self._branes.get_brane(source.source_brane_id)
+                 if _facts is None else _facts["brane"])
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
             first,
         ):
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
-    def _require_relation(self, source, event_id, *, audit=False):
-        relation = self._relations.get_relation(source.relation_id)
+    def _require_relation(self, source, event_id, *, audit=False, _facts=None):
+        relation = (self._relations.get_relation(source.relation_id)
+                    if _facts is None else _facts["relation"])
         if audit:
             relations = tuple(
                 r
@@ -301,7 +319,7 @@ class SQLiteRemoteSourceStore:
             relation.schema_version,
         ) != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1):
             raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
-        event = self._events.get_event(event_id)
+        event = self._events.get_event(event_id) if _facts is None else _facts["relation_event"]
         expected = sorted(
             (
                 a.target_type.value,
@@ -317,7 +335,7 @@ class SQLiteRemoteSourceStore:
             )
             for a, b in (source.relation_participants, source.relation_participants[::-1])
         )
-        actual = self._connection.execute(
+        actual = _facts["adjacency"] if _facts is not None else self._connection.execute(
             "SELECT * FROM relation_adjacency WHERE relation_id = ?", (relation.id,)
         ).fetchall()
         if sorted(tuple(row) for row in actual) != expected:
@@ -408,3 +426,5 @@ class SQLiteRemoteSourceStore:
 _GRAPH_READERS = graph_reader_implementations(
     SQLiteRemoteSourceStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
 )
+
+_SOURCE_DEPENDENCIES = source_dependencies(_GRAPH_READERS)

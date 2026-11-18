@@ -6,13 +6,22 @@ import sys
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
+from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.preparation import owner as owners
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
-from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tool_preparation.storage import test_intake, test_profile
 from tests.integration.agents.function_tool_preparation.storage.fixture import ProfileFixture
 from tests.integration.agents.function_tools.remote_storage.fixture import RemoteExecutionFixture
 from tests.integration.agents.function_tools.remote_storage.test_launch import (
+    _CONFIRM,
     SelectedRemoteLaunchContract,
 )
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
@@ -22,6 +31,7 @@ from tests.integration.governance.channels.test_run_start import SelectedRemoteT
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.database import process_destination
 
 
@@ -97,6 +107,65 @@ class PendingPromptProofContract(RemoteExecutionFixture):
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             self.assertEqual(storage.turns.get(claimed.turn_id).state.value, "outcome_unknown")
         self.assertFalse(self.source.requests())
+
+    def test_second_web_start_after_mcp_turn_and_history_discard(self):
+        """Late history acquisition inside approval must remain read-only.
+
+        Real local intake, MCP dispatch, model completion and publication build
+        the previous turn. Discarding prompt-only reuse selects the conservative
+        fresh path; no permission decision or storage validator is replaced.
+        """
+        self.arrange_profile()
+        binding = self.profile.record.document.function_tool_bindings.bindings[0]
+        self.source.set_response({
+            "schema_version": 1,
+            "response_kind": "tool_proposal",
+            "proposal": {
+                "tool_alias": binding.definition.payload["tool_alias"],
+                "arguments_json": '{"message":"synthetic request"}',
+            },
+        })
+
+        def behavior(body, _headers):
+            self.assertEqual(body["method"], "tools/call")
+            self.source.set_response(worker.FINAL)
+            return reply(body, {"content": [{"type": "text", "text": "Synthetic MCP result."}]})
+
+        custody = self.consume()
+        with patch(_CONFIRM, return_value=True), fault_server(self.http, behavior) as seen:
+            first = execute_function_tool_cli_turn(custody)
+        self.assertEqual(first.state.value, "completed")
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 2)
+        self.intake = self.intake | {
+            "idempotency_key": str(uuid4()),
+            "text_blocks": ("Read the same MCP server again.",),
+        }
+        prepare = test_intake.prepare_function_tool_web_roles
+        with patch.object(test_intake, "prepare_function_tool_web_roles",
+                          lambda **values: prepare(**values, remote_catalog=self.discovery)):
+            roles, _ = test_intake.IntakeContract.web_roles(self)
+        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+        self.addCleanup(grants.close)
+        grants.authorize_all(**(self.command(grants.inspect()) | {"command_origin": "local.http"}))
+        _, self.turn = test_intake.IntakeContract.submit_web(self, roles)
+        self.prepared = test_intake.IntakeContract.prepare_web_context(
+            self, roles, self.turn, per_operation=True
+        )
+        owner = owners.prepare_function_tool_web_initial_run(self.prepared)
+        self.addCleanup(owner.close)
+        roles._observations.discard_prompt_facts()
+        result = owner.consume_web_without_effect_delegation()
+        if result.custody is not None:
+            self.addCleanup(result.custody.close)
+        self.assertEqual(result.state.value, "initialized")
+        self.assertIsNone(result.failure_code)
+        # Initial consumption publishes custody, not a new model/tool effect.
+        self.assertEqual(len(self.source.requests()), 2)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(len(reader.runtime.list_jobs()), 2)
+            self.assertIsNotNone(reader.turns.get(self.turn.turn_id).run_id)
+            self.assertEqual(reader.turns.get(first.turn_id).state.value, "completed")
 
     def observe_refresh(self, run):
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import (

@@ -5,17 +5,24 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from pathlib import Path
 from threading import Condition, Event, Thread
+from typing import NamedTuple
 
 from branespace.app.services.agents.sessions.inputs.admission import (
     PersonalPendingInputAdmission,
 )
-from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.sessions.inputs.service import TERMINAL, PendingInputs
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
 )
+
+
+class _HandoffReadback(NamedTuple):
+    settle: bool
+    release: bool
+    busy: bool
 
 
 class AppPendingInputEndpoint:
@@ -37,6 +44,8 @@ class AppPendingInputEndpoint:
         self._futures = {}
         self._thread = None
         self._retry_offered_work = False
+        self._inventory_requested = False
+        self._claim_requested = False
         self._wake = Event()
         provider = self.service.execution.provider
         changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
@@ -49,10 +58,13 @@ class AppPendingInputEndpoint:
         if self._work_poll is not None:
             self._work_poll.wake()
 
-    def _wake_after_command(self):
+    def _wake_after_command(self, *, claim=False):
         # Shared owners already publish their commits. Standalone providers
         # still need a local hint; claiming and authority remain fresh reads.
-        if self._command_needs_wake:
+        if claim or self._command_needs_wake:
+            with self._condition:
+                self._inventory_requested = True
+                self._claim_requested |= claim
             self._signal()
 
     def start(self):
@@ -103,6 +115,7 @@ class AppPendingInputEndpoint:
         with self._condition:
             self._require_update_pause(hold)
             self._update_pause = None
+            self._inventory_requested = True
             self._signal()
 
     def _require_update_pause(self, hold):
@@ -126,7 +139,7 @@ class AppPendingInputEndpoint:
             command=dict(family=family, submission=submission, surface=surface),
             _return_snapshot=True,
         )
-        self._wake_after_command()
+        self._wake_after_command(claim=mode == "queue")
         return result
 
     def edit(self, **kwargs):
@@ -139,7 +152,7 @@ class AppPendingInputEndpoint:
         # replace the exact captured submission selection or grant new authority.
         verified = self.require_surface(**surface)
         self.service.control(**kwargs, presenter_surface=verified)
-        self._wake_after_command()
+        self._wake_after_command(claim=not kwargs["paused"])
         return self.snapshot(session_id=kwargs["session_id"])
 
     def _run(self):
@@ -163,12 +176,17 @@ class AppPendingInputEndpoint:
             if self._update_pause is not None and not self._futures and not self._owned_sessions:
                 return
             self._polling = True
+        requested = False
         try:
             # Update draining retains settlement custody even while the shared
             # observation owner is paused. It cannot admit another handoff.
             observed = (None if self._work_poll is None or self._update_pause is not None
-                        or self._retry_offered_work
+                        or self._retry_offered_work or self._inventory_requested
                         else self._work_poll.read())
+            if (self._inventory_requested and self._work_poll is not None
+                    and self._update_pause is None and not self._retry_offered_work
+                    and hasattr(type(self._work_poll), "read_nowait")):
+                observed = self._work_poll.read_nowait()
             with self._condition:
                 completed = tuple(
                     (key, future) for key, future in self._futures.items() if future.done()
@@ -180,10 +198,19 @@ class AppPendingInputEndpoint:
                     future.result()
             with self._condition:
                 draining = self._stop.is_set() or self._update_pause is not None
+                requested, self._inventory_requested = self._inventory_requested, False
             if draining:
                 self._settle_owned_handoffs()
                 return
-            available = (self._retry_offered_work or (
+            if (self._work_poll is not None and observed is None
+                    and not requested and not self._retry_offered_work):
+                # A finished handoff wakes only its retained custody. With no
+                # new shared observation there is no new inventory hint. Read
+                # its settlement fresh; a concurrent enqueue still publishes
+                # another pending observation (or requests a fallback scan).
+                self._settle_owned_handoffs()
+                return
+            available = (requested or self._retry_offered_work or (
                 self.service.execution.provider.pending_input_work_available()
                 if observed is None else observed.pending_inputs))
             if not available:
@@ -218,6 +245,9 @@ class AppPendingInputEndpoint:
         except Exception:
             # Storage unavailability admits no new effects. Polling reads may
             # recover; a previously claimed handoff is never resubmitted.
+            if requested:
+                with self._condition:
+                    self._inventory_requested = True
             return False
         finally:
             with self._condition:
@@ -242,19 +272,20 @@ class AppPendingInputEndpoint:
         Dispatch receives results only after commit/cleanup acknowledges them.
         """
         sessions = ()
+        with self._condition:
+            offered, self._claim_requested = self._claim_requested, False
         try:
             try:
-                with self.service.content_transaction(readonly=True) as current:
-                    observed = current[1].sessions()
-                    with self._condition:
-                        owned = self._owned_sessions.difference(self._futures)
-                        candidates = (() if len(self._futures) >= 4 else tuple(
-                            key for key in observed
-                            if key not in self._futures and key not in self._owned_sessions
-                        ))
-                    settling = any(self._settlement_needed(key, current) for key in owned)
-                    candidate = any(self.service.claim_work_available(key, store=current[1])
-                                    for key in candidates)
+                # An acknowledged enqueue/resume already offers possible work.
+                # It is only a scheduling hint: the writer still reads the full
+                # current inventory and makes every settlement/claim decision.
+                # Ordinary polls retain the read-only no-op and prefix path.
+                with (nullcontext(None) if offered else
+                      self.service.content_transaction(readonly=True)) as current:
+                    if current is None:
+                        settling, candidate, released = False, True, ()
+                    else:
+                        settling, candidate, released = self._inventory_work(current)
             except Exception:
                 # Managed origin classification still requires its ordinary
                 # writer. An incomplete read retires the prefix; the writer
@@ -262,21 +293,31 @@ class AppPendingInputEndpoint:
                 pass
             else:
                 if not settling and not candidate:
+                    # Canonical receipts release only local custody after the
+                    # read and cleanup confirm. If another input needs a writer,
+                    # retain custody until that writer rereads the handoff too.
+                    with self._condition:
+                        self._owned_sessions.difference_update(released)
                     # A clean read may avoid a writer with no possible effect.
-                    # New work retains its ordinary revision wake; claims and
-                    # custody release still require the current writer.
+                    # New work retains its ordinary revision wake; claims
+                    # still require the current writer.
                     return (), None, None
             with self.service.content_transaction(wait_for_locks=False) as current:
                 with self._condition:
                     owned = tuple(key for key in self._owned_sessions if key not in self._futures)
-                settled = tuple(key for key in owned
-                    if not self._settle_routing(key, _current=current))
-                sessions = current[1].sessions()
+                readbacks = {key: self._settle_routing(key, _current=current, _return_readback=True)
+                             for key in owned}
+                settled = tuple(key for key, value in readbacks.items() if value.release)
+                busy = {key for key, value in readbacks.items() if value.busy}
+                sessions = tuple(key for key in current[1].sessions() if key not in busy)
                 first = next((key for key in sessions
                               if self._take_custody(key, settled_in_writer=settled)), None)
                 claimed = (None if first is None else
                            self._settle_routing(first, claim=True, _current=current))
         except Exception:
+            if offered:
+                with self._condition:
+                    self._claim_requested = True
             if not sessions:
                 raise
             # The first claim retains custody, including an uncertain commit.
@@ -292,6 +333,22 @@ class AppPendingInputEndpoint:
             )
         return sessions, first, claimed
 
+    def _inventory_work(self, current):
+        observed = current[1].sessions()
+        with self._condition:
+            owned = self._owned_sessions.difference(self._futures)
+            futures, full = set(self._futures), len(self._futures) >= 4
+        readbacks = {key: self._settlement_needed(key, current) for key in owned}
+        released = tuple(key for key, value in readbacks.items() if value.release)
+        busy = {key for key, value in readbacks.items() if value.busy}
+        candidates = (() if full else tuple(
+            key for key in observed if key not in futures and key not in busy
+            and (key not in owned or key in released)
+        ))
+        return (any(value.settle for value in readbacks.values()),
+                any(self.service.claim_work_available(key, store=current[1])
+                    for key in candidates), released)
+
     def _settle_owned_handoffs(self):
         with self._condition:
             sessions = tuple(
@@ -301,11 +358,16 @@ class AppPendingInputEndpoint:
             return
         try:
             with self.service.content_transaction(readonly=True) as current:
-                sessions = tuple(key for key in sessions if self._settlement_needed(key, current))
+                readbacks = {key: self._settlement_needed(key, current) for key in sessions}
         except Exception:
             # A failed hint never releases custody or suppresses the ordinary
             # writer's readback, including after an uncertain handoff.
             pass
+        else:
+            with self._condition:
+                self._owned_sessions.difference_update(
+                    key for key, value in readbacks.items() if value.release)
+            sessions = tuple(key for key, value in readbacks.items() if value.settle)
         for session_id in sessions:
             try:
                 pending = self._settle_routing(session_id)
@@ -317,13 +379,22 @@ class AppPendingInputEndpoint:
                 # Keep uncertain handoffs busy without retrying their effects.
                 continue
 
-    def _settlement_needed(self, session_id, current):
-        """Skip a no-op writer while retaining custody of an active handoff."""
+    def _settlement_needed(self, session_id, current, *, items=None):
+        """Classify canonical handoff receipts within one current read cut."""
         context, store = current
-        pending = tuple(item for item in store.list(session_id) if item.state == "dispatching")
+        items = store.list(session_id) if items is None else items
+        pending = tuple(item for item in items if item.state == "dispatching")
         if not pending:
-            # Only the writer's confirmed readback can release owned custody.
-            return True
+            # A complete canonical inventory proves that no unacknowledged
+            # handoff remains. Running receipts still block a new claim until
+            # their exact linked turn finishes; this is only a scheduling hint.
+            for item in items:
+                if item.state not in {"running", "applied"}:
+                    continue
+                turn = store.get_turn(item.turn_id if item.mode == "queue" else item.target_turn_id)
+                if turn is not None and turn.state not in TERMINAL:
+                    return _HandoffReadback(False, True, True)
+            return _HandoffReadback(False, True, False)
         for item in pending:
             command = self.service.command(item, store=store, content=context.session.structured_content)
             if command["family"] != "routing":
@@ -331,8 +402,8 @@ class AppPendingInputEndpoint:
             digest = "sha256:" + hashlib.sha256(canonical_json_bytes("pending-input-" + item.input_id)).hexdigest()
             route = store.route_by_request(digest)
             if route is not None and route.state in {"submitted", "failed", "cancelled", "outcome_unknown"}:
-                return True
-        return False
+                return _HandoffReadback(True, False, False)
+        return _HandoffReadback(False, False, True)
 
     def _dispatch(self, item, *, command=None):
         try:
@@ -346,11 +417,18 @@ class AppPendingInputEndpoint:
             key = "pending-input-" + item.input_id
             common = dict(session_id=item.session_id, idempotency_key=key)
             if command["family"] == "routing":
-                result = self.routing.submit(**common, **surface, **body)
+                result = self.routing.submit(**common, **surface, **body,
+                    _pending_input_admission=PersonalPendingInputAdmission(
+                        self.service.execution, item,
+                        lambda storage: self.require_surface(**command["surface"],
+                                                             _storage_session=storage),
+                    ))
                 if result["state"] == "submitted":
                     self.service.acknowledge(item, result["submission"].turn.turn_id)
                 elif result["state"] in {"failed", "cancelled", "outcome_unknown"}:
-                    self.service.hold(item, "routing_" + result["state"])
+                    self.service.hold(item, self.service.routing_hold_reason(
+                        result["state"], result.get("reason_code")
+                    ))
             elif command["family"] == "function_tools":
                 result = self.tools.submit(**common, **surface, **body)
                 self.service.acknowledge(item, result.turn.turn_id)
@@ -388,49 +466,30 @@ class AppPendingInputEndpoint:
             # by the ordinary admission transaction. Never replay an uncertain call.
             self.service.hold(item, "handoff_needs_review")
 
-    def _settle_routing(self, session_id, *, claim=False, _current=None):
+    def _settle_routing(self, session_id, *, claim=False, _current=None, _return_readback=False):
         # A poll may defer before admission. Waiting on the writer while owning
         # a scarce storage slot can otherwise starve the active turn's reads.
         # Existing custody/readback keeps an uncertain handoff from replaying.
         with (self.service.content_transaction(wait_for_locks=False) if _current is None
               else nullcontext(_current)) as (context, store):
-            items = store.list(session_id)
-            for item in items:
-                if (
-                    item.state != "dispatching"
-                    or self.service.command(
-                        item, store=store, content=context.session.structured_content
-                    )["family"]
-                    != "routing"
-                ):
-                    continue
-                digest = (
-                    "sha256:"
-                    + hashlib.sha256(
-                        canonical_json_bytes("pending-input-" + item.input_id)
-                    ).hexdigest()
-                )
-                route = store.route_by_request(digest)
-                if route is None:
-                    continue
-                if route.state == "submitted":
-                    store.advance(item, state="running", turn_id=route.turn_id)
-                elif route.state in {"failed", "cancelled", "outcome_unknown"}:
-                    store.advance(item, state="held", reason="routing_" + route.state)
-                    control = store.control(session_id)
-                    if not control["paused"]:
-                        store.set_control(
-                            session_id, expected_revision=control["revision"], paused=True
-                        )
             if claim:
-                item = self.service.claim(session_id, store=store)
                 # Carry detached intent after this writer acknowledges the claim.
                 # The accepting owner still rereads its exact claim and command
                 # in its own fresh admission; this is never effect authority.
-                return None if item is None else (item, self.service.command(
-                    item, store=store, content=context.session.structured_content,
-                ))
-            return any(item.state == "dispatching" for item in store.list(session_id))
+                return self.service.claim(session_id, store=store, _return_command=True,
+                                          content=context.session.structured_content,
+                                          _settle_routing=True)
+            items = self.service.settle_routing(
+                session_id, store=store, content=context.session.structured_content)
+            pending = any(item.state == "dispatching" for item in items)
+            if _return_readback:
+                if pending:
+                    # Every dispatching route was checked above. An unresolved
+                    # handoff retains custody; no second lookup can authorize a
+                    # retry, and a later wake reads its receipt afresh.
+                    return _HandoffReadback(False, False, True)
+                return self._settlement_needed(session_id, (context, store), items=items)
+            return pending
 
     def close(self):
         with self._condition:

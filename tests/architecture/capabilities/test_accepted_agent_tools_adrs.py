@@ -801,6 +801,19 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 for placeholder in ("<acceptance-", "Acceptance must", "companion must fix"):
                     self.assertNotIn(placeholder, mechanical)
 
+    def test_selected_catalog_equivalence_preserves_review_and_legacy_quarantine(self):
+        decision = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
+        mechanical = " ".join(companion(159).split())
+        self.assertIn("Selected-tool equivalence replaces whole-catalog equality", decision)
+        for invariant in (
+            "every saved selected definition unchanged",
+            "includes remote id, public name, description and canonical argument schema",
+            "legacy differing catalog without complete per-tool evidence also fails closed",
+            "Old records remain readable and are never rewritten",
+            "change no saved identity, consent or grant",
+        ):
+            self.assertIn(invariant, mechanical)
+
     def test_new_packages_match_their_frozen_component_and_package_digests(self) -> None:
         counts = {159: 12, 160: 4}
         identities = set()

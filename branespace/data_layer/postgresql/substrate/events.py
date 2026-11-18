@@ -31,6 +31,7 @@ from branespace.data_layer.postgresql.extensions.plugins import project_activati
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.data_layer.transactions.event_commands import (
     ObservedEventCommands,
+    capture_event_implementations,
     read_stored_event,
 )
 from branespace.data_layer.transactions.fact_retention import retain_event_read
@@ -337,3 +338,6 @@ def _event_read_result(row) -> EventReadResult:
         event=event,
         error=error,
     )
+
+
+_EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="postgresql")

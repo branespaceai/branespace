@@ -352,38 +352,36 @@ describe("Spatial semantic surface interaction", () => {
     expect(loading.hidden).toBe(true);
   });
 
-  test("keeps a frozen index visible during refresh and opens its operational recovery", async () => {
+  test("keeps frozen-index recovery in semantic details through refresh, without composer nagging", async () => {
     const { setProblem, setFreshness, refreshSemanticNeighborhood, onOpenOperationalStatus, onOpenIndexing, onOpenRelevancePermissions } =
       await mountNeighborhoodSurface(null);
     const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     setProblem("indexing_needs_attention");
-    expect(status.hidden).toBe(false);
-    expect(status.textContent).toContain("Semantic indexing needs attention.");
-    expect(status.querySelector("[role=status] .agentic-notice__message")?.textContent)
-      .toContain("Review indexing to see the current status and next step.");
-    const recovery = status.querySelector<HTMLButtonElement>(".agentic-notice--warning .spatial-relevance-permissions")!;
+    expect(status.hidden).toBe(true);
+    expect(status.querySelector(".agentic-notice")).toBeNull();
+    document.querySelector<HTMLButtonElement>('.related-read-status-button')!.click();
+    const details = document.querySelector<HTMLElement>('.related-read-status-details')!;
+    expect(details.textContent).toContain("Related-item indexing is unavailable");
+    const recovery = details.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")!;
     expect(recovery.textContent).toBe("Operational status");
     recovery.click();
     expect(onOpenOperationalStatus).toHaveBeenCalledTimes(1);
     expect(onOpenRelevancePermissions).not.toHaveBeenCalled();
-    const setup = status.querySelector<HTMLButtonElement>(".spatial-indexing-setup")!;
-    expect(setup.textContent).toBe("Review indexing");
-    expect(setup.dataset.variant).toBe("primary");
-    setup.click();
-    expect(onOpenIndexing).toHaveBeenCalledOnce();
+    expect(details.querySelector(".spatial-indexing-setup")).toBeNull();
+    expect(onOpenIndexing).not.toHaveBeenCalled();
     expect(onOpenRelevancePermissions).not.toHaveBeenCalled();
     expect(status.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(refreshSemanticNeighborhood).not.toHaveBeenCalled();
     setFreshness("refreshing");
-    expect(status.hidden).toBe(false);
+    expect(status.hidden).toBe(true);
     expect(recovery.hidden).toBe(false);
-    expect(setup.hidden).toBe(false);
+    expect(details.querySelector(".spatial-indexing-setup")).toBeNull();
     setProblem(undefined);
     expect(status.hidden).toBe(true);
     setFreshness("unavailable");
     setProblem("permission_needed");
     expect(recovery.textContent).toBe("Open permissions");
-    expect(setup.hidden).toBe(true);
+    expect(status.querySelector(".spatial-indexing-setup")).toBeNull();
     recovery.click();
     expect(onOpenRelevancePermissions).toHaveBeenCalledWith("query");
     expect(onOpenOperationalStatus).toHaveBeenCalledTimes(1);

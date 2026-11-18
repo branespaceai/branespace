@@ -867,6 +867,8 @@ class OracleAuthorizationWriterReplayTests(unittest.TestCase):
 
     @contextmanager
     def current_phase(self):
+        from types import SimpleNamespace
+
         from branespace.data_layer.transactions.phase import StorageObservationPhase
 
         # This isolates the native witness bridge. Acquisition/admission and
@@ -875,14 +877,17 @@ class OracleAuthorizationWriterReplayTests(unittest.TestCase):
             self.transactions.require_active(self.scope)
             return True
 
+        session = SimpleNamespace(_connection=self.database, transactions=self.transactions)
         phase = StorageObservationPhase(
-            session=self.store,
+            session=session,
             scope=self.scope,
             observation=object(),
             observe=self.transactions._callback_witness,
             active=active,
         )
         self.transactions._storage_phase = phase
+        self.assertIs(phase.session.transactions, self.transactions)
+        self.assertIs(phase.session._connection, self.database)
         try:
             yield phase
         finally:

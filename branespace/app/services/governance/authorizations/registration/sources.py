@@ -61,6 +61,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
     consumer_binding_digest,
+    registration_selection_slot,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
@@ -431,25 +432,41 @@ def resolve_oauth_source_registration(
         _current_inputs=_current_inputs,
         _observed_history=_observed_history,
     )
+    registration, _ = read_oauth_source_registration(
+        origin=origin, database=database, storage_session=storage_session,
+        roots=plugin_source_roots, callback_uri=callback_uri,
+        observation=_source_observation, _current_inputs=_current_inputs,
+    )
+    return origin, registration
+
+
+def read_oauth_source_registration(
+    *, origin, database, storage_session, roots, callback_uri,
+    observation=None, _current_inputs=None, selections=None,
+):
+    """Acquire current registration and optional selection in one native cut.
+
+    Both records still pass their original ancestry and consumer validators.
+    A provider without the optional pair reader uses its ordinary getters.
+    """
     if type(origin.source) in (ResolvedRemoteToolSource, ResolvedOAuthTypedSource):
-        return origin, _plugin_registration(
+        return _plugin_registration(
             database=database,
             storage_session=storage_session,
-            roots=plugin_source_roots,
+            roots=roots,
             origin=origin,
             callback_uri=callback_uri,
-            observation=_source_observation,
+            observation=observation,
             _current_inputs=_current_inputs,
+            selections=selections,
         )
+    source_id, revision = origin.source.source_brane_id, origin.source.revision
     slot = value_digest(
         "connection.authorization.oauth.client_registration.slot.v1",
         {"origin_class": "local_operator", "remote_source_brane_id": source_id},
     )
-    registration = (
-        _registration_store(database, storage_session).get_current(slot)
-        if _current_inputs is None
-        else _current_inputs.registration
-    )
+    registration, selection = _current_registration_pair(slot, origin=origin, database=database,
+        storage_session=storage_session, inputs=_current_inputs, selections=selections)
     if registration is None:
         raise OAuthSourceRegistrationRequired
     if (
@@ -497,7 +514,23 @@ def resolve_oauth_source_registration(
         frozenset() if requirement is None else frozenset((requirement,))
     ) or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint):
         raise OAuthSourceUnavailable
-    return origin, registration
+    return registration, selection
+
+
+def _current_registration_pair(slot, *, origin, database, storage_session, inputs, selections):
+    if inputs is not None:
+        return inputs.registration, inputs.selection
+    registrations = _registration_store(database, storage_session)
+    if selections is None:
+        return registrations.get_current(slot), None
+    selection_slot = registration_selection_slot({
+        "consumer_class": origin.consumer_class, "connection_id": origin.connection_id,
+        "consumer_binding": origin.consumer_binding, **origin.source_metadata,
+    })
+    paired = getattr(selections, "get_current_with_registration", None)
+    if paired is not None:
+        return paired(registration_slot_digest=slot, selection_slot_digest=selection_slot)
+    return registrations.get_current(slot), selections.get_current(selection_slot)
 
 
 def _registration_manifest(
@@ -525,6 +558,7 @@ def _plugin_registration(
     observation=None,
     storage_session,
     _current_inputs=None,
+    selections=None,
 ):
     source = origin.source
     manifest = _registration_manifest(
@@ -559,11 +593,8 @@ def _plugin_registration(
         raise OAuthSourceUnavailable
     # The source commits only inert declaration provenance, never the derived catalog record.
     slot = plugin_registration_slot(manifest, declaration)
-    registration = (
-        _registration_store(database, storage_session).get_current(slot)
-        if _current_inputs is None
-        else _current_inputs.registration
-    )
+    registration, selection = _current_registration_pair(slot, origin=origin, database=database,
+        storage_session=storage_session, inputs=_current_inputs, selections=selections)
     if (
         type(registration) is not OAuthClientRegistration
         or registration.payload["slot_digest"] != slot
@@ -579,7 +610,7 @@ def _plugin_registration(
         or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint)
     ):
         raise OAuthSourceUnavailable
-    return registration
+    return registration, selection
 
 
 def _registration_store(database, storage_session):

@@ -18,6 +18,12 @@ def before_append_parts(invocation_id, binding_digest, *, bind, dialect):
     """Join the next append's raw projection state to its fixed writer acquisition."""
     binding = (bind("projection_binding") if binding_digest is not None
                else "(SELECT binding_digest FROM resource_input_roots)")
+    binding_joins = (
+        ("LEFT JOIN resource_input_roots projection_binding_roots "
+         "ON k.record_role='projection_state'",)
+        if dialect == "oracle" and binding_digest is None else ()
+    )
+    binding_match = "projection_binding_roots.binding_digest" if binding_joins else binding
     tail = _bound(
         "SELECT id,sequence FROM events WHERE oauth_use_present=1 ORDER BY sequence DESC",
         1, dialect,
@@ -51,8 +57,9 @@ def before_append_parts(invocation_id, binding_digest, *, bind, dialect):
             "LEFT JOIN projection_first pf ON k.record_role='projection_state'",
             "LEFT JOIN " + CURRENT + " pc ON k.record_role='projection_state' AND "
             "pc.resource_kind='capability' AND pc.resource_id=" + bind("projection_invocation"),
+            *binding_joins,
             "LEFT JOIN " + BINDINGS + " pb ON k.record_role='projection_state' "
-            "AND pb.binding_digest=" + binding,
+            "AND pb.binding_digest=" + binding_match,
         ),
         {"projection_invocation": invocation_id}
         | ({} if binding_digest is None else {"projection_binding": binding_digest}),
@@ -143,6 +150,10 @@ def resource_projection_inputs(access, event):
         *("c." + key + " AS current_" + key for key in CURRENT_COLUMNS),
         *("b." + key + " AS binding_" + key for key in BINDING_COLUMNS),
     )
+    binding_join, binding_match = "", "(SELECT binding_digest FROM append_binding)"
+    if dialect == "oracle":
+        binding_join = " LEFT JOIN append_binding binding_roots ON k.record_role='state'"
+        binding_match = "binding_roots.binding_digest"
     sql = (
         "WITH append_lineage AS (" + lineage + "),append_binding AS ("
         "SELECT oauth_use_binding AS binding_digest FROM append_lineage WHERE sequence="
@@ -155,9 +166,10 @@ def resource_projection_inputs(access, event):
         " LEFT JOIN " + GLOBAL + " g ON k.record_role='state' AND g.singleton=1"
         " LEFT JOIN " + CURRENT + " c ON k.record_role='state' AND c.resource_kind="
         + bind("append_kind") + " AND c.resource_id=" + bind("append_identity")
+        + binding_join
         + " LEFT JOIN " + BINDINGS + " b ON k.record_role='state' AND b.binding_digest="
-        "(SELECT binding_digest FROM append_binding)"
-        " LEFT JOIN append_first f ON k.record_role='state'"
+        + binding_match
+        + " LEFT JOIN append_first f ON k.record_role='state'"
         " LEFT JOIN events e ON k.record_role='event' AND e.id=k.record_key"
     )
     rows = access.read(sql, dict(append_kind=kind, append_identity=identity), MAX_RESOURCE_EVENTS + 5)

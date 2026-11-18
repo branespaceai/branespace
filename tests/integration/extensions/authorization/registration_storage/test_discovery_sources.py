@@ -1,6 +1,7 @@
 """Mounted discovery input joins share the selected source and client history."""
 
 import os
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -8,7 +9,10 @@ from dataclasses import replace
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
 )
@@ -97,6 +101,36 @@ class DiscoverySourceContract(SelectionFixture):
     def test_available_registration_never_becomes_an_implicit_selection(self):
         with self.assertRaises(OAuthDiscoverySourceUnavailable):
             self.inputs()
+
+    def test_source_join_reads_only_its_exact_candidate_activation_set(self):
+        selected = self.select()
+        with self.reopen().session(readonly=True) as session:
+            code = type(session.lifecycle).current_activation_facts.__code__
+        expected = tuple(sorted({candidate.plugin_id for candidate in
+            discover_activation_manifest_candidates(discover_source_plugins(self.roots))}))
+        selectors = []
+
+        def observe(frame, event, _):
+            if event == "call" and frame.f_code is code and frame.f_back.f_code.co_name == "_observe_oauth_sources":
+                selectors.append(frame.f_locals["plugin_ids"])
+
+        self.assertIsNone(sys.getprofile())
+        sys.setprofile(observe)
+        try:
+            self.assertEqual(self.inputs().selection, selected)
+        finally:
+            sys.setprofile(None)
+        self.assertEqual(selectors, [expected])
+        self.assertGreater(len(expected), 0)
+
+    def test_optional_current_pair_reader_has_ordinary_provider_fallback(self):
+        selection = self.select()
+        with self.reopen().session(readonly=True) as session:
+            store_type = type(session.registration_selection_store(require_choice_current=self.deny_admission))
+        with patch.object(store_type, "get_current_with_registration", None):
+            inputs = self.inputs()
+        self.assertEqual(inputs.selection, selection)
+        self.assertEqual(inputs.registration.payload["registration_id"], selection.payload["registration_id"])
 
     def test_one_source_observation_accepts_iterable_roots_without_second_consumption(self):
         expected = self.select()

@@ -65,6 +65,8 @@ class SQLServerPendingInputContractTests(PersonalPendingContract, SelectedSQLSer
 class SQLServerCatalogJournalContractTests(
     SelectedCatalogJournalContract, SelectedSQLServerFixture
 ):
+    expected_commit_cleanup_error = "SQL Server storage cleanup is unconfirmed."
+
     @staticmethod
     def commit_fixture(storage):
         from branespace.data_layer.sqlserver.database.statements import execute

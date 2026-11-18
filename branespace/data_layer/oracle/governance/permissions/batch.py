@@ -98,16 +98,22 @@ def candidate_definition(filters, status, types, *, bind=_bind):
         f"{alias}.{name} AS {alias}_{name}" for alias in ("e", "g") for name in _EVENT_FIELDS
     ]
     columns += [f"{_field(name, 'e.')} AS key_{name}" for name in KEYS]
-    ctes = query + ")"
+    # Move the same MAX predecessor lookup out of an outer-join condition.
+    # Oracle rejects that condition when this owner is nested in a resource
+    # rowset. Full NULL-aware keys and all equal-sequence event rows remain.
+    ctes = (
+        query + "), prior_grant_sequences AS (SELECT e.id AS latest_id, "
+        "MAX(grant_event.sequence) AS grant_sequence FROM latest_events e "
+        f"JOIN events grant_event ON grant_event.event_type={bind('granted')} AND "
+        + _same_events("grant_event.", "e.")
+        + f" WHERE e.event_type={bind('revoked')} GROUP BY e.id)"
+    )
     joins = (
         " FROM candidate_ids c LEFT JOIN events e ON e.id=c.latest_id "
         "LEFT JOIN permission_grants p ON (c.candidate_kind=0 AND p.coordinate_key=c.projection_key) "
         "OR (c.candidate_kind=1 AND " + _projection_event("p.", "e.") + ") "
-        f"LEFT JOIN events g ON e.event_type={bind('revoked')} AND "
-        "g.sequence=(SELECT MAX(grant_event.sequence) FROM events grant_event "
-        f"WHERE grant_event.event_type={bind('granted')} AND "
-        + _same_events("grant_event.", "e.")
-        + ")"
+        "LEFT JOIN prior_grant_sequences prior_grant ON prior_grant.latest_id=e.id "
+        "LEFT JOIN events g ON g.sequence=prior_grant.grant_sequence"
     )
     return ctes, tuple(columns), joins, parameters
 

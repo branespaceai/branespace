@@ -209,7 +209,12 @@ class LogicalResourceReadOwner:
                 request.connection_type_id)
         ):
             raise TransactionScopeError("Resource command changed its sealed operation.")
-        self.discard_retained_facts()
+        # Retire issued observations before the writer. Only detached ceremony
+        # provenance survives a confirmed fixed resource-ledger command; the
+        # next read proves its dependency and reacquires every direct authority.
+        self._serial += 1
+        self._reader._pending = None
+        self._reader._decoder.clear()
         self._busy = True
         try:
             dialect = self._reader._reader._components.dialect
@@ -235,10 +240,14 @@ class LogicalResourceReadOwner:
         except TransactionOutcomeUnknownError:
             self.close()
             raise
+        except BaseException:
+            if self._reader is not None:
+                self._reader.discard()
+            raise
         finally:
-            # A confirmed abort retires the native writer but preserves sealed
-            # selectors for independent inspection and existing failure recovery.
-            # No raw backing survives execute(), and no command is retried here.
+            # Failed writers retire every retained fact. Successful fixed
+            # commands retain provenance only, never the old issued authority.
+            # No command is retried here.
             self._busy = False
 
     def discard_retained_facts(self):
@@ -246,8 +255,7 @@ class LogicalResourceReadOwner:
         self._serial += 1
         if self._reader is not None:
             # Sealed operation/history/selector coordinates remain unchanged.
-            self._reader._retained = self._reader._pending = None
-            self._reader._decoder.clear()
+            self._reader.discard()
 
 
 def _read(owner, reader, request):

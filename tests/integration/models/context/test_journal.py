@@ -99,6 +99,21 @@ class ContextJournalTests(unittest.TestCase):
     def test_begin_rejects_caller_values_before_native_entry(self):
         context_begin.caller_values_precede_native_entry(self)
 
+    def test_progress_set_keeps_foreign_status_rejection(self):
+        context_progress.fixed_set_keeps_foreign_status_rejection(self)
+
+    def test_progress_set_overflow_keeps_unbounded_status_validation(self):
+        context_progress.fixed_set_overflow_keeps_unbounded_status_validation(self)
+
+    def test_progress_set_has_one_read_for_ownership_and_status(self):
+        context_progress.fixed_set_statement_budget(self)
+
+    def test_progress_set_rejects_competing_context_relation(self):
+        context_progress.fixed_set_rejects_changed_relation(self)
+
+    def test_progress_set_preserves_supplied_ownership_reader(self):
+        context_progress.fixed_set_supplied_ownership_reader_is_not_bypassed(self)
+
     def test_progress_preserves_original_history_pin(self):
         context_progress.history_pin_is_not_rebased(self)
 

@@ -7,7 +7,7 @@ Profile/source/connection preparation while holding its write lock.
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.preparation.initial import (
@@ -16,6 +16,7 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
 )
 from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
     _consumption_provider,
+    initial_prompt_observations,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _capture_sequential_run_consumption_authority_snapshot,
@@ -64,7 +65,10 @@ def _capture(prepared):
         return _capture_separately(prepared)
     profile, readiness = prepared.profile, []
     history = profile.agent.generation._publication_metadata.history
-    with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
+    observed = initial_prompt_observations(profile, prepared.conversation_source)
+    with (closing(RunStorage(provider, history)) as storage,
+          nullcontext() if observed is None else storage.observe_prompt(observed),
+          storage.read("initial.authority") as phase):
         profile._require_captured_binding(
             prepared.binding, computer=prepared.computer, memory=prepared.memory,
             storage_session=phase.session,
@@ -120,7 +124,10 @@ def _capture_separately(prepared):
         # These may be supplied readers. Finish their own admission/cleanup
         # before the fixed Core snapshot; no callback borrows its SQL lifetime.
         participants = _participants(prepared)
-        with closing(RunStorage(provider, history)) as storage, storage.read("initial.authority") as phase:
+        observed = initial_prompt_observations(prepared.profile, prepared.conversation_source)
+        with (closing(RunStorage(provider, history)) as storage,
+              nullcontext() if observed is None else storage.observe_prompt(observed),
+              storage.read("initial.authority") as phase):
             captured = _capture_facts(
                 prepared, authority, provider, phase,
                 participant_activations=participants,

@@ -675,14 +675,16 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
     if type(admissions) is not tuple:
         raise _pin_unavailable()
     publications = list(fence.admission_lease._runtime_publications())
+    read_settings = False
     for admission in admissions:
-        _require_memory_profile_lane_matches_sealed_selection(admission)
+        participant = _require_memory_profile_lane_matches_sealed_selection(admission)
+        read_settings |= participant.selection.dependency.desired_embedding_settings_revision is not None
         published = admission.provider_currentness._published
         publications.append(None if published is None else published[0])
         publications.extend(seal._route._publication for seal in admission.embedding_currentness)
-    # This sweep invokes no provider: all lanes and their model routes consume
-    # one fresh committed observation. Nothing survives into a later callback.
-    with fence.host_read(publications) as (session, observation):
+    # Runtime-only lanes share the explicit host cut. Desired settings retain
+    # their admitted database read; neither grants a later provider callback.
+    with fence.host_read(publications, read_settings=read_settings) as (session, observation):
         _validate_memory_profile_admitted_lanes(
             fence=fence, admissions=admissions, runtime_observation=observation, storage_session=session,
         )

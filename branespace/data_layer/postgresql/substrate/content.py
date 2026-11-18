@@ -2,6 +2,9 @@
 
 from threading import get_ident
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
@@ -218,3 +221,6 @@ class PostgreSQLStructuredContentStore:
 _SCALAR_READ = PostgreSQLStructuredContentStore.read
 
 _BATCH_READ = PostgreSQLStructuredContentStore.read_batch
+
+
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())

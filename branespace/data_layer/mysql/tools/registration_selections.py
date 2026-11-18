@@ -5,6 +5,20 @@ from __future__ import annotations
 from contextlib import closing, contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.authorization_journal.source.current_slot import (
+    read_current_slot,
+    read_current_slot_pair,
+)
+from branespace.data_layer.authorization_journal.source.provenance import (
+    provenance_dependencies,
+    provenance_readers_match,
+    read_provenance,
+)
+from branespace.data_layer.authorization_journal.source.selection_history import (
+    parent_facts,
+    publications,
+    require_parent_facts,
+)
 from branespace.data_layer.mysql.database.records import project
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -20,6 +34,7 @@ from branespace.data_layer.mysql.tools.registrations import MySQLAuthorizationRe
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
+    native_readers_match,
     read_graph_observation,
 )
 from branespace.kernel.domain.external_authorizations.registrations import (
@@ -28,19 +43,7 @@ from branespace.kernel.domain.external_authorizations.registrations import (
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_DELETED_EVENT_TYPE,
-    CONNECTION_DISABLED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
     connection_binding_digest,
-    parse_connection_created_payload,
-    parse_connection_updated_payload,
-)
-from branespace.kernel.domain.tools.remote.sources import (
-    REMOTE_SOURCE_EVENT_SOURCE,
-    REMOTE_SOURCE_EVENTS,
-    replay_remote_source_event,
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionConflict as RegistrationSelectionConflict,
@@ -55,10 +58,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
-    REGISTRATION_EVENTS,
-    REGISTRATION_PUBLISHED_EVENT,
-)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
@@ -66,7 +65,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     replay_selection_event,
     selection_event,
     selection_head,
-    selection_source_at_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
@@ -109,11 +107,45 @@ class MySQLAuthorizationRegistrationSelectionStore:
             slot, records = self._checked_slot(slot_digest)
             return None if slot.current is None else records[slot.current.registration_id][0]
 
+    def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
+        owners = (self, self._events, self._branes, self._relations, self._registrations,
+                  self._registrations._events, self._registrations._branes, self._registrations._relations)
+        if (type(registration_slot_digest) is not str or type(selection_slot_digest) is not str
+                or not provenance_readers_match(_PROVENANCE_READERS)
+                or not native_readers_match(owners, _GRAPH_READERS, self._connection)
+                or any(getattr(owner, "_transactions", None) is not None
+                       and owner._transactions is not self._transactions for owner in owners)):
+            return (self._registrations.get_current(registration_slot_digest),
+                    self.get_current(selection_slot_digest))
+        with self._snapshot():
+            return read_graph_observation(
+                self, ("current_pair", registration_slot_digest, selection_slot_digest),
+                lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
+                participant=None, implementations=_GRAPH_READERS,
+                additional_readers=owners[4:],
+            )
+
+    def _read_current_pair(self, registration_slot_digest, selection_slot_digest):
+        registration, selection = read_current_slot_pair(
+            self, registration_slot_digest, selection_slot_digest, dialect="mysql", event=_event,
+        )
+        slot, records, _ = self._registrations._read_checked_slot(
+            registration_slot_digest, _current=registration,
+        )
+        current_registration = None if slot.current is None else records[slot.current.registration_id][0]
+        slot, records = self._read_checked_slot(selection_slot_digest, _current=selection)
+        current_selection = None if slot.current is None else records[slot.current.registration_id][0]
+        return current_registration, current_selection
+
     def get_selection(self, selection_id):
+        verified = self._validated_record(selection_id)
+        return None if verified is None else verified[0]
+
+    def _validated_record(self, selection_id):
         identity(selection_id)
-        return read_graph_observation(
+        return read_provenance(
             self, ("selection", selection_id), lambda: self._read_selection(selection_id),
-            participant=None, implementations=_GRAPH_READERS,
+            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
             additional_readers=(self._registrations, self._registrations._events,
                                 self._registrations._branes, self._registrations._relations),
         )
@@ -131,7 +163,7 @@ class MySQLAuthorizationRegistrationSelectionStore:
                 self, {selection_id: (selection, event)}, "selection_id"
             )
             self._require_graph(selection, event, graph=graph)
-            return selection
+            return selection, event
 
     def audit(self, slot_digest):
         """Inspect complete canonical ancestry and graphs independently of bounded current reads."""
@@ -196,6 +228,8 @@ class MySQLAuthorizationRegistrationSelectionStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        if not provenance_readers_match(_PROVENANCE_READERS):
+            return self._read_checked_slot(slot_digest)
         return read_graph_observation(
             self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
             participant=None, implementations=_GRAPH_READERS,
@@ -231,7 +265,6 @@ class MySQLAuthorizationRegistrationSelectionStore:
                     "_heads",
                     "_read_checked_slot",
                     "_require_pointer",
-                    "_source_at_publication",
                 )
             )
             and all(
@@ -251,8 +284,10 @@ class MySQLAuthorizationRegistrationSelectionStore:
             )
         return self._read_checked_slot(slot_digest)
 
-    def _read_checked_slot(self, slot_digest):
-        heads = self._heads(slot_digest)
+    def _read_checked_slot(self, slot_digest, *, _current=None):
+        heads, row = _current if _current is not None else read_current_slot(
+            self, slot_digest, kind="selection", dialect="mysql", event=_event,
+        )
         last = heads[0] if heads else None
         records = {}
         slot = ExternalRegistrationSlot(slot_digest)
@@ -277,14 +312,14 @@ class MySQLAuthorizationRegistrationSelectionStore:
                 raise RegistrationSelectionUnavailable
             if selection is not None:
                 selected_id = selection.payload["selection_id"]
-                if self._publication(selected_id) != last:
+                if self._validated_record(selected_id) != (selection, last):
                     raise RegistrationSelectionUnavailable
-                self._require_historical_parents(selection, last)
                 records[selected_id] = (selection, last)
-        self._require_pointer(slot, last)
-        graph = read_registration_graph(self, records, "selection_id") if records else None
-        for selection, event in records.values():
-            self._require_graph(selection, event, graph=graph)
+        if (last is None and row is not None) or (
+            last is not None
+            and (row is None or tuple(row.values()) != self._pointer(slot, last.id))
+        ):
+            raise RegistrationSelectionUnavailable
         return slot, records
 
     def _heads(self, slot_digest):
@@ -324,7 +359,6 @@ class MySQLAuthorizationRegistrationSelectionStore:
     def _lineage(self, slot_digest):
         # All selections in this coherent replay share each registration slot.
         # Read and validate that history once, rather than once per selection.
-        registrations = {}
         current, records = (ExternalRegistrationSlot(slot_digest), {})
         rows = iter_rows(
             self._connection,
@@ -348,11 +382,28 @@ class MySQLAuthorizationRegistrationSelectionStore:
                 current, selection = replay_selection_event(current, event.event_type, payload)
                 if selection is not None:
                     selected_id = selection.payload["selection_id"]
-                    if selected_id in records or self._publication(selected_id) != event:
+                    if selected_id in records:
                         raise RegistrationSelectionUnavailable
-                    self._require_historical_parents(selection, event, registrations=registrations)
                     records[selected_id] = (selection, event)
+        published = self._publications(records)
+        if any(published[identity] != fact for identity, (_, fact) in records.items()):
+            raise RegistrationSelectionUnavailable
+        registrations = self._registrations._historical_records(
+            {record.payload["registration_id"] for record, _ in records.values()}
+        )
+        for record, _ in records.values():
+            self._registration(record, registrations=registrations)
+        parents = parent_facts(
+            self, records, registrations, dialect="mysql", event=_event, audit=True,
+        )
+        for record, fact in records.values():
+            self._require_historical_parents(record, fact, registrations=registrations, parents=parents)
         return (current, records)
+
+    def _publications(self, identities):
+        if type(self)._publication is not _PUBLICATION_READER or "_publication" in vars(self):
+            return {identity: self._publication(identity) for identity in identities}
+        return publications(self, identities, kind="selection", dialect="mysql", event=_event)
 
     def _publication(self, selection_id):
         rows = native_rows(
@@ -378,14 +429,7 @@ class MySQLAuthorizationRegistrationSelectionStore:
         if registrations is None:
             registration = self._registrations.get_registration(value["registration_id"])
         else:
-            publication = self._registrations._publication(value["registration_id"])
-            if publication is None:
-                raise RegistrationSelectionUnavailable
-            slot = publication.payload["slot_digest"]
-            if slot not in registrations:
-                registrations[slot] = self._registrations._audit_slot(slot)[1]
-            saved = registrations[slot].get(value["registration_id"])
-            registration = None if saved is None else saved[0]
+            registration = registrations.get(value["registration_id"])
         if (
             registration is None
             or registration.digest != value["registration_record_digest"]
@@ -423,138 +467,15 @@ class MySQLAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event, *, registrations=None):
+    def _require_historical_parents(self, selection, event, *, registrations=None, parents=None):
         registration = self._registration(selection, registrations=registrations)
-        value = selection.payload
-        row = native_row(
-            self._connection,
-            ("SELECT sequence, event_type FROM events WHERE oauth_registration_id = %(1)s"),
-            (value["registration_id"],),
-        )
-        if (
-            row is None
-            or row["event_type"] != REGISTRATION_PUBLISHED_EVENT
-            or row["sequence"] >= event.sequence
-        ):
-            raise RegistrationSelectionUnavailable
-        row = native_row(
-            self._connection,
-            (
-                "SELECT event_type, payload_json FROM events WHERE event_type IN (%(1)s, %(2)s) AND "
-                "sequence < %(3)s AND oauth_slot_digest = %(4)s ORDER BY sequence DESC LIMIT 1"
-            ),
-            (*REGISTRATION_EVENTS, event.sequence, registration.payload["slot_digest"]),
-        )
-        if (
-            row is None
-            or row["event_type"] != REGISTRATION_PUBLISHED_EVENT
-            or parse_protocol_json(row["payload_json"].encode("utf-8"), maximum_bytes=65536)[
-                "registration_id"
-            ]
-            != value["registration_id"]
-        ):
-            raise RegistrationSelectionUnavailable
-        row = native_row(
-            self._connection,
-            "SELECT * FROM events WHERE sequence = %(1)s",
-            (value["connection_revision"],),
-        )
-        if row is None:
-            raise RegistrationSelectionUnavailable
-        parent = _event(row)
-        last_connection = native_row(
-            self._connection,
-            (
-                "SELECT sequence FROM events WHERE source = %(1)s AND event_type IN (%(2)s, %(3)s, %(4)s, "
-                "%(5)s) AND sequence < %(6)s AND oauth_connection_id = %(7)s ORDER BY sequence DESC LIMIT "
-                "1"
-            ),
-            (
-                CONNECTION_EVENT_SOURCE,
-                CONNECTION_CREATED_EVENT_TYPE,
-                CONNECTION_UPDATED_EVENT_TYPE,
-                CONNECTION_DISABLED_EVENT_TYPE,
-                CONNECTION_DELETED_EVENT_TYPE,
-                event.sequence,
-                value["connection_id"],
-            ),
-        )
-        if last_connection is None or last_connection["sequence"] != parent.sequence:
-            raise RegistrationSelectionUnavailable
-        parser = {
-            CONNECTION_CREATED_EVENT_TYPE: parse_connection_created_payload,
-            CONNECTION_UPDATED_EVENT_TYPE: parse_connection_updated_payload,
-        }.get(parent.event_type)
-        if (
-            parent.source != CONNECTION_EVENT_SOURCE
-            or parent.sequence >= event.sequence
-            or parser is None
-        ):
-            raise RegistrationSelectionUnavailable
-        connection = parser(parent.payload)
-        if any(
-            (
-                connection[key] != value[field]
-                for key, field in (
-                    ("connection_id", "connection_id"),
-                    ("connection_type_id", "connection_type_id"),
-                    ("connection_type_digest", "connection_type_declaration_digest"),
-                )
+        if parents is None:
+            parents = parent_facts(
+                self, {selection.payload["selection_id"]: (selection, event)},
+                {selection.payload["registration_id"]: registration},
+                dialect="mysql", event=_event, audit=registrations is not None,
             )
-        ):
-            raise RegistrationSelectionUnavailable
-        if value["consumer_class"] == "remote_mcp":
-            binding = value["consumer_binding"]["remote_source_binding"]
-            if binding["origin_class"] == "custom_brane":
-                source = self._source_at_publication(
-                    event, binding, audit=registrations is not None
-                )
-                origin = registration.payload["origin"]
-                if (
-                    source is None
-                    or source.state != "active"
-                    or source.binding.payload != binding
-                    or (source.connection_id != value["connection_id"])
-                    or any(
-                        (
-                            origin[key] != binding[field]
-                            for key, field in (
-                                ("remote_source_brane_id", "source_brane_id"),
-                                ("source_revision", "source_revision"),
-                                ("source_content_digest", "source_content_digest"),
-                                ("source_relation_digest", "source_relation_digest"),
-                            )
-                        )
-                    )
-                    or (origin["origin_class"] != "local_operator")
-                ):
-                    raise RegistrationSelectionUnavailable
-
-    def _source_at_publication(self, event, binding, *, audit):
-        statement = (
-            "SELECT * FROM events WHERE event_type IN (%(1)s, %(2)s, %(3)s, %(4)s) "
-            "AND sequence < %(5)s AND remote_source_id = %(6)s ORDER BY sequence"
-        )
-        parameters = (*REMOTE_SOURCE_EVENTS, event.sequence, binding["source_brane_id"])
-        if not audit:
-            row = native_row(self._connection, statement + " DESC LIMIT 1", parameters)
-            if row is None:
-                raise RegistrationSelectionUnavailable
-            fact = _event(row)
-            if (fact.source, fact.actor_id) != (REMOTE_SOURCE_EVENT_SOURCE, "local.node.operator"):
-                raise RegistrationSelectionUnavailable
-            return selection_source_at_event(fact.event_type, fact.payload)
-        source = None
-        with closing(iter_rows(self._connection, statement, parameters)) as rows:
-            for row in rows:
-                fact = _event(row)
-                if (fact.source, fact.actor_id) != (
-                    REMOTE_SOURCE_EVENT_SOURCE,
-                    "local.node.operator",
-                ):
-                    raise RegistrationSelectionUnavailable
-                source = replay_remote_source_event(source, fact.event_type, fact.payload)
-        return source
+        require_parent_facts(selection, event, registration, parents[selection.payload["selection_id"]])
 
     @staticmethod
     def _relation(selection):
@@ -689,7 +610,12 @@ class MySQLAuthorizationRegistrationSelectionStore:
             yield
 
 
+_PUBLICATION_READER = MySQLAuthorizationRegistrationSelectionStore._publication
+
+
 _GRAPH_READERS = graph_reader_implementations(
     MySQLAuthorizationRegistrationSelectionStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
     MySQLAuthorizationRegistrationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
 )
+
+_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

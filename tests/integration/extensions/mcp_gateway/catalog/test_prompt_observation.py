@@ -14,6 +14,11 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from tests.integration.extensions.authorization.catalog import (
     test_saved_catalog_read as oauth_fixture,
 )
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+from tests.integration.extensions.catalogs.test_selected_client_selections import graph_acquisitions
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 from . import test_catalog_caller_runtime as fixture
 
@@ -147,8 +152,83 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
               self.assertRaises(RuntimeError)):
             self.read()
 
+    def check_options(self):
+        self.f.catalog._authority._options._revalidate_selection(
+            self.selection, self.f.catalog._mounted.loading_result,
+            _prompt_observations=self.observed,
+        )
+
+    def test_option_revalidation_binds_owner_before_source_acquisition(self):
+        self.warm()
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        with meter.enabled(), meter.measure("options"):
+            self.check_options()
+            self.check_options()
+        self.assertEqual(graph_acquisitions(meter, "options", "/remote_sources.py:", "_read_current"), 0)
+        self.assertEqual(graph_acquisitions(meter, "options", "/source/remote_current.py:", "_fresh_head"), 2)
+
+    def corrupt_source_before_option_revalidation(self, *, external):
+        self.warm()
+        self.check_options()
+        identity = self.selection.source_binding.payload["source_id"]
+        with self.f.catalog._provider.session(readonly=True) as storage, storage.read_snapshot():
+            source = storage.remote_sources.get(identity)
+        sql = "DELETE FROM relation_participants WHERE relation_id=?"
+        values = (source.relation_id,)
+        if external:
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+                "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+                str(database_path(self.f.home)), sql, json.dumps(values)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            with self.f.catalog._provider.session() as storage, storage.transaction():
+                storage._connection.execute(sql, values).close()
+        with self.assertRaises(RuntimeError):
+            self.check_options()
+
+    def test_local_source_graph_change_refuses_next_option_revalidation(self):
+        self.corrupt_source_before_option_revalidation(external=False)
+
+    def test_foreign_source_graph_change_refuses_next_option_revalidation(self):
+        self.corrupt_source_before_option_revalidation(external=True)
+
     def test_local_oauth_binding_change_refuses_after_private_preparation(self):
         self.corrupt(external=False)
+
+    def test_equivalent_catalog_owners_share_only_canonical_acquisition(self):
+        from branespace.app.services.governance.connections.catalog.authority import (
+            RemoteCatalogAuthority,
+        )
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogDiscovery,
+        )
+
+        self.warm()
+        authority = RemoteCatalogAuthority(home=self.f.home, plugin_source_roots=self.f.roots,
+            mounted_runtime=self.f.catalog._mounted, storage_provider=self.f.catalog._provider)
+        other = RemoteCatalogDiscovery(authority=authority, vault=self.f.vault)
+        self.addCleanup(other.close)
+        self.addCleanup(authority.close)
+        acquire = PreparationObservations.read_in_session
+        builds = []
+
+        def counted(owner, session, key, read, **kwargs):
+            def build():
+                if key[0] == "catalog.facts":
+                    builds.append(True)
+                return read()
+            return acquire(owner, session, key, build, **kwargs)
+
+        with patch.object(PreparationObservations, "read_in_session", counted):
+            current = other._saved_binding_observation_at(self.revision, self.snapshot_id, maintenance=True,
+                _prompt_observations=self.observed)
+        self.assertEqual(current.selection, self.selection)
+        self.assertEqual(builds, [])
+        # The independent owner still builds and validates its runtime
+        # selection/participants; those are not the shared storage facts.
+        self.assertEqual(self.builds, 2)
 
     def test_other_process_oauth_binding_change_refuses_after_private_preparation(self):
         self.corrupt(external=True)

@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 from oracledb import Error
 
+from branespace.data_layer.agent_custody.graph_sets.observations import read_canonical_inventory
 from branespace.data_layer.oracle.computer.records import (
     _RUN_OPERATION_COLUMNS,
     _canonical_event_from_row,
@@ -18,6 +19,8 @@ from branespace.data_layer.oracle.database.event_queries import EXECUTION_LOOKUP
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
@@ -63,6 +66,7 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
+from . import records as _quarantine_records
 from .records import OracleComputerAdmissionReader
 
 
@@ -98,7 +102,12 @@ class OracleComputerQuarantineReader:
 
     def list_quarantining_physical_resource_lock_ids(self):
         with authority_snapshot(self._connection, self._transactions):
-            return self._read_locks()
+            return read_canonical_inventory(
+                self, ("computer_quarantine", self._page_size), self._read_locks,
+                participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+                dependencies=_QUARANTINE_PROGRAM,
+                additional_readers=(self._admission_records,),
+            )
 
     def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
         self, *, operation: SequentialRunComputerOperationRecord
@@ -635,3 +644,11 @@ class OracleComputerQuarantineReader:
             expected_actor_id=expected_actor_id,
             expected_source=COMPUTER_EXECUTION_EVENT_SOURCE,
         )
+
+
+_QUARANTINE_READERS = graph_reader_implementations(
+    OracleComputerQuarantineReader, OracleComputerAdmissionReader)
+_QUARANTINE_PROGRAM = (
+    capture_command_implementations(globals())
+    + capture_command_implementations(vars(_quarantine_records))
+)

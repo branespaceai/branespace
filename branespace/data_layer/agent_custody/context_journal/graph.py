@@ -3,6 +3,9 @@
 from contextlib import closing
 from importlib import import_module
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_BRANE
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -70,3 +73,6 @@ def project_operation(phase, command, operation_id, creation, relations, *, dial
         )) as cursor:
             if cursor.rowcount != 8:
                 raise TransactionScopeError("Context graph adjacency is incomplete.")
+
+
+_GRAPH_IMPLEMENTATIONS = capture_command_implementations(globals())

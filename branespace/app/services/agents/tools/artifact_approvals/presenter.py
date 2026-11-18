@@ -101,7 +101,7 @@ class ComputerArtifactApprovalPresenter:
                     if command is not None:
                         self._complete(command, "unavailable")
                     self._wake.failed()
-                    self._wake.wait(observed, self._review_deadline())
+                    self._wait_for_decision(observed)
                     continue
                 except ComputerArtifactApprovalOutcomeUnknown:
                     self._publish("outcome_unknown", review.approval.payload["approval_id"])
@@ -126,7 +126,7 @@ class ComputerArtifactApprovalPresenter:
                         if self._wake.version() == observed + 1:
                             observed += 1
                     published = True
-                self._wake.wait(observed, self._review_deadline())
+                self._wait_for_decision(observed)
         finally:
             with self._condition:
                 self._running = self._in_flight = False
@@ -143,6 +143,10 @@ class ComputerArtifactApprovalPresenter:
 
     def notify_cancellation(self):
         self._wake.signal("cancellation")
+
+    def _wait_for_decision(self, observed):
+        self._owner._storage._discard_prompt_observations()
+        self._wake.wait(observed, self._review_deadline())
 
     def _review_deadline(self):
         owner = self._owner

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import current_thread
 from time import monotonic_ns
 from uuid import UUID, uuid4, uuid5
@@ -118,8 +118,8 @@ def invoke_profile_route(
                 vault=vault,
                 scope=scope,
             )
-            context.require_current()
             try:
+                context.require_current()
                 raw = scope._run_while_active(
                     lambda: binding.route._handler_callable(request, context=context)
                 )
@@ -190,6 +190,26 @@ class _RoutingContext:
         self.owner = current_thread()
         self.active, self.used, self.failure = True, False, None
         self.phase = "preparing"
+        self._graph_observations = None
+        from branespace.app.services.agents.routing.context import RoutingContextOwner
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        source_owner = getattr(context_source, "context_owner", None)
+        publication = binding.runtime._publication_metadata
+        if (type(source_owner) is RoutingContextOwner and publication is not None
+                and source_owner.storage_provider is storage_provider
+                and publication.storage_provider is storage_provider):
+            observed = PreparationObservations(
+                provider=storage_provider, history=publication.history, require_local=self._live)
+            try:
+                self.context_source = replace(context_source, context_owner=replace(
+                    source_owner, prompt_observations=observed))
+            except BaseException:
+                observed.close()
+                raise
+            self._graph_observations = observed
 
     def _live(self):
         if not self.active or current_thread() is not self.owner:
@@ -394,6 +414,8 @@ class _RoutingContext:
         return None
 
     def close(self):
+        if self._graph_observations is not None:
+            self._graph_observations.close()
         self.active = False
         self.request = None
         self.context_source = None

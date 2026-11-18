@@ -35,6 +35,7 @@ from branespace.data_layer.oracle.relevance.projection_writes import (
 )
 from branespace.data_layer.oracle.relevance.source_settings import read_source_settings_at_job
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.relevance.commands import automatic_recovery as recovery
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
@@ -64,6 +65,12 @@ class OracleRelevanceHostProjectionCoordinationStore:
             self._connection, after_job_id=after_job_id, limit=limit
         )
 
+    def automatic_recovery_available(self, record):
+        return recovery.automatic_recovery_available(self, dialect="oracle", record=record)
+
+    def claim_automatic_recovery(self, *, scope, record):
+        return recovery.claim_automatic_recovery(self, dialect="oracle", scope=scope, record=record)
+
     def append_abandonment(
         self,
         *,
@@ -74,6 +81,7 @@ class OracleRelevanceHostProjectionCoordinationStore:
         request_digest,
         provider_receipt_digest,
         provider_runtime_artifact_digest,
+        automatic_recovery_claim_id=None,
     ):
         from .abandonments import append_abandonment
 
@@ -87,6 +95,7 @@ class OracleRelevanceHostProjectionCoordinationStore:
             request_digest=request_digest,
             provider_receipt_digest=provider_receipt_digest,
             provider_runtime_artifact_digest=provider_runtime_artifact_digest,
+            automatic_recovery_claim_id=automatic_recovery_claim_id,
         )
 
     def read_abandonment(self, record):

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from branespace.app.services.agents.routing.request import routing_request
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
@@ -18,6 +19,25 @@ class PersonalPendingInputAdmission:
     execution: object = field(repr=False, compare=False)
     record: PendingInput
     require_presenter: Callable[[object], object] = field(repr=False, compare=False)
+
+    def require_routing(self, execution, context, *, request, idempotency_key):
+        """Bind the queued command before reserving a router's disclosure."""
+        if (self.execution is not execution or self.record.session_id != request["session_id"]
+                or idempotency_key != "pending-input-" + self.record.input_id):
+            raise PendingInputConflict("Pending routing input differs from its owner.")
+        verified = self.require_presenter(context.session)
+        store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
+        record = store.require_claim(self.record)
+        command = store.command(record)
+        if command["family"] != "routing":
+            raise PendingInputConflict("Pending routing input has another command family.")
+        body = dict(command["submission"])
+        blocks = tuple(item["text"] for item in body.pop("goal"))
+        if (routing_request(session_id=record.session_id, text_blocks=blocks, **body) != request
+                or any(command["surface"].get(key) != verified.get(key)
+                       for key in ("authority_scope", "shell_origin"))):
+            raise PendingInputConflict("Pending routing input differs from captured intent.")
+        return store, record
 
     def require(
         self,

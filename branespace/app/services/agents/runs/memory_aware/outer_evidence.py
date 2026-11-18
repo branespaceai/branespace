@@ -110,7 +110,13 @@ def _prepared_outer_source(
             or prepared.source_plugin_ids != source_plugin_ids
         ):
             raise _unavailable()
-        if runtime_observation is None:
+        if runtime_observation is None and host_observations is not None:
+            with host_observations.host_runtime((prepared.publication,)) as observed:
+                observed.require_current(
+                    prepared.publication, runtime_snapshot=runtime,
+                    home=app_home, plugin_source_roots=source_roots,
+                )
+        elif runtime_observation is None:
             prepared.publication._require_current(
                 runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
             )

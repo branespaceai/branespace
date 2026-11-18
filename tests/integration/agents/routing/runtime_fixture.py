@@ -83,11 +83,9 @@ class RuntimeFixture:
             if storage_provider is None
             else ensure_home(self.directory / ".branespace")
         )
-        self.storage_provider = (
-            select_core_storage(self.home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        self._selected_storage = select_core_storage(self.home) if storage_provider is None else None
+        self.storage_provider = (self._selected_storage.conversation_storage()
+                                 if self._selected_storage is not None else storage_provider)
         self.root = self.directory / "plugins"
         self.root.mkdir()
         self.mounted = None
@@ -196,6 +194,8 @@ class RuntimeFixture:
             self.reviews.close()
         if self.mounted is not None:
             asyncio.run(self.mounted.stop())
+        if self._selected_storage is not None:
+            self._selected_storage.close()
         self.temporary.cleanup()
 
     def binding(self):

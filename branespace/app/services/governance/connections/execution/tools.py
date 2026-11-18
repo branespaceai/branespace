@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 from threading import Event, current_thread
 from typing import Any
 
@@ -38,6 +38,7 @@ from branespace.app.services.governance.connections.catalog.bindings import (
 from branespace.app.services.governance.connections.execution.credentials import (
     MCP_NORMALIZED_TOOL_RESPONSE_LIMIT,
     create_tool_bearer_custody,
+    release_prepared_bearer,
 )
 from branespace.app.services.governance.connections.network.policy import (
     CatalogNetworkPolicy,
@@ -112,15 +113,10 @@ class _InvokeContext:
         self._provider_open, self._bearer, self._raw_admission = True, None, None
         self._invocation_id = None
         self._provider_finished = self._cleanup_finished = self._settled = False
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
         admission = owner._admission
-        if admission._prompt_observations is not None:
+        if admission._prompt_observations is None:
             raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
-        self._observations = PreparationObservations(provider=admission._storage.provider,
-            history=admission._history, require_local=self._require_local)
-        admission._prompt_observations = self._observations
+        self._observations = admission._prompt_observations
 
     def _require_local(self, *, provider=False):
         # Affinity precedes locks. No joined callback thread can borrow this call.
@@ -177,6 +173,9 @@ class _InvokeContext:
         try:
             self._require_live(provider=True)
             if self._bearer is None:
+                prepared = release_prepared_bearer(self, requirement_name=requirement_name)
+                if prepared is not NotImplemented:
+                    return prepared
                 self._bearer = create_tool_bearer_custody(self)
             return self._bearer.release_static_bearer(requirement_name)
         except Exception:
@@ -186,6 +185,9 @@ class _InvokeContext:
         try:
             self._require_live(provider=True)
             if self._bearer is None:
+                prepared = release_prepared_bearer(self)
+                if prepared is not NotImplemented:
+                    return prepared
                 self._bearer = create_tool_bearer_custody(self)
             return self._bearer.release_oauth_access_token()
         except Exception:
@@ -228,9 +230,6 @@ class _InvokeContext:
         raise RemoteToolExecutionUnavailable("remote_tool_credential_unavailable")
 
     def _close(self):
-        self._observations.close()
-        if self._owner._admission._prompt_observations is self._observations:
-            self._owner._admission._prompt_observations = None
         self._open = self._provider_open = False
         if self._bearer is not None:
             self._bearer.close()
@@ -307,6 +306,7 @@ class RemoteFunctionToolExecutor:
         started = phase_started = diagnostic_monotonic()
         phase, provider_elapsed, provider_returned, reported = "preparation", 0.0, False, False
         response_code = None
+        observation_lifetime = ExitStack()
 
         def report(error=None):
             nonlocal reported
@@ -348,6 +348,7 @@ class RemoteFunctionToolExecutor:
             ):
                 raise RemoteToolExecutionUnavailable("remote_tool_proposal_substituted")
             prepared = self._admission._remote_tools[binding.digest]
+            observation_lifetime.enter_context(self._observe_invocation(prepared))
             value = binding.payload
             request = McpToolInvokeRequest(
                 {
@@ -394,7 +395,8 @@ class RemoteFunctionToolExecutor:
 
                     def prepare():
                         self._journal.revalidate(seal)
-                        item = prepared._binding_observation(admitted_run=True)
+                        item = prepared._binding_observation(admitted_run=True,
+                            _prompt_observations=self._admission._prompt_observations)
                         prepared._require_route_current()
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(
@@ -508,6 +510,10 @@ class RemoteFunctionToolExecutor:
                 return self._no_effect(seal, proposal, model_call, binding)
             finally:
                 if context is not None:
+                    if self._closed.is_set():
+                        # Unknown outcomes retire execution custody. Recovery
+                        # must acquire its own complete fresh closure evidence.
+                        observation_lifetime.close()
                     self._finish_credential_custody(context)
                 self._live = None
         except (ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable) as error:
@@ -531,7 +537,55 @@ class RemoteFunctionToolExecutor:
             report(error)
             raise
         finally:
-            self._busy = False
+            try:
+                observation_lifetime.close()
+            finally:
+                self._busy = False
+
+    @contextmanager
+    def _observe_invocation(self, prepared):
+        """One approved invocation, including settlement; never a person wait."""
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        admission = self._admission
+
+        def require_local():
+            if (current_thread() is not self._thread or not self._busy or self._closed.is_set()
+                    or prepared._catalog._closed.is_set() or prepared._catalog._authority._closed):
+                raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
+
+        observed = admission._prompt_observations
+        if observed is not None:
+            storage = admission._storage
+            if (type(observed) is not PreparationObservations or storage._prompt_observations is not observed
+                    or observed.provider is not storage.provider
+                    or observed.history != admission._history or observed.history != storage.history):
+                raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
+            require_local()
+            observed.require_open()
+            try:
+                yield
+            except BaseException:
+                observed.discard_prompt_facts()
+                raise
+            finally:
+                if self._closed.is_set():
+                    # The enclosing Run owns this lifetime. Unknown effect
+                    # cleanup gets fresh facts without retiring that owner.
+                    observed.discard_prompt_facts()
+            return
+
+        observed = PreparationObservations(provider=admission._storage.provider,
+            history=admission._history, require_local=require_local)
+        admission._prompt_observations = observed
+        try:
+            with admission._storage.observe_prompt(observed):
+                yield
+        finally:
+            observed.close()
+            admission._prompt_observations = None
 
     def _finish_credential_custody(self, context):
         # Cleanup cannot settle a remote effect or replace the original outcome.
@@ -591,8 +645,10 @@ class RemoteFunctionToolExecutor:
         )
 
         catalog = prepared._catalog
-        item = prepared._binding_observation(maintenance=True, admitted_run=True)
-        oauth = catalog._authority._oauth(item.selection, maintenance=True)
+        with self._admission._storage.read("remote_tool_refresh_readiness") as phase:
+            item = prepared._binding_observation(maintenance=True, admitted_run=True,
+                _storage_session=phase.session, _prompt_observations=self._admission._prompt_observations)
+            oauth = catalog._authority._oauth(item.selection, maintenance=True, storage_session=phase.session)
         if oauth.snapshot.lifecycle.state == "refreshing" or (
             oauth.metadata.payload["refresh_available"]
             and oauth.metadata.payload["expires_at_epoch_ms"] <= deadline + 60000
@@ -639,10 +695,12 @@ class RemoteFunctionToolExecutor:
             context._pin, deadline_ns=self._deadline(context._seal, context._cutoff)
         )
 
-    def _require_current(self, context, *, settlement=False):
+    def _require_current(self, context, *, settlement=False, bearer=False):
         self._require_network_current(context)
         # The sealed journal revalidates this exact selected source, leaf scope and grants.
-        if settlement:
+        if bearer:
+            self._journal.revalidate_bearer(context._seal, settlement=settlement)
+        elif settlement:
             self._journal.revalidate_settlement(context._seal)
         else:
             self._journal.revalidate(context._seal)
@@ -811,6 +869,12 @@ _RESULT_STAGING = tuple((name, getattr(RemoteFunctionToolExecutor, name))
                         for name in ("_result_frame", "_observation", "_settle"))
 _CUSTODY_STAGING = tuple((name, getattr(RunToolCustody, name))
                         for name in ("_check", "prepare_known_result"))
+_BEARER_IMPLEMENTATIONS = tuple(
+    tuple((name, getattr(kind, name)) for name in names) for kind, names in (
+        (_InvokeContext, ("_require_local", "_require_live", "require_secret", "require_oauth_access_token")),
+        (RemoteFunctionToolExecutor, ("_require_network_current", "_require_current", "_deadline")),
+    )
+)
 
 
 def _original_result_staging(executor):

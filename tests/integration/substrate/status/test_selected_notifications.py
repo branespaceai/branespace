@@ -40,7 +40,6 @@ from tests.integration.agents.function_tool_preparation.storage import test_prof
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.substrate.operational import test_notifications_http as http
-from tests.integration.substrate.persistence import test_conversation_storage as native
 
 
 class SelectedCompletionContract(SelectedWorkerFixture):
@@ -370,7 +369,7 @@ class SelectedInboxContract:
     def test_projection_write_failure_rolls_back_event_graph_and_attention(self):
         provider = self.reopen()
         before = self.events()
-        writes = []
+        writes, acquisitions = [], []
 
         def fail_projection(*args, **kwargs):
             writes.append("put")
@@ -385,10 +384,12 @@ class SelectedInboxContract:
                         owner._session.notifications, "put", side_effect=fail_projection
                     ),
                 ):
+                    acquisitions.append("writer")
                     yield owner
 
         with self.assertRaises(NotificationPublicationError):
             self.publish(storage_provider=BrokenProjection())
+        self.assertEqual(acquisitions, ["writer"])
         self.assertEqual(writes, ["put"])
         self.assertEqual(self.events(), before)
         self.assertEqual(self.endpoint().notifications()["items"], [])
@@ -508,17 +509,20 @@ class SelectedInboxContract:
         self.assertEqual(self.events(), before)
 
     def test_lost_acknowledgement_retains_one_notice_without_replaying_owner(self):
-        provider = self.reopen()
+        provider, checkpoints = self.reopen(), []
 
         class LostAcknowledgement:
             @contextmanager
             def phase_session(self, **kwargs):
                 with provider.phase_session(**kwargs) as owner:
+                    checkpoints.append("writer")
                     yield owner
+                checkpoints.append("owner_returned")
                 raise RuntimeError("injected acknowledgement loss")
 
         with self.assertRaises(NotificationPublicationError):
             self.publish(storage_provider=LostAcknowledgement())
+        self.assertEqual(checkpoints, ["writer", "owner_returned"])
         self.assertEqual(len(self.endpoint().notifications()["items"]), 1)
         self.assertEqual(sum(e.event_type == PUBLISHED for e in self.events()), 1)
 
@@ -715,8 +719,21 @@ class SQLiteInboxTests(SelectedInboxContract, unittest.TestCase):
 )
 class PostgreSQLInboxTests(SelectedInboxContract, unittest.TestCase):
     def setUp(self):
-        native.PostgreSQLConversationStorageTests.setUp(self)
-        self.addCleanup(test_profile.fixture.drop_native_namespace, self.destination)
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        native = PostgreSQLRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.destination, self.native_operator_destination = native.runtime, native.operator
+        self.store_id = native.identity.store_id
+        # Runtime DML has no CREATE/TRUNCATE authority; setup retains the exact
+        # operator only for explicit disposable corruption, never runtime access.
+        self.provider = select_initialized_native_provider(
+            self, native.provider(), engine="postgresql", identity=native.identity,
+        )
         self.initialize()
 
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    def reopen(self):
+        return self.provider

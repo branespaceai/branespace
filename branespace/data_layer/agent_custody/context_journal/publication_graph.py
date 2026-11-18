@@ -4,6 +4,10 @@ from contextlib import closing
 from importlib import import_module
 from uuid import uuid4
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
 from branespace.kernel.domain.governance.identity import RESOURCE_OWNERSHIP_RELATION_TYPE
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
@@ -16,6 +20,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
+from . import graph
 from .graph import _insert
 
 
@@ -134,3 +139,30 @@ class PublicationGraph(ContextGraph):
         for unit in command.units:
             target(unit)
         self._require_targets(tuple(sorted(targets)))
+
+
+def preserved_context_domains(session, dialect, implementations, *, content=False):
+    """Substituted command programs execute normally but cannot preserve facts."""
+    if not all(command_implementations_current(bindings) for bindings in (
+        implementations, _GRAPH_IMPLEMENTATIONS, graph._GRAPH_IMPLEMENTATIONS,
+    )):
+        return ()
+    event_module = import_module(f"branespace.data_layer.{dialect}" +
+                                (".substrate.events.store" if dialect == "sqlite" else ".substrate.events"))
+    prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
+              "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
+    if (type(session.events) is not getattr(event_module, prefix + "EventStore")
+            or not command_implementations_current(event_module._EVENT_COMMAND_IMPLEMENTATIONS,
+                                                   participants=(session.events,))):
+        return ()
+    if content:
+        module = import_module(f"branespace.data_layer.{dialect}" +
+                               (".substrate.content.store" if dialect == "sqlite" else ".substrate.content"))
+        if (type(session.structured_content) is not getattr(module, prefix + "StructuredContentStore")
+                or not command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS,
+                                                       participants=(session.structured_content,))):
+            return ()
+    return ("catalog", "authorization")
+
+
+_GRAPH_IMPLEMENTATIONS = capture_command_implementations(globals())

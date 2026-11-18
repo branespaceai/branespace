@@ -7,6 +7,7 @@ identity and current authority remain separate from these inert declarations.
 
 from __future__ import annotations
 
+import gc
 import json
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
@@ -19,7 +20,12 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
 )
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
+    owned_json_unchanged,
+    owned_json_witness,
+    owned_mapping_bindings_unchanged,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
@@ -135,6 +141,99 @@ def _copy_validated_metadata(value):
     raise ValueError("runtime_publication_metadata_value_unavailable")
 
 
+def _private_metadata_guard(value):
+    """Index mutable fields only in this owner's newly detached graph.
+
+    Immutable tuples/scalars need no later walk. Mapping bindings, DTO fields
+    and frozen-array backing remain guarded: a proxy's operator callbacks can
+    expose its dictionary, and object.__setattr__ can replace frozen fields.
+    Arbitrary caller graphs or mutable containers do not qualify for this path.
+    """
+    pending, checked, records, mappings, json_roots = [value], set(), [], [], []
+    while pending:
+        item = pending.pop()
+        if id(item) in checked:
+            continue
+        checked.add(id(item))
+        kind = type(item)
+        if item is None or kind in (str, int, bool, float):
+            continue
+        if kind is MappingProxyType:
+            backing = gc.get_referents(item)
+            if len(backing) != 1 or type(backing[0]) is not dict:
+                return None
+            mappings.append((item, tuple(item.items())))
+            pending.extend(item.values())
+            continue
+        if kind is FrozenJsonArray:
+            json_roots.append(item)
+            continue
+        if kind in (tuple, frozenset):
+            pending.extend(item)
+            continue
+        if isinstance(item, Enum):
+            attributes = (("value", item.value),)
+            if item.value is not None and type(item.value) not in (str, int, bool, float):
+                return None
+        elif is_dataclass(item) and not isinstance(item, type):
+            attributes = tuple((field.name, object.__getattribute__(item, field.name))
+                               for field in fields(item))
+        else:
+            return None
+        records.append((item, kind, attributes))
+        pending.extend(actual for _, actual in attributes)
+    # One frozen wrapper shares the JSON helper's protocol/backing check across
+    # all private JSON branches, instead of rebuilding it for every schema.
+    roots = FrozenJsonArray(json_roots)
+    witness = owned_json_witness(roots)
+    return None if witness is None else (tuple(records), tuple(mappings), roots, witness)
+
+
+def _private_metadata_unchanged(guard):
+    if guard is None:
+        return False
+    records, mappings, roots, witness = guard
+    return owned_mapping_bindings_unchanged(mappings) and owned_json_unchanged(witness, roots) and all(
+        type(item) is kind and all(object.__getattribute__(item, name) is original
+                                  for name, original in attributes)
+        for item, kind, attributes in records
+    )
+
+
+class PreparedMetadataWitness:
+    """One checked host graph, retaining every mutable binding check.
+
+    This only avoids a second recursive typed walk of the original graph. A
+    replacement is compared by the original matcher and never becomes owned
+    backing. It holds no runtime, storage or permission authority.
+    """
+
+    def __init__(self, witness, value, *, matcher=matches_validated_metadata):
+        self._witness, self._value, self._matcher = witness, value, matcher
+        guard = _private_metadata_guard(value)
+        # Capture bindings before comparing: a mutation between comparison and
+        # capture must not become the accepted baseline for subsequent reads.
+        self._guard = guard if (
+            guard is not None and matcher(witness, value) and _private_metadata_unchanged(guard)
+        ) else None
+
+    def matches(self, witness, value, *, matcher):
+        same = value is self._value or (
+            type(value) is tuple and type(self._value) is tuple
+            and len(value) == len(self._value)
+            and all(left is right for left, right in zip(value, self._value, strict=True))
+        )
+        if (witness is not self._witness or matcher is not self._matcher or not same
+                or matches_validated_metadata is not self._matcher):
+            return matcher(witness, value)
+        if _private_metadata_unchanged(self._guard):
+            return True
+        # An equal caller replacement may carry externally aliased backing.
+        # Keep full comparisons thereafter rather than rebasing its ownership.
+        self._guard = None
+        return matcher(witness, value)
+
+
 class _PublicationManifests:
     """Two parsed snapshots owned by one loaded publication, never authority."""
 
@@ -145,16 +244,24 @@ class _PublicationManifests:
         self._host_inputs = None
 
     def host_inputs(self, publication):
-        """Private host-only graphs: copy once, check their inert witness on use."""
+        """Private host graphs: guard mutable fields, fully compare replacements."""
         with self._lock:
             key = (publication.source_records, publication.source_errors,
                    publication.source_conflicts, publication.activation_candidates)
             if self._host_inputs is None or self._host_inputs[0] != key:
+                private = _private_materializers_original(self, publication)
                 value = (publication.source_discovery(), publication.materialize_activation_candidates())
-                self._host_inputs = key, value, capture_validated_metadata(value)
-            _, value, witness = self._host_inputs
-            if not matches_validated_metadata(witness, value):
-                raise ValueError("runtime_publication_metadata_changed")
+                guard = (_private_metadata_guard(value)
+                         if private and _private_materializers_original(self, publication) else None)
+                self._host_inputs = key, value, capture_validated_metadata(value), guard
+            _, value, witness, guard = self._host_inputs
+            if not _private_metadata_unchanged(guard):
+                if not matches_validated_metadata(witness, value):
+                    raise ValueError("runtime_publication_metadata_changed")
+                # Equal replacement is accepted exactly as before, but may
+                # bring externally aliased mapping backing. Keep full checks
+                # thereafter; only a newly detached graph qualifies again.
+                self._host_inputs = key, value, witness, None
             return value
 
     def model_facts(self):
@@ -249,6 +356,26 @@ class RuntimePublicationMetadata:
         return self._manifests.activations(
             self.activation_candidates, plugin_ids, connection_type_id,
         )
+
+
+_PRIVATE_INPUT_MATERIALIZERS = (
+    (_PublicationManifests, "sources", _PublicationManifests.sources),
+    (_PublicationManifests, "activations", _PublicationManifests.activations),
+    (RuntimePublicationMetadata, "source_discovery", RuntimePublicationMetadata.source_discovery),
+    (RuntimePublicationMetadata, "materialize_activation_candidates",
+     RuntimePublicationMetadata.materialize_activation_candidates),
+)
+_PRIVATE_INPUT_COPIER = _copy_validated_metadata
+
+
+def _private_materializers_original(owner, publication):
+    return (type(owner) is _PublicationManifests and type(publication) is RuntimePublicationMetadata
+            and _copy_validated_metadata is _PRIVATE_INPUT_COPIER
+            and all(vars(kind).get(name) is original
+                    for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS)
+            and all(getattr(getattr(instance, name), "__func__", None) is original
+                    for kind, name, original in _PRIVATE_INPUT_MATERIALIZERS
+                    for instance in (owner if kind is _PublicationManifests else publication,)))
 
 
 def capture_runtime_publication_metadata(

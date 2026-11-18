@@ -100,6 +100,7 @@ def read_snapshot_facts(store, session_id):
         inputs=records,
         control=PersonalQueueControl(**control),
         route_since_control=route,
+        latest_route=None if newest is None else newest[0],
         turns=tuple(
             (identity, _selected_turn(store, identity, turns))
             for identity in turn_ids

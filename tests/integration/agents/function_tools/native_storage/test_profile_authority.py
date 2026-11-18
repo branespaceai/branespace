@@ -52,19 +52,34 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
         return fixture
 
     def test_pair_uses_one_fresh_writer_and_releases_only_after_commit(self):
-        fixture, visits = self.fixture(), []
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
+        from tests.support.agents.performance.timer import StageTimer
+
+        fixture, visits, history_reads = self.fixture(), [], []
         writer = bound_preparation.runtime_authority_transaction
 
         @contextmanager
         def measured(**values):
             counter = StorageVisitCounter()
-            with counter.capture(), writer(**values) as result:
+            timer = StageTimer()
+            timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
+            with counter.capture(), timer, writer(**values) as result:
+                self.assertEqual(
+                    result[0].admitted_history,
+                    values["runtime_loading_result"]._publication_metadata.history,
+                )
                 yield result
             visits.append(counter.snapshot()["visits"])
+            history_reads.append(sum(row["calls"] for row in timer.snapshot()["calls"]
+                                     if row["boundary"] == "history_heads"))
 
         with patch.object(bound_preparation, "runtime_authority_transaction", measured):
             fixture.prepare_owner()
         self.assertEqual(visits, [1])
+        if self.fixture_type is fixtures.SQLiteMemoryTests:
+            # This generic writer retains its one native current-history read.
+            # The SQLite probe makes no assertion about another engine's calls.
+            self.assertEqual(history_reads, [1])
         self.assertEqual(fixture.source.requests(), [])
         self.assertFalse(fixture.memory_log.exists())
 

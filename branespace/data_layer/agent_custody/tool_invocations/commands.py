@@ -1,7 +1,19 @@
 """Complete callback-free invocation writes inside the original admitted writer."""
 
 from dataclasses import fields
+from importlib import import_module
+from sys import modules
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import _native_readers
+from branespace.data_layer.transactions.canonical_commands import (
+    FixedPromptObservation,
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.observations import (
+    native_readers_match,
+    prompt_domain_command,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -23,7 +35,7 @@ from branespace.kernel.ports.tools.invocation_commands import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
-def apply_invocation_command(store, command, *, scope, dialect):
+def apply_invocation_command(store, command, *, scope, dialect, implementations):
     transactions = store._transactions
     admitted = transactions._storage_phase
     if (
@@ -48,15 +60,26 @@ def apply_invocation_command(store, command, *, scope, dialect):
         if any(type(getattr(command, field.name)) not in (str, int, type(None))
                for field in fields(command) if field.name != "history"):
             raise ValueError("tool_invocation_command_values_invalid")
+        preserved = _preserved_domains(store, admitted.session, dialect, implementations)
         fixed = _ClosedCommandPhase(admitted.session, scope, admitted.observation, dialect)
         fixed._invocation_store = store
         fixed._event_appenders = (admitted.session.events, store._events, store._approvals._events)
+        loan = FixedPromptObservation(admitted, fixed, domains=preserved, program=lambda: (
+            _preserved_domains(store, admitted.session, dialect, implementations) == preserved
+            and command_implementations_current(_COMMAND_IMPLEMENTATIONS, participants=(fixed,))
+        ))
+        fixed._invocation_observations = loan
         transactions._storage_phase = fixed
-        result = _apply(fixed, command)
+        # The captured command changes invocation custody, its Move and the
+        # operation approval only. Current grants and OAuth/source lineage are
+        # checked outside this callback-free write set and remain unchanged.
+        with prompt_domain_command(transactions, preserved=preserved), loan.activate():
+            result = _apply(fixed, command)
         admitted.session._require_read_participants()
         witness = fixed.witness()
         fixed.close()
         transactions._storage_phase = admitted
+
         admitted.require_scope(scope)
         admitted._accepted = admitted, witness
         return result
@@ -69,6 +92,30 @@ def apply_invocation_command(store, command, *, scope, dialect):
             fixed.close()
         transactions._storage_phase = admitted
 
+
+def _preserved_domains(store, session, dialect, implementations):
+    # Reuse requires the same native program, not just the same object identity.
+    # Ordinary command execution remains available to substituted test/adapters.
+    if not _native_readers(store, implementations):
+        return ()
+    event_pin, runtime_pin = implementations[8], implementations[5]
+    participants = (session.runtime, session.events, store._events, store._approvals._events)
+    if not native_readers_match(participants, (runtime_pin, event_pin, event_pin, event_pin), store._connection):
+        return ()
+    path = ("sqlite.governance.authorizations.resource_use" if dialect == "sqlite"
+            else dialect + ".tools.authorization_resources")
+    helpers = import_module(f"branespace.data_layer.{path}")
+    dependencies = getattr(helpers, "_INVOCATION_COMMAND_IMPLEMENTATIONS", ())
+    native = modules[type(store).__module__]
+    events = modules[type(store._events).__module__]
+    native_program = getattr(native, "_INVOCATION_NATIVE_IMPLEMENTATIONS", ())
+    event_program = getattr(events, "_EVENT_COMMAND_IMPLEMENTATIONS", ())
+    if (not dependencies or not command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+            or not native_program or not command_implementations_current(native_program)
+            or not event_program or not command_implementations_current(event_program)
+            or not command_implementations_current(dependencies, participants=participants)):
+        return ()
+    return "catalog", "authorization"
 
 def invocation_fragment_owner(store, scope):
     """Only this complete command can replace a nested fragment savepoint."""
@@ -97,14 +144,15 @@ def _apply(phase, command):
             raise ValueError("tool_invocation_command_fields_invalid")
         approval = ToolOperationApproval(value["approved_record"])
         approval.transition("consumed", expected_revision=2, now=value["issued_at"])
-        move = runtime.create_move_in_current_transaction(
-            scope=scope, run_id=approval.payload["run_id"], move_type=TOOL_INVOCATION_MOVE_TYPE,
-            payload=tool_invocation_move_metadata(invocation_id=value["invocation_id"], approval=approval),
-            actor_id=approval.actor_id,
-        )
-        runtime.transition_move_in_current_transaction(
-            scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
-        )
+        with phase._invocation_observations.owned_fragment():
+            move = runtime.create_move_in_current_transaction(
+                scope=scope, run_id=approval.payload["run_id"], move_type=TOOL_INVOCATION_MOVE_TYPE,
+                payload=tool_invocation_move_metadata(invocation_id=value["invocation_id"], approval=approval),
+                actor_id=approval.actor_id,
+            )
+            runtime.transition_move_in_current_transaction(
+                scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
+            )
         value["move_id"] = move.id
         fences = None
         if approval.payload["authentication_class"] == "oauth_bearer":
@@ -136,3 +184,6 @@ def _apply(phase, command):
         response_admission_digest=command.response_admission_digest,
         result_bytes=command.result_bytes, settled_at=command.settled_at,
     )
+
+
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(globals())

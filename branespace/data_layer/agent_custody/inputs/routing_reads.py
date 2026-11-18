@@ -48,7 +48,7 @@ class RoutingReadAdapter:
             for name, method in (("_branes", "get_brane"), ("_relations", "get_relation"))
         )
 
-    def get(self, store, attempt_id):
+    def get(self, store, attempt_id, *, queue=False):
         native, dialect = _Native(self.dialect), self.dialect
         bind, table = native.bind, native.table
         params = dict(
@@ -131,6 +131,8 @@ class RoutingReadAdapter:
         if row["attempt_id"] is None or not events or row["brane_id"] is None:
             raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
         current = require_routing_attempt_facts(events)
+        if queue:
+            store._owner(current.session_id)
         projected = row["payload_json"]
         projected = json.loads(projected) if isinstance(projected, str | bytes) else projected
         if (
@@ -178,10 +180,11 @@ class RoutingReadAdapter:
         if current.turn_id is not None:
             expected.append(("turn", current.turn_id, events[-1].id))
         for role, target, event in expected:
-            fields = store._relation_fields(current, role, target, event)
+            fields = (store._relation_fields(attempt_id, role, target, event, routing=True) if queue
+                      else store._relation_fields(current, role, target, event))
             relation = graphs.get(fields.pop("relation_id"))
             if relation is None or any(
                 getattr(relation, key) != value for key, value in fields.items()
             ):
                 raise RoutingAttemptConflict("routing_attempt_relation_invalid")
-        return current
+        return (current, events[-1].sequence) if queue else current

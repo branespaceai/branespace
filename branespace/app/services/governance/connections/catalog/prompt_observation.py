@@ -4,9 +4,80 @@ Callers still enter current public-source custody and read their direct binding,
 grant and consent rows. No provider DTO or permission decision is retained here.
 """
 
-from dataclasses import fields
+from dataclasses import dataclass, fields
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
+from branespace.kernel.ports.tools.catalog_operations import CatalogBindingRows
+
+
+@dataclass(frozen=True, slots=True)
+class SavedCatalogFacts:
+    lineage: tuple
+    selection: object
+    source: object
+    bindings: object
+
+
+def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, selected_definitions,
+                        generation, storage, observations):
+    """Retain complete canonical acquisition, never its recipient/permission result."""
+    from .saved_observations import _original_source_pipeline, public_materializers_original
+
+    if (observations is None or storage is None or not _original_source_pipeline(owner)
+            or not public_materializers_original()):
+        return None
+    store = storage.catalog_operations
+    lineage_reader = getattr(store, "saved_observation_lineage", None)
+    binding_reader = getattr(store, "saved_binding_guard", None)
+    authorization_reader = getattr(store, "require_saved_observation_authorization", None)
+    guard_available = getattr(store, "can_read_saved_binding_guard", None)
+    readers = (lineage_reader, binding_reader, authorization_reader, guard_available)
+    if not all(getattr(reader, "__self__", None) is store
+               and getattr(reader, "__func__", None) is not None for reader in readers):
+        return None
+    # A proof may span compatible facts in different native session shapes.
+    # Eligibility belongs to this session and cannot be inherited from a hit.
+    if guard_available() is not True:
+        return None
+    reader_key = type(store), *(reader.__func__ for reader in readers)
+    def read():
+        lineage = lineage_reader(revision, readiness_revision=readiness_revision,
+                                 selected_definitions=selected_definitions)
+        if lineage is NotImplemented:
+            return None
+        original, _, _ = lineage
+        record = original.record.payload
+        source_id = record["authority_scope"]["remote_source_id"]
+        saved = storage.remote_client_selections.get(remote_client_selection_id(
+            source_id=source_id, connection_id=record["connection_id"],
+        ))
+        source = None
+        try:
+            require_correlation_id(source_id)
+        except ValueError:
+            pass
+        else:
+            source = storage.remote_sources.get(source_id)
+            if (source is None or source.state != "active"
+                    or source.connection_id != record["connection_id"]
+                    or source.binding.digest != record["authority_scope"]["remote_source_binding_digest"]):
+                raise ValueError("remote_catalog_source_unavailable")
+        bindings = binding_reader(original)
+        if bindings is NotImplemented:
+            return None
+        if type(bindings) is not CatalogBindingRows:
+            raise ValueError("Catalog binding rows are unavailable.")
+        return SavedCatalogFacts(lineage, saved, source, bindings)
+
+    # This acquisition contains only canonical storage facts. Temporary
+    # discovery owners and mounted DTO identities are not dependencies; runtime
+    # materialization and current authority remain with each caller below.
+    return observations.read_in_session(storage, (
+        "catalog.facts", revision, snapshot_id,
+        readiness_revision, selected_definitions, reader_key,
+    ), read, dependency="catalog", retain=lambda value: value is not None)
 
 
 def checked_selection(owner, read, *, expected, generation, storage, observations, published_inputs):
@@ -30,7 +101,7 @@ def checked_selection(owner, read, *, expected, generation, storage, observation
     # The sealed selection can be reachable from a callback. Its actual values,
     # not object identity or an unchecked digest property, form the private key.
     key = ("catalog.selection", id(owner), id(generation), _selection_value(expected))
-    return observations.read_in_session(storage, key, check)
+    return observations.read_in_session(storage, key, check, dependency="catalog")
 
 
 def _selection_value(selection):
@@ -86,7 +157,7 @@ def saved_preparation(owner, *, saved, record, snapshot_id, generation, storage,
     result = observations.read_in_session(storage, (
         "catalog.preparation", id(owner), id(generation), snapshot_id,
         record["authority_scope"]["remote_source_id"], record["connection_id"], saved.payload["option_id"],
-    ), read)
+    ), read, dependency="catalog")
     if not materialized:
         current = namespace.consume(home=owner._authority._home, roots=owner._authority._roots,
             mounted=owner._mounted, selected=(result[2][0].owner.plugin_id,), strict=True)
@@ -123,7 +194,8 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
                 _source_inputs=inputs, _namespace_observation=namespace)
 
         result = observations.read_in_session(storage,
-            ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read)
+            ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read,
+            dependency="catalog")
         if not materialized:
             current = namespace.consume(home=owner._home, roots=owner._roots,
                 mounted=owner._mounted, selected=(result[0].owner.plugin_id,), strict=True)

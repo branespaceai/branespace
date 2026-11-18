@@ -21,6 +21,7 @@ from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    PreparedMetadataWitness,
     capture_validated_metadata,
     matches_validated_metadata,
 )
@@ -273,14 +274,18 @@ class _PreparedModelEmbeddingDefinition:
     values: tuple[Any, ...]
     source_witness: tuple
     value_witness: tuple
+    _source_match: PreparedMetadataWitness | None = field(default=None, repr=False, compare=False)
+    _value_match: PreparedMetadataWitness | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def capture(cls, static):
         values = (static.package, static.caller_reference, static.provider_reference)
         records = {record.manifest.id: record for record in static.source_records}
         sources = tuple(records[plugin_id] for plugin_id, *_ in static.source_identities)
-        return cls(static.source_identities, values,
-                   capture_validated_metadata(sources), capture_validated_metadata(values))
+        source_witness, value_witness = capture_validated_metadata(sources), capture_validated_metadata(values)
+        return cls(static.source_identities, values, source_witness, value_witness,
+                   PreparedMetadataWitness(source_witness, sources, matcher=matches_validated_metadata),
+                   PreparedMetadataWitness(value_witness, values, matcher=matches_validated_metadata))
 
     def resolve_observed(self, records, plugin_ids, observation):
         if observation is None:
@@ -300,10 +305,15 @@ class _PreparedModelEmbeddingDefinition:
         # Initial admission validated complete contracts and their digests. Both
         # input declarations and retained results must still match that graph.
         try:
-            if not matches_validated_metadata(
-                self.source_witness, tuple(records[plugin_id] for plugin_id in plugin_ids)
-            ) or not matches_validated_metadata(self.value_witness, self.values):
-                raise ValueError
+            for witness, value, prepared in (
+                (self.source_witness, tuple(records[plugin_id] for plugin_id in plugin_ids), self._source_match),
+                (self.value_witness, self.values, self._value_match),
+            ):
+                matches = (prepared.matches(witness, value, matcher=matches_validated_metadata)
+                           if type(prepared) is PreparedMetadataWitness
+                           else matches_validated_metadata(witness, value))
+                if not matches:
+                    raise ValueError
             return (*self.values, self.source_identities)
         except AttributeError, KeyError, TypeError, ValueError:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None

@@ -18,6 +18,7 @@ from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
 from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.mysql.agents.inputs.commands import capture_preserved_domains
 from branespace.data_layer.mysql.agents.inputs.personal_queries import (
     ROUTE_FIELDS,
     input_events,
@@ -36,6 +37,7 @@ from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
 from branespace.data_layer.mysql.substrate.events import _event as event_from_row
+from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
@@ -605,7 +607,7 @@ class MySQLPersonalPendingInputStore:
             reviewed_turn_id=reviewed_turn_id,
         )
         with self._atomic():
-            with repository_write(self, self._scope):
+            with repository_write(self, self._scope, prompt_unchanged=("catalog", "authorization")):
                 event = self._events.append(
                     event_type=CONTROL_EVENT,
                     source=INPUT_SOURCE,
@@ -672,8 +674,9 @@ class MySQLPersonalPendingInputStore:
             target = self.get_turn(record.target_turn_id)
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
+        preserved = capture_preserved_domains(self)
         with self._atomic():
-            with repository_write(self, self._scope):
+            with repository_write(self, self._scope, prompt_unchanged=preserved):
                 event = self._events.append(
                     event_type=INPUT_EVENT,
                     source=INPUT_SOURCE,
@@ -688,11 +691,17 @@ class MySQLPersonalPendingInputStore:
                         record.input_id, "conversation", record.session_id, event.id
                     )
             if content is not None:
-                if record.mode == "steer":
-                    self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
-                else:
-                    self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
-            with repository_write(self, self._scope):
+                # This exact personal envelope was detached and checked above.
+                # Only its fixed content/snapshot writers inherit these domains.
+                with prompt_domain_command(
+                    self._transactions, preserved=preserved,
+                    fragments=(self._content, self._commands, self._steering),
+                ):
+                    if record.mode == "steer":
+                        self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                    else:
+                        self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+            with repository_write(self, self._scope, prompt_unchanged=preserved):
                 if previous is None or record.command_object_id != previous.command_object_id:
                     self._create_relation(
                         record.input_id,
@@ -841,6 +850,8 @@ class MySQLPersonalPendingInputStore:
     def _routing(self, attempt_id):
         self._require()
         validate_uuid("attempt_id", attempt_id)
+        if _INPUT_READS.eligible(self):
+            return _INPUT_READS.route(self, attempt_id)
         row = native_row(
             self._connection,
             "SELECT * FROM conversation_routing_attempts WHERE attempt_id = %(1)s",

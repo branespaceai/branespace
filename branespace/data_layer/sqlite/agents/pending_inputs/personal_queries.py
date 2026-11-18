@@ -3,7 +3,9 @@
 from contextlib import closing
 from itertools import chain, groupby
 
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.transactions.phase import observed_current_history
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
@@ -13,6 +15,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
+_FACT_HISTORY = SQLiteHistoryReader.fact_history
 
 
 def _rows(cursor):
@@ -51,6 +54,9 @@ def _candidate_inputs(
         "ORDER BY c.input_id, e.sequence"
     )
     arguments.append(INPUT_EVENT)
+    current = (observed_current_history(history, scope=scope)
+        if type(history) is SQLiteHistoryReader
+        and getattr(history.fact_history, "__func__", None) is _FACT_HISTORY else None)
     with closing(connection.execute(query, arguments)) as cursor:
         for identity, grouped in groupby(_rows(cursor), key=lambda row: row["candidate_id"]):
             first = next(grouped)
@@ -65,7 +71,11 @@ def _candidate_inputs(
 
                 events = (event_from_row(row) for row in chain((first,), grouped))
                 created, latest = require_personal_input_facts(record, events)
-                history.fact_history(created.sequence, last_sequence=latest.sequence, scope=scope)
+                # Both endpoints came from the canonical stream above. The
+                # stage already checked the current history and its last
+                # transition; only an older interval needs another lookup.
+                if current is None or created.sequence < (current.transition_sequence or 0):
+                    history.fact_history(created.sequence, last_sequence=latest.sequence, scope=scope)
                 if (
                     first["projected_event_id"] != latest.id
                     or record.input_id != identity

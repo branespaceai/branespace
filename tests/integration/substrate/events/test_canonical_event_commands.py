@@ -1,5 +1,6 @@
 """Fixed single-event commands over each actual selected Core adapter."""
 
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -31,15 +32,20 @@ class CanonicalEventCommandContract:
         event = provider.append_canonical_event(CanonicalEventAppend(
             history, "fixture.canonical.append", None, "fixture.canonical", {"items": ["safe"]}
         ))
-        decode = event_commands._decode_stored_event
-        seen = []
+        decode = event_commands._decode_stored_event.__code__
+        previous, seen = sys.getprofile(), []
 
-        def counted(columns, classifier):
-            if columns[1] == event.id:
-                seen.append(columns)
-            return decode(columns, classifier)
+        def counted(frame, kind, argument):
+            if (kind == "call" and frame.f_code is decode
+                    and frame.f_locals["columns"][1] == event.id):
+                seen.append(True)
+            if previous is not None:
+                previous(frame, kind, argument)
 
-        with patch.object(event_commands, "_decode_stored_event", counted):
+        # A replaced decoder intentionally loses memo eligibility. Observe its
+        # actual execution without changing the program under this test.
+        sys.setprofile(counted)
+        try:
             for _ in range(2):
                 with (provider.phase_session(readonly=True, expected_history=history) as owner,
                         owner.admitted_read() as (session, _)):
@@ -56,6 +62,8 @@ class CanonicalEventCommandContract:
                 self.assertTrue(phase_decode._closed)
                 self.assertFalse(phase_decode._rows._entries)
                 self.assertIsNone(event_commands._event_decoding.get())
+        finally:
+            sys.setprofile(previous)
 
     def test_every_append_and_caller_event_still_rejects_raw_secret_payloads(self):
         provider, history = self.selected()

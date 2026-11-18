@@ -327,6 +327,48 @@ class SQLiteChannelApprovalTests(SelectedChannelApprovalContract, unittest.TestC
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
 
+    def test_channel_entry_discards_facts_repopulated_by_refresh_on_shared_owners(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        self.arrange_channel()
+        storage = self.run_storage
+        owners = tuple(self.enterContext(PreparationObservations(
+            provider=storage.provider, history=storage.history, require_local=lambda: None,
+        )) for _ in range(2))
+        self.enterContext(storage.observe_prompt(owners[0]))
+        self.enterContext(patch.object(self.gate, "_prompt_observations", owners[0]))
+        self.enterContext(patch.object(self.gate, "_history_observations", owners[1]))
+        self.owner.prepare(**self.command)
+        refresh, entered = self.owner._refresh, []
+
+        def warmed_refresh():
+            result = refresh()
+            with (storage.provider.phase_session(readonly=True, expected_history=storage.history) as native,
+                  native.admitted_read() as (session, _)):
+                for owner, domain in zip(owners, ("catalog", "history"), strict=True):
+                    owner.read_in_session(session, domain, session.connections.list_records, dependency=domain)
+                    self.assertTrue(owner._prompt_answers)
+            return result
+
+        def present(**_values):
+            self.assertIs(storage._prompt_observations, owners[0])
+            for owner in owners:
+                owner.require_open()
+                self.assertEqual(owner._prompt_answers, {})
+            entered.append(True)
+            raise RemoteChannelUnavailable("fixture_no_human_reply")
+
+        with (patch.object(self.owner, "_refresh", warmed_refresh),
+              patch.object(self.remote, "present", present)):
+            result = self.owner.decide_from_remote_channel()
+        self.assertEqual(entered, [True])
+        self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
+        for owner in owners:
+            owner.require_open()
+        self.assert_no_dispatch()
+
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"

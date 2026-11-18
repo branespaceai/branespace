@@ -23,6 +23,7 @@ from tests.integration.agents.function_tools.storage.test_currentness_facts impo
     _NativeFactsFixture,
 )
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.substrate.database import process_destination
@@ -176,6 +177,467 @@ class OraclePromptProofTests(_NativePromptFixture, OracleRestoreFixture):
     fixture_type = OracleRestoreFixture
 
 
+class OracleWriterHistoryObservationTests(OracleRestoreFixture):
+    def selected(self):
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+
+        return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
+
+    def test_first_history_observation_inside_callback_keeps_original_phase(self):
+        provider = self.selected()
+        self.assertFalse(provider.local_changes.prompt_reads_active)
+        with (provider.phase_session() as owner,
+                owner.admitted_transaction() as (session, scope, _)):
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            first = session.observe_prompt_reads(dependency="history")
+            self.assertIsNotNone(first)
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
+            self.assertIsNone(session.transactions._prompt_write_interval)
+
+    def test_retained_history_still_acquires_clock_before_phase_and_survives_owned_write(self):
+        provider = self.selected()
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            first = session.observe_prompt_reads(dependency="history")
+        remove = provider.local_changes.track_prompt_history()
+        self.addCleanup(remove)
+        with (provider.phase_session() as owner,
+                owner.admitted_transaction() as (session, scope, _)):
+            self.assertIsNotNone(session.transactions._prompt_write_interval)
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            session.runtime_commands.create_job_in_current_transaction(
+                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+            )
+            self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            self.assertEqual(session.observe_prompt_reads(dependency="history"), first)
+
+    def test_late_history_observation_cannot_hide_callback_dml_or_savepoint_rollback(self):
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        provider = self.selected()
+        for rollback in (False, True):
+            reached_mutation = False
+            with (self.subTest(rollback=rollback), self.assertRaises(TransactionScopeError),
+                    provider.phase_session() as owner,
+                    owner.admitted_transaction() as (session, scope, _)):
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                session.observe_prompt_reads(dependency="history")
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+                if rollback:
+                    execute(session._connection, "SAVEPOINT callback_write")
+                execute(session._connection,
+                        "UPDATE relation_participants SET target_id=target_id")
+                reached_mutation = True
+                if rollback:
+                    execute(session._connection, "ROLLBACK TO callback_write")
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+            self.assertTrue(reached_mutation)
+
+
 class SQLServerPromptProofTests(_NativePromptFixture, SQLServerRestoreFixture):
     engine = "sqlserver"
     fixture_type = SQLServerRestoreFixture
+
+
+class PromptDomainContract:
+    """Actual domain reads on every adapter, with reuse only where admitted."""
+
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from tests.integration.models.context.test_preparation import ContextPromptDomainTests
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "unselected-home"
+        if self.engine == "sqlite":
+            ContextPromptDomainTests.prepare_provider(self)
+        else:
+            self.fixture_type.setUp(self)
+            provider = self.fixture_type.provider(self)
+            self.provider = select_initialized_native_provider(
+                self, provider, engine=self.engine, identity=self.identity,
+            )
+        self.connection_id = "conn_" + "a" * 32
+        with self.provider.session() as session, session.transaction():
+            session.connections.create(connection_id=self.connection_id, display_name="1",
+                connection_type_id="fixture.prompt", declaring_plugin_id="fixture.prompt",
+                connection_type_digest="sha256:" + "a" * 64, settings={}, secret_refs={})
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
+            self.observed = self.enterContext(PreparationObservations(
+                provider=self.provider, history=history, require_local=lambda: None,
+            ))
+        self.sql_reads = dict.fromkeys(("catalog", "authorization"), 0)
+
+    def read(self, session=None):
+        if session is None:
+            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                return self.read(session)
+        result = {}
+        for dependency in self.sql_reads:
+            def acquire(dependency=dependency):
+                self.sql_reads[dependency] += 1
+                return int(session.connections.get(self.connection_id).display_name)
+            result[dependency] = self.observed.read_in_session(
+                session, dependency, acquire, dependency=dependency,
+            )
+        return result
+
+    def assert_preserved(self, before):
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+        if self.engine in {"sqlite", "oracle"}:
+            self.assertEqual(self.sql_reads, before)
+        else:
+            self.assertTrue(all(self.sql_reads[kind] >= before[kind] for kind in before))
+
+    def mutation(self, value):
+        table = "[__core__].connections" if self.engine == "sqlserver" else "connections"
+        marker = (lambda name: ":" + name) if self.engine in {"sqlite", "oracle"} else lambda name: "%(" + name + ")s"
+        return (f"UPDATE {table} SET display_name={marker('value')} WHERE connection_id={marker('identity')}",
+                {"value": str(value), "identity": self.connection_id})
+
+    def raw_change(self, session, value):
+        statement, parameters = self.mutation(value)
+        if self.engine in {"sqlite", "postgresql"}:
+            session._connection.execute(statement, parameters).close()
+        else:
+            import_module(f"branespace.data_layer.{self.engine}.database.statements").execute(
+                session._connection, statement, parameters,
+            )
+
+    def test_prompt_domain_set_acquires_one_clock_and_matches_individual_proofs(self):
+        from branespace.data_layer.transactions import fact_readers, observations
+        from tests.support.agents.performance.timer import StageTimer
+
+        self.read()
+        dependencies = ("history", "catalog", "authorization")
+        for writer in (False, True):
+            with self.subTest(writer=writer), self.provider.phase_session(readonly=not writer) as owner:
+                boundary = owner.admitted_transaction() if writer else owner.admitted_read()
+                with boundary as captured:
+                    session = captured[0]
+                    expected = {key: session.observe_prompt_reads(dependency=key) for key in dependencies}
+                    timer = StageTimer()
+                    timer.watch(observations._acquire_prompt_observations, kind="count", label="proof_set")
+                    timer.watch(fact_readers.read_committed_revision, kind="count", label="read_clock")
+                    timer.watch(observations.read_serialized_clock, kind="count", label="writer_clock")
+                    with timer:
+                        acquired = session._observe_prompt_read_set(dependencies)
+                    self.assertEqual({key: acquired.get(key) for key in dependencies}, expected)
+                    calls = {row["boundary"]: row["calls"] for row in timer.snapshot()["calls"]}
+                    self.assertEqual(calls.get("proof_set"), 1)
+                    self.assertEqual(calls.get("writer_clock" if writer else "read_clock"), 1)
+
+    def test_prompt_domain_set_preserves_supplied_observer_dispatch(self):
+        from branespace.data_layer.transactions import observations
+
+        dependencies = ("history", "catalog", "authorization")
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            marker = object()
+            with patch.object(session, "observe_prompt_reads", return_value=marker) as supplied:
+                self.assertEqual(session._observe_prompt_read_set(dependencies),
+                                 dict.fromkeys(dependencies, marker))
+                self.assertEqual(supplied.call_count, len(dependencies))
+            with patch.object(observations, "observe_prompt_reads", return_value=marker) as supplied:
+                self.assertEqual(session._observe_prompt_read_set(dependencies),
+                                 dict.fromkeys(dependencies, marker))
+                self.assertEqual(supplied.call_count, len(dependencies))
+
+    def test_prompt_domain_set_refuses_mixed_local_writer_generation(self):
+        self.read()
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            reference = session.observe_prompt_reads(dependency="catalog")
+            if reference is None:
+                self.assertEqual(session._observe_prompt_read_set(("catalog", "authorization")), {})
+                return
+            changes, tokens = reference.local_owner, []
+            original = changes.prompt_dependency_version
+
+            def changed(*args, **kwargs):
+                result = original(*args, **kwargs)
+                if not tokens:
+                    tokens.append(changes.begin())
+                return result
+
+            try:
+                with patch.object(changes, "prompt_dependency_version", side_effect=changed):
+                    self.assertEqual(session._observe_prompt_read_set(("catalog", "authorization")), {})
+            finally:
+                for token in tokens:
+                    changes.settle(token, outcome="rolled_back")
+
+    def test_known_job_writer_preserves_admitted_domains_and_reads_actual_values(self):
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+        before = self.sql_reads.copy()
+        with self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
+            session.runtime_commands.create_job_in_current_transaction(
+                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+            )
+            self.assertEqual(self.read(session), {"catalog": 1, "authorization": 1})
+        self.assert_preserved(before)
+
+    def test_local_raw_write_cannot_be_explained_by_later_known_job(self):
+        self.read()
+        before = self.sql_reads.copy()
+        with self.provider.session() as session, session.transaction() as scope:
+            self.raw_change(session, 0)
+            session.runtime_commands.create_job_in_current_transaction(
+                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None,
+            )
+        self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
+        self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
+
+    def test_independent_process_write_invalidates_both_domains(self):
+        from tests.support.substrate.database import mutate_native_from_process
+
+        self.read()
+        before = self.sql_reads.copy()
+        statement, parameters = self.mutation(0)
+        if self.engine == "sqlite":
+            import json
+            import subprocess
+            import sys
+
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
+                "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
+                str(self.provider.path), statement, json.dumps(parameters)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            mutate_native_from_process(self, self.provider, dialect=self.engine,
+                                       statement=statement, parameters=parameters)
+        self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
+        self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
+
+    def test_rollback_without_dml_discards_both_domains(self):
+        self.read()
+        before = self.sql_reads.copy()
+        with (self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+              self.provider.session() as session, session.transaction()):
+            raise RuntimeError("fixture rollback")
+        self.assertFalse(self.observed._prompt_answers)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+        self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
+
+    def test_event_decode_loan_keeps_fresh_native_reads_and_prompt_lifetime(self):
+        import sys
+
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from branespace.data_layer.transactions import event_commands
+
+        with self.provider.session() as session, session.transaction():
+            event = session.events.append(event_type="fixture.prompt.event-decode", actor_id=None,
+                source="test.native-prompt", payload={"nested": ["original"]})
+        storage = RunStorage(self.provider, self.observed.history)
+        self.addCleanup(storage.close)
+        self.enterContext(storage.observe_prompt(self.observed))
+        previous, decodes = sys.getprofile(), []
+        code = event_commands._decode_stored_event.__code__
+
+        def observe(frame, kind, argument):
+            if (kind == "call" and frame.f_code is code
+                    and frame.f_locals["columns"][1] == event.id):
+                decodes.append(True)
+            if previous is not None:
+                previous(frame, kind, argument)
+
+        def read():
+            with storage.read("fixture_native_event_decode") as phase:
+                rows = phase.session.events.list_events_by_type(event_types=(event.event_type,), limit=1)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0], event)
+                rows[0].payload["nested"]._values = ("caller mutation",)
+
+        sys.setprofile(observe)
+        try:
+            for _ in range(3):
+                read()
+            self.assertEqual(len(decodes), 1)
+            self.observed.discard_prompt_facts()
+            self.assertFalse(self.observed._event_decoding._rows._entries)
+            read()
+            self.assertEqual(len(decodes), 2)
+            with (self.assertRaisesRegex(RuntimeError, "fixture decode rollback"),
+                  self.provider.session() as session, session.transaction()):
+                raise RuntimeError("fixture decode rollback")
+            self.assertFalse(self.observed._event_decoding._rows._entries)
+            # That session has its own unbound admission/head decoding. The
+            # next owned read must decode afresh after the rollback discard.
+            after_rollback = len(decodes)
+            read()
+            self.assertEqual(len(decodes), after_rollback + 1)
+        finally:
+            sys.setprofile(previous)
+
+    def test_foreign_event_append_does_not_reuse_a_warm_selected_row(self):
+        import json
+        from uuid import uuid4
+
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from tests.support.substrate.database import mutate_native_from_process
+
+        with self.provider.session() as session, session.transaction():
+            original = session.events.append(event_type="fixture.prompt.foreign-event", actor_id=None,
+                source="test.native-prompt", payload={"nested": ["original"]})
+        storage = RunStorage(self.provider, self.observed.history)
+        self.addCleanup(storage.close)
+        self.enterContext(storage.observe_prompt(self.observed))
+
+        def read():
+            with storage.read("fixture_foreign_event_decode") as phase:
+                return phase.session.events.list_events_by_type(event_types=(original.event_type,), limit=2)[-1]
+
+        self.assertEqual(read(), original)
+        self.assertTrue(self.observed._event_decoding._rows._entries)
+        table = "[__core__].events" if self.engine == "sqlserver" else "events"
+        marker = (lambda name: ":" + name) if self.engine in {"sqlite", "oracle"} else lambda name: "%(" + name + ")s"
+        parameters = {"id": str(uuid4()), "event_type": original.event_type,
+                      "source": original.source, "payload_json": '{"nested":["foreign"]}'}
+        statement = (f"INSERT INTO {table} (id,event_type,source,payload_json) VALUES ("
+                     + ",".join(marker(name) for name in parameters) + ")")
+        if self.engine == "sqlite":
+            import subprocess
+            import sys
+
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys,json; db=sqlite3.connect(sys.argv[1]); "
+                "db.execute(sys.argv[2],json.loads(sys.argv[3])); db.commit(); db.close()",
+                str(self.provider.path), statement, json.dumps(parameters)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            mutate_native_from_process(self, self.provider, dialect=self.engine,
+                                       statement=statement, parameters=parameters)
+        fresh = read()
+        self.assertEqual(fresh.id, parameters["id"])
+        self.assertEqual(fresh.payload["nested"], ["foreign"])
+        self.assertNotEqual(fresh, original)
+
+    def test_raw_callback_mutation_cannot_publish_an_observation(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionError
+
+        self.read()
+        with (self.assertRaises(TransactionError), self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, __)):
+            def mutation():
+                self.raw_change(session, 0)
+                return "obsolete"
+            self.observed.read_in_session(session, "callback", mutation, dependency="catalog")
+        self.assertNotIn("callback", self.observed._prompt_answers)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
+    def test_revoked_grant_is_fresh_after_retained_history_and_domain_reads(self):
+        from dataclasses import asdict
+
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            ScopedPermissionGrant,
+            scoped_authority_scope_digest,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        grant = ScopedPermissionGrant("fixture.domain", "fixture.domain.read", "low",
+                                      "fixture.domain.scope", scoped_authority_scope_digest({}))
+        def service(session):
+            return ScopedPermissionGrantService(grants=session.scoped_permissions,
+                events=session.events, transactions=session)
+        with self.provider.session() as session:
+            service(session).grant(**asdict(grant), authority_scope={}, actor_id="fixture")
+        def status():
+            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                return self.observed.read_in_session(session, "grant", lambda:
+                    session.scoped_permissions.get(**asdict(grant)).status.value,
+                    dependency="authorization")
+        self.assertEqual(status(), "active")
+        self.read()
+        with self.provider.session() as session:
+            service(session).revoke(**asdict(grant), actor_id="fixture")
+        self.assertEqual(status(), "revoked")
+
+    def test_context_writers_preserve_only_unrelated_domains(self):
+        from branespace.app.services.models.context.journal import _journal_transaction
+        from branespace.app.services.models.context.readback import read_generation
+        from tests.integration.models.context import test_journal, test_tool_retention
+
+        case = test_journal.ContextJournalTests()
+        self.addCleanup(case.doCleanups)
+        case.prepare_provider = lambda: setattr(case, "provider", self.provider)
+        case.setUp()
+        self.read()
+        before = self.sql_reads.copy()
+        journal = case.begin()
+        self.assert_preserved(before)
+        publication = journal.publish((case.original,), (), case.measurement,
+            budget=case.budget, validate_source=case.validate,
+            require_authority=lambda session, **_: session.require_coherent_read())
+        generation, units, _ = read_generation(journal, read_source=case.read_source)
+        self.assertEqual((generation, units), (publication.generation_id, (case.original,)))
+        self.assert_preserved(before)
+        with _journal_transaction(self.provider, admitted=True) as (session, scope):
+            retained = session.apply_context_tool_sources(
+                test_tool_retention.ToolSourceContract.command(case), scope=scope,
+            )
+        self.assertEqual(len(retained), 2)
+        self.assert_preserved(before)
+
+    def test_queue_enqueue_claim_and_control_keep_current_facts(self):
+        import json
+
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from tests.integration.agents.pending_inputs import test_queue
+
+        case = test_queue.SQLitePersonalPendingTests()
+        self.addCleanup(case.doCleanups)
+        case.home, case.storage = self.home, self.provider
+        case.initialize()
+        record = case.record()
+        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(
+            self.provider, expected_history=self.provider.expected_history,
+        ))
+        self.addCleanup(inputs.close)
+        self.read()
+        before = self.sql_reads.copy()
+        queued = inputs.enqueue(session_id=record.session_id, input_id=record.input_id,
+                                mode="queue", command=json.loads(case.input_content))
+        self.assertEqual(queued.state, "pending")
+        self.assert_preserved(before)
+        claimed = inputs.claim(record.session_id)
+        self.assertEqual((claimed.input_id, claimed.state), (record.input_id, "dispatching"))
+        self.assert_preserved(before)
+        with case.transaction() as (_, store, __):
+            current = store.control(record.session_id)
+            store.set_control(record.session_id, expected_revision=current["revision"], paused=True)
+        self.assert_preserved(before)
+
+
+class SQLitePortablePromptDomainTests(PromptDomainContract, unittest.TestCase):
+    engine = "sqlite"
+
+
+class PostgreSQLPromptDomainTests(PromptDomainContract, PostgreSQLRestoreFixture):
+    engine, fixture_type = "postgresql", PostgreSQLRestoreFixture
+
+
+class MySQLPromptDomainTests(PromptDomainContract, MySQLRestoreFixture):
+    engine, fixture_type = "mysql", MySQLRestoreFixture
+
+
+class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
+    engine, fixture_type = "oracle", OracleRestoreFixture
+
+
+class SQLServerPromptDomainTests(PromptDomainContract, SQLServerRestoreFixture):
+    engine, fixture_type = "sqlserver", SQLServerRestoreFixture

@@ -48,6 +48,10 @@ class ToolInvocationStore(Protocol):
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None: ...
 
+    def get_many(self, invocation_ids: tuple[str, ...]) -> tuple[ToolInvocationRecord | None, ...]:
+        """Read at most MAX_TOOL_CALLS complete receipts in order, preserving missing entries."""
+        ...
+
     def prepare_oauth_fences(
         self, *, scope: TransactionScope, operation_fields: Mapping[str, Any]
     ) -> Mapping[str, Any]:

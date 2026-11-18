@@ -80,7 +80,8 @@ class SQLiteFunctionToolTurnStore:
     def mark_run_bound(self, *, scope, **transition):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         # The native UPDATE requires state=running; no eligible earlier turn changes.
-        with repository_write(self, scope, history_unchanged=True):
+        with repository_write(self, scope, history_unchanged=True,
+                              prompt_unchanged=("catalog", "authorization")):
             return SQLiteAgentSessionTurnStore(self._connection).mark_function_tool_run_bound(
                 **transition
             )

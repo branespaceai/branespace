@@ -102,6 +102,7 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
     """
     from branespace.data_layer.transactions.phase import (
         StorageObservationPhase,
+        _read_acquisition_scope,
         require_observation,
     )
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -155,10 +156,12 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
         )
         with boundary as scope:
             initial = witness()
-            observation, facts = acquire(scope)
-            require_observation(observation, **expected)
-            if witness() != initial:
-                raise TransactionScopeError("Storage acquisition changed its own observation.")
+            with _read_acquisition_scope(session, scope=scope, witness=witness, initial=initial,
+                                         active=lambda: connection.in_transaction):
+                observation, facts = acquire(scope)
+                require_observation(observation, **expected)
+                if witness() != initial:
+                    raise TransactionScopeError("Storage acquisition changed its own observation.")
             phase = StorageObservationPhase(
                 session=session,
                 scope=scope,

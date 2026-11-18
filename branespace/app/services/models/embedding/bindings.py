@@ -121,6 +121,7 @@ from branespace.app.services.models.embedding.currentness import (
     _ProfileScopedModelEmbeddingBindingCurrentness,
     _ProfileScopedModelEmbeddingRouteCurrentness,
     _PublishedEmbeddingCurrentness,
+    _resolve_published_memory_embedding_binding,
     _seal_profile_scoped_model_embedding_operation_binding,
 )
 from branespace.app.services.models.embedding.provider_artifact_compatibility import (
@@ -287,6 +288,15 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
         if not callable(host_revalidate):
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         roots = _profile_scoped_source_roots(plugin_source_roots)
+        published = _resolve_published_memory_embedding_binding(
+            home=home, roots=roots, runtime=runtime_snapshot,
+            caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
+            provider_id=_require_text("provider_id", provider_id),
+            model_id=_require_text("model_id", model_id), mounted=mounted_runtime,
+            host=host_revalidate,
+        )
+        if published is not None:
+            return published
         route = _capture_profile_scoped_model_embedding_route_currentness(
             mounted_runtime=mounted_runtime,
             home=home,

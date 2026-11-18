@@ -12,6 +12,7 @@ export function IndexingDialog(props: {
 }) {
   const current = props.controller;
   const candidates = () => current.selected().filter(item => item.canStart && !current.uncertain().includes(item.id));
+  const partialRebuild = () => candidates().length > 0 && candidates().length < current.selected().length;
   const running = () => current.selected().some(indexRunning);
   const complete = () => current.selected().length > 0 &&
     current.selected().every(item => item.state === "ready" || item.state === "completed");
@@ -22,12 +23,16 @@ export function IndexingDialog(props: {
         <Show when={candidates().length > 0}>
           <UiAsyncButton variant="primary" disabled={current.busy()} onClick={async () => {
             for (const item of candidates()) await current.start(item);
-          }}>Reindex now</UiAsyncButton>
+          }}>{partialRebuild() ? `Reindex ${candidates().length} eligible ${candidates().length === 1 ? "index" : "indexes"}` : "Reindex now"}</UiAsyncButton>
         </Show>
       </div>}>
       <div class="indexing-content">
         <p>Reindexing can take substantial time. Your conversations, files and learned memories are preserved;
           each existing index stays intact until its replacement is ready.</p>
+        <Show when={partialRebuild()}>
+          <p>The reindex action applies only to: {candidates().map(item => props.name(item.source)).join(", ")}.
+            It cannot settle an earlier unconfirmed attempt.</p>
+        </Show>
         <Show when={current.selected().some(item => item.external)}>
           <UiAlert severity="warning">The affected sources will be sent to the selected embedding providers.
             Provider usage charges may apply.</UiAlert>
@@ -67,9 +72,9 @@ export function IndexingDialog(props: {
             </UiAlert>
           </Show>
           <Show when={item.state === "outcome_unknown"}>
-            <UiAlert severity="warning">An earlier indexing attempt has an unconfirmed outcome. Resolve it before rebuilding;
-              it will not be repeated automatically.
-              <Button variant="primary" onClick={props.onOperationalStatus}>Operational status</Button>
+            <UiAlert severity="warning">An earlier indexing attempt remains unconfirmed. Operational status shows recovery
+              and any action that needs your attention. The earlier attempt is not retried.
+              <Button variant="primary" onClick={() => { current.close(); props.onOperationalStatus(); }}>Operational status</Button>
             </UiAlert>
           </Show>
           <Show when={current.uncertain().includes(item.id)}>

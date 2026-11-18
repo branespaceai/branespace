@@ -802,6 +802,10 @@ def register(context):
         return result
 
     def test_actual_tool_move_and_private_result_feed_the_next_exact_model(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
         self.execute_proposed_tool()
         self.set_response(
             {
@@ -811,7 +815,15 @@ def register(context):
                 "stop_reason": "complete",
             }
         )
-        result = self.invoke()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with meter.enabled(), meter.measure("next_model"):
+            result = self.invoke()
+        self.assertTrue(meter.report()["valid"])
+        acquisitions = [call for call in meter.calls
+                        if call["method"] == "execute" and not call["driver_internal"]
+                        and any("tool_invocations/readback_set.py:" in site for site in call["sites"])
+                        and any(site.endswith(":_require_completed_prefix") for site in call["sites"])]
+        self.assertEqual(len(acquisitions), 1)
         self.assertEqual(result.move.sequence, 3)
         self.assertEqual(
             [move.move_type for move in self.store.list_moves_for_run(self.run.id)],

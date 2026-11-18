@@ -1,6 +1,6 @@
 """Launch composition from the mounted generation's captured Core provider."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from threading import get_ident
 from types import FunctionType
@@ -105,7 +105,8 @@ class RunStorage:
     implicit joining, or transaction-manager interface.
     """
 
-    __slots__ = ("_provider", "_history", "_thread", "_phase", "_observing", "_closing", "_closed")
+    __slots__ = ("_provider", "_history", "_thread", "_phase", "_observing", "_closing", "_closed",
+                 "_prompt_observations")
 
     def __init__(self, provider, history):
         if type(history) is not CoreHistoryAdmission or not all(
@@ -116,6 +117,38 @@ class RunStorage:
         self._thread, self._phase = get_ident(), None
         self._observing = False
         self._closing = self._closed = False
+        self._prompt_observations = None
+
+    @contextmanager
+    def observe_prompt(self, observations):
+        """Lend one explicit prompt owner to its fresh Run storage sessions."""
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        self._require_available("prompt_observation")
+        if (type(observations) is not PreparationObservations
+                or observations.provider is not self._provider or observations.history != self._history
+                or self._prompt_observations is not None):
+            raise TransactionScopeError("Run prompt observation belongs to another owner.")
+        observations.require_open()
+        self._prompt_observations = observations
+        try:
+            yield
+        finally:
+            self._prompt_observations = None
+
+    def _observed_session(self, session):
+        observed = self._prompt_observations
+        return nullcontext() if observed is None else observed.bind_session(session)
+
+    def _decoded_events(self):
+        observed = self._prompt_observations
+        return nullcontext() if observed is None else observed.decode_events()
+
+    def _discard_prompt_observations(self):
+        if self._prompt_observations is not None:
+            self._prompt_observations.discard_prompt_facts()
 
     @property
     def provider(self):
@@ -235,10 +268,11 @@ class RunStorage:
     def write(self, operation):
         """One admitted writer owns every Run command and its raw facts."""
         self._require_available(operation)
-        committed, phase, session = False, None, None
+        committed, completed, phase, session = False, False, None, None
         try:
             with (
                 plugin_runtime_callback_gate(),
+                self._decoded_events(),
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
@@ -248,7 +282,8 @@ class RunStorage:
                         phase = self._phase = RunStoragePhase(self, session, scope, operation)
                         try:
                             phase._validate()
-                            yield phase
+                            with self._observed_session(session):
+                                yield phase
                             phase._validate()
                         finally:
                             phase._active = False
@@ -265,6 +300,7 @@ class RunStorage:
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is None or cleanup.confirmed is not True:
                 raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
+            completed = True
         except TransactionCommittedCleanupError:
             raise
         except BaseException as error:
@@ -272,14 +308,18 @@ class RunStorage:
                 raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.") from error
             raise
         finally:
+            if not completed:
+                self._discard_prompt_observations()
             self._phase = None
 
     @contextmanager
     def read(self, operation):
         self._require_available(operation)
+        completed = False
         try:
             with (
                 plugin_runtime_callback_gate(),
+                self._decoded_events(),
                 self._provider.phase_session(
                     readonly=True, expected_history=self._history
                 ) as owner,
@@ -288,14 +328,18 @@ class RunStorage:
                 phase = self._phase = RunStoragePhase(self, session, None, operation)
                 try:
                     phase._validate()
-                    yield phase
+                    with self._observed_session(session):
+                        yield phase
                     phase._validate()
                 finally:
                     phase._active = False
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is not None and cleanup.confirmed is not True:
                 raise TransactionScopeError("Run read cleanup is unconfirmed.")
+            completed = True
         finally:
+            if not completed:
+                self._discard_prompt_observations()
             self._phase = None
 
     def close(self):
@@ -315,9 +359,11 @@ class RunStorage:
         operation = "tool_revalidation"
         self._require_available(operation)
         phase = session = None
+        completed = False
         try:
             with (
                 plugin_runtime_callback_gate(),
+                self._decoded_events(),
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
@@ -327,7 +373,8 @@ class RunStorage:
                         phase = self._phase = RunStoragePhase(self, session, scope, operation)
                         try:
                             phase._validate()
-                            yield phase
+                            with self._observed_session(session):
+                                yield phase
                             phase._validate()
                         finally:
                             phase._active = False
@@ -343,7 +390,10 @@ class RunStorage:
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
             if cleanup is not None and cleanup.confirmed is not True:
                 raise TransactionScopeError("Tool readback cleanup is unconfirmed.")
+            completed = True
         finally:
+            if not completed:
+                self._discard_prompt_observations()
             self._phase = None
 
 
@@ -355,6 +405,9 @@ class FunctionToolExecutionStorage:
 
 
 def open_function_tool_execution_storage(resources, prepared):
+    from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+        initial_prompt_observations,
+    )
     from branespace.app.services.agents.sessions.personal.storage import (
         SELECTED_FUNCTION_TOOL_PROFILES,
     )
@@ -376,6 +429,9 @@ def open_function_tool_execution_storage(resources, prepared):
         raise ValueError("function_tool_execution_storage_unavailable")
     storage = RunStorage(provider, history)
     resources.callback(storage.close)
+    observed = initial_prompt_observations(profile, prepared.conversation_source)
+    if observed is not None:
+        resources.enter_context(storage.observe_prompt(observed))
     # Construction grants no access. The first real phase owns fresh admission;
     # an empty preliminary snapshot proves nothing about that later operation.
     return FunctionToolExecutionStorage(provider, storage, history)

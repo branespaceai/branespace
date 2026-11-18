@@ -2,16 +2,26 @@
 
 import json
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
+from branespace.app.services.agents.tools.authority.operation_approval import (
+    FunctionToolOperationApprovals,
+)
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
+)
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
+    _InvokeContext,
 )
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
@@ -24,10 +34,83 @@ from tests.integration.extensions.authorization.registration_storage.fixture imp
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     SelectionFixture,
 )
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.agents.performance.budgets import statement_executions
+from tests.support.agents.performance.timer import StageTimer
 from tests.support.extensions.mcp_gateway import reply
 
 
 class OAuthLaunchContract(OAuthWorkerFixture):
+    def assert_provider_idle(self, provider):
+        dialect = getattr(self, "dialect", None)
+        owner = (provider.resources._owner if dialect == "mysql" else
+                 provider.connections if dialect == "sqlserver" else provider.connection_owner)
+        self.assertIsNotNone(owner)
+        self.assertEqual(owner.state().active, 0)
+
+    def revoke_during_vault_read(self, *, external=False):
+        with self.ready_profile():
+            read, revoked = self.vault.read_secret, []
+
+            def revoke(reference):
+                self.assert_provider_idle(self.provider)
+                selected = self.profile.agent.generation._publication_metadata.storage_provider
+                self.assert_provider_idle(selected)
+                value = read(reference)
+                authority = self.profile.remote_tools[0].authority_scope
+                fields = dict(caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                    capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL.value,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                if external:
+                    script = """import json,sys
+from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+home,fields=json.loads(sys.stdin.read())
+with sqlite_storage_provider(Path(home)).session() as writer:
+ result=ScopedPermissionGrantService(grants=writer.scoped_permissions,
+  events=writer.events,transactions=writer).revoke(**fields)
+ assert result.grant_found and not result.already_revoked
+"""
+                    generation = self.provider.local_changes.prompt_generation
+                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
+                        [str(self.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+                    self.assertEqual(self.provider.local_changes.prompt_generation, generation)
+                else:
+                    with self.reopen().session() as writer:
+                        result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
+                            events=writer.events, transactions=writer).revoke(**fields)
+                    self.assertTrue(result.grant_found)
+                    self.assertFalse(result.already_revoked)
+                revoked.append(True)
+                return value
+
+            timer = StageTimer()
+            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                        kind="count", label="composed_bearer")
+            with patch.object(self.vault, "read_secret", revoke), timer:
+                result, seen = self.launch_oauth()
+            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+                                 if row["boundary"] == "composed_bearer"), 1)
+            self.assertEqual(revoked, [True])
+            self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
+            self.assertEqual(seen, [])
+            self.assertEqual(len(self.model_fixture.requests()), 1)
+            _, _, (record,) = self.read_run(result)
+            self.assertIsNotNone(record.dispatch)
+            self.assertIsNone(record.settlement)
+            self.assertIs(record.move.state, MoveState.RUNNING)
+            before = self.read_run(result)
+            with self.assertRaises(RuntimeError):
+                execute_function_tool_cli_turn(self.launch_custody)
+            self.assertEqual(self.read_run(result), before)
+
+    def test_vault_callback_revocation_blocks_private_bearer_release(self):
+        self.revoke_during_vault_read()
+
     def test_public_oauth_turn_completes_worker_and_selected_durable_run(self):
         with self.ready_profile():
             result, seen = self.launch_oauth()
@@ -221,6 +304,99 @@ class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
 
     reopen = storage.SQLiteConversationStorageTests.reopen
 
+    def test_foreign_vault_callback_revocation_blocks_private_bearer_release(self):
+        self.revoke_during_vault_read(external=True)
+
+    def test_credential_request_has_two_full_authority_acquisitions(self):
+        with self.ready_profile():
+            timer = StageTimer(capture_statement_callsites=True, maximum_statement_callsite_frames=256)
+            timer.watch(_InvokeContext.require_oauth_access_token,
+                        kind="stage", label="oauth_credential_request")
+            timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+            timer.watch(FunctionToolInvocationJournal._revalidate,
+                        kind="count", label="bearer_authority")
+            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                        kind="count", label="composed_bearer")
+            with timer:
+                result, seen = self.launch_oauth()
+            snapshot = timer.snapshot()
+            calls = sum(row["calls"] for row in snapshot["calls"]
+                        if row["stage"] == "oauth_credential_request"
+                        and row["boundary"] == "bearer_authority")
+            self.credential_statement_count = statement_executions(
+                snapshot, stage="oauth_credential_request")
+            self.assertEqual(calls, 2, f"credential SQL executions: {self.credential_statement_count}")
+            self.assertEqual(sum(row["calls"] for row in snapshot["calls"]
+                                 if row["boundary"] == "composed_bearer"), 1)
+            self.assertGreater(self.credential_statement_count, 0)
+            self.assertLessEqual(self.credential_statement_count, 53)
+            self.assertEqual(result.state.value, "completed", result.reason_code)
+            self.assertEqual(len(seen), 1)
+
+    def test_supplied_vault_callback_keeps_all_independent_authority_checks(self):
+        with self.ready_profile():
+            original, before = OAuthCredentialVault.read_candidate, []
+
+            def supplied(vault, **fields):
+                before.append(fields.get("require_before_read"))
+                self.assertIsNone(before[-1])
+                return original(vault, **fields)
+
+            timer = StageTimer()
+            timer.watch(_InvokeContext.require_oauth_access_token,
+                        kind="stage", label="oauth_credential_request")
+            timer.watch(FunctionToolInvocationJournal._revalidate,
+                        kind="count", label="bearer_authority")
+            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                        kind="count", label="composed_bearer")
+            with patch.object(OAuthCredentialVault, "read_candidate", supplied), timer:
+                result, seen = self.launch_oauth()
+            calls = timer.snapshot()["calls"]
+            self.assertEqual(sum(row["calls"] for row in calls if row["boundary"] == "composed_bearer"), 0)
+            self.assertEqual(sum(row["calls"] for row in calls
+                if row["stage"] == "oauth_credential_request" and row["boundary"] == "bearer_authority"), 5)
+            self.assertEqual(before, [None])
+            self.assertEqual(result.state.value, "completed", result.reason_code)
+            self.assertEqual(len(seen), 1)
+
+    def test_supplied_presenter_guard_cannot_revoke_after_read_and_release_bearer(self):
+        with self.ready_profile():
+            original, revoked = FunctionToolOperationApprovals._guard_admission, []
+
+            def supplied(owner, approval, operation):
+                result = original(owner, approval, operation)
+                frame = sys._getframe(1)
+                while frame is not None and frame.f_code is not _InvokeContext.require_oauth_access_token.__code__:
+                    frame = frame.f_back
+                if frame is not None and not revoked:
+                    authority = self.profile.remote_tools[0].authority_scope
+                    with self.reopen().session() as writer:
+                        changed = ScopedPermissionGrantService(grants=writer.scoped_permissions,
+                            events=writer.events, transactions=writer).revoke(
+                            caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                            capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL,
+                            authority_scope_schema_id=authority.schema_id,
+                            authority_scope_digest=authority.digest, actor_id="fixture.operator")
+                    self.assertTrue(changed.grant_found)
+                    revoked.append(True)
+                return result
+
+            timer = StageTimer()
+            timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                        kind="count", label="composed_bearer")
+            with (patch.object(FunctionToolOperationApprovals, "_guard_admission", supplied),
+                  patch.object(self.vault, "read_secret") as secret, timer):
+                result, seen = self.launch_oauth()
+            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+                                 if row["boundary"] == "composed_bearer"), 0)
+            self.assertEqual(revoked, [True])
+            secret.assert_not_called()
+            self.assertEqual(seen, [])
+            self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
+            _, _, (record,) = self.read_run(result)
+            self.assertIsNotNone(record.dispatch)
+            self.assertIsNone(record.settlement)
+
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
@@ -230,3 +406,34 @@ class PostgreSQLOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
         self.setup_launch(SelectionFixture.postgres_setup)
 
     reopen = storage.PostgreSQLConversationStorageTests.reopen
+
+
+class NativeBearerLaunchContract(OAuthWorkerFixture):
+    """The two actual-Run cases affected by composed credential acquisition."""
+
+    assert_provider_idle = OAuthLaunchContract.assert_provider_idle
+    revoke_during_vault_read = OAuthLaunchContract.revoke_during_vault_read
+    test_vault_callback_revocation_blocks_private_bearer_release = (
+        OAuthLaunchContract.test_vault_callback_revocation_blocks_private_bearer_release
+    )
+    test_public_oauth_turn_completes_worker_and_selected_durable_run = (
+        OAuthLaunchContract.test_public_oauth_turn_completes_worker_and_selected_durable_run
+    )
+
+    def setUp(self):
+        self.setup_launch(SelectionFixture.native_setup)
+
+
+class MySQLOAuthLaunchTests(NativeBearerLaunchContract, MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+    dialect = "mysql"
+
+
+class OracleOAuthLaunchTests(NativeBearerLaunchContract, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+    dialect = "oracle"
+
+
+class SQLServerOAuthLaunchTests(NativeBearerLaunchContract, SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture
+    dialect = "sqlserver"

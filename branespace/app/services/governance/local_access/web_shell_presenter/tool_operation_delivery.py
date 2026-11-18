@@ -154,7 +154,7 @@ class FunctionToolOperationPresenter:
                         result = self._owner.refresh()
                     except FunctionToolApprovalObservationUnavailable:
                         self._wake.failed()
-                        self._wake.wait(observed, self._review_deadline())
+                        self._wait_for_decision(observed)
                         continue
                 if type(result) is ToolOperationApproval or type(result) is ToolInvocationResult:
                     record = self._owner._last_acknowledged
@@ -180,7 +180,7 @@ class FunctionToolOperationPresenter:
                         if self._wake.version() == observed + 1:
                             observed += 1
                     published = True
-                self._wake.wait(observed, self._review_deadline())
+                self._wait_for_decision(observed)
         except FunctionToolOperationApprovalOutcomeUnknown:
             with self._condition:
                 if not self._closed and self._snapshot.state != "outcome_unknown":
@@ -207,6 +207,15 @@ class FunctionToolOperationPresenter:
 
     def notify_cancellation(self):
         self._wake.signal("cancellation")
+
+    def _wait_for_decision(self, observed):
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            discard_admission_observations,
+        )
+
+        # Refresh and rejected proofs can refill the Run's shared prompt owner.
+        discard_admission_observations(self._owner._admission)
+        self._wake.wait(observed, self._review_deadline())
 
     def _review_deadline(self):
         pending, journal = self._owner._pending, self._owner._journal

@@ -171,7 +171,23 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         # This drives the actual model/tool/model worker and local MCP server.
         # Its assertions prove zero MCP calls before explicit signed consent,
         # one afterwards, exact proof binding, and a completed canonical turn.
-        f.exercise_hosted_tool_worker(retire=False)
+        from branespace.app.services.agents.sessions.personal.function_tools import submit_turn
+        from branespace.data_layer.sqlite.runtime.history import (
+            SQLiteHistoryStore,
+            _read_current_admission,
+        )
+        from tests.support.agents.performance.timer import StageTimer
+
+        timer = StageTimer()
+        timer.watch(submit_turn, kind="stage", label="tool_submission")
+        timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_reconstruction")
+        timer.watch(_read_current_admission, kind="count", label="current_admission")
+        with timer:
+            f.exercise_hosted_tool_worker(retire=False)
+        calls = {row["boundary"]: row["calls"] for row in timer.snapshot()["calls"]
+                 if row["stage"] == "tool_submission" and row["kind"] == "count"}
+        self.assertGreater(calls.get("current_admission", 0), 0)
+        self.assertEqual(calls.get("history_reconstruction", 0), 0)
         self.assertEqual(queue.snapshot(session_id=f.f.f.session_id)["items"], [])
         self.assertEqual(
             f.f.f.sessions.get_session(session_id=f.f.f.session_id).summary.turn_count, 1
@@ -289,3 +305,99 @@ class QueuedAgentIntakeTests(fixture.ProfileFixture, unittest.TestCase):
         result, claimed = self.submit_web(roles)
         self.assertFalse(result.duplicate)
         self.assertEqual(result.turn.turn_id, claimed.turn_id)
+
+
+class RoutingSettlementCompositionTests(unittest.TestCase):
+    def fixture(self, *, offered=False):
+        from tests.integration.agents.pending_inputs.test_routing_queue import RoutingQueueTests
+
+        fixture = RoutingQueueTests()
+        self.addCleanup(fixture.doCleanups)
+        return fixture, (fixture.offered_fixture() if offered else fixture.fixture())
+
+    def test_claim_uses_one_queue_snapshot_without_a_preliminary_inventory(self):
+        from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
+            SQLitePersonalPendingInputStore,
+        )
+
+        _, (f, endpoint, identity) = self.fixture(offered=True)
+        store_type = SQLitePersonalPendingInputStore
+        with (patch.object(store_type, "snapshot_facts", autospec=True,
+                           side_effect=store_type.snapshot_facts) as snapshots,
+              patch.object(store_type, "list", autospec=True,
+                           side_effect=store_type.list) as inventories,
+              patch.object(store_type, "active_route", autospec=True,
+                           side_effect=store_type.active_route) as active):
+            sessions, first, (claimed, command) = endpoint._claim_inventory()
+        self.assertEqual((sessions, first), ((f.session,), f.session))
+        self.assertEqual((claimed.input_id, claimed.state), (identity, "dispatching"))
+        self.assertEqual(command["family"], "routing")
+        self.assertEqual((snapshots.call_count, inventories.call_count, active.call_count), (1, 1, 1))
+        self.assertEqual(tuple(f.calls), ())
+
+    def _unknown_receipt(self):
+        from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+
+        fixture, (f, endpoint, item) = self.fixture()
+        f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
+        claimed = endpoint.service.claim(f.session)
+        endpoint._dispatch(claimed)
+        self.assertTrue(f.started.wait(5))
+        fixture.settle(f)
+        return f, endpoint, item, claimed
+
+    def test_unknown_receipt_returns_complete_readback_without_relisting_or_replay(self):
+        from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
+            SQLitePersonalPendingInputStore,
+        )
+
+        f, endpoint, item, _ = self._unknown_receipt()
+        store_type = SQLitePersonalPendingInputStore
+        with (patch.object(store_type, "list", autospec=True,
+                           side_effect=store_type.list) as inventories,
+              patch.object(store_type, "route_by_request", autospec=True,
+                           side_effect=store_type.route_by_request) as routes):
+            readback = endpoint._settle_routing(f.session, _return_readback=True)
+        self.assertEqual(tuple(readback), (False, True, False))
+        self.assertEqual((inventories.call_count, routes.call_count), (1, 1))
+        with endpoint.service.transaction(readonly=True) as store:
+            current = store.get(item.input_id)
+            self.assertEqual((current.state, current.reason), ("held", "routing_outcome_unknown"))
+            self.assertTrue(store.control(f.session)["paused"])
+        self.assertIsNone(endpoint._settle_routing(f.session, claim=True))
+        self.assertEqual(len(f.calls), 1)
+
+    def test_settlement_rejects_changed_queue_relation_before_using_the_route_receipt(self):
+        from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
+
+        for foreign in (False, True):
+            with self.subTest(foreign=foreign):
+                fixture, (f, endpoint, _) = self.fixture()
+                claimed = endpoint.service.claim(f.session)
+                fixture.damage_input(f, claimed, fact="relation", foreign=foreign)
+                with self.assertRaises(PendingInputConflict):
+                    endpoint._settle_routing(f.session, claim=True)
+                self.assertEqual(tuple(f.calls), ())
+
+    def test_settlement_cleanup_failure_keeps_custody_without_replaying_unknown_route(self):
+        from contextlib import contextmanager
+
+        f, endpoint, item, _ = self._unknown_receipt()
+        endpoint._owned_sessions.add(f.session)
+        transaction = endpoint.service.content_transaction
+
+        @contextmanager
+        def lose_cleanup(**options):
+            with transaction(**options) as current:
+                yield current
+            if not options.get("readonly"):
+                raise OSError("injected settlement cleanup acknowledgement loss")
+
+        with patch.object(endpoint.service, "content_transaction", lose_cleanup):
+            endpoint._settle_owned_handoffs()
+        self.assertIn(f.session, endpoint._owned_sessions)
+        with endpoint.service.transaction(readonly=True) as store:
+            self.assertEqual(store.get(item.input_id).state, "held")
+        endpoint._settle_owned_handoffs()
+        self.assertNotIn(f.session, endpoint._owned_sessions)
+        self.assertEqual(len(f.calls), 1)

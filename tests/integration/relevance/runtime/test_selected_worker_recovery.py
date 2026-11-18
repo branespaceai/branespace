@@ -370,7 +370,7 @@ class SelectedWorkerRecoveryContract:
 
     def test_http_retry_of_known_failure_finishes_only_the_existing_job(self):
         service, _authorization = self.start()
-        with patch.object(service, "_build_batch", side_effect=RuntimeError("Synthetic no effect")):
+        with patch.object(service, "_drive_acquired", side_effect=RuntimeError("Synthetic no effect")):
             attempt = service.run_once()
         self.assertEqual(str(attempt.state), "retry")
         self.assertFalse(self.call_log.exists())

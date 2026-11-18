@@ -96,6 +96,22 @@ class ContextFactsContract(SelectedWorkerFixture):
                 else:
                     self.assertTrue(expected.invalidate_all)
 
+    def test_model_context_reuses_only_its_same_cut_agent_profile(self):
+        from .test_preparation import model_context_reuses_only_its_same_cut_agent_profile
+        model_context_reuses_only_its_same_cut_agent_profile(self)
+
+    def test_model_context_keeps_supplied_agent_profile_reader(self):
+        from .test_preparation import model_context_keeps_supplied_agent_profile_reader
+        model_context_keeps_supplied_agent_profile_reader(self)
+
+    def test_model_context_rejects_profile_fact_from_another_phase(self):
+        from .test_preparation import model_context_rejects_profile_fact_from_another_phase
+        model_context_rejects_profile_fact_from_another_phase(self)
+
+    def test_model_context_keeps_family_filter(self):
+        from .test_preparation import model_context_keeps_family_filter
+        model_context_keeps_family_filter(self)
+
     def test_model_and_context_facts_share_one_fresh_acquisition(self):
         from branespace.data_layer.agent_custody.currentness import read
 

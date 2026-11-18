@@ -37,6 +37,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
 from branespace.data_layer.sqlite.substrate.events.projection import event_projection_boundary
 from branespace.data_layer.transactions.event_commands import (
     ObservedEventCommands,
+    capture_event_implementations,
     read_stored_event,
 )
 from branespace.data_layer.transactions.fact_retention import retain_event_read
@@ -939,3 +940,6 @@ def _bounded_event_read_error(error: str) -> str:
     if len(stripped) <= 200:
         return stripped
     return stripped[:197].rstrip() + "..."
+
+
+_EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="sqlite")

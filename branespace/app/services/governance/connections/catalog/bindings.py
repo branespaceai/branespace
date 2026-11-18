@@ -21,6 +21,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     saved_source_locator,
+    selected_definition_groups,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
@@ -239,6 +240,7 @@ class PreparedRemoteFunctionTool:
     _cutoff_ns: int = field(compare=False)
     _expires_at_epoch_ms: int = field(compare=False)
     _review_destination: str = field(compare=False)
+    _selected_definitions: tuple[tuple[str, str], ...] | None = field(default=None, compare=False)
 
     def _require_lifetime_current(self) -> None:
         """Check retained custody/deadlines only; never substitute for authority joins."""
@@ -291,6 +293,7 @@ class PreparedRemoteFunctionTool:
                         value["observed_catalog_revision"],
                         value["remote_client_options_snapshot_id"],
                         self._readiness_revision,
+                        self._selected_definitions,
                         result_release,
                         admitted_run,
                     )
@@ -334,6 +337,7 @@ class PreparedRemoteFunctionTool:
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
+                _selected_definitions=self._selected_definitions,
             )
         elif admitted_run:
             item = self._catalog._saved_run_source_observation_at(
@@ -344,6 +348,7 @@ class PreparedRemoteFunctionTool:
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
+                _selected_definitions=self._selected_definitions,
             )
         else:
             item = self._catalog._saved_binding_observation_at(
@@ -354,6 +359,7 @@ class PreparedRemoteFunctionTool:
                 **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
                 **locator,
                 _prompt_observations=_prompt_observations,
+                _selected_definitions=self._selected_definitions,
             )
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run
@@ -493,7 +499,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
         or catalog._mounted is not mounted
     ):
         raise ValueError
-    observations, prepared = {}, []
+    observations, prepared, selections = {}, [], selected_definition_groups(selected)
     for index, binding in enumerate(selected):
         value = binding.payload
         revision = value["observed_catalog_revision"]
@@ -517,6 +523,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
                 revision, key[1], maintenance=True, readiness_revision=key[2],
                 _storage_session=storage_session,
                 **saved_source_locator(catalog, value),
+                _selected_definitions=selections[(revision, key[1])],
             )
         observation = observations[key]
         _require_saved_binding_metadata(binding, observation)
@@ -551,6 +558,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
                 if previous is None
                 else min(observation.expires_at_epoch_ms, previous._expires_at_epoch_ms),
                 observation.selection.endpoint_projection.payload["endpoint"],
+                selections[(revision, key[1])],
             )
         )
     return tuple(prepared)

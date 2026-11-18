@@ -24,6 +24,10 @@ from branespace.data_layer.agent_custody.turns.records import (
     SELECTION_FIELDS,
     TURN_FIELDS,
 )
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -64,7 +68,7 @@ class ContextGraphAdapter:
     The enclosing read or writer owns the native entry and exit checkpoints.
     """
 
-    def __init__(self, dialect, *classes, relation_class=None):
+    def __init__(self, dialect, *classes, relation_class=None, profile_class=None):
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
         self.source_readers = () if relation_class is None else graph_reader_implementations(
@@ -82,6 +86,24 @@ class ContextGraphAdapter:
             (module, name, value) for module in modules
             for name, value in vars(module).items() if type(value) is FunctionType
         )
+        self.profile_readers = () if profile_class is None else graph_reader_implementations(profile_class)
+        profile_modules = () if profile_class is None else (
+            loaded_modules[profile_class.__module__],
+            import_module(root + ("agents.sequential_presets.current" if dialect == "sqlite"
+                                  else "agents.profiles.reads")),
+            import_module("branespace.data_layer.agent_custody.currentness.profiles"),
+        )
+        self.profile_functions = tuple(binding for module in profile_modules
+            for binding in capture_command_implementations(vars(module)))
+
+    def current_profile_program(self, session):
+        """Reuse a composed profile row only under its original native reader."""
+        return (bool(self.profile_readers)
+                and session.agent_profile_presets._legacy_only is False
+                and session.agent_profile_presets._transactions is session.transactions
+                and native_readers_match((session.agent_profile_presets,), self.profile_readers, session._connection)
+                and command_implementations_current(self.profile_functions,
+                                                     participants=(session.agent_profile_presets,)))
 
     def acquire(self, session, request, *, identity):
         scope = session.transactions._scope

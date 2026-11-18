@@ -5,7 +5,9 @@ Every Core table participates, including mutable projections and deletions. This
 clock is not canonical truth and cannot authorize replay or settle an outcome.
 """
 
+import json
 from hashlib import sha256
+from threading import get_ident
 
 from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
 from branespace.data_layer.oracle.database.statements import execute, row, rows
@@ -193,3 +195,108 @@ def change_tracking_eligible(connection):
         present.get(_trigger(table)) == table
         for table in _SUBSTRATE_TABLES - {"ORACLE_STORAGE_CHANGES"}
     )
+
+
+def writer_clock_eligible(transactions):
+    """Audit once per protected structural generation, never once per clock read.
+
+    Each use still observes the native context, both maintenance locks and the
+    schema generation. Ordinary DML cannot change those protected facts. The
+    clock itself and the original rollback-sensitive guards remain fresh.
+    """
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    connection, owner = transactions._connection, transactions._structural_profile_owner
+    selected = (
+        type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
+        and owner._revision is not None and type(connection) is LeaseConnection
+        and connection._lease._owner is owner._owner
+    )
+    state = owner._preparation.get(connection._lease) if selected else None
+    if state is None:
+        namespace = row(connection,
+            "SELECT phase FROM managed_namespace_history ORDER BY revision DESC FETCH FIRST 1 ROWS ONLY")
+        return (namespace is None or namespace["phase"] == "ready") and change_tracking_eligible(connection)
+    _require_writer_profile_owner(transactions, owner, state)
+    head, context, managed_phase = _writer_profile_dependencies(connection, state["keys"])
+    _require_writer_profile_owner(transactions, owner, state)
+    if (head["complete"] != 1 or managed_phase not in (None, "ready")
+            or context[:3] != (owner.destination.user, owner.destination.namespace, owner.destination.user)):
+        return False
+    key = owner._revision, owner._history, context, tuple(sorted(head.items()))
+    # A same-borrow candidate has already passed the full audit under these
+    # exact dependencies. The physical owner publishes it only after cleanup.
+    candidate = transactions._writer_structural_candidate
+    same_writer = candidate is not None and candidate[0] is transactions._scope and candidate[1] == key
+    if not same_writer and key != owner._structural_profile and not change_tracking_eligible(connection):
+        return False
+    transactions._writer_structural_candidate = transactions._scope, key
+    transactions._structural_profile_candidate = key
+    return True
+
+
+def _require_writer_profile_owner(transactions, owner, state):
+    from branespace.data_layer.oracle.database.locks import _lock_id
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    connection = transactions._connection
+    connection._require_live()
+    transactions.require_active(transactions._scope)
+    if (not state["active"] or state["thread"] != get_ident()
+            or state["lease"] is not connection._lease
+            or state["native"] is not connection.native_for_validation()
+            or state["keys"] != tuple(_lock_id(owner.destination.namespace, purpose)
+                                      for purpose in ("initialization", "managed:barrier"))
+            or owner._preparation.get(connection._lease) is not state
+            or transactions._structural_profile_owner is not owner):
+        raise TransactionScopeError("Oracle writer structural custody changed.")
+
+
+def _writer_profile_dependencies(connection, keys):
+    """One bounded RPC, under the caller's native mutation checkpoint.
+
+    CONVERT proves custody; REQUEST would silently reacquire a released lock.
+    Both schema maintenance and managed grant/guard changes remain excluded.
+    A current schema/role change cannot borrow the previous profile's audit.
+    """
+    from oracledb import DB_TYPE_CLOB
+
+    from branespace.data_layer.transactions.schema_current import COLUMNS
+    from branespace.data_layer.transactions.schema_maintenance import decode_head
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    with connection.cursor() as cursor:
+        numeric = {"singleton", "format_version", "revision", "complete", "migration_count"}
+        head = {name: cursor.var(int if name in numeric else str, size=4096) for name in COLUMNS}
+        context = {name: cursor.var(str, size=4096)
+                   for name in ("principal", "namespace", "current_user", "proxy")}
+        roles, managed = cursor.var(DB_TYPE_CLOB), cursor.var(str, size=128)
+        cursor.execute(
+            "BEGIN IF SYS.DBMS_LOCK.CONVERT(id=>:schema_lock,lockmode=>4,timeout=>0) <> 0 "
+            "OR SYS.DBMS_LOCK.CONVERT(id=>:barrier_lock,lockmode=>4,timeout=>0) <> 0 "
+            "THEN RAISE_APPLICATION_ERROR(-20023,'Writer maintenance custody changed'); END IF; "
+            "SELECT SYS_CONTEXT('USERENV','SESSION_USER'),SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),"
+            "SYS_CONTEXT('USERENV','CURRENT_USER'),SYS_CONTEXT('USERENV','PROXY_USER'),"
+            "(SELECT JSON_ARRAYAGG(role ORDER BY role RETURNING CLOB) FROM session_roles) "
+            "INTO :principal,:namespace,:current_user,:proxy,:roles FROM dual; "
+            "SELECT " + ",".join(COLUMNS) + " INTO " + ",".join(":" + name for name in COLUMNS)
+            + " FROM core_schema_current; "
+            "SELECT (SELECT phase FROM managed_namespace_history ORDER BY revision DESC "
+            "FETCH FIRST 1 ROWS ONLY) INTO :managed_phase FROM dual; END;",
+            head | context | dict(roles=roles, managed_phase=managed,
+                                  schema_lock=keys[0], barrier_lock=keys[1]),
+        )
+        record = {name: value.getvalue() for name, value in head.items()}
+        identity = tuple(value.getvalue() for value in context.values())
+        role_value = roles.getvalue()
+        enabled = json.loads(role_value.read()) if role_value is not None else []
+        managed_phase = managed.getvalue()
+    if (any(type(value) is not str or not value for value in identity[:3])
+            or identity[3] is not None or type(enabled) is not list
+            or any(type(role) is not str or not role for role in enabled)
+            or enabled != sorted(set(enabled))
+            or managed_phase is not None and type(managed_phase) is not str):
+        raise TransactionScopeError("Oracle writer structural context is invalid.")
+    return decode_head((record,)), (*identity[:3], tuple(enabled)), managed_phase

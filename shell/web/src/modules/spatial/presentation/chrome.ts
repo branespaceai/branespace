@@ -111,6 +111,7 @@ export class SpatialChrome {
     this.clearGenericFailures();
     this.relatedReads?.place();
     this.recoveryNotice?.updateRelatedContext("", false, []);
+    this.relatedReads?.update("indexing", undefined);
     this.#localNotice?.dispose();
     if (this.recoveryNotice) {
       this.status.classList.add("spatial-status--composer");
@@ -350,7 +351,7 @@ export class SpatialChrome {
     const sourceUnavailable = messageProblem === "source_unavailable";
     this.sourcePlugins.hidden = emptyConversation || !sourceUnavailable;
     const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
-      recordProblem === "indexing_needs_attention";
+      recordProblem === "indexing_needs_attention" || sources.indexingAttention;
     const generalPermissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
     const permissionNeeded = generalPermissionNeeded || sources.permissions;
@@ -371,6 +372,7 @@ export class SpatialChrome {
     }));
     this.toolbar.hidden = false;
     const recordFailure = recordProblem === "unavailable" && sourceObservations.message === "" &&
+      sourceObservations.indexingMessage === "" &&
       sourceObservations.pending === "";
     const projectionFailure = !projectionsAvailable && !sourceUnavailable && !generalPermissionNeeded &&
       !indexingNeedsAttention;
@@ -389,23 +391,20 @@ export class SpatialChrome {
     this.relatedReads?.update("view", !emptyConversation && projectionFailure ? {
       message: "The related-item view could not be displayed.", refreshing: freshness === "refreshing",
     } : undefined);
-    const message = emptyConversation
-      ? ""
-      : indexingNeedsAttention
-        ? "Semantic indexing needs attention. You can continue chatting. Review indexing to see the current status and next step."
-        : generalPermissionNeeded
-            ? "Allow access to your selected sources in Settings → Permissions to load related items."
-            : "";
+    this.relatedReads?.update("indexing", !emptyConversation && (indexingNeedsAttention || sources.indexing) ? {
+      message: [indexingNeedsAttention ? "Related-item indexing is unavailable. Operational status explains the cause and any recovery that needs your attention." : "", sources.indexingMessage].filter(Boolean).join(" "),
+      refreshing: false,
+      actions: operationalAction ? [this.relevancePermissions] : [this.indexingSetup],
+    } : undefined);
+    const message = !emptyConversation && generalPermissionNeeded
+      ? "Allow access to your selected sources in Settings → Permissions to load related items." : "";
     const actions = [
       ...(!this.sourcePlugins.hidden ? [this.sourcePlugins] : []),
-      ...(!this.indexingSetup.hidden ? [this.indexingSetup] : []),
-      ...(!this.relevancePermissions.hidden ? [this.relevancePermissions] : []),
+      ...(!this.relevancePermissions.hidden && !operationalAction ? [this.relevancePermissions] : []),
     ];
     (this.recoveryNotice ?? this.#localNotice)!.updateRelatedContext(
       emptyConversation ? "" : [
         sourceUnavailable ? "The source plugin for related conversations is unavailable. Review its installation and active release in Plugins." : "",
-        generalPermissionNeeded && indexingNeedsAttention
-          ? "Allow access to your selected sources in Settings → Permissions to load related items." : "",
         message, sources.message,
       ].filter(Boolean).join(" "),
       false, actions,

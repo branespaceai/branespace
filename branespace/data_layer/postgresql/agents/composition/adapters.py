@@ -13,6 +13,9 @@ from branespace.data_layer.postgresql.agents.conversations.personal import (
 from branespace.data_layer.postgresql.agents.conversations.turns import (
     PostgreSQLAgentSessionTurnStore,
 )
+from branespace.data_layer.postgresql.agents.profiles.sequential import (
+    PostgreSQLSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.postgresql.extensions.preparation_changes import (
     PostgreSQLProfilePreparationSessionReader,
 )
@@ -53,6 +56,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     PostgreSQLLocalIdentityStore, PostgreSQLHistoryReader, PostgreSQLResourceOwnershipStore,
     PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLFunctionToolTurnStore,
     relation_class=PostgreSQLRelationStore,
+    profile_class=PostgreSQLSequentialAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

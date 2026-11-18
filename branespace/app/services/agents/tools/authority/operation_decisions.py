@@ -44,6 +44,8 @@ def decide_from_controlling_terminal(self):
         expiry.daemon = True
         expiry.start()
         try:
+            from .binding_observation import discard_admission_observations
+            discard_admission_observations(self._admission)
             approved = _confirm_exact_cli_review(current, interruption_event=interrupted)
         except (
             ComputerExecutionControllingTerminalInputError,
@@ -99,6 +101,8 @@ def decide_from_remote_channel(self):
         try:
             with self._snapshot() as phase:
                 event_id = phase.session.tool_approvals.source_event_id(current.approval)
+            from .binding_observation import discard_admission_observations
+            discard_admission_observations(self._admission)
             decision = self._remote.present(
                 operation_id=current.approval.payload["approval_id"],
                 review=current.rendering,

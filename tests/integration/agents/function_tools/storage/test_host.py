@@ -392,6 +392,34 @@ class SelectedHostFixture(SelectedWorkerFixture):
 
 
 class SelectedHostContract(SelectedHostFixture):
+    requires_prompt_reuse = False
+
+    def test_initial_disclosure_rechecks_content_without_discarding_connection_facts(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        self.arrange_host()
+        observed = self.enterContext(PreparationObservations(
+            provider=self.provider, history=self.history, require_local=lambda: None,
+        ))
+        self.admission._prompt_observations = self.admission._history_observations = observed
+        keys = {domain: ("initial_disclosure_fixture", domain)
+                for domain in ("history", "catalog", "authorization")}
+        with self.storage.observe_prompt(observed):
+            with self.storage.read("fixture_disclosure_inputs") as phase:
+                for domain, key in keys.items():
+                    observed.read_in_session(phase.session, key, lambda: "validated", dependency=domain)
+            retained = set(observed._prompt_answers)
+            if self.requires_prompt_reuse:
+                self.assertEqual(retained, set(keys.values()))
+            self.admit_disclosure()
+            self.assertNotIn(keys["history"], observed._prompt_answers)
+            for domain in ("catalog", "authorization"):
+                self.assertEqual(keys[domain] in observed._prompt_answers, keys[domain] in retained)
+            observed.require_open()
+        self.assertEqual(self.requests(), [])
+
     def test_actual_worker_host_delivers_and_freezes_one_model_move(self):
         self.arrange_host()
         result = self.execute_host()
@@ -639,6 +667,8 @@ class SelectedHostContract(SelectedHostFixture):
 
 
 class SQLiteHostTests(SelectedHostContract, unittest.TestCase):
+    requires_prompt_reuse = True
+
     def setUp(self):
         self.setup_worker(test_profile.SQLiteProfileTests.setUp)
 

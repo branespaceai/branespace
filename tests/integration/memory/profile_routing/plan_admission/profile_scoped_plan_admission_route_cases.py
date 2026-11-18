@@ -63,6 +63,69 @@ from .profile_scoped_plan_admission_support import (
 
 
 class MemoryProfileScopedPlanAdmissionRouteCases:
+    def test_unpinned_profile_certifications_share_pure_host_observation(self):
+        from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
+            _prepare_sequential_bound_memory,
+        )
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.data_layer.sqlite.transactions import fixed_reads
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+        from tests.integration.agents.runs.sequential.memory.test_outer_prebinding import (
+            SequentialMemoryOuterPrebindingTests,
+        )
+        from tests.support.memory.operations.operation_plan_dependencies import (
+            MODEL_INFER_PROVIDER_ID,
+            RETENTION_MODEL_ID,
+        )
+
+        harness = SequentialMemoryOuterPrebindingTests()
+        harness.setUp()
+        self.addCleanup(harness.tearDown)
+        publication = harness.fixture.runtime._publication_metadata
+        observed_lanes = []
+        original_recall = (
+            active_generation_profile_participant_admission._certify_unpinned_memory_recall_profile_participant
+        )
+        original_observe = (
+            active_generation_profile_participant_admission._certify_unpinned_memory_observe_profile_participant
+        )
+
+        def certify(original, **kwargs):
+            with patch.object(
+                fixed_reads, "observe_preparation_current",
+                side_effect=AssertionError("pure host certification reopened runtime read"),
+            ):
+                lane = original(**kwargs)
+            observed_lanes.append(lane)
+            return lane
+
+        recall, observe = harness._selections()
+        counter = StorageVisitCounter()
+        with (
+            PreparationObservations(
+                provider=publication.storage_provider, history=publication.history,
+                require_local=lambda: None,
+            ) as owner,
+            patch.object(active_generation_profile_participant_admission,
+                "_certify_unpinned_memory_recall_profile_participant",
+                new=lambda **kwargs: certify(original_recall, **kwargs)),
+            patch.object(active_generation_profile_participant_admission,
+                "_certify_unpinned_memory_observe_profile_participant",
+                new=lambda **kwargs: certify(original_observe, **kwargs)),
+            counter.capture(),
+        ):
+            prepared = _prepare_sequential_bound_memory(
+                app_home=harness.fixture.app_home, source_roots=(harness.fixture.source_root,),
+                mounted_runtime=harness.mounted, worker_facet=harness.facet,
+                model_provider_id=MODEL_INFER_PROVIDER_ID, model_id=RETENTION_MODEL_ID,
+                recall_selection=recall, observe_selection=observe, host_observations=owner,
+            )
+            prepared.revoke()
+        self.assertEqual(len(observed_lanes), 2)
+        self.assertLessEqual(counter.snapshot()["visits"], 3)
+
     def test_private_resolver_selection_ignores_only_unrelated_noise(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_pin_fixture(Path(tmpdir))

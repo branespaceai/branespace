@@ -392,13 +392,14 @@ def borrowed_prompt_observations(observations):
     return transfer.owner._prompt_observations
 
 
-def discard_admission_observations(owner, *, close=False):
+def discard_admission_observations(owner, *, close=False, changed_domains=None):
+    options = {} if changed_domains is None else {"changed_domains": changed_domains}
     observed = getattr(owner, "_prompt_observations", None)
     if observed is not None:
-        observed.close() if close else observed.discard_prompt_facts()
+        observed.close() if close else observed.discard_prompt_facts(**options)
     history = getattr(owner, "_history_observations", None)
-    if history is not None:
-        history.discard_prompt_facts()
+    if history is not None and history is not observed:
+        history.discard_prompt_facts(**options)
 
 
 def _capture_currentness_implementations(currentness_type):

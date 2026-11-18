@@ -54,6 +54,54 @@ from tests.support.memory.profiles.profile_routes import (
 
 
 class MemoryProfilePlanHelperTests(unittest.TestCase):
+    def test_prepared_outer_source_joins_host_observation_and_rejects_lifecycle_change(self):
+        import asyncio
+
+        from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
+            _prepared_outer_source,
+        )
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from branespace.data_layer.sqlite.transactions import fixed_reads
+        from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+        from tests.support.memory.profiles import profile_scoped_callers as profiles
+        from tests.support.memory.profiles.profile_plan_admission import _build_profile_pin_fixture
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_profile_pin_fixture(Path(tmpdir))
+            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+            publication = fixture.runtime._publication_metadata
+            arguments = dict(
+                app_home=fixture.pin.app_home, source_roots=(fixture.pin.source_root,),
+                runtime=fixture.runtime, mounted_runtime=fixture.mounted_runtime,
+                selected_runtime_plugin_ids=(profiles._AGENT_PLUGIN_ID,),
+                source_plugin_ids=(profiles._AGENT_PLUGIN_ID,),
+            )
+            source, prepared = _prepared_outer_source(**arguments, prepared=None)
+            with PreparationObservations(
+                provider=publication.storage_provider, history=publication.history,
+                require_local=lambda: None,
+            ) as owner:
+                with owner.host_runtime((prepared.publication,)):
+                    with mock.patch.object(
+                        fixed_reads, "observe_preparation_current",
+                        side_effect=AssertionError("pure host source reopened runtime read"),
+                    ):
+                        current, retained = _prepared_outer_source(
+                            **arguments, prepared=prepared, host_observations=owner,
+                        )
+                    self.assertIs(current, source)
+                    self.assertIs(retained, prepared)
+                disable_plugin(
+                    home=fixture.pin.app_home, plugin_id=profiles._AGENT_PLUGIN_ID,
+                    plugin_source_roots=(fixture.pin.source_root,),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                with self.assertRaises(ValueError):
+                    _prepared_outer_source(**arguments, prepared=prepared, host_observations=owner)
+
     def test_model_only_agent_composes_through_private_route_while_generic_prepare_rejects(
         self,
     ) -> None:

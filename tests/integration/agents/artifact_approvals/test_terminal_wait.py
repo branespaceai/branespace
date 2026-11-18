@@ -208,3 +208,85 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
                          "expired")
+
+    def _assert_run_wait_discards_refreshed_facts(self, *, failed_observation):
+        from dataclasses import replace
+        from pathlib import Path
+
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from branespace.app.services.agents.tools.artifact_approvals.owner import (
+            ComputerArtifactApprovalObservationUnavailable,
+        )
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+
+        class WaitObserved(Exception):
+            pass
+
+        # The legacy fixture intentionally uses an unowned SQLite connection;
+        # this check needs the selected provider's actual prompt change proof.
+        self.presenter.close()
+        self.owner.close()
+        provider = self.run_storage.provider
+        self.run_storage.close()
+        # Every fixture copied these exact template bytes; use its selected
+        # revision as the pin that each current read independently validates.
+        selected = select_core_storage(Path(self._template_home.name))
+        try:
+            revision = selected.conversation_storage().expected_revision
+        finally:
+            selected.close()
+        provider = replace(provider, expected_revision=revision)
+        connections = SQLiteConnectionOwner(provider.path, expected_identity=provider.expected_identity,
+            expected_revision=provider.expected_revision, expected_history=self.history)
+        self.addCleanup(connections.close)
+        self.run_storage = RunStorage(replace(provider, connection_owner=connections), self.history)
+        self.addCleanup(self.run_storage.close)
+        self.owner = self.make_owner()
+        self.addCleanup(self.owner.close)
+        self.presenter = ComputerArtifactApprovalPresenter(owner=self.owner)
+        self.addCleanup(self.presenter.close)
+        storage = self.run_storage
+        observed = self.enterContext(PreparationObservations(
+            provider=storage.provider, history=storage.history, require_local=lambda: None,
+        ))
+        self.enterContext(storage.observe_prompt(observed))
+        review = fixture.ArtifactApprovalTests.prepare(self)
+        refresh, entered = self.owner.refresh, []
+
+        def warmed_refresh():
+            result = refresh()
+            with storage.read("fixture_artifact_wait_facts") as phase:
+                observed.read_in_session(phase.session, "catalog",
+                    phase.session.connections.list_records, dependency="catalog")
+            self.assertTrue(observed._prompt_answers)
+            if failed_observation:
+                raise ComputerArtifactApprovalObservationUnavailable("fixture_lost_read")
+            return result
+
+        def wait(wake, *_args):
+            self.assertIs(wake, self.presenter._wake)
+            self.assertIs(self.owner._storage._prompt_observations, observed)
+            observed.require_open()
+            self.assertEqual(observed._prompt_answers, {})
+            entered.append(True)
+            raise WaitObserved
+
+        with (patch.object(self.owner, "prepare", return_value=review),
+              patch.object(self.owner, "refresh", warmed_refresh),
+              patch.object(type(self.presenter._wake), "wait", wait),
+              self.assertRaises(WaitObserved)):
+            self.presenter.present()
+        self.assertEqual(entered, [True])
+        observed.require_open()
+
+    def test_pending_run_wait_discards_refreshed_shared_prompt_facts(self):
+        self._assert_run_wait_discards_refreshed_facts(failed_observation=False)
+
+    def test_failed_observation_wait_discards_refreshed_shared_prompt_facts(self):
+        self._assert_run_wait_discards_refreshed_facts(failed_observation=True)

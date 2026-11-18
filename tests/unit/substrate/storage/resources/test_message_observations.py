@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.relevance.projections.message_source import (
     SQLiteMessageRelevanceSource,
 )
 from branespace.data_layer.transactions.message_source_facts import MessageSourceFacts
+from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -28,6 +29,133 @@ _SOURCES = (
     ("oracle.relevance.messages", "OracleMessageRelevanceSource"),
     ("sqlserver.relevance.messages", "SQLServerMessageRelevanceSource"),
 )
+
+
+class RelatedRecordObservationTests(unittest.TestCase):
+    def test_overlapping_sets_and_scalars_read_only_missing_facts(self):
+        records = TransactionObservations(lambda: "one native cut")
+        requested = []
+
+        def read(keys):
+            requested.append(keys)
+            return tuple(None if key == "absent" else {"key": key} for key in keys)
+
+        first = records.read_many(("one", "absent"), read)
+        first[0]["key"] = "caller mutation"
+        self.assertEqual(records.read_many(("absent", "two"), read), (None, {"key": "two"}))
+        self.assertEqual(records.read_many(("two", "one", "absent"), read),
+                         ({"key": "two"}, {"key": "one"}, None))
+        self.assertEqual(records.read("one", lambda: self.fail("cached scalar reread")), {"key": "one"})
+        self.assertEqual(requested, [("one", "absent"), ("two",)])
+
+    def test_changed_cut_cannot_combine_old_cached_rows_with_new_missing_rows(self):
+        token, requested = [0], []
+        records = TransactionObservations(lambda: token[0])
+        records.read("one", lambda: "old")
+
+        def read(keys):
+            requested.append(keys)
+            token[0] += 1
+            return tuple("fresh" for _ in keys)
+
+        self.assertEqual(records.read_many(("one", "two"), read), ("fresh", "fresh"))
+        self.assertEqual(requested, [("two",), ("one", "two")])
+        self.assertEqual(records._values, {})
+        self.assertTrue(records._disabled)
+
+    def test_failed_set_and_new_writer_cut_retire_all_selected_facts(self):
+        token = [0]
+        records = TransactionObservations(lambda: token[0])
+        records.read_many(("one", "two"), lambda keys: tuple("before" for _ in keys))
+        token[0] += 1
+        self.assertEqual(records.read_many(("one", "two"), lambda keys: tuple("after" for _ in keys)),
+                         ("after", "after"))
+        with self.assertRaises(ValueError):
+            records.read_many(("one", "other"), lambda _: ())
+        self.assertEqual(records._values, {})
+        self.assertTrue(records._disabled)
+
+    def test_set_and_individual_records_share_one_native_witness_pair(self):
+        witness = Mock(return_value="one native interval")
+        records = TransactionObservations(witness)
+        original = {"one": {"value": 1}, "absent": None}
+        read = Mock(return_value=original)
+        acquired = records.read("set", read, related=lambda values: values)
+        self.assertEqual(witness.call_count, 2)
+        acquired["one"]["value"] = 2
+        self.assertEqual(records.read("one", read), {"value": 1})
+        self.assertIsNone(records.read("absent", read))
+        read.assert_called_once()
+        self.assertEqual(witness.call_count, 4)
+
+    def test_changed_fact_during_related_derivation_publishes_nothing(self):
+        token = [0]
+        records = TransactionObservations(lambda: token[0])
+
+        def changed(value):
+            token[0] += 1
+            return {"one": value}
+
+        records.read("set", lambda: "old", related=changed)
+        self.assertEqual(records._values, {})
+        self.assertEqual(records.read("one", lambda: "fresh"), "fresh")
+
+    def test_related_records_keep_existing_capacity_and_exception_invalidation(self):
+        records = TransactionObservations(lambda: 0)
+        records.read("set", lambda: None, related=lambda _: dict.fromkeys(range(100)))
+        self.assertEqual(len(records._values), 64)
+        self.assertEqual(records.read(99, lambda: "uncached"), "uncached")
+        with self.assertRaises(ValueError):
+            records.read("bad", lambda: None, related=lambda _: {"bad": "collision"})
+        self.assertEqual(records._values, {})
+        self.assertEqual(records.read(0, lambda: "fresh"), "fresh")
+
+
+class ForeignProcessGrantObservationTests(unittest.TestCase):
+    def test_foreign_revocation_after_warm_set_is_read_fresh_at_next_boundary(self):
+        import subprocess
+        import sys
+
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolSessionUnavailable,
+        )
+        from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+            SQLiteCurrentnessFactsTests,
+        )
+
+        fixture = SQLiteCurrentnessFactsTests("runTest")
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        request = fixture.request_facts()
+        with fixture.storage.read("fixture_before_foreign_grant_revoke") as phase:
+            before = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=request.grants)
+            self.assertEqual(phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=request.grants), before)
+        grant = request.grants[0]
+        code = """
+import sys
+from pathlib import Path
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+selected = select_core_storage(Path(sys.argv[1]))
+with selected.conversation_storage().session() as writer:
+    ScopedPermissionGrantService(grants=writer.scoped_permissions, events=writer.events,
+        transactions=writer).revoke(caller_plugin_id=sys.argv[2], capability_name=sys.argv[3],
+        risk_class=RiskClass(sys.argv[4]), authority_scope_schema_id=sys.argv[5],
+        authority_scope_digest=sys.argv[6], actor_id="fixture.foreign")
+selected.close()
+"""
+        result = subprocess.run([sys.executable, "-c", code, str(fixture.home), grant.caller_plugin_id,
+            grant.capability_name, grant.risk_class.value, grant.authority_scope_schema_id,
+            grant.authority_scope_digest], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with fixture.storage.read("fixture_after_foreign_grant_revoke") as phase:
+            after = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=request.grants)
+            self.assertEqual(after[0][0].status.value, "revoked")
+            self.assertGreater(after[0][1], before[0][1])
+            with self.assertRaises(FunctionToolSessionUnavailable):
+                fixture.outer.read_current_boundary(None, (), phase=phase)
 
 
 @contextmanager

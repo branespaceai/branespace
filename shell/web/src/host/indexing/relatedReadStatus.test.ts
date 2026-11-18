@@ -43,6 +43,63 @@ function retry(dialog: HTMLElement, name: string): HTMLButtonElement {
 }
 
 describe("optional related-read status", () => {
+  test("keeps one index review action, closes before handoff, and never starts recovery on presentation", async () => {
+    const { status } = fixture();
+    const anchor = document.createElement("div"); document.body.append(anchor); status.place(anchor);
+    const review = document.createElement("button"), narrow = document.createElement("button");
+    review.textContent = "Review affected indexes";
+    narrow.className = "spatial-indexing-setup";
+    narrow.textContent = "Review indexing";
+    const action = vi.fn(() => expect(status.button.getAttribute("aria-expanded")).toBe("false"));
+    review.addEventListener("click", action);
+    status.update("indexes", { message: "One index needs rebuilding.", refreshing: false, actions: [review] });
+    status.update("indexing", { message: "Some related items may be missing.", refreshing: false, actions: [narrow] });
+    const dialog = await openDetails(status);
+    expect(dialog.textContent).toContain("Review affected indexes");
+    expect(dialog.textContent).not.toContain("Review indexing");
+    expect(action).not.toHaveBeenCalled();
+    review.click();
+    expect(action).toHaveBeenCalledOnce();
+    status.update("indexes", undefined);
+    expect((await openDetails(status)).textContent).toContain("Review indexing");
+  });
+
+  test("indexing alone never creates a composer fallback and returns focus when its semantic anchor closes", async () => {
+    const { status, composer } = fixture();
+    status.update("indexes", { message: "An index needs rebuilding.", refreshing: false });
+    status.update("indexing", { message: "An earlier index attempt is unconfirmed.", refreshing: false });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(status.button.hidden).toBe(true);
+    expect(status.visibleInFallback).toBe(false);
+    expect(status.fallback.hidden).toBe(true);
+    const anchor = document.createElement("div"); document.body.append(anchor);
+    status.place(anchor);
+    expect(status.button.hidden).toBe(false);
+    status.button.focus();
+    status.place();
+    expect(status.button.hidden).toBe(true);
+    expect(status.visibleInFallback).toBe(false);
+    expect(document.activeElement).toBe(composer);
+  });
+
+  test("retrieval justifies fallback independently while an open dialog retains indexing detail", async () => {
+    const { status, composer } = fixture();
+    status.update("indexes", { message: "An index needs rebuilding.", refreshing: false });
+    status.update("records", { message: "Records could not be checked.", refreshing: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(status.visibleInFallback).toBe(true);
+    const dialog = await openDetails(status);
+    expect(dialog.textContent).toContain("An index needs rebuilding");
+    status.update("records", undefined);
+    expect(status.visibleInFallback).toBe(false);
+    expect(status.button.hidden).toBe(true);
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(row(dialog, "Indexes").hidden).toBe(false);
+    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(composer);
+  });
+
   test("shows a settled failure only after its grace and never requests a read on its own", async () => {
     const { status } = fixture();
     const read = vi.fn();

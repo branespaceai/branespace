@@ -2,7 +2,7 @@
 
 import unittest
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event
 from unittest.mock import Mock, patch
@@ -229,6 +229,242 @@ class SQLiteInputPrefixTests(InputPrefixContract, unittest.TestCase):
 
 
 class RoutingQueueTests(unittest.TestCase):
+    def offered_fixture(self):
+        fixture, endpoint, previous = self.fixture()
+        command = endpoint.service.command(previous)
+        endpoint.service.edit(session_id=fixture.session, input_id=previous.input_id,
+                              revision=previous.revision, action="remove")
+        identity = str(uuid4())
+        endpoint.enqueue(session_id=fixture.session, input_id=identity, mode="queue",
+            family="routing", submission=command["submission"], target_turn_id=None,
+            surface=command["surface"])
+        return fixture, endpoint, identity
+
+    def test_acknowledged_enqueue_claims_in_one_current_writer(self):
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
+        fixture, endpoint, identity = self.offered_fixture()
+        timer = StageTimer(capture_statement_callsites=True)
+        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+        command = endpoint.service.command
+        states = []
+
+        def capture(record, **options):
+            states.append(record.state)
+            return command(record, **options)
+
+        with (timer, patch.object(endpoint.service, "command", side_effect=capture),
+              patch.object(endpoint.service, "content_transaction",
+                           wraps=endpoint.service.content_transaction) as visits):
+            sessions, first, (claimed, captured) = endpoint._claim_inventory()
+        self.assertEqual(sessions, (fixture.session,))
+        self.assertEqual(first, fixture.session)
+        self.assertEqual((claimed.input_id, claimed.state), (identity, "dispatching"))
+        self.assertEqual(captured["family"], "routing")
+        self.assertEqual(states, ["pending"])
+        self.assertEqual([call.kwargs for call in visits.call_args_list],
+                         [{"wait_for_locks": False}])
+        self.assertLessEqual(statement_executions(timer.snapshot()), 35)
+        self.assertEqual(statement_executions(timer.snapshot(), source_sites=(
+            "branespace.data_layer.agent_custody.inputs.command_rowsets:acquire_command_rows",
+        )), 1)
+
+    def test_claim_rechecks_local_mutation_after_command_capture(self):
+        fixture, endpoint, identity = self.offered_fixture()
+        read = PersonalCommandContentStore.read
+
+        def mutate(store, **options):
+            result = read(store, **options)
+            store._connection.execute("UPDATE conversation_pending_inputs SET position=position+1 "
+                                      "WHERE input_id=?", (identity,))
+            return result
+
+        with patch.object(PersonalCommandContentStore, "read", mutate):
+            sessions, first, claimed = endpoint._claim_inventory()
+        self.assertEqual(sessions, (fixture.session,))
+        self.assertIsNone(first)
+        self.assertIsNone(claimed)
+        self.assertTrue(endpoint._retry_offered_work)
+        self.assertTrue(endpoint._claim_requested)
+        self.assertEqual(endpoint.snapshot(session_id=fixture.session)["items"][0]["state"], "pending")
+        self.assertEqual(tuple(fixture.calls), ())
+
+    def damage_input(self, fixture, record, *, fact, foreign):
+        import json
+        import subprocess
+        import sys
+        from uuid import UUID, uuid5
+
+        if fact == "command":
+            statement = "UPDATE personal_command_text_blocks SET block_text='changed' WHERE object_id=?"
+            parameters = (record.command_object_id,)
+        else:
+            other = fixture.service.create_session(command_origin="local.http",
+                authority_scope=fixture.surface["authority_scope"],
+                idempotency_key="foreign-queue-" + str(uuid4())).session.session_id
+            statement = ("UPDATE relation_participants SET target_id=? WHERE relation_id=? "
+                         "AND role='conversation'")
+            parameters = (other, str(uuid5(UUID(record.input_id), "conversation")))
+        path = database_path(fixture.service.app_home)
+        if foreign:
+            child = subprocess.run([sys.executable, "-c", "import sqlite3,sys,json; "
+                "db=sqlite3.connect(sys.argv[1]); "
+                "assert db.execute(sys.argv[2],json.loads(sys.argv[3])).rowcount==1; "
+                "db.commit(); db.close()", str(path), statement, json.dumps(parameters)],
+                capture_output=True, timeout=10, text=True)
+            self.assertEqual(child.returncode, 0, child.stderr)
+        else:
+            with closing(connect_existing_database(path)) as db:
+                self.assertEqual(db.execute(statement, parameters).rowcount, 1)
+                db.commit()
+
+    def test_enqueue_hint_never_admits_foreign_command_or_relation_damage(self):
+        for fact in ("command", "relation"):
+            with self.subTest(fact=fact):
+                fixture, endpoint, identity = self.offered_fixture()
+                with endpoint.service.transaction(readonly=True) as store:
+                    record = store.get(identity)
+                self.damage_input(fixture, record, fact=fact, foreign=True)
+                with patch.object(endpoint._executor, "submit") as dispatch:
+                    endpoint._poll_once()
+                dispatch.assert_not_called()
+                self.assertTrue(endpoint._retry_offered_work)
+                self.assertTrue(endpoint._claim_requested)
+                self.assertEqual(tuple(fixture.calls), ())
+
+    def test_router_reservation_rejects_changed_claim_before_model_entry(self):
+        for foreign in (False, True):
+            for fact in ("command", "relation"):
+                with self.subTest(foreign=foreign, fact=fact):
+                    fixture, endpoint, _ = self.offered_fixture()
+                    _, _, (claimed, command) = endpoint._claim_inventory()
+                    self.damage_input(fixture, claimed, fact=fact, foreign=foreign)
+                    # Damaged canonical relations may also prevent the later
+                    # failure receipt. Isolate the reservation's earlier refusal.
+                    with patch.object(endpoint.service, "hold") as hold:
+                        endpoint._dispatch(claimed, command=command)
+                    hold.assert_called_once_with(claimed, "handoff_needs_review")
+                    self.assertEqual(fixture.owner._owners, {})
+                    self.assertFalse(fixture.started.is_set())
+                    self.assertEqual(tuple(fixture.calls), ())
+
+    def shared_poll(self, endpoint):
+        from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
+
+        polling = AgentWorkPolling(endpoint.service.execution.provider)
+        self.addCleanup(polling.stop)
+        endpoint._work_poll = polling.subscribe("pending")
+        self.assertTrue(polling._observe())
+        return polling
+
+    def test_completed_handoff_wake_reads_only_owned_settlement(self):
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
+        f, endpoint, _ = self.fixture()
+        self.addCleanup(self.settle, f)
+        self.shared_poll(endpoint)
+        endpoint._poll_once()
+        endpoint._futures[f.session].result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+        timer = StageTimer(capture_statement_callsites=True)
+        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+        with (
+            patch.object(endpoint, "_claim_inventory", wraps=endpoint._claim_inventory) as inventory,
+            patch.object(endpoint.service, "content_transaction",
+                         wraps=endpoint.service.content_transaction) as visits,
+            timer,
+        ):
+            endpoint._poll_once()
+        inventory.assert_not_called()
+        counts = timer.snapshot()
+        self.assertEqual(statement_executions(counts, source_sites=(
+            "branespace.data_layer.agent_custody.inputs.personal_reads:recovery_sessions",
+        )), 0)
+        self.assertGreater(statement_executions(counts, source_sites=(
+            "branespace.app.server.features.agents.agent_sessions.pending_inputs:_settlement_needed",
+        )), 0)
+        self.assertEqual([call.kwargs for call in visits.call_args_list], [{"readonly": True}])
+        self.assertIn(f.session, endpoint._owned_sessions)
+        self.assertEqual(len(f.calls), 1)
+        self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "dispatching")
+
+    def test_new_pending_observation_survives_a_completed_handoff_wake(self):
+        f, endpoint, item = self.fixture()
+        self.addCleanup(self.settle, f)
+        polling = self.shared_poll(endpoint)
+        command = endpoint.service.command(item)
+        endpoint._poll_once()
+        endpoint._futures[f.session].result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+        other = f.service.create_session(command_origin="local.http",
+            authority_scope=f.surface["authority_scope"], idempotency_key="other-queue").session.session_id
+        pending = endpoint.service.enqueue(session_id=other, input_id=str(uuid4()), mode="queue",
+                                           command=command)
+        self.assertTrue(polling._observe())
+        with patch.object(endpoint, "_claim_inventory", wraps=endpoint._claim_inventory) as inventory:
+            endpoint._poll_once()
+        self.assertEqual(inventory.call_count, 1)
+        endpoint._futures[other].result(timeout=5)
+        self.assertIn(other, endpoint._owned_sessions)
+        self.assertEqual(endpoint.snapshot(session_id=other)["items"][0]["input_id"], pending.input_id)
+        self.assertEqual(endpoint.snapshot(session_id=other)["items"][0]["state"], "dispatching")
+        self.assertNotEqual(item.input_id, pending.input_id)
+
+    def test_custody_only_wake_never_replays_a_failed_handoff(self):
+        f, endpoint, _ = self.fixture()
+        self.shared_poll(endpoint)
+        with patch.object(endpoint, "_dispatch", side_effect=OSError("fixture lost result")) as dispatch:
+            endpoint._poll_once()
+            with self.assertRaises(OSError):
+                endpoint._futures[f.session].result(timeout=5)
+            with patch.object(endpoint, "_claim_inventory", wraps=endpoint._claim_inventory) as inventory:
+                endpoint._poll_once()
+            inventory.assert_not_called()
+            self.assertEqual(dispatch.call_count, 1)
+        self.assertIn(f.session, endpoint._owned_sessions)
+        self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "dispatching")
+
+    def test_explicit_resume_and_fallback_command_request_inventory(self):
+        for reason in ("resume", "fallback_command"):
+            with self.subTest(reason=reason):
+                f, endpoint, _ = self.fixture()
+                self.addCleanup(self.settle, f)
+                self.shared_poll(endpoint)
+                endpoint._work_poll.read()
+                if reason == "resume":
+                    hold = endpoint.pause_for_update()
+                    endpoint.resume_after_update(hold)
+                else:
+                    endpoint._command_needs_wake = True
+                    endpoint._wake_after_command()
+                with patch.object(endpoint, "_claim_inventory", wraps=endpoint._claim_inventory) as inventory:
+                    endpoint._poll_once()
+                self.assertEqual(inventory.call_count, 1)
+                endpoint._futures[f.session].result(timeout=5)
+                self.assertTrue(f.started.wait(5))
+
+    def test_failed_explicit_inventory_read_keeps_its_request(self):
+        f, endpoint, _ = self.fixture()
+        self.addCleanup(self.settle, f)
+        self.shared_poll(endpoint)
+        endpoint._work_poll.read()
+        endpoint._command_needs_wake = True
+        endpoint._wake_after_command()
+        with patch.object(endpoint, "_claim_inventory",
+                          side_effect=OSError("fixture availability unavailable")):
+            self.assertFalse(endpoint._poll_once())
+        self.assertTrue(endpoint._inventory_requested)
+        with patch.object(endpoint, "_claim_inventory", wraps=endpoint._claim_inventory) as inventory:
+            endpoint._poll_once()
+        self.assertEqual(inventory.call_count, 1)
+        self.assertFalse(endpoint._inventory_requested)
+        endpoint._futures[f.session].result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+
     def test_active_route_keeps_custody_without_a_noop_writer(self):
         f, endpoint, item = self.fixture()
         self.addCleanup(self.settle, f)
@@ -298,6 +534,10 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(tuple(f.calls), ())
 
     def test_poll_joins_owned_settlement_and_inventory_after_acknowledgement(self):
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
         f, endpoint, _ = self.fixture()
         endpoint._poll_once()
         endpoint._futures[f.session].result(timeout=5)
@@ -305,15 +545,128 @@ class RoutingQueueTests(unittest.TestCase):
         self.settle(f)
         endpoint._work_poll = Mock()
         endpoint._work_poll.read.return_value.pending_inputs = True
-        with patch.object(endpoint.service, "content_transaction",
-                          wraps=endpoint.service.content_transaction) as visits:
+        timer = StageTimer(capture_statement_callsites=True)
+        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+        with (timer, patch.object(endpoint.service, "content_transaction",
+                           wraps=endpoint.service.content_transaction) as visits,
+              patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims):
             endpoint._poll_once()
-        self.assertEqual(visits.call_count, 2)
-        self.assertEqual(visits.call_args_list[0].kwargs, {"readonly": True})
-        self.assertEqual(visits.call_args_list[1].kwargs, {"wait_for_locks": False})
+        self.assertEqual([call.kwargs for call in visits.call_args_list], [{"readonly": True}])
+        claims.assert_not_called()
+        self.assertEqual(statement_executions(timer.snapshot(), source_sites=(
+            "branespace.app.services.agents.sessions.inputs.service:claim",
+        )), 0)
         self.assertNotIn(f.session, endpoint._owned_sessions)
         self.assertEqual(len(f.calls), 1)
         self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "running")
+
+    def test_busy_readback_does_not_get_reoffered_when_other_conversation_needs_a_writer(self):
+        f, endpoint, item = self.fixture()
+        command = endpoint.service.command(item)
+        endpoint._poll_once()
+        endpoint._futures.pop(f.session).result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint._settle_routing(f.session)
+        other = f.service.create_session(command_origin="local.http",
+            authority_scope=f.surface["authority_scope"], idempotency_key="other-claim").session.session_id
+        pending = endpoint.service.enqueue(session_id=other, input_id=str(uuid4()), mode="queue",
+                                           command=command)
+        with patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims:
+            sessions, first, (claimed, _) = endpoint._claim_inventory()
+        self.assertEqual((sessions, first, claimed.input_id), ((other,), other, pending.input_id))
+        self.assertEqual([call.args for call in claims.call_args_list], [(other,)])
+        self.assertNotIn(f.session, endpoint._owned_sessions)
+
+    def test_acknowledged_enqueue_coalesces_old_negative_without_losing_later_enqueue(self):
+        f, endpoint, item = self.fixture()
+        command = endpoint.service.command(item)
+        endpoint.service.edit(session_id=f.session, input_id=item.input_id,
+                              revision=item.revision, action="remove")
+        polling = self.shared_poll(endpoint)
+        self.assertFalse(polling._value.pending_inputs)
+        identity = str(uuid4())
+        endpoint.enqueue(session_id=f.session, input_id=identity, mode="queue", family="routing",
+            submission=command["submission"], target_turn_id=None, surface=command["surface"])
+        original = endpoint._work_poll.read_nowait
+        other = f.service.create_session(command_origin="local.http",
+            authority_scope=f.surface["authority_scope"], idempotency_key="during-consume").session.session_id
+        pending = None
+
+        def consume():
+            nonlocal pending
+            observed = original()
+            # This later acknowledged enqueue/revision cannot be consumed by
+            # the first request, even when both are covered by its fresh writer.
+            pending = endpoint.service.enqueue(session_id=other, input_id=str(uuid4()), mode="queue",
+                                               command=command)
+            self.assertTrue(polling._observe())
+            return observed
+
+        with (patch.object(endpoint._work_poll, "read_nowait", side_effect=consume),
+              patch.object(endpoint._executor, "submit", side_effect=lambda *_a, **_k: Future()) as dispatched,
+              patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims):
+            endpoint._poll_once()
+        self.assertEqual(dispatched.call_count, 2)
+        self.assertEqual(claims.call_count, 2)
+        self.assertTrue(endpoint._work_poll.read_nowait().pending_inputs)
+        self.assertIsNone(endpoint._work_poll.read_nowait())
+        self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["input_id"], identity)
+        self.assertEqual(endpoint.snapshot(session_id=other)["items"][0]["input_id"], pending.input_id)
+        endpoint._futures.clear()
+
+    def test_linked_handoff_releases_only_after_confirmed_read_cleanup(self):
+        f, endpoint, _ = self.fixture()
+        endpoint._poll_once()
+        endpoint._futures.pop(f.session).result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint._settle_routing(f.session)
+        original = endpoint.service.content_transaction
+
+        @contextmanager
+        def unavailable(**options):
+            if not options.get("readonly"):
+                raise OSError("writer unavailable")
+            with original(**options) as current:
+                yield current
+            raise OSError("read cleanup not confirmed")
+
+        with patch.object(endpoint.service, "content_transaction", side_effect=unavailable):
+            endpoint._settle_owned_handoffs()
+        self.assertIn(f.session, endpoint._owned_sessions)
+        with (patch.object(endpoint.service, "content_transaction", wraps=original) as visits,
+              patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims):
+            self.assertEqual(endpoint._claim_inventory(), ((), None, None))
+        self.assertEqual([call.kwargs for call in visits.call_args_list], [{"readonly": True}])
+        claims.assert_not_called()
+        self.assertNotIn(f.session, endpoint._owned_sessions)
+        self.assertEqual(len(f.calls), 1)
+
+    def test_terminal_handoff_allows_next_entry_but_different_unconfirmed_claim_stays_owned(self):
+        f, endpoint, item = self.fixture()
+        command = endpoint.service.command(item)
+        endpoint._poll_once()
+        endpoint._futures.pop(f.session).result(timeout=5)
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint._settle_routing(f.session)
+        second = endpoint.service.enqueue(session_id=f.session, input_id=str(uuid4()), mode="queue",
+                                          command=command)
+        with patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims:
+            self.assertEqual(endpoint._claim_inventory(), ((), None, None))
+        claims.assert_not_called()
+        current = f.service.get_session(session_id=f.session).turns[0]
+        f.service.cancel_turn(session_id=f.session, turn_id=current.turn_id, command_origin="local.http",
+            authority_scope=f.surface["authority_scope"], idempotency_key="cancel-first")
+        snapshot = endpoint.snapshot(session_id=f.session)
+        endpoint.control(session_id=f.session, surface=f.surface,
+                         revision=snapshot["control"]["revision"], paused=False)
+        _, _, (claimed, _) = endpoint._claim_inventory()
+        self.assertEqual(claimed.input_id, second.input_id)
+        endpoint._settle_owned_handoffs()
+        self.assertIn(f.session, endpoint._owned_sessions)
+        self.assertEqual(len(f.calls), 1)
 
     def test_unsettled_handoff_retains_custody_without_a_noop_writer(self):
         f, endpoint, item = self.fixture()
@@ -514,6 +867,65 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(snapshot["items"][0]["state"], "held")
         self.assertEqual(len(f.calls), 1)
         self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
+
+    def test_routing_failure_keeps_its_specific_reason_without_retry(self):
+        f, endpoint, _ = self.fixture()
+        f.result = RoutingInvocationResult("failed", reason_code="routing_catalog_tools_changed")
+        endpoint._dispatch(endpoint.service.claim(f.session))
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint._settle_routing(f.session)
+        snapshot = endpoint.snapshot(session_id=f.session)
+        self.assertTrue(snapshot["control"]["paused"])
+        self.assertEqual(snapshot["items"][0]["reason"], "routing_catalog_tools_changed")
+        self.assertIsNone(endpoint.service.claim(f.session))
+        self.assertEqual(len(f.calls), 1)
+        self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
+
+    def test_old_generic_hold_projects_exact_canonical_reason_without_rewriting_it(self):
+        f, endpoint, _ = self.fixture()
+        f.result = RoutingInvocationResult("failed", reason_code="routing_catalog_unavailable")
+        claimed = endpoint.service.claim(f.session)
+        endpoint._dispatch(claimed)
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint.service.hold(claimed, "routing_failed")
+        with endpoint.service.transaction(readonly=True) as store:
+            held = store.get(claimed.input_id)
+        snapshot = endpoint.snapshot(session_id=f.session)
+        self.assertEqual(snapshot["items"][0]["reason"], "routing_catalog_unavailable")
+        with endpoint.service.transaction(readonly=True) as store:
+            self.assertEqual(store.get(claimed.input_id), held)
+        self.assertEqual(held.reason, "routing_failed")
+        self.assertEqual(len(f.calls), 1)
+        with endpoint.service.content_transaction(readonly=True) as (context, store):
+            route = store.snapshot_facts(f.session).latest_route
+            self.assertIsNotNone(route)
+            for changes in (dict(session_id=str(uuid4())),
+                            dict(request_key_digest="sha256:" + "1" * 64),
+                            dict(router_profile_revision="rev_" + "1" * 32)):
+                with self.subTest(changes=changes):
+                    self.assertEqual(endpoint.service._project_input(
+                        context, store, held, replace(route, **changes)
+                    )["reason"], "routing_failed")
+            with patch.object(type(store), "route_by_request", side_effect=AssertionError("Per-item read")):
+                self.assertEqual(endpoint.service._project_input(
+                    context, store, held, route
+                )["reason"], "routing_catalog_unavailable")
+
+    def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
+        for state, reason, expected in (
+            ("failed", "routing_catalog_preparation_expired", "routing_catalog_preparation_expired"),
+            ("outcome_unknown", "routing_catalog_tools_changed", "routing_outcome_unknown"),
+            ("cancelled", "routing_catalog_tools_changed", "routing_cancelled"),
+            ("failed", "private/internal/detail", "routing_failed"),
+        ):
+            with self.subTest(state=state):
+                f, endpoint, _ = self.fixture()
+                with patch.object(endpoint.routing, "submit", return_value=dict(state=state, reason_code=reason)):
+                    endpoint._dispatch(endpoint.service.claim(f.session))
+                self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["reason"], expected)
+                self.assertEqual(tuple(f.calls), ())
 
     def test_direct_routing_failure_pauses_queued_followups_until_review(self):
         for state in ("failed", "cancelled", "outcome_unknown"):

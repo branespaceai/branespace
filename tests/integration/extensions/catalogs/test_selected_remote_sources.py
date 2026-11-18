@@ -3,15 +3,19 @@
 import asyncio
 import json
 import os
+import subprocess
+import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from importlib import import_module
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
+from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -34,17 +38,49 @@ from branespace.app.services.governance.connections.catalog.sources import (
     read_custom_remote_source,
     update_custom_remote_source,
 )
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_EVENTS
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+from tests.integration.extensions.authorization.registration_storage.fixture import (
+    prepare_native_selected_store,
+)
+from tests.integration.extensions.catalogs.test_selected_client_selections import graph_acquisitions
 from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.integration.substrate.status import test_selected_notifications as inbox
 from tests.support.extensions.runtime_artifacts import PLUGIN_ID, write_plugin_release
+from tests.support.substrate.database import (
+    corrupt_source_participants_from_process,
+    mutate_native_from_process,
+)
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 CONNECTION_TYPE = PLUGIN_ID + ".remote_source"
 
 
 class SelectedRemoteSourceContract:
+    dialect = "sqlite"
+
+    def fixture_sql(self, statement):
+        token = {"sqlite": "?", "postgresql": "%s", "mysql": "%s",
+                 "oracle": ":1", "sqlserver": "%(1)s"}[self.dialect]
+        return statement.replace("?", token)
+
+    def execute_fixture(self, session, statement, parameters=()):
+        statement = self.fixture_sql(statement)
+        if self.dialect in {"sqlite", "postgresql"}:
+            session._connection.execute(statement, parameters).close()
+        else:
+            import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
+                session._connection, statement, parameters)
+
     initialize = inbox.SelectedInboxContract.initialize
     events = inbox.SelectedInboxContract.events
 
@@ -155,6 +191,201 @@ class SelectedRemoteSourceContract:
         self.assertEqual(tuple(e.event_type for e in events), REMOTE_SOURCE_EVENTS)
         self.assertNotIn("private-endpoint", repr(tuple(e.payload for e in events)))
 
+    def test_prompt_source_reuses_graph_and_reads_fresh_heads_after_source_update(self):
+        self.prepare()
+        source = self.commands.create(**self.body).source
+        provider = self.reopen()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        observed = self.enterContext(PreparationObservations(provider=provider, history=history,
+            require_local=lambda: None))
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        for index in range(3):
+            if index == 2:
+                source = self.commands.update(**(self.body | self.transition(source)
+                    | {"public_name": "Changed current source"})).source
+            with (provider.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _), observed.bind_session(session),
+                  meter.enabled(), meter.measure(str(index))):
+                returned = session.remote_sources.get(source.source_brane_id)
+                self.assertEqual(returned, source)
+                object.__setattr__(returned, "state", "deleted")
+                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+            heads = graph_acquisitions(meter, str(index), "/source/remote_current.py:", "_read_head")
+            graphs = graph_acquisitions(meter, str(index), "/source/remote_graph.py:", "_records")
+            # A cold complete graph contains the fresh head; a later phase's
+            # proven hit acquires only that same exact head witness.
+            self.assertEqual(heads + graphs, 1)
+            calls = graph_acquisitions(meter, str(index), "/remote_sources.py:", "_read_current")
+            if index != 1 or self.dialect in {"sqlite", "postgresql"}:
+                self.assertEqual(calls == 0, index == 1)
+            # An adapter without an independent change proof reads again.
+            # The fresh-head and corruption assertions still apply there.
+        with (provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _), observed.bind_session(session),
+              patch.object(type(session.remote_sources), "_read_current", side_effect=RemoteSourcePersistenceError),
+              self.assertRaises(RemoteSourcePersistenceError)):
+            session.remote_sources.get(source.source_brane_id)
+
+    def test_cold_source_graph_uses_one_complete_statement_and_substitution_falls_back(self):
+        self.prepare()
+        source = self.commands.create(**(self.body | {"public_name": 'Source "quoted" • 日本語'})).source
+        provider = self.reopen()
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            with meter.enabled(), meter.measure("set"):
+                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+            self.assertEqual(graph_acquisitions(meter, "set", "/source/remote_graph.py:", "_records"), 1)
+            # Replacing even a private validator must execute its ordinary path.
+            # The supplied-facts entry cannot bypass a newly installed validator.
+            original = type(session.remote_sources)._connection_creation
+            with (patch.object(type(session.remote_sources), "_connection_creation", autospec=True,
+                               side_effect=original) as substituted,
+                  meter.enabled(), meter.measure("substituted")):
+                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+                substituted.assert_called_once_with(session.remote_sources, source.connection_id)
+            self.assertEqual(graph_acquisitions(meter, "substituted", "/source/remote_graph.py:", "_records"), 0)
+            self.assertGreater(graph_acquisitions(meter, "substituted", "/remote_sources.py:", "_read_current"), 1)
+
+    def corrupt_retained_source_graph(self, *, external, projection=False):
+        self.prepare()
+        source = self.commands.create(**self.body).source
+        provider = self.reopen()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        observed = self.enterContext(PreparationObservations(provider=provider, history=history,
+            require_local=lambda: None))
+
+        def read():
+            with (provider.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _), observed.bind_session(session)):
+                return session.remote_sources.get(source.source_brane_id)
+
+        self.assertEqual(read(), source)
+        self.assertEqual(read(), source)
+        sql = ("UPDATE agent_tool_remote_sources SET revision=999 WHERE source_brane_id=?"
+               if projection else "DELETE FROM relation_participants WHERE relation_id=?")
+        values = (source.source_brane_id if projection else source.relation_id,)
+        if external and self.dialect != "sqlite":
+            mutate_native_from_process(self, provider, dialect=self.dialect,
+                statement=self.fixture_sql(sql), parameters=values)
+        elif external:
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+                "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+                str(database_path(self.home)), sql, json.dumps(values)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            with provider.session() as session, session.transaction():
+                self.execute_fixture(session, sql, values)
+        with self.assertRaises(RemoteSourcePersistenceError):
+            read()
+
+    def test_retained_source_refuses_replaced_registered_facet(self):
+        self.prepare()
+        source = self.commands.create(**self.body).source
+        provider = self.reopen()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        with (PreparationObservations(provider=provider, history=history,
+                  require_local=lambda: None) as observed,
+              provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _), observed.bind_session(session)):
+            original = session.remote_sources
+            self.assertEqual(original.get(source.source_brane_id), source)
+            self.assertEqual(original.get(source.source_brane_id), source)
+            nested = type(original)(session._connection, transactions=session.transactions)
+            self.assertEqual(nested.get(source.source_brane_id), source)
+            for replacement in (object(), nested):
+                with patch.object(session, "remote_sources", replacement):
+                    with self.assertRaises(TransactionScopeError):
+                        original.get(source.source_brane_id)
+                    if replacement is nested:
+                        with self.assertRaises(TransactionScopeError):
+                            nested.get(source.source_brane_id)
+            self.assertEqual(original.get(source.source_brane_id), source)
+
+    def test_same_writer_raw_source_change_cannot_reuse_phase_head(self):
+        self.prepare()
+        source = self.commands.create(**self.body).source
+        provider = self.reopen()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        observed = self.enterContext(PreparationObservations(provider=provider, history=history,
+            require_local=lambda: None))
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        with (self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+              provider.phase_session(expected_history=history) as owner,
+              owner.admitted_transaction() as (session, _, _), observed.bind_session(session),
+              meter.enabled(), meter.measure("writer")):
+            protected = fixed_writer_reads_excluded(session)
+            self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+            self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+            self.execute_fixture(session, "UPDATE agent_tool_remote_sources SET revision=999")
+            with self.assertRaises((RemoteSourcePersistenceError, TransactionScopeError)):
+                session.remote_sources.get(source.source_brane_id)
+            raise RuntimeError("fixture rollback")
+        self.assertEqual(graph_acquisitions(meter, "writer", "/source/remote_current.py:", "_read_head"), 0)
+        self.assertEqual(graph_acquisitions(meter, "writer", "/source/remote_graph.py:", "_records"),
+                         2 if protected else 3)
+        self.assertEqual(self.read(source), source)
+
+    def test_writer_source_acquisition_requires_complete_exclusion(self):
+        self.prepare()
+        source = self.commands.create(**self.body).source
+        provider = self.reopen()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        checked = False
+        try:
+            # Observe only after entry: this scenario deliberately exercises
+            # an Oracle writer without a pre-existing protected prompt interval.
+            with (provider.phase_session(expected_history=history) as owner,
+                  owner.admitted_transaction() as (session, _, _),
+                  PreparationObservations(provider=provider, history=history,
+                      require_local=lambda: None) as observed, observed.bind_session(session)):
+                protected = fixed_writer_reads_excluded(session)
+                self.assertEqual(protected, self.dialect == "sqlite")
+                with meter.enabled(), meter.measure("unprotected"):
+                    self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+                    self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
+                self.assertEqual(graph_acquisitions(meter, "unprotected", "/source/remote_graph.py:", "_records"),
+                                 1 if protected else 2)
+                self.assertEqual(graph_acquisitions(
+                    meter, "unprotected", "/source/remote_current.py:", "_read_head"), 0)
+                if protected or self.dialect == "mysql":
+                    # SQLite proved writer exclusion and one retained graph.
+                    # MySQL owns a repeatable-read snapshot. This test proves
+                    # the fresh acquisition; separate-phase foreign tests below
+                    # verify visibility after that snapshot closes.
+                    checked = True
+                    return
+                destination = (self.native_operator_destination
+                               if hasattr(self, "native_operator_destination")
+                               else self.destination)
+                corrupt_source_participants_from_process(self, provider, dialect=self.dialect,
+                    destination=destination, relation_id=source.relation_id)
+                with self.assertRaises((RemoteSourcePersistenceError, TransactionScopeError)):
+                    session.remote_sources.get(source.source_brane_id)
+                checked = True
+        except TransactionScopeError:
+            # A native owner may also reject its closing witness after the
+            # deliberately concurrent commit, after the read already refused.
+            if not checked:
+                raise
+
+    def test_local_graph_change_invalidates_prompt_source_provenance(self):
+        self.corrupt_retained_source_graph(external=False)
+
+    def test_foreign_process_graph_change_invalidates_prompt_source_provenance(self):
+        self.corrupt_retained_source_graph(external=True)
+
+    def test_foreign_process_source_head_change_refuses_retained_source(self):
+        self.corrupt_retained_source_graph(external=True, projection=True)
+
+
     def test_provider_exit_after_commit_retains_unknown_and_deduplicates(self):
         self.prepare()
         provider = self.reopen()
@@ -177,6 +408,7 @@ class SelectedRemoteSourceContract:
     def test_unconfirmed_partial_commit_retains_reservation_without_replay(self):
         self.prepare()
         provider = self.reopen()
+        fixture = self
 
         class EarlyCommit:
             @contextmanager
@@ -188,7 +420,17 @@ class SelectedRemoteSourceContract:
                     def lose_acknowledgement(**values):
                         result = append(**values)
                         if values["event_type"] == REMOTE_SOURCE_EVENTS[0]:
-                            storage._connection.commit()
+                            # Fault injection uses the owner's exact native
+                            # commit primitive, including SQLite's authorizer
+                            # permit and SQL Server's explicit transaction.
+                            if fixture.dialect == "sqlite":
+                                storage.transactions._execute_owned_transaction("COMMIT")
+                            elif fixture.dialect == "postgresql":
+                                fixture.execute_fixture(storage, "COMMIT")
+                            elif fixture.dialect == "sqlserver":
+                                fixture.execute_fixture(storage, "COMMIT TRANSACTION")
+                            else:
+                                storage._connection.commit()
                             raise RuntimeError("synthetic early commit")
                         return result
 
@@ -264,7 +506,7 @@ class SelectedRemoteSourceContract:
             self.assertEqual(
                 storage.relations.list_relations_for_brane(source.source_brane_id), (relation,)
             )
-            storage._connection.execute("DELETE FROM agent_tool_remote_sources")
+            self.execute_fixture(storage, "DELETE FROM agent_tool_remote_sources")
             self.assertEqual(
                 storage.remote_sources.rebuild(scope=scope, source_brane_id=source.source_brane_id),
                 changed,
@@ -422,7 +664,7 @@ class SelectedRemoteSourceContract:
         with self.assertRaises(CustomRemoteSourceCommandError):
             self.command_service(storage_provider=Failure()).create(**self.body)
         self.assertEqual(self.events(), before)
-        with provider.session() as first, provider.session() as second:
+        with provider.session() as first, provider.session(readonly=True) as second:
             first.remote_sources = second.remote_sources
             with self.assertRaises(TransactionScopeError), first.read_snapshot():
                 self.fail("foreign source store entered snapshot")
@@ -446,7 +688,7 @@ class SelectedRemoteSourceContract:
             )
         before = self.events()
         with self.reopen().session() as storage, storage.transaction():
-            storage._connection.execute("UPDATE agent_tool_remote_sources SET revision=999")
+            self.execute_fixture(storage, "UPDATE agent_tool_remote_sources SET revision=999")
         with self.assertRaises(CustomRemoteSourceCommandError):
             self.read(sources[0])
         with (
@@ -548,10 +790,12 @@ class SQLiteRemoteSourceTests(SelectedRemoteSourceContract, unittest.TestCase):
     reopen = inbox.SQLiteInboxTests.reopen
 
 
+
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLRemoteSourceTests(SelectedRemoteSourceContract, unittest.TestCase):
+    dialect = "postgresql"
     setUp = inbox.PostgreSQLInboxTests.setUp
     reopen = inbox.PostgreSQLInboxTests.reopen
 
@@ -564,3 +808,27 @@ class PostgreSQLRemoteSourceTests(SelectedRemoteSourceContract, unittest.TestCas
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")) as opened:
             super().test_actual_http_lifecycle_and_inventory_keep_captured_selection()
         opened.assert_not_called()
+
+
+class NativeRemoteSourceFixture:
+    def setUp(self):
+        prepare_native_selected_store(self)
+        self.initialize()
+
+
+class MySQLRemoteSourceTests(NativeRemoteSourceFixture, SelectedRemoteSourceContract,
+                            MySQLRestoreFixture):
+    fixture_type = MySQLRestoreFixture
+    dialect = "mysql"
+
+
+class OracleRemoteSourceTests(NativeRemoteSourceFixture, SelectedRemoteSourceContract,
+                             OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+    dialect = "oracle"
+
+
+class SQLServerRemoteSourceTests(NativeRemoteSourceFixture, SelectedRemoteSourceContract,
+                                SQLServerRestoreFixture):
+    fixture_type = SQLServerRestoreFixture
+    dialect = "sqlserver"

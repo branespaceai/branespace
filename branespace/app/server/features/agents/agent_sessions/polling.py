@@ -186,12 +186,28 @@ class _Subscription:
         with owner._condition:
             owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
                 or self._interrupted or owner._stop.is_set() or owner._hold is not None)
-            interrupted, self._interrupted = self._interrupted, False
-            changed = self._sequence != self._current_sequence()
-            self._sequence = self._current_sequence()
-            value = owner._value
-            if value is None or owner._stop.is_set() or owner._hold is not None:
-                raise CoreStorageUnavailable("Agent work observation is unavailable.")
-            if interrupted and not changed:
+            return self._consume()
+
+    def read_nowait(self):
+        """Coalesce only an already published hint before an explicit command scan."""
+        owner = self._owner
+        with owner._condition:
+            if (not owner._stop.is_set() and owner._hold is None
+                    and (self._current_sequence() == self._sequence and not self._interrupted
+                         or owner._sequence == 0)):
                 return None
-            return value
+            return self._consume()
+
+    def _consume(self):
+        # Both callers hold the observation condition. A publication after this
+        # exact sequence remains unread, including a commit racing the scan.
+        owner = self._owner
+        interrupted, self._interrupted = self._interrupted, False
+        changed = self._sequence != self._current_sequence()
+        self._sequence = self._current_sequence()
+        value = owner._value
+        if value is None or owner._stop.is_set() or owner._hold is not None:
+            raise CoreStorageUnavailable("Agent work observation is unavailable.")
+        if interrupted and not changed:
+            return None
+        return value

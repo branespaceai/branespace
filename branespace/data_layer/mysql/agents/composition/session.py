@@ -338,6 +338,7 @@ class MySQLConversationSession:
             events=self.events,
             transactions=self.transactions,
             dialect="mysql",
+            write_program=_MODEL_SETTLEMENT,
         )
         self.memory_authorizations = MySQLMemoryRevectorizeJobAuthorizationStore(connection, self.transactions)
         self.artifact_approvals = MySQLComputerArtifactApprovalStore(
@@ -757,7 +758,8 @@ class MySQLConversationSession:
     def apply_function_tool_model_start(self, command, *, scope):
         from branespace.data_layer.agent_custody.model_start.command import apply_model_move
 
-        return apply_model_move(self, command, scope=scope, dialect="mysql")
+        return apply_model_move(self, command, scope=scope, dialect="mysql",
+                                write_program=_MODEL_SETTLEMENT)
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
@@ -778,6 +780,13 @@ class MySQLConversationSession:
         from branespace.data_layer.transactions.observations import observe_prompt_reads
 
         return observe_prompt_reads(self, dialect="mysql", dependency=dependency)
+
+    def _observe_prompt_read_set(self, dependencies):
+        from branespace.data_layer.transactions.observations import observe_prompt_read_set
+
+        return observe_prompt_read_set(
+            self, dialect="mysql", dependencies=dependencies, original=_PROMPT_READ_OBSERVER,
+        )
 
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import observe_core_writer_reads
@@ -851,6 +860,10 @@ class MySQLConversationSession:
         )
 
 
+_PROMPT_READ_OBSERVER = MySQLConversationSession.observe_prompt_reads
+_PROMPT_READ_SET_OBSERVER = MySQLConversationSession._observe_prompt_read_set
+
+
 _INVOCATION_GRAPH = InvocationGraphAdapter(
     "mysql",
     MySQLFunctionToolTurnStore,
@@ -873,6 +886,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     MySQLEventStore,
     MySQLFunctionToolTurnStore,
     relation_class=MySQLRelationStore,
+    profile_class=MySQLSequentialAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

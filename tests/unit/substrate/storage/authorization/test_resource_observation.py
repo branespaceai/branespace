@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
+from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
 from branespace.data_layer.authorization_journal.phase import queries
 from branespace.data_layer.authorization_journal.resource.observation_queries import (
     decode_default,
@@ -18,10 +20,17 @@ from branespace.data_layer.authorization_journal.resource.observation_queries im
     resource_parts,
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.transactions.connections import LocalStorageChanges
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStoreIdentity,
+)
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
+from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
     direct_resource_trace,
 )
@@ -508,3 +517,81 @@ class NativePermissionBatchCandidateTests(unittest.TestCase):
                     if limit == 2:
                         self.assertIsNone(result[1][0][0])
                     read.assert_called_once()
+
+
+class CeremonyGuardRaceTests(unittest.TestCase):
+    def setUp(self):
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        self.history = CoreHistoryAdmission(identity, identity.history_id)
+        self.revision = CoreStorageRevision(identity, 1, "b" * 64, "a" * 64)
+        self.changes = LocalStorageChanges()
+        self.generation, self.proof_available, self.invalid = 0, True, False
+
+        class Provider:
+            local_changes = self.changes
+
+        self.owner = PreparationObservations(provider=Provider(), history=self.history,
+                                             require_local=lambda: None)
+        self.addCleanup(self.owner.close)
+        self.session = SimpleNamespace(admitted_history=self.history,
+            require_coherent_read=lambda: None, observe_prompt_reads=self.proof)
+        self.projection = SimpleNamespace(_dialect="oracle", _read=Mock(),
+            _event=lambda value: value, _bind=lambda name: ":" + name)
+        self.load = self.enterContext(patch.object(reuse.current, "load", side_effect=self.acquire))
+        self.enterContext(patch.object(reuse, "decode_closure", side_effect=lambda value, *_args, **_kw: value))
+
+    def proof(self, *, dependency):
+        self.assertEqual(dependency, "authorization")
+        if not self.proof_available:
+            return None
+        return CorePromptReadObservation(self.history, self.revision, "c" * 64,
+                                         self.changes, self.generation)
+
+    def acquire(self, *_args, **_kwargs):
+        if self.invalid:
+            raise AuthorizationCeremonyUnavailable
+        guard = reuse.DirectGuard("fixed guard", (), (), (), ())
+        return reuse.CeremonyClosure("authorization", {"generation": self.generation},
+                                    {}, {}, {}, guard), {}, {}
+
+    def read(self):
+        return reuse.read_prompt_current(self.projection, self.session, self.owner,
+                                         "authorization", None, {})
+
+    def test_changed_or_missing_proof_after_successful_guard_reacquires(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.owner.discard_prompt_facts()
+                self.generation, self.proof_available = 0, True
+                self.load.reset_mock()
+                before = self.read()
+
+                def successful_guard(*_args, missing=missing, **_kwargs):
+                    # Model a READ COMMITTED change after the direct-row guard.
+                    # No SQLite snapshot visibility assumption is made here.
+                    self.generation += 1
+                    self.proof_available = not missing
+                    return True
+
+                with patch.object(reuse, "guard_current", side_effect=successful_guard) as guard:
+                    after = self.read()
+                guard.assert_called_once()
+                self.assertEqual(self.load.call_count, 2)
+                self.assertEqual(before.state, {"generation": 0})
+                self.assertEqual(after.state, {"generation": 1})
+                if missing:
+                    self.assertEqual(self.owner._prompt_answers, {})
+
+    def test_invalid_canonical_graph_after_successful_guard_is_not_released(self):
+        self.read()
+
+        def successful_guard(*_args, **_kwargs):
+            self.generation += 1
+            self.invalid = True
+            return True
+
+        with (patch.object(reuse, "guard_current", side_effect=successful_guard),
+              self.assertRaises(AuthorizationCeremonyUnavailable)):
+            self.read()
+        self.assertEqual(self.load.call_count, 2)
+        self.assertEqual(self.owner._prompt_answers, {})

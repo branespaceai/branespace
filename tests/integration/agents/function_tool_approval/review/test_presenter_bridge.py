@@ -125,6 +125,45 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
         self.assertEqual(self.f.owner._store.get_by_id(snapshot.approval_id).payload["revision"], 2)
         self.f.assert_no_tool_move()
 
+    def test_refresh_discards_the_shared_run_facts_immediately_before_waiting(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+
+        storage, admission = self.f.h.run_storage, self.f.h.admission
+        refresh, refreshed, waited = self.f.owner.refresh, [], []
+        with PreparationObservations(provider=storage.provider, history=storage.history,
+                                     require_local=lambda: None) as observed:
+            def refresh_and_read():
+                result = refresh()
+                with storage.read("fixture_wait_observation") as phase:
+                    self.assertIs(phase.session._prompt_observations, observed)
+                    observed.read_in_session(phase.session, "fixture-wait-catalog",
+                        phase.session.connections.list_records, dependency="catalog")
+                self.assertIn("fixture-wait-catalog", observed._prompt_answers)
+                refreshed.append(True)
+                return result
+
+            def wait(*args):
+                self.assertEqual(refreshed, [True])
+                self.assertEqual(observed._prompt_answers, {})
+                observed.require_open()
+                waited.append(True)
+                raise RuntimeError("fixture stopped at the human wait")
+
+            with storage.observe_prompt(observed):
+                admission._prompt_observations = admission._history_observations = observed
+                try:
+                    with (patch.object(self.f.owner, "refresh", refresh_and_read),
+                          patch.object(self.presenter._wake, "wait", wait),
+                          self.assertRaisesRegex(RuntimeError, "fixture stopped")):
+                        self.presenter.present(**self.f.command)
+                finally:
+                    admission._prompt_observations = admission._history_observations = None
+            observed.require_open()
+        self.assertEqual(waited, [True])
+        self.f.assert_no_tool_move()
+
     def test_rejected_proof_can_be_replaced_but_an_idempotency_key_cannot_change_request(self):
         def browser():
             snapshot = self.pending()

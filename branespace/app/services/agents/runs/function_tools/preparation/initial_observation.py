@@ -1,6 +1,6 @@
 """Storage ownership for the closed local MCP initial-consent preparation."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 
 from branespace.app.runtime.storage.selection import (
@@ -17,6 +17,38 @@ from branespace.app.services.agents.tools.preparation.storage import (
     require_profile_readiness_after_read,
     runtime_storage_provider,
 )
+
+
+def initial_prompt_observations(profile, source):
+    """Recover this conversation's existing owner; never create or adopt one."""
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PreparationObservations,
+    )
+    from branespace.app.services.models.context.sources import ConversationContextOwner
+
+    context = getattr(source, "context_owner", None)
+    if type(context) is not ConversationContextOwner or context.prompt_observations is None:
+        return None
+    observed = context.prompt_observations
+    provider = runtime_storage_provider(profile.home, profile.agent.generation)
+    history = profile.agent.generation._publication_metadata.history
+    if (type(observed) is not PreparationObservations or observed.provider is not provider
+            or observed.history != history or context.storage_provider is not provider):
+        raise ValueError("Initial preparation observation belongs to another owner.")
+    if observed._closed:
+        return None
+    observed.require_open()
+    return observed
+
+
+@contextmanager
+def bind_initial_prompt_observations(profile, source, session):
+    observed = initial_prompt_observations(profile, source)
+    if observed is None or session is None:
+        yield
+    else:
+        with observed.bind_session(session):
+            yield
 
 
 def _plain_request(value, *, depth=0):
@@ -159,7 +191,8 @@ def require_consent_in_owned_read(consent, *, now):
     if provider is None:
         return False
     profile, readiness = consent.profile, []
-    with profile_read_session(profile.home, profile.agent.generation) as session:
+    with (profile_read_session(profile.home, profile.agent.generation) as session,
+          bind_initial_prompt_observations(profile, consent.conversation_source, session)):
         consent.require_current(now=now, _storage_session=session, _readiness=readiness)
         if _consumption_provider(consent) is not provider:
             raise ValueError("Initial consumption changed its storage owner.")
@@ -181,16 +214,26 @@ def require_consent_for_turn(consent, *, expected, now, storage_session=None, tr
     if storage_session is not None:
         if not joined or transaction_scope is None:
             raise ValueError("Initial preparation lost its original turn writer.")
-        storage_session.require_participants(transaction_scope)
-        storage_session.history.require_current(consent.computer._storage_history, scope=transaction_scope)
-        _require_current_in_writer(consent, storage=storage_session, scope=transaction_scope,
-                                   provider=provider, now=now)
-        if require_unbound_function_tool_turn(storage=storage_session, consent=consent) != expected:
-            raise ValueError("Initial consent turn changed.")
+        with bind_initial_prompt_observations(profile, consent.conversation_source, storage_session):
+            storage_session.require_participants(transaction_scope)
+            storage_session.history.require_current(consent.computer._storage_history, scope=transaction_scope)
+            _require_current_in_writer(consent, storage=storage_session, scope=transaction_scope,
+                                       provider=provider, now=now)
+            if require_unbound_function_tool_turn(storage=storage_session, consent=consent) != expected:
+                raise ValueError("Initial consent turn changed.")
         return
     if not joined:
         consent.require_current(now=now)
-    with provider.session() as storage, storage.transaction() as scope:
+    with ExitStack() as resources:
+        if initial_preparation_provider_original(provider):
+            owner = resources.enter_context(provider.phase_session(
+                expected_history=consent.computer._storage_history))
+            storage, scope, _ = resources.enter_context(owner.admitted_transaction())
+        else:
+            storage = resources.enter_context(provider.session())
+            scope = resources.enter_context(storage.transaction())
+        resources.enter_context(bind_initial_prompt_observations(
+            profile, consent.conversation_source, storage))
         storage.require_participants(scope)
         storage.history.require_current(consent.computer._storage_history, scope=scope)
         if joined:
@@ -213,7 +256,7 @@ def require_preparing_turn(session, expected):
         raise ValueError("Initial preparation turn changed.")
 
 
-def prepare_policy_binding(profile, computer, memory, *, expected_turn=None):
+def prepare_policy_binding(profile, computer, memory, *, expected_turn=None, conversation_source=None):
     """Finish the initial read before Memory finalization can write its grants."""
     from branespace.app.services.agents.tools.authority.execution_facts import (
         function_tool_profile_binding_payload,
@@ -225,7 +268,8 @@ def prepare_policy_binding(profile, computer, memory, *, expected_turn=None):
     provider = (_source_provider(profile, computer, consumption=True)
                 if _original_memory_binding(memory) else None)
     readiness = []
-    with profile_read_session(profile.home, profile.agent.generation) as session:
+    with (profile_read_session(profile.home, profile.agent.generation) as session,
+          bind_initial_prompt_observations(profile, conversation_source, session)):
         require_preparing_turn(session, expected_turn)
         policy = session.agent_run_policy.inspect()
         if provider is not None:
@@ -251,7 +295,8 @@ def owned_initial_observation(inputs):
         profile, readiness = inputs["profile"], []
         history = profile.agent.generation._publication_metadata.history
         with (provider.phase_session(expected_history=history) as owner,
-              owner.transaction() as (session, scope)):
+              owner.transaction() as (session, scope),
+              bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session)):
             require_preparing_turn(session, inputs["_expected_unbound_turn"])
             transactions = session.transactions
             checkpoint = transactions.phase_checkpoint(scope)
@@ -271,7 +316,8 @@ def owned_initial_observation(inputs):
         return
     profile = inputs["profile"]
     readiness = []
-    with profile_read_session(profile.home, profile.agent.generation) as session:
+    with (profile_read_session(profile.home, profile.agent.generation) as session,
+          bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session)):
         require_preparing_turn(session, inputs.get("_expected_unbound_turn"))
         transactions = session.transactions
         checkpoint = transactions.phase_checkpoint(None)

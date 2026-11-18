@@ -3,6 +3,7 @@
 from inspect import getattr_static
 from types import FunctionType
 
+from branespace.data_layer.agent_custody.model_start.rowsets import ModelStartRows
 from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.governance.identity import PrincipalScope
@@ -28,6 +29,7 @@ class ModelClaimInputAdapter:
         self.session_type, self.graph = session_type, graph
         self.session_programs = _programs(session_type)
         self.programs = tuple((cls, _programs(cls)) for cls in classes)
+        self.model_start_rows = ModelStartRows(graph.dialect)
 
     def eligible(self, session):
         if not _original(session, self.session_type, self.session_programs):
@@ -90,6 +92,11 @@ class _ClaimReads:
                 self.request.job_id, self.request.run_id, self.request.delegation_id):
             raise TransactionScopeError("Model start has no complete owned parent facts.")
         return detached((self.facts.job, self.facts.run, self.facts.delegation))
+
+    def model_start_rows(self):
+        self.require()
+        rows = self.adapter.model_start_rows
+        return rows if rows.eligible(self.session) else None
 
     def steering(self):
         self.require()

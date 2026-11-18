@@ -38,6 +38,15 @@ class PublicSavedBindingFacts:
     connection_revision: int
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogBindingRows:
+    """Fresh direct binding rows, compared with proven canonical lineage."""
+
+    connection: ConnectionRecord
+    connection_revision: int
+    heads: tuple
+
+
 class CatalogOperationStore(Protocol):
     def get(self, operation_id: str) -> CatalogOperation | None: ...
 
@@ -48,6 +57,7 @@ class CatalogOperationStore(Protocol):
     def public_saved_binding_facts(
         self, revision: int, *, source_id: str, readiness_revision: int,
         scope: TransactionScope | None = None,
+        selected_definitions: tuple[tuple[str, str], ...] | None = None,
     ) -> PublicSavedBindingFacts | NotImplementedType:
         """Optional complete pinned public facts in the caller's exact phase.
 
@@ -62,11 +72,31 @@ class CatalogOperationStore(Protocol):
         self, *, source_id: str, connection_id: str
     ) -> CatalogOperation | None: ...
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None): ...
+    def saved_observation_with_readiness(
+        self, revision: int, *, readiness_revision=None, selected_definitions=None,
+    ): ...
 
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None
+        self, revision: int, *, readiness_revision=None, selected_definitions=None,
     ): ...
+
+    def saved_observation_lineage(
+        self, revision: int, *, readiness_revision=None, selected_definitions=None,
+    ):
+        """Canonical lineage only; recipient and exit authorization remain fresh."""
+        return NotImplemented
+
+    def require_saved_observation_authorization(self, original: CatalogOperation):
+        """Current recipient checks for lineage validated under this prompt's proof."""
+        return NotImplemented
+
+    def can_read_saved_binding_guard(self):
+        """Whether this exact session supports the fresh binding-row guard."""
+        return False
+
+    def saved_binding_guard(self, original: CatalogOperation):
+        """Fresh direct binding rows; compare only under a complete prompt proof."""
+        return NotImplemented
 
     def require_observation_current(self, expected: CatalogOperation) -> int: ...
 

@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.connections import validate_connection_i
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
+    parse_bounded_json,
     tool_value_digest,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
@@ -24,9 +25,14 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_digest,
 )
 from branespace.kernel.domain.tools.remote.catalog import (
+    MAX_CATALOG_BYTES,
     MCP_CATALOG_FAILURE_CODES,
     McpCatalogReadRequest,
     McpCatalogReadResponse,
+)
+from branespace.kernel.domain.tools.remote.selection import (
+    catalog_inventory,
+    require_catalog_inventory,
 )
 
 CATALOG_OPERATION_SCHEMA_ID = "agent.tool.catalog_operation.v1"
@@ -231,6 +237,7 @@ def catalog_observed_fact(
     ):
         _invalid()
     fact = _base(current.record, 3) | {
+        "schema_version": 2,
         "catalog_digest": response.payload["observed_catalog_digest"],
         "accepted_count": response.payload["tool_count"],
         "rejected_count": 0,
@@ -238,6 +245,12 @@ def catalog_observed_fact(
         "expires_at_epoch_ms": observed_at_epoch_ms + 300_000,
         "response_admission_digest": response_admission_digest,
     }
+    inventory = catalog_inventory(parse_bounded_json(
+        response.payload["catalog_canonical_json"], maximum_bytes=MAX_CATALOG_BYTES,
+        require_canonical=True,
+    ))
+    fact["tool_definition_digests"] = inventory
+    fact["tool_inventory_digest"] = tool_value_digest("agent.tool.remote_catalog_inventory.v1", inventory)
     replay_catalog_event(current, CATALOG_EVENTS[2], fact)
     return fact
 
@@ -283,7 +296,10 @@ def replay_catalog_event(
     ):
         _invalid()
     record = current.record
-    if any(value.get(key) != item for key, item in _base(record, current.revision + 1).items()):
+    expected_base = _base(record, current.revision + 1)
+    if event_type == CATALOG_EVENTS[2] and value.get("schema_version") == 2:
+        expected_base["schema_version"] = 2
+    if any(value.get(key) != item for key, item in expected_base.items()):
         _invalid()
     if type(value["revision"]) is not int or type(value["schema_version"]) is not int:
         _invalid()
@@ -307,6 +323,8 @@ def replay_catalog_event(
             _invalid()
         return CatalogOperation(record, 2, "dispatch_started", value)
     if event_type == CATALOG_EVENTS[2]:
+        inventory_fields = ({"tool_definition_digests", "tool_inventory_digest"}
+                            if value["schema_version"] == 2 else set())
         if current.state != "dispatch_started" or set(value) != _BASE | {
             "catalog_digest",
             "accepted_count",
@@ -314,7 +332,7 @@ def replay_catalog_event(
             "observed_at_epoch_ms",
             "expires_at_epoch_ms",
             "response_admission_digest",
-        }:
+        } | inventory_fields:
             _invalid()
         require_digest(value["catalog_digest"])
         if (
@@ -324,6 +342,8 @@ def replay_catalog_event(
             or value["rejected_count"] != 0
         ):
             _invalid()
+        if inventory_fields:
+            require_catalog_inventory(value)
         _time_within(record, value["observed_at_epoch_ms"])
         if (
             value["observed_at_epoch_ms"] < current.dispatch_fact["dispatched_at_epoch_ms"]

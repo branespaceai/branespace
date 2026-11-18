@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 
 from branespace.app.runtime.storage.selection import (
     conversation_storage_scope,
+    initial_preparation_provider_original,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
@@ -170,8 +171,26 @@ def runtime_authority_transaction(
     )
     committed = False
     try:
-        with storage_provider.session() as session:
-            with session.transaction() as scope:
+        with ExitStack() as resources:
+            if initial_preparation_provider_original(storage_provider):
+                owner = resources.enter_context(storage_provider.phase_session(
+                    expected_history=publication.history,
+                ))
+                # This existing helper yields to generic composed grant
+                # writers. Their raw canonical writes are not closed-command
+                # acknowledgements; retain ordinary native writer ownership.
+                transaction = owner.transaction()
+            else:
+                # Supplied provider/session programs retain their original
+                # dispatch. Only the fixed owner receives the admitted pin.
+                session = resources.enter_context(storage_provider.session())
+                transaction = session.transaction()
+                owner = None
+            with transaction as acquired:
+                if owner is None:
+                    scope = acquired
+                else:
+                    session, scope = acquired
                 session.require_participants(scope)
                 session.history.require_current(publication.history, scope=scope)
                 session.preparation_changes.require_runtime_current(publication.cursor, scope=scope)

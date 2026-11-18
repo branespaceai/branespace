@@ -17,6 +17,14 @@ class RegistrationSelectionConflict(RuntimeError):
 
 
 class ExternalRegistrationSelectionStore(Protocol):
+    """The standalone reads remain the required provider interface.
+
+    A provider may additionally expose ``get_current_with_registration`` with
+    keyword selectors ``registration_slot_digest`` and ``selection_slot_digest``.
+    It returns the same two current records, in that order, within the caller's
+    coherent read. Consumers preserve the ordinary two-read path when absent.
+    """
+
     def get_slot(self, slot_digest: str) -> ExternalRegistrationSlot: ...
 
     def get_current(self, slot_digest: str) -> object | None: ...

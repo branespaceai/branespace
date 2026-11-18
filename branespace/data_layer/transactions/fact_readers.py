@@ -352,7 +352,7 @@ def probe_currentness(provider, request, *, dialect):
 
 
 def read_committed_revision(session, *, dialect):
-    """Cold acquisition clock, under the same original coherent read phase."""
+    """One clock value per immutable phase, with fresh native eligibility checks."""
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     session.require_coherent_read()
@@ -383,9 +383,12 @@ def read_committed_revision(session, *, dialect):
         eligible = components.clock.eligible(session._connection)
     if not eligible:
         return None
-    sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
-    rows = components.read(session._connection, sql, parameters)
-    result = components.clock.decode(rows)
+    def acquire():
+        sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
+        return components.clock.decode(components.read(session._connection, sql, parameters))
+
+    result = acquire() if phase is None else phase._read_records.read(
+        ("committed_change", dialect, components, components.clock, components.read), acquire)
     _require_clock_witness(session, components, witness)
     session.require_coherent_read()
     if phase is not None:
@@ -877,16 +880,16 @@ def read_retained_grant(store, grant, *, read):
         return read()
     session = store._retained_fact_binding[1]
     phase = getattr(session.transactions, "_storage_phase", None)
-    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        read_observed_record,
+    )
 
     if phase is not None and (type(phase) is StorageObservationPhase or phase.scope is None):
         if type(phase) is not StorageObservationPhase or phase.session is not session:
             raise TransactionScopeError("Scoped grant observation belongs to another phase.")
-        phase.require_scope(phase.scope)
-        return phase._read_records.read(
-            ("scoped_permissions", grant),
-            lambda: _acquire_retained_grant(store, grant, binding),
-        )
+        return read_observed_record(store, participant="scoped_permissions", key=grant,
+                                    read=lambda: _acquire_retained_grant(store, grant, binding))
     return _acquire_retained_grant(store, grant, binding)
 
 

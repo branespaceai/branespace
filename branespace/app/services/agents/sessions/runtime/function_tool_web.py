@@ -48,6 +48,7 @@ from branespace.app.services.agents.sessions.lifecycle.commands import AgentSess
 from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_web_turn,
 )
+from branespace.app.services.agents.sessions.personal.storage import PersonalExecutionStorage
 from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_web_turn,
@@ -471,10 +472,18 @@ class FunctionToolWebTurn:
     def _serve(self):
         from .function_tool_preparation import preparation_input_cancellation
 
+        runtime = self._mounted.loading_result
+        provider = runtime_storage_provider(self._home, runtime)
+        publication = runtime._publication_metadata
         service = AgentSessionService(
             app_home=self._home,
             plugin_source_roots=self._roots,
-            storage_provider=runtime_storage_provider(self._home, self._mounted.loading_result),
+            storage_provider=provider,
+            # Keep the mounted history admission when composing the worker's
+            # service. Dropping it forces every nested repository to reopen the
+            # same history graph instead of sharing the admitted writer.
+            execution_storage=PersonalExecutionStorage(provider,
+                expected_history=None if publication is None else publication.history),
         )
         generation = str(uuid4())
         acceptance_started = False
@@ -582,7 +591,10 @@ class FunctionToolWebTurn:
                     if initialized.state.value != "initialized":
                         report_run_failure(turn_id=claimed.turn_id, stage=stage)
                         self._fail_unpublished_turn(
-                            service, claimed, unknown=initialized.state.value == "outcome_unknown"
+                            service, claimed, unknown=initialized.state.value == "outcome_unknown",
+                            initial_storage_check_failed=(
+                                initialized.failure_code == "initial_storage_check_failed"
+                            ),
                         )
                         self._publish(
                             "outcome_unknown"
@@ -856,6 +868,7 @@ class FunctionToolWebTurn:
         initial_approval_expired=False,
         context_permission_required=False,
         context_storage_busy=False,
+        initial_storage_check_failed=False,
     ):
         with self._condition:
             unapproved_expiry = (
@@ -876,6 +889,7 @@ class FunctionToolWebTurn:
             initial_approval_expired=unapproved_expiry,
             context_permission_required=context_permission_required,
             context_storage_busy=context_storage_busy,
+            initial_storage_check_failed=initial_storage_check_failed,
         )
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):

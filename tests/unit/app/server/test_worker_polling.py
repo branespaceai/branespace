@@ -58,6 +58,67 @@ class WorkerPollingTests(TestCase):
         self.polling._observe()
         self.assertTrue(self.polling._wake.is_set())
 
+    def test_explicit_scan_consumes_only_the_already_published_revision(self):
+        subscriber = self.polling.subscribe("pending")
+        self.assertIsNone(subscriber.read_nowait())
+        value = replace(facts(), pending_inputs=True, pending_revision=1)
+        self.provider.agent_work_availability.return_value = value
+        self.polling._observe()
+        self.assertIs(subscriber.read_nowait(), value)
+        self.assertIsNone(subscriber.read_nowait())
+        # A commit's observation arriving after the command scan still wakes
+        # the next cycle, including a foreign-write reconciliation with no new
+        # projected event marker.
+        self.provider.agent_work_availability.return_value = replace(value, pending_revision=2)
+        self.polling._observe()
+        self.assertEqual(subscriber.read().pending_revision, 2)
+        self.polling._observe(reconcile=True)
+        self.assertEqual(subscriber.read().pending_revision, 2)
+
+    def test_publication_racing_explicit_consume_is_not_acknowledged_early(self):
+        subscriber = self.polling.subscribe("pending")
+        self.provider.agent_work_availability.return_value = replace(facts(), pending_revision=1)
+        self.polling._observe()
+        entered, release = Event(), Event()
+        original = subscriber._consume
+
+        def consume():
+            result = original()
+            entered.set()
+            self.assertTrue(release.wait(2))
+            return result
+
+        from unittest.mock import patch
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(subscriber, "_consume", consume):
+            consuming = pool.submit(subscriber.read_nowait)
+            self.assertTrue(entered.wait(2))
+            self.provider.agent_work_availability.return_value = replace(facts(), pending_revision=2)
+            publishing = pool.submit(self.polling._observe)
+            release.set()
+            self.assertEqual(consuming.result(timeout=2).pending_revision, 1)
+            self.assertTrue(publishing.result(timeout=2))
+            self.assertEqual(subscriber.read_nowait().pending_revision, 2)
+        self.assertIsNone(subscriber.read_nowait())
+
+    def test_explicit_consume_preserves_failure_and_update_stop_semantics(self):
+        subscriber = self.polling.subscribe("pending")
+        subscriber.wake()
+        self.assertIsNone(subscriber.read_nowait())
+        self.provider.agent_work_availability.side_effect = OSError("unavailable")
+        self.polling._observe()
+        with self.assertRaises(CoreStorageUnavailable):
+            subscriber.read_nowait()
+        self.provider.agent_work_availability.side_effect = None
+        self.polling._observe()
+        subscriber.read_nowait()
+        self.polling.pause_for_update()
+        with self.assertRaises(CoreStorageUnavailable):
+            subscriber.read_nowait()
+        self.polling.stop()
+        with self.assertRaises(CoreStorageUnavailable):
+            subscriber.read_nowait()
+
     def test_local_custody_wake_releases_waiter_without_republishing_facts(self):
         subscriber = self.polling.subscribe("pending")
         self.polling._observe()

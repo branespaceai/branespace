@@ -40,7 +40,7 @@ def split_records(records):
         name: []
         for name in (
             "ceremony", "storage", "input", "activation", "authority", "seed", "resource",
-            "committed", "permission", "projection", "receipt",
+            "committed", "permission", "projection", "receipt", "guard",
         )
     }
     for row in records:

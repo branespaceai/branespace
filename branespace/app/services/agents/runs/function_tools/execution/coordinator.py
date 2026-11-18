@@ -473,6 +473,7 @@ def _callbacks(
             execution_facts=live._execution_facts,
         )
         resources.callback(admission.close)
+        admission._prompt_observations = storage._prompt_observations
         admission._history_observations = getattr(
             getattr(prepared.conversation_source, "context_owner", None), "prompt_observations", None,
         )
@@ -586,7 +587,8 @@ def _callbacks(
         from branespace.app.services.agents.tools.authority.binding_observation import (
             discard_admission_observations,
         )
-        discard_admission_observations(admission)
+        # The request build verifies content again; unchanged connection facts keep their proof.
+        discard_admission_observations(admission, changed_domains=frozenset({"history"}))
 
     return live, callbacks, values, skills, admit_disclosure
 

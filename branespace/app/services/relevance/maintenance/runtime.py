@@ -30,6 +30,7 @@ from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
 from .authorization import relevance_host_projection_maintenance_scope_matches_route
 from .contracts import (
+    RelevanceFrozenProjectionObserved,
     RelevanceHostProjectionEmbeddingPreplanResolver,
     RelevanceHostProjectionMaintenanceAttempt,
     RelevanceHostProjectionMaintenanceState,
@@ -573,10 +574,11 @@ def _drive_maintenance_attempt(
 def _reconcile_host_inputs(owner):
     """Acquire bounded host inputs once; no provider code runs in this snapshot."""
     pending, unavailable = [], 0
+    frozen = []
     with owner._read_storage() as storage:
         active_scopes = owner._active_authority_scopes(storage=storage)
         if not active_scopes:
-            return active_scopes, (), 0
+            return active_scopes, (), 0, ()
         sources, records_by_plugin = owner._planner.source_catalogs(storage=storage)
         for source in sources:
             if not source.semantic_facets:
@@ -589,12 +591,16 @@ def _reconcile_host_inputs(owner):
                     active_scopes=active_scopes,
                     storage=storage,
                 )
+            except RelevanceFrozenProjectionObserved as error:
+                frozen.append(error.job_id)
+                unavailable += 1
+                continue
             except Exception:
                 unavailable += 1
                 continue
             if inputs is not None:
                 pending.append((source, records, inputs))
-    return active_scopes, tuple(pending), unavailable
+    return active_scopes, tuple(pending), unavailable, tuple(frozen)
 
 
 def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
@@ -602,8 +608,10 @@ def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
     created = 0
     coalesced = 0
     unavailable = 0
+    owner._automatic_recovery_jobs = ()
     try:
-        active_scopes, pending, unavailable = _reconcile_host_inputs(owner)
+        active_scopes, pending, unavailable, frozen = _reconcile_host_inputs(owner)
+        owner._automatic_recovery_jobs = frozen
     except RelevanceHostProjectionMaintenanceUnavailable:
         return RelevanceHostProjectionReconciliation(0, 0, 1)
 

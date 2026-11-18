@@ -32,6 +32,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.challeng
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     SequentialRunInitialChallengePersistenceUnavailableError,
+    SequentialRunInitialChallengeStorageCheckFailed,
     access_durable_sequential_run_challenge,
     apply_cli_sequential_run_challenge_decision_with_receipt,
     apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
@@ -109,10 +110,16 @@ class FunctionToolInitialStartResult:
     state: SequentialRunInitialChallengeState
     challenge: SequentialRunSupervisedChallenge | None = field(default=None, repr=False)
     custody: FunctionToolInitialLaunchCustody | None = field(default=None, repr=False)
+    failure_code: str | None = None
 
     def __post_init__(self):
         if (
             type(self.state) is not SequentialRunInitialChallengeState
+            or (self.failure_code is not None and (
+                type(self.failure_code) is not str
+                or self.failure_code != "initial_storage_check_failed"
+                or self.state is not _State.UNAVAILABLE
+            ))
             or (
                 self.challenge is not None
                 and type(self.challenge) is not SequentialRunSupervisedChallenge
@@ -323,6 +330,8 @@ class FunctionToolInitialRunOwner:
                 storage_authority_revalidator=revalidate_storage,
                 _remote_turn=self._prepared.remote,
             )
+        except SequentialRunInitialChallengeStorageCheckFailed:
+            raise
         except SequentialRunInitialChallengePersistenceUnavailableError:
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
         except Exception:
@@ -344,6 +353,14 @@ class FunctionToolInitialRunOwner:
                 challenge_id=self._challenge.challenge_id, stage="consumption", error=error
             )
             result = FunctionToolInitialStartResult(_State.OUTCOME_UNKNOWN)
+        except SequentialRunInitialChallengeStorageCheckFailed as error:
+            report_run_failure(
+                challenge_id=self._challenge.challenge_id, stage="consumption", error=error
+            )
+            result = FunctionToolInitialStartResult(
+                _State.OUTCOME_UNKNOWN if self._consumption_attempted else _State.UNAVAILABLE,
+                failure_code=None if self._consumption_attempted else "initial_storage_check_failed",
+            )
         except Exception as error:
             report_run_failure(
                 challenge_id=self._challenge.challenge_id, stage="consumption", error=error

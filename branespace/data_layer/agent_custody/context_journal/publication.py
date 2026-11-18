@@ -2,7 +2,10 @@
 
 from dataclasses import asdict, dataclass, replace
 
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
+from branespace.data_layer.transactions.observations import detached, prompt_domain_command
 from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import CompactionPhase, CompactionProgress
@@ -35,7 +38,7 @@ from branespace.kernel.ports.models.context_journal import (
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from .progress import _require_operation
-from .publication_graph import PublicationGraph
+from .publication_graph import PublicationGraph, preserved_context_domains
 from .publication_units import publication_record
 
 
@@ -127,7 +130,12 @@ def apply_publication(session, command, *, scope, dialect):
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
-        result = _write(fixed, command, acquisition, dialect=dialect)
+        with prompt_domain_command(
+            session.transactions, preserved=preserved_context_domains(
+                session, dialect, _COMMAND_IMPLEMENTATIONS, content=True),
+            fragments=(session.structured_content,),
+        ):
+            result = _write(fixed, command, acquisition, dialect=dialect)
         session._require_read_participants()
         witness = fixed.witness()
         fixed.close()
@@ -255,3 +263,6 @@ def _write(phase, command, acquisition, *, dialect):
         },
     )
     return generation_id, summaries, replace(completion, revision=event.sequence)
+
+
+_COMMAND_IMPLEMENTATIONS = capture_command_implementations(globals())

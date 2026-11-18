@@ -236,8 +236,8 @@ def submit_turn(
             session.intake.require_scheduled_submission_available(
                 scheduled, route=route, scope=transaction_scope
             )
-        else:
-            require_routing_admission(context, route)
+        elif route is not None:
+            queue_store, queue_record = require_routing_admission(context, route)
         # All profiles participate in the busy fence, independently of whether
         # this personal composition could ever execute the conflicting profile.
         if session.turns.active_for_conversation(session_id) is not None:

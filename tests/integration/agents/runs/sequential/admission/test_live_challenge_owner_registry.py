@@ -97,6 +97,42 @@ class _RecordingLiveOwner:
 
 
 class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
+    def test_exact_live_identity_read_uses_captured_history_and_rejects_another_pin(self):
+        from dataclasses import replace
+
+        from branespace.app.services.computer_executions.custody import live_challenge_owners
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from tests.support.agents.performance.timer import StageTimer
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            _arranged_live_bound(Path(temporary)) as arranged,
+        ):
+            challenge = arranged.prepared.challenge
+            publication = arranged.base.mounted_runtime.loading_result._publication_metadata
+            key = live_challenge_owners._key(
+                app_home=arranged.base.app_home,
+                authority_scope=challenge.payload["authority_scope"],
+                physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
+            )
+            timer = StageTimer()
+            timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
+            with timer:
+                identity = live_challenge_owners._durable_active_identity(
+                    key, storage_provider=publication.storage_provider,
+                    expected_history=publication.history,
+                )
+            self.assertEqual(identity, ("sequential", challenge.challenge_id))
+            self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+                                 if row["boundary"] == "history_heads"), 0)
+            foreign = replace(publication.history,
+                identity=replace(publication.history.identity, store_id=str(uuid4())))
+            with self.assertRaises(CoreStorageUnavailable):
+                live_challenge_owners._durable_active_identity(
+                    key, storage_provider=publication.storage_provider, expected_history=foreign,
+                )
+
     def test_absent_process_owner_needs_no_durable_reconciliation_read(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,

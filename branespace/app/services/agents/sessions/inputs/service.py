@@ -42,6 +42,12 @@ STEER_PROFILES = frozenset(
     }
 )
 TERMINAL = frozenset({"completed", "failed", "cancelled", "outcome_unknown"})
+ROUTING_HOLD_DETAILS = frozenset({
+    "routing_catalog_tools_changed", "routing_catalog_authorization_required",
+    "routing_catalog_unavailable", "routing_catalog_preparation_expired",
+    "routing_target_authorization_required", "routing_target_authorization_unavailable",
+    "routing_classifier_max_output_tokens",
+})
 
 
 class PendingInputs:
@@ -127,16 +133,32 @@ class PendingInputs:
                 and active.execution_profile in STEER_PROFILES
                 else None
             ),
-            items=[
-                dict(
-                    **record.payload(),
-                    command=self.command(
-                        record, store=store, content=context.session.structured_content
-                    )["submission"],
-                )
-                for record in facts.inputs
-            ],
+            items=[self._project_input(context, store, record, facts.latest_route) for record in facts.inputs],
         )
+
+    @staticmethod
+    def routing_hold_reason(state, reason):
+        # A detailed failure must never turn an uncertain handoff into a known
+        # refusal. Closed Shell messages, not provider text, explain these codes.
+        return reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
+
+    def _project_input(self, context, store, record, route=None):
+        command = self.command(record, store=store, content=context.session.structured_content)
+        payload = record.payload()
+        if record.state == "held" and record.reason == "routing_failed" and command["family"] == "routing":
+            digest = "sha256:" + hashlib.sha256(
+                canonical_json_bytes("pending-input-" + record.input_id)
+            ).hexdigest()
+            if (route is not None and route.session_id == record.session_id
+                    and route.request_key_digest == digest and route.state == "failed"
+                    and route.turn_id is None
+                    and route.router_profile_id == command["submission"]["router_profile_id"]
+                    and route.router_profile_revision == command["submission"]["expected_revision"]):
+                # Old holds remain canonical and unchanged. Their exact routing
+                # receipt supplies a read-only explanation in this same snapshot.
+                # The snapshot already read this route; never query per held row.
+                payload["reason"] = self.routing_hold_reason(route.state, route.reason_code)
+        return dict(**payload, command=command["submission"])
 
     def enqueue(self, *, session_id, input_id, mode, command, target_turn_id=None,
                 _return_snapshot=False):
@@ -383,13 +405,60 @@ class PendingInputs:
             )
         return bool(changes), pause is not None
 
-    def claim(self, session_id, *, wait_for_locks=True, store=None):
+    def _settle_routing_inputs(self, store, items, *, content, control=None):
+        replacements = {}
+        for item in items:
+            if (item.state != "dispatching"
+                    or self.command(item, store=store, content=content)["family"] != "routing"):
+                continue
+            digest = "sha256:" + hashlib.sha256(
+                canonical_json_bytes("pending-input-" + item.input_id)
+            ).hexdigest()
+            # The exact lookup also rejects competing canonical request ids.
+            # A matching latest-route observation cannot replace this check.
+            route = store.route_by_request(digest)
+            if route is None:
+                continue
+            if route.state == "submitted":
+                replacements[item.input_id] = store.advance(
+                    item, state="running", turn_id=route.turn_id)
+            elif route.state in {"failed", "cancelled", "outcome_unknown"}:
+                replacements[item.input_id] = store.advance(
+                    item, state="held", reason=self.routing_hold_reason(route.state, route.reason_code))
+                if control is None:
+                    control = PersonalQueueControl(**store.control(item.session_id))
+                if not control.paused:
+                    control = PersonalQueueControl(**store.set_control(
+                        item.session_id, expected_revision=control.revision, paused=True))
+        # No turn or route is changed here. Every replacement is the ordinary
+        # store writer's checked canonical receipt, retained only in this writer.
+        return tuple(replacements.get(item.input_id, item) for item in items), control
+
+    def settle_routing(self, session_id, *, store, content):
+        """Return the same writer's complete handoff inventory after settlement."""
+        items, _ = self._settle_routing_inputs(
+            store, store.list(session_id), content=content)
+        return items
+
+    def claim(self, session_id, *, wait_for_locks=True, store=None,
+              _return_command=False, content=None, _settle_routing=False):
         if store is None:
-            with self.transaction(wait_for_locks=wait_for_locks) as current:
-                return self.claim(session_id, store=current)
+            with self.content_transaction(wait_for_locks=wait_for_locks) as (context, current):
+                return self.claim(session_id, store=current, _return_command=_return_command,
+                                  content=context.session.structured_content,
+                                  _settle_routing=_settle_routing)
         # A routing settlement may already own this principal-bound writer.
         # The store enforces its scope; no claim escapes before its owner commits.
-        facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
+        facts = store.snapshot_facts(session_id)
+        if _settle_routing:
+            items, control = self._settle_routing_inputs(
+                store, facts.inputs, content=content, control=facts.control)
+            turns = dict(facts.turns)
+            for item in items:
+                if item.turn_id is not None and item.turn_id not in turns:
+                    turns[item.turn_id] = store.get_turn(item.turn_id)
+            facts = replace(facts, inputs=items, control=control, turns=tuple(turns.items()))
+        facts = self._reconcile_facts(store, facts)
         session, items = facts.session, facts.inputs
         if (
             session.active_turn_id
@@ -399,7 +468,15 @@ class PendingInputs:
         ):
             return None
         item = next((r for r in items if r.mode == "queue" and r.state == "pending"), None)
-        return None if item is None else store.advance(item, state="dispatching")
+        if item is None:
+            return None
+        # Capture the checked immutable intent in the same pre-write cut. The
+        # transition changes only state/revision, and its canonical readback
+        # remains mandatory. Its owner publishes neither value until commit and
+        # cleanup acknowledge; the accepting owner freshly admits the command.
+        command = self.command(item, store=store, content=content) if _return_command else None
+        claimed = store.advance(item, state="dispatching")
+        return (claimed, command) if _return_command else claimed
 
     def claim_work_available(self, session_id, *, store):
         """Read-only scheduling hint; a later writer still reconciles and claims.
@@ -451,7 +528,17 @@ class PendingInputs:
 
     def recover(self):
         # An unacknowledged handoff is not permission to execute again.
-        for session_id in self.sessions():
+        # Complete the canonical inventory once under readonly custody. Its
+        # acknowledged cleanup can publish the immutable inventory prefix;
+        # recovery actions still acquire their own current writer below.
+        try:
+            with self.transaction(readonly=True) as store:
+                sessions = store.sessions()
+        except Exception:
+            # Managed origin classification and substituted readers may need
+            # their ordinary writer. No read result grants recovery authority.
+            sessions = self.sessions()
+        for session_id in sessions:
             with self.transaction() as store:
                 items = store.list(session_id)
                 control = store.control(session_id)

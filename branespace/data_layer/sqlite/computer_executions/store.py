@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
+from branespace.data_layer.agent_custody.graph_sets.observations import read_canonical_inventory
 from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
     SQLiteSupervisedChallengeCoordinationError,
     active_sequential_challenge_for_tuple,
@@ -37,6 +38,8 @@ from branespace.data_layer.sqlite.computer_executions.records import (
     _timestamp_value,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
 )
@@ -75,6 +78,8 @@ from branespace.kernel.ports.computer.computer_executions import (
     ComputerExecutionResourceLockedError,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+from . import evidence, evidence_rows, records, shared_quarantine_evidence
 
 _EVENT_EVIDENCE_PAGE_SIZE = 256
 _COMMON_RESERVATION_TABLE = "computer_execution_physical_resource_reservations"
@@ -661,7 +666,12 @@ class SQLiteComputerExecutionStore:
     def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
         """Enumerate authoritative locks in first canonical intent-event order."""
 
-        return self._evidence_reader().list_quarantining_physical_resource_lock_ids()
+        return read_canonical_inventory(
+            self, ("computer_quarantine", _EVENT_EVIDENCE_PAGE_SIZE),
+            lambda: self._evidence_reader().list_quarantining_physical_resource_lock_ids(),
+            participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+            dependencies=_QUARANTINE_PROGRAM,
+        )
 
     def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
         self, *, operation: SequentialRunComputerOperationRecord
@@ -886,3 +896,12 @@ def _require_exact_challenge_transition(
         raise ComputerExecutionPersistenceError(
             "challenge replacement is not the exact next state."
         )
+
+
+_QUARANTINE_READERS = graph_reader_implementations(SQLiteComputerExecutionStore)
+_QUARANTINE_PROGRAM = tuple(
+    binding
+    for namespace in (globals(), vars(evidence), vars(evidence_rows), vars(records),
+                      vars(shared_quarantine_evidence))
+    for binding in capture_command_implementations(namespace)
+)

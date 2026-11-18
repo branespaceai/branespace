@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.runtime import (
+    ModelEmbeddingProviderAuthorityDescriptor,
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadingResult,
 )
@@ -214,6 +215,93 @@ def _require_preparation_owner(route, runtime, roots):
         route._publication._require_local_identity(
             runtime_snapshot=runtime, home=route.app_home, plugin_source_roots=roots,
         )
+
+
+def _resolve_published_memory_embedding_binding(
+    *, home, roots, runtime, caller_plugin_id, provider_id, model_id, mounted, host,
+):
+    """Join route capture/sealing to the Memory option callback's two reads.
+
+    Only the closed Memory host participant selects this path. The resolver
+    runs after the first read closes; the second fresh read precedes accepting
+    its result. No transaction or authorization survives the callback.
+    """
+    from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
+        _MemoryProfileCallbackCurrentness,
+    )
+    from branespace.app.services.models.provider_options.queries import (
+        _query_selected_model_provider_options,
+        _require_identifier,
+        _resolved_model_provider_option,
+    )
+    from branespace.app.services.models.provider_options.storage import captured_model_provider
+
+    from . import bindings
+
+    if (type(host) is not _MemoryProfileCallbackCurrentness
+            or type(runtime) is not PluginRuntimeLoadingResult
+            or runtime._publication_metadata is None or host.runtime is not runtime):
+        return None
+    authorities = tuple(item for item in runtime.model_embedding_authorities
+        if type(item) is ModelEmbeddingProviderAuthorityDescriptor and item.provider_id == provider_id)
+    if len(authorities) != 1 or authorities[0].connection_type_id is not None:
+        return None
+    model_id = _require_identifier("model_id", model_id)
+    with _route_preparation_read(home, runtime) as session:
+        route = bindings._resolve_profile_scoped_model_embedding_route_currentness(
+            app_home=resolve_home(home), plugin_source_roots=roots, runtime_snapshot=runtime,
+            caller_plugin_id=caller_plugin_id, provider_id=provider_id, model_id=model_id,
+            mounted_runtime=mounted, storage_session=session,
+        )
+        if route._static.authority_snapshot.connection_type_id is not None:
+            # Connection-backed metadata retains its existing credential and
+            # connection composition. No provider callback has run yet.
+            return None
+        current = _PublishedEmbeddingCurrentness(route, runtime, host)
+        current.require_in_session(session)
+    _require_preparation_owner(route, runtime, roots)
+    selected = captured_model_provider(
+        provider=route._static.provider_descriptor,
+        resolver_reference=route.options_resolver, resolver_callable=route.options_resolver_callable,
+        authority=route._static.authority_snapshot, activation=route._static.provider_activation,
+        sidecar=route._static.sidecar,
+        provider_artifact_digest=route._static.provider_artifact_facet.provider_artifact_digest,
+    )
+    reads = 0
+    def require_current(*, read_facts=None):
+        nonlocal reads
+        _require_preparation_owner(route, runtime, roots)
+        if reads == 0:
+            # The initial closed-host read above already acquired these facts.
+            # This local branch has no connection-backed facts to acquire.
+            if read_facts is not None and read_facts(None) is not None:
+                raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        elif reads == 1:
+            with _route_preparation_read(home, runtime, participant=route._publication) as session:
+                current.require_in_session(session)
+                if read_facts is not None and read_facts(session) is not None:
+                    raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        else:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        reads += 1
+        _require_preparation_owner(route, runtime, roots)
+
+    result = _query_selected_model_provider_options(
+        app_home=route.app_home, plugin_source_roots=roots, selected=selected,
+        requested_model_id=model_id, max_options=1, resolver_callable=route.options_resolver_callable,
+        revalidate=require_current, storage_provider=runtime._publication_metadata.storage_provider,
+    )
+    if reads != 2:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    option = _resolved_model_provider_option(result, model_id=model_id)
+    vector_space = bindings._model_embedding_vector_space_from_option(
+        option=option, model_id=model_id, static=route._static,
+    )
+    binding = bindings._binding_from_profile_route(route, vector_space)
+    bindings._require_profile_scoped_model_embedding_binding_matches_route(binding=binding, route=route)
+    seal = _ProfileScopedModelEmbeddingBindingCurrentness(binding, route, binding.digest)
+    _require_preparation_owner(route, runtime, roots)
+    return binding, seal
 
 
 def _capture_profile_scoped_model_embedding_route_currentness(

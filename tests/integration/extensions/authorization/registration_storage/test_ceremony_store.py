@@ -446,6 +446,75 @@ class CeremonyStoreContract:
         self.assert_current_matches_history(self.read(), expected)
         self.assertEqual(self.facts(), before)
 
+    def test_graph_rowset_overflow_and_bind_fallback_preserve_complete_history(self):
+        import sys
+
+        from branespace.data_layer.authorization_journal.ceremony.projection import (
+            ceremony_graph_reads,
+        )
+
+        self.prepare()
+        expected, events = self._read_graph_audit(), self.facts()
+        original = ceremony_graph_reads._GraphReadBatch._load_set.__code__
+        for limit in ("_SET_ROWS", "_BIND_BATCH"):
+            with self.subTest(limit=limit), patch.object(ceremony_graph_reads, limit, 1):
+                outcomes = []
+                def observe(frame, event, value, outcomes=outcomes):
+                    if event == "return" and frame.f_code is original:
+                        outcomes.append(value)
+                self.assertIsNone(sys.getprofile())
+                sys.setprofile(observe)
+                try:
+                    actual = self._read_graph_audit()
+                finally:
+                    sys.setprofile(None)
+                self.assertTrue(outcomes, "The native reader must exercise the graph batch.")
+                self.assertTrue(all(value is False for value in outcomes))
+                self.assertEqual(actual, expected)
+                self.assertEqual(self.facts(), events)
+
+    def _read_graph_audit(self):
+        # Inspect the native canonical replay directly. SQLite's independent
+        # immutable replay memo can otherwise renew recorded SQL without
+        # entering a new graph batch, which would not exercise these branches.
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            return self.store(session, historical=True)._audit_state(uid(2))
+
+    def test_graph_rowset_rejects_malformed_foreign_touching_relation(self):
+        from branespace.data_layer.authorization_journal.ceremony.projection import (
+            ceremony_graph_reads,
+        )
+        from branespace.kernel.domain.substrate.branes import (
+            BraneValidationError,
+            RelationParticipant,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.integration.extensions.catalogs.test_selected_client_selections import (
+            write_graph_fixture,
+        )
+
+        self.prepare()
+        expected = self.read()
+        with self.provider.session() as session, session.transaction() as scope:
+            service = BraneRegistryService(branes=session.branes, relations=session.relations,
+                                           events=session.events, transactions=session.transactions)
+            foreign = service.create_relation_in_current_transaction(scope=scope,
+                relation_type="fixture.foreign.touching", actor_id="local.node.operator",
+                participants=(RelationParticipant("authorization", "brane", uid(2), 1),
+                              RelationParticipant("operation", "brane", uid(1), 2)))
+        # A valid unrelated schema does not affect this authorization. Its
+        # malformed participants must still be decoded before schema filtering.
+        self.assertEqual(self.read(), expected)
+        with self.provider.session() as session, session.transaction():
+            write_graph_fixture(session,
+                "DELETE FROM relation_participants WHERE relation_id=? AND position=2", (foreign.id,))
+        for maximum in (512, 1):
+            with (self.subTest(maximum=maximum), patch.object(ceremony_graph_reads, "_SET_ROWS", maximum),
+                  self.assertRaises((AuthorizationCeremonyUnavailable, BraneValidationError))):
+                self._read_graph_audit()
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.read()
+
     def test_one_decision_wins_between_independent_connections(self):
         self.prepare()
         barrier = Barrier(2)

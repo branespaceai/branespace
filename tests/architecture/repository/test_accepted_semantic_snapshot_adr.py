@@ -134,6 +134,24 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
 
 
 class AcceptedRelevanceAdrTests(unittest.TestCase):
+    def test_automatic_local_retirement_is_bounded_and_preserves_authority(self) -> None:
+        decision = _normalized_relevance_decision("161")
+        for clause in (
+            "automatically retire once per source since its last successful promotion",
+            "same currently authorized embedding target",
+            "fresh source, maintenance and model authority",
+            "across restart and competing workers; target drift cannot reset it",
+            "Repeated failure or external egress requires operator action",
+            "Abandonment never resolves the prior effect's uncertainty",
+            "Lost replies recover that receipt without materialization or embedding",
+        ):
+            self.assertIn(clause, decision)
+        owner = " ".join(next(ADR_DIRECTORY.rglob("ADR-167-*.md")).read_text().split())
+        self.assertIn("bounded automatic local recovery", owner)
+        self.assertIn("does not settle or rewrite the historical model-effect outcome", owner)
+        self.assertIn("ADR-161/167's owner-approved 2026-11-16 amendment",
+                      (ADR_DIRECTORY / "README.md").read_text())
+
     def test_archival_fences_new_embedding_and_preserves_effect_history(self) -> None:
         adr = RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8")
         self.assertEqual(adr_status(adr), "Accepted")

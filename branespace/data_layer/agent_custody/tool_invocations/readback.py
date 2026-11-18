@@ -36,6 +36,17 @@ _FIELDS = {
 _MAX_ROWS = 20  # four invocation/approval facts each, seven participants, five point rows
 
 
+def _approval_match(dialect, parameter):
+    if dialect == "sqlite":
+        return "json_extract(payload_json, '$.approval_id')=" + parameter
+    if dialect == "postgresql":
+        return "(payload_json::jsonb ->> 'approval_id')=" + parameter
+    placeholder = ":ir_approval" if dialect == "oracle" else "%(ir_approval)s"
+    return import_module(f"branespace.data_layer.{dialect}.database.event_queries").identity_match(
+        "approval_id", "ir_approval",
+    ).replace(placeholder, parameter)
+
+
 def _parts(invocation_id, dialect, *, lineage_sql):
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: f"%({name})s"
@@ -49,14 +60,7 @@ def _parts(invocation_id, dialect, *, lineage_sql):
             return query.replace("SELECT ", f"SELECT TOP ({maximum}) ", 1)
         return query + (f" FETCH FIRST {maximum} ROWS ONLY" if dialect == "oracle" else f" LIMIT {maximum}")
 
-    if dialect == "sqlite":
-        match = "json_extract(payload_json, '$.approval_id')=" + bind("ir_approval")
-    elif dialect == "postgresql":
-        match = "(payload_json::jsonb ->> 'approval_id')=" + bind("ir_approval")
-    else:
-        match = import_module(f"branespace.data_layer.{dialect}.database.event_queries").identity_match(
-            "approval_id", "ir_approval",
-        )
+    match = _approval_match(dialect, bind("ir_approval"))
     # The native store supplies its original fixed lineage selector, including
     # the exact predicate required by its native identity index. Only its one
     # binding name and selected columns change when nested in this acquisition.

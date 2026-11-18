@@ -566,7 +566,9 @@ class RemoteToolClientOptionsCatalog:
         source_inputs=None, transaction_scope=None, selection_check=None,
     ):
         if storage_session is None:
-            with _catalog_read_session(self) as storage:
+            observations = None if selection_check is None else selection_check[2]
+            with (nullcontext() if observations is None else observations.decode_events(),
+                  _catalog_read_session(self) as storage):
                 return self._capture_active(identity, source_id, connection_id,
                     runtime_observation, storage, source_inputs, selection_check=selection_check)
         generation = self._mounted.loading_result_for_host(
@@ -593,6 +595,8 @@ class RemoteToolClientOptionsCatalog:
                 if storage_session is None
                 else nullcontext(storage_session)
             ) as storage,
+            (nullcontext() if selection_check is None or selection_check[2] is None
+             else selection_check[2].bind_session(storage)),
         ):
             metadata = generation._publication_metadata
             history = None if metadata is None else metadata.history

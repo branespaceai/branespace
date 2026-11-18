@@ -17,6 +17,7 @@ from branespace.data_layer.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
 )
+from branespace.data_layer.agent_custody.tool_invocations.readback_set import read_invocations
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
@@ -30,6 +31,7 @@ from branespace.data_layer.oracle.tools.approvals import (
     OracleToolOperationApprovalStore,
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -88,12 +90,19 @@ class OracleToolInvocationStore:
             apply_invocation_command,
         )
 
-        return apply_invocation_command(self, command, scope=scope, dialect="oracle")
+        return apply_invocation_command(self, command, scope=scope, dialect="oracle",
+                                        implementations=_READBACK_READERS)
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
             require_correlation_id(invocation_id)
             return self._read(invocation_id)
+
+    def get_many(self, invocation_ids: tuple[str, ...]) -> tuple[ToolInvocationRecord | None, ...]:
+        """Read one bounded complete receipt set inside the original snapshot."""
+        with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
+            return read_invocations(self, invocation_ids, dialect="oracle",
+                                    implementations=_READBACK_READERS, fallback=self.get)
 
     def list_remote_dispatches(
         self, *, after_invocation_id: str = "", limit: int = 100
@@ -156,7 +165,8 @@ class OracleToolInvocationStore:
                 or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
             ):
                 raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            records = tuple(self._read(invocation_id) for invocation_id in ids)
+            records = read_invocations(self, ids, dialect="oracle",
+                                       implementations=_READBACK_READERS, fallback=self._read)
             if any(
                 record is None or record.reservation.approval.payload["run_id"] != run_id
                 for record in records
@@ -176,18 +186,21 @@ class OracleToolInvocationStore:
                 raise ToolInvocationPersistenceError("tool_run_history_invalid")
             return records
 
-    def _read(
-        self, invocation_id: str, *, check_move_state: bool = True
-    ) -> ToolInvocationRecord | None:
-        require_correlation_id(invocation_id)
-        lineage_sql = (
+    def _lineage_sql(self):
+        return (
             "SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools' AND "
             "event_type IN ( 'kernel.agent_tool.invocation.reserved', "
             "'kernel.agent_tool.invocation.dispatch_started', 'kernel.agent_tool.invocation.settled' ) AND "
             "(JSON_VALUE(payload_json, '$.invocation_id.stringOnly()' RETURNING VARCHAR2(4000))) = :1 ORDER"
             " BY sequence FETCH FIRST 4 ROWS ONLY"
         )
-        acquired = read_invocation_rows(
+
+    def _read(
+        self, invocation_id: str, *, check_move_state: bool = True, _acquired=None
+    ) -> ToolInvocationRecord | None:
+        require_correlation_id(invocation_id)
+        lineage_sql = self._lineage_sql()
+        acquired = _acquired if _acquired is not None else read_invocation_rows(
             self, invocation_id, dialect="oracle", implementations=_READBACK_READERS,
             lineage_sql=lineage_sql,
         )
@@ -770,3 +783,6 @@ _PENDING_RESERVATIONS_QUERY = (
 _PENDING_HISTORY_READERS = capture_history_readers(
     OracleToolInvocationStore, OracleRuntimeStore, _READBACK_READERS,
 )
+
+
+_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(globals())

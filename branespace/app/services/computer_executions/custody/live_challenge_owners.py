@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock, Timer, current_thread, get_ident
@@ -17,7 +17,10 @@ from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
 
-from branespace.app.runtime.storage.selection import conversation_storage_scope
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    initial_preparation_provider_original,
+)
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
@@ -807,11 +810,15 @@ def _durable_active_identity(
     key: tuple[Path, str, str], *, storage_provider=None, expected_history=None
 ) -> tuple[str, str] | None:
     home, authority_scope, physical_resource_lock_id = key
-    with (
-        conversation_storage_scope(home, storage_provider) as provider,
-        provider.session(readonly=True) as session,
-        session.read_snapshot(),
-    ):
+    with conversation_storage_scope(home, storage_provider) as provider, ExitStack() as resources:
+        if expected_history is not None and initial_preparation_provider_original(provider):
+            owner = resources.enter_context(provider.phase_session(
+                readonly=True, expected_history=expected_history,
+            ))
+            session, _ = resources.enter_context(owner.admitted_read())
+        else:
+            session = resources.enter_context(provider.session(readonly=True))
+            resources.enter_context(session.read_snapshot())
         if expected_history is not None:
             session.history.require_current(expected_history)
         return session.sequential_challenges.active_identity_for_tuple(

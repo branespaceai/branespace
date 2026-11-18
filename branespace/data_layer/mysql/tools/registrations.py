@@ -10,6 +10,15 @@ from __future__ import annotations
 import uuid
 from contextlib import closing, contextmanager
 
+from branespace.data_layer.authorization_journal.source.current_slot import read_current_slot
+from branespace.data_layer.authorization_journal.source.provenance import (
+    provenance_dependencies,
+    provenance_readers_match,
+    read_provenance,
+)
+from branespace.data_layer.authorization_journal.source.selection_history import (
+    publications,
+)
 from branespace.data_layer.mysql.database.records import project
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -90,10 +99,14 @@ class MySQLAuthorizationRegistrationStore:
             return None if slot.current is None else records[slot.current.registration_id][0]
 
     def get_registration(self, registration_id):
+        verified = self._validated_record(registration_id)
+        return None if verified is None else verified[0]
+
+    def _validated_record(self, registration_id):
         identity(registration_id)
-        return read_graph_observation(
+        return read_provenance(
             self, ("registration", registration_id), lambda: self._read_registration(registration_id),
-            participant=None, implementations=_GRAPH_READERS,
+            implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
         )
 
     def _read_registration(self, registration_id):
@@ -107,7 +120,7 @@ class MySQLAuthorizationRegistrationStore:
                 self, {registration_id: (registration, event)}, "registration_id"
             )
             self._require_graph(registration, event, graph=graph)
-            return registration
+            return registration, event
 
     def audit(self, slot_digest):
         """Explicit complete historical and projection audit, never a current-read prerequisite."""
@@ -175,6 +188,8 @@ class MySQLAuthorizationRegistrationStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        if not provenance_readers_match(_PROVENANCE_READERS):
+            return self._read_checked_slot(slot_digest)
         return read_graph_observation(
             self, ("slot", slot_digest), lambda: self._read_phase_slot(slot_digest),
             participant=None, implementations=_GRAPH_READERS,
@@ -215,8 +230,10 @@ class MySQLAuthorizationRegistrationStore:
             )
         return self._read_checked_slot(slot_digest)
 
-    def _read_checked_slot(self, slot_digest):
-        heads = self._head(slot_digest)
+    def _read_checked_slot(self, slot_digest, *, _current=None):
+        heads, row = _current if _current is not None else read_current_slot(
+            self, slot_digest, kind="registration", dialect="mysql", event=_event,
+        )
         last = heads[0] if heads else None
         records = {}
         if last is None:
@@ -268,23 +285,14 @@ class MySQLAuthorizationRegistrationStore:
                 raise RegistrationPersistenceUnavailable
             self._require_actor(registration, publication.actor_id)
             registration_id = registration.payload["registration_id"]
-            if self._publication(registration_id) != publication:
+            if self._validated_record(registration_id) != (registration, publication):
                 raise RegistrationPersistenceUnavailable
             records[registration_id] = (registration, publication)
-        row = native_row(
-            self._connection,
-            "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
-            "FROM external_authorization_registration_slots WHERE slot_digest = %(1)s",
-            (slot_digest,),
-        )
         if (last is None and row is not None) or (
             last is not None
             and (row is None or tuple(row.values()) != self._pointer(slot, last.id))
         ):
             raise RegistrationPersistenceUnavailable
-        graph = read_registration_graph(self, records, "registration_id") if records else None
-        for registration, event in records.values():
-            self._require_graph(registration, event, graph=graph)
         return slot, records, last
 
     def _head(self, slot_digest):
@@ -341,13 +349,37 @@ class MySQLAuthorizationRegistrationStore:
                 if registration is not None:
                     self._require_actor(registration, event.actor_id)
                     identity = registration.payload["registration_id"]
-                    if identity in records or self._publication(identity) != event:
+                    if identity in records:
                         raise RegistrationPersistenceUnavailable
                     records[identity] = (registration, event)
                 elif event.actor_id != "local.node.operator":
                     raise RegistrationPersistenceUnavailable
                 last = event
+        published = self._publications(records)
+        if any(published[identity] != fact for identity, (_, fact) in records.items()):
+            raise RegistrationPersistenceUnavailable
         return (current, records, last)
+
+    def _publications(self, identities):
+        if type(self)._publication is not _PUBLICATION_READER or "_publication" in vars(self):
+            return {identity: self._publication(identity) for identity in identities}
+        return publications(self, identities, kind="registration", dialect="mysql", event=_event)
+
+    def _historical_records(self, identities):
+        """Audit each distinct parent slot once; publication identity is a set read."""
+        published = self._publications(identities)
+        slots, result = {}, {}
+        for registration_id, publication in published.items():
+            if publication is None:
+                raise RegistrationPersistenceUnavailable
+            slot = publication.payload["slot_digest"]
+            if slot not in slots:
+                slots[slot] = self._audit_slot(slot)[1]
+            saved = slots[slot].get(registration_id)
+            if saved is not None and saved[1] != publication:
+                raise RegistrationPersistenceUnavailable
+            result[registration_id] = None if saved is None else saved[0]
+        return result
 
     def _publication(self, registration_id):
         rows = native_rows(
@@ -662,6 +694,11 @@ class MySQLOAuthClientSetupStore:
         return self.get(value.payload["id"])
 
 
+_PUBLICATION_READER = MySQLAuthorizationRegistrationStore._publication
+
+
 _GRAPH_READERS = graph_reader_implementations(
     MySQLAuthorizationRegistrationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
 )
+
+_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)

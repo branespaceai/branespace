@@ -1048,7 +1048,9 @@ admitted remote task, using the unchanged paired Profile and existing exact
 catalog grants. Private route custody and canonical operation deduplication
 retain all currentness, mismatch and uncertainty fences. Missing/changed
 authority fails closed; no generic remote catalog command, new grant, changed
-catalog adoption, uncertain retry or retained-Run renewal is added.
+selected-definition adoption, uncertain retry or retained-Run renewal is added.
+The coordinated 2026-11-16 amendment applies selected-tool equivalence to this same
+remote boundary; unrelated catalog changes grant nothing and legacy conflicts stay blocked.
 
 ADR-169 owns a durable local-operator notification inbox and read-only ongoing
 work projection. Read/dismiss state is independent of operational recovery.
@@ -1255,8 +1257,10 @@ message sources alongside live access after callbacks and acknowledged read clea
 new embedding dispatch. Archival stops new model calls; restoration permits fresh
 admission. Tombstone cleanup, truthful already-sent outcomes and no replay remain.
 
-ADR-161/167's owner-approved 2026-09-22 amendment admits explicit retirement of
-an unfinished host-local index and separately authorized rebuilding. A durable
+ADR-161/167's owner-approved 2026-11-16 amendment extends their 2026-09-22 explicit
+retirement rule with one automatic local recovery per source since promotion, under
+fresh source, maintenance and model authority for the same local embedding target.
+External egress, changed targets and repeated failure retain operator review. A durable
 provider retirement receipt and Core abandonment event release the exact source
 quarantine while retaining the old uncertain effect and failure history. Ordinary
 reads, automatic retries, and later independent success cannot clear uncertainty.
@@ -1267,7 +1271,7 @@ every earlier dispatch has an exact completed receipt and no unresolved work
 remains. An atomic terminal tombstone excludes late entry before proof is returned.
 History and the checkpoint remain intact; successors require current grants and
 fresh identities. Missing evidence or any unresolved effect still forbids replay
-or automatic successors. This changes no authority-local maintenance ownership.
+or successors without the exact retirement exception above. This changes no authority-local maintenance ownership.
 Fresh authorized generations may recompute confirmed work, never replay the exact
 closed operation or an uncertain effect.
 
@@ -1291,9 +1295,11 @@ advances the shared Agent default atomically; execution packages remain exact.
 Its 2026-09-12 editor clarification preserves already selected unchanged tools
 across snapshot expiry through host-projected comparison metadata, while fresh
 save snapshots, explicit review of changes and all invocation fences remain required.
-Its 2026-09-13 readiness amendment lets new preparation join unchanged saved
-lineage to a later explicitly discovered, exactly equivalent canonical catalog
-observation. Binding identities and grants remain unchanged; mismatch quarantine
+Its 2026-09-13 readiness amendment, amended with owner approval on 2026-11-16,
+lets new preparation join unchanged saved lineage to a later complete canonical
+catalog with equivalent selected definitions, including descriptions. Unrelated
+tools may differ; legacy conflicting catalogs without per-tool evidence fail closed.
+Binding identities and grants remain unchanged; selected-mismatch quarantine
 survives change-back, and an existing preparation's observation/deadline is never
 renewed. The 2026-09-30 amendment above separates that new-admission freshness from
 an admitted Run's original approved lifetime. Read-only inspection performs no discovery.

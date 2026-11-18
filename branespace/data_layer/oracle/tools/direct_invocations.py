@@ -2,6 +2,7 @@
 
 from branespace.data_layer.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
+    capture_direct_append_implementations,
     replay_direct_resource_invocation,
 )
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -69,3 +70,9 @@ class OracleDirectResourceInvocationStore(
             event_type=EVENT, source=SOURCE, actor_id=trace["caller_plugin_id"], payload=trace,
             _resource_projection=_resource_projection,
         )
+
+
+_DIRECT_APPEND_IMPLEMENTATIONS = capture_direct_append_implementations(
+    globals(), OracleDirectResourceInvocationStore, OracleEventStore,
+    dialect="oracle",
+)

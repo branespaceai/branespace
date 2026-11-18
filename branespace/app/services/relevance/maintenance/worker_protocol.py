@@ -177,9 +177,14 @@ class RelevanceHostProjectionWorkerInvoker:
         require_exact_target: bool,
         retirement_lookup: bool = False,
         _no_entry=None,
+        _retirement_authority=None,
     ) -> ValidatedRelevanceHostProjectionReceipt | ValidatedRelevanceHostProjectionRecoveryOutcome:
         recovery = type(prepared) is PreparedRelevanceHostProjectionRecovery
         retirement = request.payload["phase"] == "abandon_generation"
+        if _retirement_authority is not None and (
+            not retirement or not callable(_retirement_authority)
+        ):
+            raise ValueError("automatic retirement authority requires retirement custody")
         if retirement_lookup and not retirement:
             raise ValueError("retirement lookup requires an abandonment request")
         if recovery != (request.payload["phase"] in {"recover_receipt", "abandon_generation"}):
@@ -195,6 +200,8 @@ class RelevanceHostProjectionWorkerInvoker:
             ))
 
         def require_current() -> None:
+            if _retirement_authority is not None:
+                _retirement_authority()
             self._require_operation_current(
                 record=record,
                 prepared=prepared,
@@ -221,11 +228,10 @@ class RelevanceHostProjectionWorkerInvoker:
                 )
 
         def require_database_effect_current(selected=None):
-            # The full source/provider/ranking plan is fenced before provider
-            # dispatch, around every embedding egress, and before receipt
-            # release. Selected-database provider effects need the cheaper exact
-            # durable-operation and maintenance-grant fence so transaction
-            # count cannot multiply catalog/model-plan reconstruction cost.
+            # Provider/egress/release gates validate the full plan; selected-store
+            # effects check exact durable custody and current maintenance authority.
+            if _retirement_authority is not None:
+                _retirement_authority(selected)
             return self._require_operation_authority_current(
                 record=record,
                 prepared=prepared,
@@ -405,6 +411,8 @@ class RelevanceHostProjectionWorkerInvoker:
             )
             if not inputs:
                 raise RelevanceHostProjectionMaintenanceUnavailable("worker inputs unavailable")
+            if _retirement_authority is not None:
+                _retirement_authority()
             handoff, allowed_vectors, allowed_records, tombstones = inputs[-1]
             database = SelectedProjectionStateController(
                 provider=self._storage.provider,

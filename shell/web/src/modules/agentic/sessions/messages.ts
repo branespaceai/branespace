@@ -41,6 +41,8 @@ const FUNCTION_TOOL_CONTEXT_PERMISSION_REQUIRED_MESSAGE =
   "This earlier attempt did not start because it needed model or conversation-context permission. After allowing access for this profile, send your message again to start a new attempt. This notice remains a record of the earlier failure.";
 const FUNCTION_TOOL_CONTEXT_STORAGE_BUSY_MESSAGE =
   "The Agent could not start because local storage was busy. Your message was saved. Send it again when you’re ready.";
+const FUNCTION_TOOL_INITIAL_STORAGE_CHECK_FAILED_MESSAGE =
+  "Core stopped this attempt because an internal startup storage check failed. No Agent Run was created. Your message remains saved; it was not retried.";
 const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
   "This turn stopped because its Memory index could not be matched to the selected embedding model. Core did not invoke the model or tools. Your conversations and learned memories are preserved. Open System → Settings → Profiles → Memory collections, select this profile's collection, and check whether a rebuild is needed. Retry your message when the collection is ready.";
 
@@ -670,6 +672,9 @@ function assistantFallback(turn: AgentSessionTurn): string {
   }
   if (turn.state === "failed" && turn.reasonCode === "function_tool_context_storage_busy") {
     return FUNCTION_TOOL_CONTEXT_STORAGE_BUSY_MESSAGE;
+  }
+  if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_storage_check_failed") {
+    return FUNCTION_TOOL_INITIAL_STORAGE_CHECK_FAILED_MESSAGE;
   }
   if (
     turn.state === "failed" &&

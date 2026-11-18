@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
 from types import FunctionType
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
@@ -15,9 +16,11 @@ from branespace.app.services.governance.authorizations.lifecycle.readiness impor
     _resolve_saved_catalog_snapshot,
 )
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogBindingRows,
     CatalogObservationChanged,
     CatalogOperationStore,
     PublicSavedBindingFacts,
@@ -26,7 +29,25 @@ from branespace.kernel.ports.tools.catalog_operations import (
 from . import authority as _preparation_authority
 from . import client_options as _preparation_options
 from . import participants as _preparation_participants
+from . import prompt_observation as _preparation_prompt
 from .runtime_observation import _catalog_read_session
+
+_PUBLIC_REUSE_UNAVAILABLE = object()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SavedBindingObservation:
+    """Current lineage metadata only; no recovered catalog or dispatch custody."""
+
+    selection: object
+    generation: object
+    recipient: object
+    authority: object
+    journal: object
+    readiness_revision: int
+    cutoff_ns: int
+    expires_at_epoch_ms: int
+    observed_at_epoch_ms: int
 
 
 def saved_binding_observation(
@@ -42,16 +63,18 @@ def saved_binding_observation(
     source_inputs=None,
     source_id=None,
     prompt_observations=None,
+    selected_definitions=None,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
     from .discovery import (
         RemoteCatalogDiscoveryUnavailable,
         RemoteCatalogObservationChanged,
         RemoteCatalogReadinessExpired,
-        _SavedBindingObservation,
     )
 
     try:
+        if prompt_observations is None and storage_session is not None:
+            prompt_observations = getattr(storage_session, "_prompt_observations", None)
         if not require_readiness and readiness_revision is not None and (
             type(readiness_revision) is not int or readiness_revision <= 0
         ):
@@ -68,11 +91,13 @@ def saved_binding_observation(
         )
         with (
             owner._mounted.open_operation_scope() as scope,
-            _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope)
+            _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope,
+                                 prompt_observations=prompt_observations)
             as (storage_session, published_inputs, namespace_observation),
         ):
 
             def read(storage_session):
+                namespace, reusable = namespace_observation, prompt_observations
                 # Anchor before materialization: a backward wall-clock jump
                 # must not extend the final witness's monotonic lifetime.
                 anchor_ms, anchor_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
@@ -80,21 +105,34 @@ def saved_binding_observation(
                     owner, revision, snapshot_id, source_id=source_locator,
                     readiness_revision=readiness_revision, maintenance=maintenance,
                     generation=mounted_generation, storage=storage_session,
-                    source_inputs=published_inputs, namespace=namespace_observation,
+                    source_inputs=published_inputs, namespace=namespace,
                     transaction_scope=transaction_scope, anchor_ms=anchor_ms, anchor_ns=anchor_ns,
-                    prompt_observations=prompt_observations,
+                    prompt_observations=reusable,
+                    selected_definitions=selected_definitions,
                 )
-                if public is not NotImplemented:
+                if public is _PUBLIC_REUSE_UNAVAILABLE:
+                    # A late loss of the optional native reader restarts the
+                    # ordinary validators with an independent namespace read.
+                    namespace, reusable = None, None
+                elif public is not NotImplemented:
                     return public
                 options = owner._authority._options
                 with _selected_reader(owner, storage_session) as storage:
-                    preliminary = storage.catalog_operations.historical_observation_at(revision)
+                    from .prompt_observation import saved_catalog_facts
+
+                    retained = saved_catalog_facts(
+                        owner, revision=revision, snapshot_id=snapshot_id,
+                        readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+                        generation=mounted_generation, storage=storage, observations=reusable,
+                    )
+                    preliminary = (storage.catalog_operations.historical_observation_at(revision)
+                                   if retained is None else retained.lineage[0])
                     record = preliminary.record.payload
-                    saved = options.read_selection(
+                    saved = (options.read_selection(
                         source_id=record["authority_scope"]["remote_source_id"],
                         connection_id=record["connection_id"],
                         _storage_session=storage,
-                    )
+                    ) if retained is None else retained.selection)
                 # Historical coordinates supply no currentness. Finish all
                 # runtime materialization before the final fresh read.
                 if saved is None:
@@ -105,7 +143,7 @@ def saved_binding_observation(
 
                 prepared = saved_preparation(owner, saved=saved, record=record, snapshot_id=snapshot_id,
                     generation=mounted_generation, storage=storage_session, inputs=published_inputs,
-                    namespace=namespace_observation, observations=prompt_observations)
+                    namespace=namespace, observations=reusable)
                 if prepared is not None:
                     selected, generation, participants = prepared
                     authentication = selected.endpoint_projection.payload["authentication_class"]
@@ -141,15 +179,15 @@ def saved_binding_observation(
                     # original materializers may read it afresh in this same writer.
                     writer_scope = (
                         transaction_scope
-                        if original_writer and namespace_observation is None
+                        if original_writer and namespace is None
                         and _original_source_pipeline(owner)
                         else None
                     )
                     if oauth:
                         participants = owner._authority._prepare_catalog_participants(
                             selected, generation, _source_inputs=published_inputs,
-                            **({} if namespace_observation is None else {
-                                "_namespace_observation": namespace_observation,
+                            **({} if namespace is None else {
+                                "_namespace_observation": namespace,
                             }),
                             **({} if writer_scope is None else {
                                 "_storage_session": storage_session, "_transaction_scope": writer_scope,
@@ -165,17 +203,37 @@ def saved_binding_observation(
                             # Keep its original independent fresh namespace read;
                             # canonical saved facts are still checked in this writer.
                             _storage_session=(storage_session if transaction_scope is None
-                                or writer_scope is not None or namespace_observation is not None
+                                or writer_scope is not None or namespace is not None
                                 else None),
                             _source_inputs=published_inputs,
-                            **({} if namespace_observation is None else {
-                                "_namespace_observation": namespace_observation,
+                            **({} if namespace is None else {
+                                "_namespace_observation": namespace,
                             }),
                             **({} if writer_scope is None else {"_transaction_scope": writer_scope}),
                         )
                 with _selected_reader(owner, storage_session) as storage:
+                    direct = None
+                    if retained is not None:
+                        # Metadata callbacks finish before the fresh exit cut.
+                        current = saved_catalog_facts(
+                            owner, revision=revision, snapshot_id=snapshot_id,
+                            readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+                            generation=generation, storage=storage, observations=reusable,
+                        )
+                        if current is None:
+                            retained = None
+                        else:
+                            if current != retained:
+                                raise ValueError("Saved catalog facts changed during preparation.")
+                            direct = storage.catalog_operations.saved_binding_guard(retained.lineage[0])
+                            if direct is NotImplemented:
+                                retained = None
+                            elif direct != retained.bindings:
+                                raise ValueError("Current catalog bindings changed during preparation.")
                     connection, connection_revision = (
                         storage.connections.get_active_with_event_revision(selected.connection_id)
+                        if retained is None else
+                        (direct.connection, direct.connection_revision)
                     )
                     if (
                         connection_revision != selected.connection_revision
@@ -189,7 +247,8 @@ def saved_binding_observation(
                     except ValueError:
                         pass  # Declared sources belong to the checked runtime generation.
                     else:
-                        source = storage.remote_sources.get(source_id)
+                        source = (storage.remote_sources.get(source_id)
+                                  if retained is None else retained.source)
                         if (
                             source is None
                             or source.state != "active"
@@ -209,20 +268,27 @@ def saved_binding_observation(
                                 readiness_revision=readiness_revision,
                                 maintenance=maintenance,
                                 source_inputs=published_inputs,
+                                selected_definitions=selected_definitions,
+                                lineage=None if retained is None else retained.lineage,
                             )
                         )
                     else:
-                        journal, current_revision, readiness, _ = (
-                            storage.catalog_operations.saved_observation_with_readiness_and_authorization(
-                                revision, readiness_revision=readiness_revision
+                        if retained is None:
+                            journal, current_revision, readiness, _ = (
+                                storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+                                    revision, readiness_revision=readiness_revision,
+                                    selected_definitions=selected_definitions,
+                                )
                             )
-                        )
-                    current_saved = storage.remote_client_selections.get(
+                        else:
+                            journal, current_revision, readiness = retained.lineage
+                            storage.catalog_operations.require_saved_observation_authorization(journal)
+                    current_saved = (storage.remote_client_selections.get(
                         remote_client_selection_id(
                             source_id=record["authority_scope"]["remote_source_id"],
                             connection_id=record["connection_id"],
                         )
-                    )
+                    ) if retained is None else retained.selection)
                     if journal != preliminary or current_saved != saved:
                         raise ValueError
                     if oauth:
@@ -366,6 +432,7 @@ def _public_saved_observation(
     owner, revision, snapshot_id, *, source_id, readiness_revision, maintenance,
     generation, storage, source_inputs, namespace, transaction_scope, anchor_ms, anchor_ns,
     prompt_observations=None,
+    selected_definitions=None,
 ):
     """Materialize one complete public fact set; no provider callback or renewal."""
     if storage is None or source_inputs is None or namespace is None:
@@ -374,33 +441,53 @@ def _public_saved_observation(
     if captured is NotImplemented:
         return NotImplemented
     read = getattr(storage.catalog_operations, "public_saved_binding_facts", None)
+    guard = getattr(storage.catalog_operations, "saved_binding_guard", None)
+    guard_available = getattr(storage.catalog_operations, "can_read_saved_binding_guard", None)
     checkpoint_reader = getattr(storage.transactions, "phase_checkpoint", None)
     require_unchanged = getattr(storage.transactions, "require_phase_unchanged", None)
     if (read is None
             or getattr(read, "__func__", None) is CatalogOperationStore.public_saved_binding_facts
+            or any(getattr(reader, "__self__", None) is not storage.catalog_operations
+                   or getattr(reader, "__func__", None) is None for reader in (read, guard, guard_available))
             or not callable(checkpoint_reader) or not callable(require_unchanged)):
         return NotImplemented
-    checkpoint = checkpoint_reader(transaction_scope)
-    facts = read(revision, source_id=source_id, readiness_revision=readiness_revision, scope=transaction_scope)
-    if facts is NotImplemented:
+    if prompt_observations is not None and guard_available() is not True:
         return NotImplemented
-    if type(facts) is not PublicSavedBindingFacts:
-        raise ValueError
+    checkpoint = checkpoint_reader(transaction_scope)
     history = generation._publication_metadata.history
-    storage.history.require_current(history)
     materialized = False
     def materialize():
         nonlocal materialized
         materialized = True
-        return _materialize_public_saved(
+        facts = read(revision, source_id=source_id, readiness_revision=readiness_revision,
+                     scope=transaction_scope, selected_definitions=selected_definitions)
+        if facts is NotImplemented:
+            return NotImplemented
+        if type(facts) is not PublicSavedBindingFacts:
+            raise ValueError
+        storage.history.require_current(history)
+        bindings = (None if prompt_observations is None else
+                    guard(facts.original))
+        if bindings is NotImplemented:
+            return NotImplemented
+        if bindings is not None and type(bindings) is not CatalogBindingRows:
+            raise ValueError("Catalog binding rows are unavailable.")
+        result = _materialize_public_saved(
             owner, snapshot_id, generation=generation, facts=facts, captured=captured,
             source_inputs=source_inputs, namespace=namespace, maintenance=maintenance,
             anchor_ms=anchor_ms, anchor_ns=anchor_ns,
         )
-    result = (materialize() if prompt_observations is None else prompt_observations.read_in_session(
+        return result, bindings
+    retained = (materialize() if prompt_observations is None else prompt_observations.read_in_session(
         storage, ("catalog.saved", id(owner), revision, snapshot_id, source_id, readiness_revision,
-                  maintenance, id(generation), id(captured[0]), id(captured[1])), materialize,
+                  selected_definitions, maintenance, id(generation), id(captured[0]), id(captured[1]),
+                  type(storage.catalog_operations), read.__func__, guard.__func__, guard_available.__func__),
+        materialize,
+        dependency="catalog", retain=lambda value: value is not NotImplemented,
     ))
+    if retained is NotImplemented:
+        return NotImplemented
+    result, bindings = retained
     if not materialized:
         # Even a proven private derivation consumes this exit's fresh public
         # namespace witness. The witness itself is never borrowed or retained.
@@ -410,7 +497,12 @@ def _public_saved_observation(
         )
         if current is not generation:
             raise ValueError
-    storage.history.require_current(history)
+    if bindings is not None:
+        current = storage.catalog_operations.saved_binding_guard(result[0].journal)
+        if current is NotImplemented:
+            return _PUBLIC_REUSE_UNAVAILABLE
+        if current != bindings:
+            raise ValueError("Current catalog bindings changed during preparation.")
     require_unchanged(transaction_scope, checkpoint)
     return result
 
@@ -421,7 +513,7 @@ def _materialize_public_saved(
 ):
     """Original public validators over detached facts; no storage or provider call."""
     from .client_options import _require_remote_catalog_packages
-    from .discovery import RemoteCatalogObservationChanged, _SavedBindingObservation
+    from .discovery import RemoteCatalogObservationChanged
 
     retained, declaration, connection_type = captured
     options = owner._authority._options
@@ -469,7 +561,8 @@ def _materialize_public_saved(
 
 
 @contextmanager
-def _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope):
+def _saved_source_reader(owner, generation, source_inputs, storage_session, transaction_scope,
+                         *, prompt_observations=None):
     """Own one fresh metadata cut, including its runtime publication frontier."""
     from branespace.app.services.agents.tools.authority.binding_observation import (
         _InvocationPublicSources,
@@ -479,7 +572,8 @@ def _saved_source_reader(owner, generation, source_inputs, storage_session, tran
     if type(source_inputs) in (_PendingPublicSources, _InvocationPublicSources):
         if not _original_source_pipeline(owner):
             raise ValueError("tool_operation_review_readers_changed")
-        with source_inputs.observe(owner, generation, storage_session, transaction_scope) as (inputs, namespace):
+        with (source_inputs.observe(owner, generation, storage_session, transaction_scope) as (inputs, namespace),
+              nullcontext() if prompt_observations is None else prompt_observations.bind_session(storage_session)):
             yield storage_session, inputs, namespace
         return
     original = _original_source_pipeline(owner)
@@ -493,6 +587,8 @@ def _saved_source_reader(owner, generation, source_inputs, storage_session, tran
             # materializers. This local eligibility check grants no authority.
             closed = state.namespace_ready
     with ExitStack() as lifetime:
+        if prompt_observations is not None:
+            lifetime.enter_context(prompt_observations.decode_events())
         borrow = _borrow_observed_runtime_sources if closed else _borrow_published_runtime_sources
         inputs = lifetime.enter_context(
             nullcontext(source_inputs) if source_inputs is not None else borrow(
@@ -512,7 +608,9 @@ def _saved_source_reader(owner, generation, source_inputs, storage_session, tran
                 cursor=inputs.cursor, runtime_only=True, scope=transaction_scope,
             )
             namespace = lifetime.enter_context(inputs.namespace_observation(changes))
-        yield storage_session, published_inputs, namespace
+        with (nullcontext() if prompt_observations is None or storage_session is None
+              else prompt_observations.bind_session(storage_session)):
+            yield storage_session, published_inputs, namespace
 
 
 @contextmanager
@@ -528,11 +626,27 @@ def _selected_reader(owner, storage_session):
         yield storage
 
 
+def selected_definition_groups(bindings):
+    """Derive exact selected evidence from validated saved bindings, once per group."""
+    groups = {}
+    for binding in bindings:
+        if type(binding) is not SavedToolBinding or binding.payload["source_class"] != "remote_mcp":
+            raise ValueError("Remote catalog selection is invalid.")
+        value = binding.payload
+        key = value["observed_catalog_revision"], value["remote_client_options_snapshot_id"]
+        selected = groups.setdefault(key, {})
+        identity, digest = value["remote_tool_id"], value["observed_remote_definition_digest"]
+        if identity in selected and selected[identity] != digest:
+            raise ValueError("Remote catalog selection is ambiguous.")
+        selected[identity] = digest
+    return {key: tuple(sorted(selected.items())) for key, selected in groups.items()}
+
+
 def selected_binding_observations(catalog, bindings, *, storage_session=None):
     """Join exact saved lineage even when its readiness has expired; never renew it."""
     from .bindings import _require_saved_binding_metadata
 
-    observations = {}
+    observations, selections = {}, selected_definition_groups(bindings)
     for binding in bindings:
         value = binding.payload
         key = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
@@ -549,6 +663,7 @@ def selected_binding_observations(catalog, bindings, *, storage_session=None):
                 require_readiness=False,
                 source_id=value["source_id"],
                 storage_session=storage_session,
+                selected_definitions=selections[key],
             )
         _require_saved_binding_metadata(binding, observations[key])
     return tuple(observations.values())
@@ -558,10 +673,11 @@ def selected_binding_observations(catalog, bindings, *, storage_session=None):
 # whether their caller may supply its read; no source facts survive that read.
 _PREPARATION_MATERIALIZERS = tuple(
     (vars(module), name, value)
-    for module in (_preparation_authority, _preparation_options, _preparation_participants)
+    for module in (_preparation_authority, _preparation_options, _preparation_participants, _preparation_prompt)
     for name, value in vars(module).items() if type(value) is FunctionType
 ) + tuple((globals(), name, globals()[name]) for name in (
-    "saved_binding_observation", "selected_binding_observations", "_original_source_pipeline",
+    "saved_binding_observation", "selected_binding_observations", "selected_definition_groups",
+    "_original_source_pipeline",
     "_saved_source_reader", "_selected_reader",
 ))
 
@@ -573,7 +689,7 @@ def preparation_materializers_original():
 # Independent pins for the fixed public metadata materializer.
 _PUBLIC_MATERIALIZERS = tuple(
     (vars(module), name, value)
-    for module in (_preparation_authority, _preparation_options, _preparation_participants)
+    for module in (_preparation_authority, _preparation_options, _preparation_participants, _preparation_prompt)
     for name, value in vars(module).items() if type(value) is FunctionType
 ) + tuple((globals(), name, globals()[name]) for name in (
     "_capture_public_saved", "_materialize_public_saved", "_original_source_pipeline",

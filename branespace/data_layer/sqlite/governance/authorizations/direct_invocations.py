@@ -4,6 +4,7 @@ from contextlib import nullcontext
 
 from branespace.data_layer.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
+    capture_direct_append_implementations,
     replay_direct_resource_invocation,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
@@ -76,3 +77,9 @@ class SQLiteDirectResourceInvocationStore(DirectResourceInvocationJournal):
             payload=trace,
             _resource_projection=_resource_projection,
         )
+
+
+_DIRECT_APPEND_IMPLEMENTATIONS = capture_direct_append_implementations(
+    globals(), SQLiteDirectResourceInvocationStore, SQLiteEventStore,
+    dialect="sqlite",
+)

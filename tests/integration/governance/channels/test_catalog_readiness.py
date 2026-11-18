@@ -1,6 +1,7 @@
 """New phone tasks refresh expired saved MCP catalogs without renewing old Runs."""
 
 import re
+import time
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,20 +12,74 @@ from branespace.app.services.agents.tools.preparation.profile import prepare_fun
 from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteFunctionToolPreparationExpired,
 )
+from branespace.app.services.governance.remote_channels import readiness
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
 )
+from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
 from tests.integration.governance.channels import test_conversation_host as conversation
 from tests.integration.governance.channels import test_run_start as startup
+from tests.integration.governance.channels import test_submission as submission
 from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+class ChannelSelectedCatalogBoundaryTests(unittest.TestCase):
+    def test_admitted_channel_retains_complete_selected_group_and_rejects_selected_change(self):
+        remote = remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(remote.doCleanups)
+        remote.setUp(remote_only=True, tool_names=("first", "second"))
+        admitted = submission.RemoteSubmissionTests()
+        self.addCleanup(admitted.doCleanups)
+        case = submission.fixture.FunctionToolProfilePreparationTests
+        arguments = case.arguments
+        with (
+            patch.object(case, "harness", return_value=remote.harness),
+            patch.object(case, "arguments", lambda owner, harness:
+                         arguments(owner, harness) | {"remote_catalog": remote.catalog}),
+        ):
+            admitted.setUp()
+        # The existing fixture has a canonical paired route and typed intake;
+        # only its channel transport is synthetic. No Run/approval is invented.
+        admitted.transport.calls.mounted = remote.harness.mounted
+        bindings = admitted.profile.record.document.function_tool_bindings.bindings
+        value = bindings[0].payload
+        target = readiness._Target(value["source_id"], remote.connection.connection_id, bindings)
+
+        def active():
+            with readiness._channel_records(admitted.transport.calls._storage_provider) as (authority, _):
+                authority.require_active(admitted.admission.binding.route_id, admitted.admission.binding.revision)
+
+        owner = readiness._ChannelCatalogRefresh(
+            remote.catalog, admitted.admission, admitted.profile.record, target, active,
+            time.monotonic_ns() + 300_000_000_000, guard=readiness._GUARD,
+        )
+        original_profile = admitted.profile.record
+        owner.require_current()
+        with fault_server(remote.http, lambda body, _: reply(body, {
+            "tools": [tool("first"), tool("second"), tool("unselected")],
+        })):
+            self.assertEqual(remote.catalog.discover(**remote.command).status, "observed")
+        before = tuple(remote.harness.events.list_events())
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Currentness rediscovered")):
+            owner.require_current()
+        self.assertEqual(tuple(remote.harness.events.list_events()), before)
+        self.assertEqual(readiness._profile(admitted.admission), original_profile)
+        changed = tool("second") | {"description": "Changed selected description"}
+        with fault_server(remote.http, lambda body, _: reply(body, {
+            "tools": [tool("first"), changed, tool("unselected")],
+        })):
+            self.assertEqual(remote.catalog.discover(**remote.command).status, "observed")
+        with self.assertRaises(CatalogObservationChanged):
+            owner.require_current()
+        self.assertEqual(remote.harness.requests(), [])
 
 
 class ChannelCatalogReadinessTests(unittest.TestCase):

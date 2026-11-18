@@ -2,8 +2,15 @@
 
 import json
 
+from branespace.data_layer.agent_custody.inputs.command_reads import read_command_set
 from branespace.data_layer.mysql.agents.inputs.execution_commands import ExecutionCommandStore
 from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.mysql.substrate import content as native_content
+from branespace.data_layer.mysql.substrate import events as native_events
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
@@ -23,6 +30,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionT
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId, ObjectStoreIntegrityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+from . import content as captured_models
+from . import execution_commands, steering
 
 _FLAGS = (
     "model_id_present",
@@ -105,6 +115,15 @@ class PersonalCommandContentStore:
 
     def read(self, *, brane_id, object_id):
         self._require_readable()
+        selected = read_command_set(self, brane_id=brane_id, object_id=object_id,
+            dialect="mysql", classes=(PersonalCommandContentStore, ExecutionCommandStore,
+                native_content.MySQLStructuredContentStore,
+                captured_models.MySQLManagedInputContentStore, native_events.MySQLEventStore),
+            implementations=_CAPTURE_IMPLEMENTATIONS,
+            content_program=native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
+            event_program=native_events._EVENT_COMMAND_IMPLEMENTATIONS)
+        if selected is not NotImplemented:
+            return selected
         stored = self._content.inspect_reference(
             brane_id=brane_id,
             schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
@@ -354,3 +373,31 @@ class PersonalCommandContentStore:
                     raise ObjectStoreIntegrityError("Captured command exceeds its rebuild bound.")
                 self._execute("DELETE FROM personal_command_kinds WHERE object_id=%(1)s", (cursor,))
                 self.publish(brane_id=brane_id, raw=raw, scope=scope)
+
+
+
+
+def capture_preserved_domains(store):
+    """Only the original fixed personal capture may retain unrelated graphs."""
+    commands, content, steer = store._commands, store._content, store._steering
+    participants = (commands, content, steer, commands._execution, commands._models,
+                    commands._models._events)
+    if (type(commands) is not PersonalCommandContentStore
+            or type(content) is not native_content.MySQLStructuredContentStore
+            or type(steer) is not steering.MySQLSteeringInputContentStore
+            or type(commands._execution) is not execution_commands.ExecutionCommandStore
+            or type(commands._models) is not captured_models.MySQLManagedInputContentStore
+            or type(commands._models._events) is not native_events.MySQLEventStore
+            or not command_implementations_current(_CAPTURE_IMPLEMENTATIONS, participants=participants)
+            or not command_implementations_current(native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
+                                                   participants=(content,))):
+        return ()
+    if not command_implementations_current(native_events._EVENT_COMMAND_IMPLEMENTATIONS,
+                                           participants=(store._events, commands._models._events)):
+        return ()
+    return ("catalog", "authorization")
+
+
+_CAPTURE_IMPLEMENTATIONS = tuple(binding for namespace in (
+    globals(), vars(captured_models), vars(execution_commands), vars(steering),
+) for binding in capture_command_implementations(namespace))

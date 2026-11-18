@@ -7,13 +7,14 @@ or constructing its endpoint projection never grants an effect.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from branespace.kernel.domain.external_authorizations.approvals import ExternalApprovalState
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
+from branespace.kernel.domain.substrate.json_values import owned_json_unchanged, owned_json_witness
 
 from .._discovery.approvals import (
     APPROVAL_FIELDS,
@@ -37,6 +38,7 @@ from .._protocol.values import (
 CEREMONY_APPROVAL_SCHEMA_ID = "connection.authorization.oauth.ceremony_approval.v1"
 NETWORK_BINDING_SCHEMA_ID = "connection.authorization.oauth.network_binding.v1"
 CEREMONY_MAX_BYTES = 262144
+_CEREMONY_ENCODER = value_digest
 REGISTRATION_SCOPE_POLICY = "registration_choice_v1"
 CEREMONY_PARENT_FIELDS = DISCOVERY_PARENT_FIELDS | {
     "discovery_approval_digest",
@@ -182,6 +184,8 @@ def network_binding(*, proof, registration, resource_source_digest, token_policy
 @dataclass(frozen=True, slots=True, repr=False)
 class OAuthCeremonyApproval:
     payload: object
+    _digest_witness: object = field(default=None, init=False, repr=False, compare=False)
+    _digest_value: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         payload = bounded_value(self.payload, maximum_bytes=CEREMONY_MAX_BYTES)
@@ -262,9 +266,14 @@ class OAuthCeremonyApproval:
         ):
             _invalid()
         object.__setattr__(self, "payload", payload)
+        object.__setattr__(self, "_digest_witness", owned_json_witness(payload))
 
     @property
     def digest(self):
+        if value_digest is _CEREMONY_ENCODER and owned_json_unchanged(self._digest_witness, self.payload):
+            if self._digest_value is None:
+                object.__setattr__(self, "_digest_value", value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload))
+            return self._digest_value
         return value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload)
 
     @property

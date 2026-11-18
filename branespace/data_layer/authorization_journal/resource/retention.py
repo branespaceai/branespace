@@ -1,48 +1,15 @@
-"""Bounded raw resource facts whose complete native mutation clock is unchanged.
+"""Fresh admission and protected change proofs for inert OAuth provenance.
 
-The caller still acquires current storage admission and validates the native
-snapshot at every boundary. These detached records are not an authority result.
+Resource permission, lease and invocation authority is always reacquired.
 """
 
-from dataclasses import replace
-
 from branespace.data_layer.authorization_journal.phase import queries
-from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import require_observation
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 
-from .decoding import _copy
-
 MAX_RETAINED_BYTES = 4 * 1024 * 1024
-
-
-def copy_facts(facts, observation):
-    """Keep the closed factory identity while detaching every mutable DTO backing."""
-    current, inputs, activations, invocation, permissions, frontier = detached(
-        (
-            facts.current,
-            facts.inputs,
-            facts.activations,
-            facts.invocation,
-            facts.permissions,
-            facts.frontier,
-        )
-    )
-    return replace(
-        facts,
-        storage_observation=observation,
-        ceremony=_copy(facts.ceremony, observation),
-        current=current,
-        inputs=inputs,
-        activations=activations,
-        invocation=invocation,
-        permissions=permissions,
-        frontier=frontier,
-        _writer_origin=None,
-        _projection=None,
-    )
 
 
 def admission(reader, storage, runtime_cursor, *, committed_change=False):
@@ -84,3 +51,24 @@ def admission(reader, storage, runtime_cursor, *, committed_change=False):
     if committed_change:
         return observed, components.mutation_decode(grouped["committed"])
     return observed
+
+
+
+def authorization_proof(reader, storage, observation, clock):
+    """Use the exact fixed result's clock, or the ordinary coherent-phase proof."""
+    from importlib import import_module
+
+    from branespace.data_layer.transactions.observations import observe_closed_prompt_reads
+
+    dialect = reader._components.dialect
+    if dialect in ("sqlite", "postgresql"):
+        native = import_module(f"branespace.data_layer.{dialect}.transactions.fixed_reads")
+        if type(storage) is native._ResourceSession:
+            return observe_closed_prompt_reads(storage, dialect=dialect, observation=observation,
+                                              clock=clock, dependency="authorization")
+    if (storage.transactions._scope is None
+            and getattr(storage.transactions, "_read_acquisition", None) is not None
+            and reader._components.mutation_parts is not None):
+        return observe_closed_prompt_reads(storage, dialect=dialect, observation=observation,
+                                          clock=clock, dependency="authorization")
+    return storage.observe_prompt_reads(dependency="authorization")

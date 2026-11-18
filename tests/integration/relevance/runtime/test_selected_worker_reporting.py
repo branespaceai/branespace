@@ -456,6 +456,89 @@ class SelectedWorkerReportingContract:
                          ((1, 1, 0), 1, ("embedding_dispatched",), 0))
         self._no_embedding_replay(service)
 
+    def _embedding_settlement_admission(
+        self, *, repeated=False, entered=False, revoke=False, after_commit=False, foreign=False,
+    ):
+        from branespace.app.services.models.embedding.bound_operation import (
+            _BoundEmbeddingOperation,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        service, _ = self._embedding_apply()
+        phase, attempts = _BoundEmbeddingOperation._phase, []
+
+        class ForeignBusy(TransactionAdmissionBusy):
+            pass
+
+        @contextmanager
+        def contend(operation, **options):
+            settling = operation.state == "settling"
+            if settling:
+                attempts.append(True)
+                if not entered and not after_commit and (repeated or len(attempts) == 1):
+                    if revoke:
+                        self._revoke_embedding(operation)
+                    error = ForeignBusy if foreign else TransactionAdmissionBusy
+                    raise error("synthetic unstarted writer")
+            with phase(operation, **options) as values:
+                yield values
+                if settling and entered:
+                    raise TransactionAdmissionBusy("body already entered")
+            if settling and after_commit:
+                raise TransactionAdmissionBusy("writer already committed")
+
+        with patch.object(_BoundEmbeddingOperation, "_phase", contend):
+            attempt = service.run_once()
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        return service, attempt, len(attempts)
+
+    def test_embedding_settlement_retries_only_unstarted_local_writer(self):
+        _, attempt, count = self._embedding_settlement_admission()
+        self.assertEqual(str(attempt.state), "applied", attempt)
+        self.assertEqual(count, 2)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 1, 0), 1, ("completed",), 1))
+
+    def test_embedding_settlement_busy_retry_is_bounded_without_model_replay(self):
+        service, attempt, count = self._embedding_settlement_admission(repeated=True)
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertEqual(count, 2)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self._no_embedding_replay(service)
+
+    def test_embedding_settlement_body_busy_marker_never_retries(self):
+        service, attempt, count = self._embedding_settlement_admission(entered=True)
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertEqual(count, 1)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self._no_embedding_replay(service)
+
+    def test_embedding_settlement_retry_rereads_release_permission(self):
+        service, attempt, count = self._embedding_settlement_admission(revoke=True)
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertEqual(count, 2)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self._no_embedding_replay(service)
+
+    def test_embedding_settlement_post_commit_marker_never_retries(self):
+        service, attempt, count = self._embedding_settlement_admission(after_commit=True)
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertEqual(count, 1)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 1, 0), 1, ("embedding_dispatched",), 0))
+        self._no_embedding_replay(service)
+
+    def test_embedding_settlement_foreign_busy_marker_never_retries(self):
+        service, attempt, count = self._embedding_settlement_admission(foreign=True)
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        self.assertEqual(count, 1)
+        self.assertEqual(self._embedding_facts(attempt.job_id),
+                         ((1, 0, 0), 0, ("embedding_dispatched",), 0))
+        self._no_embedding_replay(service)
+
     def test_embedding_custom_parent_reader_keeps_separate_admission(self):
         from branespace.app.services.models.embedding.bound_operation import (
             _BoundEmbeddingOperation,

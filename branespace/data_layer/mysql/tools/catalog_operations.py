@@ -9,9 +9,17 @@ from dataclasses import asdict
 
 from pymysql import Error
 
+from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+    binding_guard_ready,
+    saved_binding_guard,
+)
+from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
+    selected_currentness_query,
+)
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     read_catalog_batch,
     read_historical_catalog,
+    saved_binding_implementations,
 )
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -25,6 +33,9 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore, _relation
 from branespace.data_layer.mysql.tools.recipient_acceptance import MySQLRecipientAcceptanceStore
+from branespace.data_layer.mysql.tools.remote_client_selections import (
+    MySQLRemoteClientSelectionStore,
+)
 from branespace.data_layer.mysql.tools.remote_sources import MySQLRemoteSourceStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.data_layer.transactions.observations import (
@@ -64,6 +75,7 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
+from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogCompareAndSetLost,
     CatalogObservationChanged,
@@ -130,7 +142,7 @@ class MySQLCatalogOperationStore:
         )
         lineages, parent_sequences = (defaultdict(list), set())
         for row in rows:
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32768)
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
             lineages[fact["operation_id"]].append(row)
         for lineage in lineages.values():
             if len(lineage) > 3:
@@ -307,7 +319,7 @@ class MySQLCatalogOperationStore:
             )
             if row is None:
                 return None
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32768)
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
             result = self.get(fact["operation_id"])
             if result is None or (
                 result.record.payload["authority_scope"]["remote_source_id"],
@@ -316,14 +328,31 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             return result
 
-    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None):
+    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision, readiness_revision=readiness_revision
+            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions
         )
         return (original, revision, readiness)
 
+    def saved_observation_lineage(self, revision, *, readiness_revision=None, selected_definitions=None):
+        return self.saved_observation_with_readiness_and_authorization(
+            revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+            _lineage_only=True)[:3]
+
+    def require_saved_observation_authorization(self, original):
+        with self._read_snapshot():
+            if type(original) is not CatalogOperation or original.state != "observed":
+                raise ValueError("Saved catalog lineage is unavailable.")
+            return self._require_recipient(original.record, observation=True)
+
+    def can_read_saved_binding_guard(self):
+        return binding_guard_ready(self, dialect="mysql", implementations=_SAVED_READERS)
+
+    def saved_binding_guard(self, original):
+        return saved_binding_guard(self, original, dialect="mysql", implementations=_SAVED_READERS)
+
     def saved_observation_with_readiness_and_authorization(
-        self, revision: int, *, readiness_revision=None
+        self, revision: int, *, readiness_revision=None, selected_definitions=None, _lineage_only=False
     ):
         """Retain selected lineage and join one equivalent admitted readiness fact.
 
@@ -333,7 +362,9 @@ class MySQLCatalogOperationStore:
         """
         with self._read_snapshot():
             original = self.historical_observation_at(revision)
-            original_revision, authorization = self._require_loaded_observation_current(original)
+            original_revision, authorization = self._require_loaded_observation_current(
+                original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
+            )
             if original_revision != revision:
                 raise ValueError
             value = original.record.payload
@@ -412,8 +443,9 @@ class MySQLCatalogOperationStore:
                 or readiness.record.payload["connection_revision"] != value["connection_revision"]
                 or (readiness.record.grant != original.record.grant)
                 or (
-                    readiness.terminal_fact["catalog_digest"]
-                    != original.terminal_fact["catalog_digest"]
+                    not catalog_selection_matches(
+                    readiness, selected_definitions, original_catalog_digest=original.terminal_fact["catalog_digest"]
+                )
                 )
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
@@ -432,7 +464,9 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             return self._require_loaded_observation_current(expected)
 
-    def _require_loaded_observation_current(self, expected: CatalogOperation):
+    def _require_loaded_observation_current(
+        self, expected: CatalogOperation, *, selected_definitions=None, _lineage_only=False,
+    ):
         """Check currentness after canonical loading in this same snapshot.
 
         A later observed mismatch permanently invalidates this observation.
@@ -446,10 +480,14 @@ class MySQLCatalogOperationStore:
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
             value = expected.record.payload
-            authorization = self._require_recipient(expected.record, observation=True)
+            if selected_definitions is not None and not catalog_selection_matches(
+                expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
+            ):
+                raise ValueError("Selected definitions do not belong to the saved observation.")
+            authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
             currentness = native_row(
                 self._connection,
-                (
+                *selected_currentness_query(
                     "WITH selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( "
                     "'kernel.agent_tool.catalog.reserved', "
                     "'kernel.agent_tool.catalog.dispatch_started', "
@@ -520,20 +558,21 @@ class MySQLCatalogOperationStore:
                     "COLLATE utf8mb4_0900_bin) END END)), CHAR(0)) != %(5)s ORDER BY "
                     "later.sequence LIMIT 1) SELECT selected_observation.sequence, "
                     "later_conflict.payload_json AS conflict_payload_json "
-                    "FROM selected_observation LEFT JOIN later_conflict ON 1 = 1"
-                ),
-                (
+                    "FROM selected_observation LEFT JOIN later_conflict ON 1 = 1",
+                    (
                     value["operation_id"],
                     value["authority_scope"]["remote_source_binding_digest"],
                     value["authority_scope"]["remote_client_binding_digest"],
                     value["connection_id"],
                     expected.terminal_fact["catalog_digest"],
                 ),
+                    selected_definitions=selected_definitions, dialect="mysql",
+                ),
             )
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32768)
+                fact = parse_bounded_json(currentness["conflict_payload_json"], maximum_bytes=32_768)
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
@@ -675,7 +714,7 @@ class MySQLCatalogOperationStore:
             current = replay_catalog_event(
                 current,
                 event.event_type,
-                parse_bounded_json(row["payload_json"], maximum_bytes=32768),
+                parse_bounded_json(row["payload_json"], maximum_bytes=32_768),
             )
             if current.record.payload["operation_id"] != identity:
                 raise ValueError
@@ -854,4 +893,9 @@ def _brane(row):
 
 _GRAPH_READERS = graph_reader_implementations(
     MySQLCatalogOperationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+)
+
+_SAVED_READERS = saved_binding_implementations(
+    MySQLCatalogOperationStore, MySQLRemoteClientSelectionStore, MySQLConnectionStore,
+    MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
 )

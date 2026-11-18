@@ -2,6 +2,8 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -13,12 +15,13 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
     validate_plugin_registration_declarations,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from tests.integration.agents.function_tool_preparation.storage.fixture import drop_native_namespace
 from tests.integration.extensions.authorization.registration.test_plugin_registrations import (
     fixture_manifest,
 )
 from tests.integration.substrate.persistence import test_conversation_storage as storage
 from tests.integration.substrate.persistence import test_runtime_storage as runtime
+
+__all__ = ("RegistrationFixture", "prepare_native_selected_store", "runtime", "storage")
 
 
 class RegistrationFixture:
@@ -64,14 +67,28 @@ class RegistrationFixture:
         self.arrange()
 
     def postgres_setup(self):
-        storage.PostgreSQLConversationStorageTests.setUp(self)
-        self.addCleanup(drop_native_namespace, self.destination)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-        self.reopen = lambda: replace(
-            storage.PostgreSQLConversationStorageTests.reopen(self), expected_history=history,
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        native = PostgreSQLRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.destination, self.store_id = native.runtime, native.identity.store_id
+        self.native_operator_destination = native.operator
+        # Select the DML runtime once before consumers mount. The separate
+        # operator is reserved for explicit fixture corruption, never Core work.
+        selected = select_initialized_native_provider(
+            self, native.provider(), engine="postgresql", identity=native.identity,
         )
-        self.provider = self.reopen()
+        self.provider = selected
+        self.reopen = lambda: selected
+        self.arrange()
+
+    def native_setup(self):
+        prepare_native_selected_store(self)
         self.arrange()
 
     def inspection(self, session):
@@ -79,3 +96,27 @@ class RegistrationFixture:
 
     def deny_admission(self, *_):
         self.fail("readback cannot admit a registration")
+
+
+def prepare_native_selected_store(case):
+    """Use a disposable adapter's actual enrolled revision and captured history."""
+    from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+    native = case.fixture_type()
+    case.addCleanup(native.doCleanups)
+    native.setUp()
+    case.native_operator_destination = native.operator
+    case.home = Path(case.enterContext(TemporaryDirectory())) / "home"
+    case.addCleanup(restore_fixture_runtime_artifact_acls, case.home)
+    provider = native.provider()
+    with provider.session(readonly=True) as reader, reader.read_snapshot():
+        history = reader.history.current()
+    if case.dialect == "mysql":
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+        resources = MySQLRuntimeConnections(provider.destination,
+            expected_revision=provider.expected_revision, expected_history=history)
+        case.addCleanup(resources.close)
+        provider = replace(provider, resources=resources)
+    case.provider = replace(provider, expected_history=history)
+    case.reopen = lambda: case.provider

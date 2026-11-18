@@ -2,6 +2,9 @@
 
 from threading import get_ident
 
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase, repository_write
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
@@ -214,3 +217,6 @@ class SQLiteStructuredContentStore:
 _SCALAR_READ = SQLiteStructuredContentStore.read
 
 _BATCH_READ = SQLiteStructuredContentStore.read_batch
+
+
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())

@@ -184,6 +184,8 @@ def acquire_function_tool_currentness(
                         model = _read_model_facts(session, model_request, dialect=dialect, graph_adapter=graph_adapter)
                     context = None if request.context is None else read_context_currentness(
                         session, request.context, dialect=dialect, graph_adapter=context_graph_adapter,
+                        profile_fact=(session.transactions._storage_phase,
+                                      model_request.expected_profile.preset_id, model.profile),
                     )
                     result = replace(model, request=request, context=context)
                     if context is not None:

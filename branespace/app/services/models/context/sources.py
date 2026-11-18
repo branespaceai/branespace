@@ -1,5 +1,6 @@
 """Private conversation custody for derived model context in the selected store."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field, fields, replace
 from inspect import getattr_static
 from itertools import groupby
@@ -431,13 +432,14 @@ _SOURCE_READER_IMPLEMENTATION = read_context_source
 _MESSAGE_READER_IMPLEMENTATION = _read_message_source
 
 
-def _message_graph_facts(session, sources, conversation_id):
+def _message_graph_facts(session, sources, conversation_id, *, owner=None):
     acquire = getattr(session, "context_message_graphs", None)
-    facts = (
-        NotImplemented
-        if not callable(acquire)
-        else acquire(sources, conversation_id=conversation_id)
-    )
+    observed = getattr(owner, "prompt_observations", None)
+    binding = (nullcontext() if observed is None or observed._closed
+               else observed.bind_session(session))
+    with binding:
+        facts = (NotImplemented if not callable(acquire)
+                 else acquire(sources, conversation_id=conversation_id))
     if facts is NotImplemented:
         return session.branes.get_branes(tuple(source.source_id for source in sources)), None
     from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
@@ -510,7 +512,7 @@ def history_texts(units):
         checkpoint = session.transactions.phase_checkpoint(None)
         owner.require_in_session(session)
         sources = tuple(reference.reader.source for reference in references)
-        messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id)
+        messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id, owner=owner)
         texts = None
         if all(
             message is not None and message.brane_type == CORE_MESSAGE_BRANE_TYPE
@@ -805,7 +807,7 @@ def try_validate_message_sources(journal, session, scope, sources, validator):
     # brane type chooses eligibility; canonical message validation still proves
     # the type/creation/parent before any body is read.
     owner.require_in_session(session, scope=scope)
-    messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id)
+    messages, graph_facts = _message_graph_facts(session, sources, owner.conversation_id, owner=owner)
     if len(messages) != len(sources) or any(brane is None for brane in messages):
         raise ContextBudgetError("context source is unavailable")
     if any(brane.brane_type != CORE_MESSAGE_BRANE_TYPE for brane in messages):

@@ -18,6 +18,7 @@ from branespace.data_layer.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
 )
+from branespace.data_layer.agent_custody.tool_invocations.readback_set import read_invocations
 from branespace.data_layer.postgresql.extensions.runtime import PostgreSQLRuntimeStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -33,6 +34,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -95,7 +97,8 @@ class PostgreSQLToolInvocationStore:
             apply_invocation_command,
         )
 
-        return apply_invocation_command(self, command, scope=scope, dialect="postgresql")
+        return apply_invocation_command(self, command, scope=scope, dialect="postgresql",
+                                        implementations=_READBACK_READERS)
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with (
@@ -106,6 +109,17 @@ class PostgreSQLToolInvocationStore:
         ):
             require_correlation_id(invocation_id)
             return self._read(invocation_id)
+
+    def get_many(self, invocation_ids: tuple[str, ...]) -> tuple[ToolInvocationRecord | None, ...]:
+        """Read one bounded complete receipt set inside the original snapshot."""
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.info.transaction_status != TransactionStatus.IDLE
+            else postgresql_read_snapshot(self._connection),
+        ):
+            return read_invocations(self, invocation_ids, dialect="postgresql",
+                                    implementations=_READBACK_READERS, fallback=self.get)
 
     def list_remote_dispatches(
         self, *, after_invocation_id: str = "", limit: int = 100
@@ -182,7 +196,8 @@ class PostgreSQLToolInvocationStore:
                 or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
             ):
                 raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            records = tuple(self._read(invocation_id) for invocation_id in ids)
+            records = read_invocations(self, ids, dialect="postgresql",
+                                       implementations=_READBACK_READERS, fallback=self._read)
             if any(
                 record is None or record.reservation.approval.payload["run_id"] != run_id
                 for record in records
@@ -202,12 +217,8 @@ class PostgreSQLToolInvocationStore:
                 raise ToolInvocationPersistenceError("tool_run_history_invalid")
             return records
 
-    def _read(
-        self, invocation_id: str, *, check_move_state: bool = True
-    ) -> ToolInvocationRecord | None:
-        require_correlation_id(invocation_id)
-        # Fixed predicates admit the native partial lineage index.
-        lineage_sql = (
+    def _lineage_sql(self):
+        return (
             """SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools'
             AND event_type IN (
             'kernel.agent_tool.invocation.reserved',
@@ -216,7 +227,14 @@ class PostgreSQLToolInvocationStore:
             ) AND (payload_json::jsonb ->> 'invocation_id') = %s
             ORDER BY sequence LIMIT 4"""
         )
-        acquired = read_invocation_rows(
+
+    def _read(
+        self, invocation_id: str, *, check_move_state: bool = True, _acquired=None
+    ) -> ToolInvocationRecord | None:
+        require_correlation_id(invocation_id)
+        # Fixed predicates admit the native partial lineage index.
+        lineage_sql = self._lineage_sql()
+        acquired = _acquired if _acquired is not None else read_invocation_rows(
             self, invocation_id, dialect="postgresql", implementations=_READBACK_READERS,
             lineage_sql=lineage_sql,
         )
@@ -801,3 +819,6 @@ _PENDING_RESERVATIONS_QUERY = (
 _PENDING_HISTORY_READERS = capture_history_readers(
     PostgreSQLToolInvocationStore, PostgreSQLRuntimeStore, _READBACK_READERS,
 )
+
+
+_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(globals())

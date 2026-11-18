@@ -59,7 +59,7 @@ class _Uncacheable(Exception):
     pass
 
 
-def _capture(value, budget, depth=0):
+def _capture(value, budget, depth=0, *, bindings=None):
     """Detach exact inert types and retain their types/order in the content witness."""
     budget[0] += 1
     budget[1] += 32  # Conservative container/type-tag/JSON punctuation allowance.
@@ -86,7 +86,10 @@ def _capture(value, budget, depth=0):
         captured = object.__new__(kind)
         witness = []
         for name in _FIELDS[kind]:
-            child, child_key = _capture(getattr(value, name), budget, depth + 1)
+            original = getattr(value, name)
+            if bindings is not None:
+                bindings.append(("field", value, kind, name, original))
+            child, child_key = _capture(original, budget, depth + 1, bindings=bindings)
             object.__setattr__(captured, name, child)
             witness.append(child_key)
         return captured, [kind.__name__, witness]
@@ -94,7 +97,14 @@ def _capture(value, budget, depth=0):
         values = value._values if kind is FrozenJsonArray else value
         if kind is FrozenJsonArray and type(values) is not tuple:
             raise _Uncacheable
-        children = [_capture(child, budget, depth + 1) for child in values]
+        children, observed = [], []
+        for child in values:
+            children.append(_capture(child, budget, depth + 1, bindings=bindings))
+            if bindings is not None and kind is list:
+                observed.append(child)
+        if bindings is not None and kind is not tuple:
+            bindings.append(("array" if kind is FrozenJsonArray else "list", value, kind,
+                             None, values if kind is FrozenJsonArray else tuple(observed)))
         values = [child[0] for child in children]
         captured = (
             FrozenJsonArray(iter(values))
@@ -113,13 +123,18 @@ def _capture(value, budget, depth=0):
             if len(backing) != 1 or type(backing[0]) is not dict:
                 raise _Uncacheable
         result, witness = {}, []
+        items = []
         for name, child in value.items():
             if type(name) is not str:
                 raise _Uncacheable
-            _, name_key = _capture(name, budget, depth + 1)
-            copied, child_key = _capture(child, budget, depth + 1)
+            _, name_key = _capture(name, budget, depth + 1, bindings=bindings)
+            copied, child_key = _capture(child, budget, depth + 1, bindings=bindings)
             result[name] = copied
             witness.append([name_key, child_key])
+            if bindings is not None:
+                items.append((name, child))
+        if bindings is not None:
+            bindings.append(("mapping", value, kind, None, tuple(items)))
         return (MappingProxyType(result) if kind is MappingProxyType else result), [
             kind.__name__,
             witness,
@@ -127,14 +142,44 @@ def _capture(value, budget, depth=0):
     raise _Uncacheable
 
 
-def _snapshot(records, maximum_records):
-    captured, witness = _capture(records, [0, 0])
+def _snapshot(records, maximum_records, *, bindings=None):
+    captured, witness = _capture(records, [0, 0], bindings=bindings)
     key = json.dumps(
         [maximum_records, witness], ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).encode("utf-8", errors="strict")
     if len(key) > _MAX_ENTRY_BYTES:
         raise _Uncacheable
     return captured, key
+
+
+_CAPTURE_INPUT_PROTOCOL = (_capture, _snapshot, json.dumps)
+
+
+def _bindings_unchanged(bindings):
+    """A call-local exact mutation check, never an authorization or cached input."""
+    try:
+        for role, value, kind, name, original in bindings:
+            if type(value) is not kind:
+                return False
+            if role == "field":
+                if getattr(value, name) is not original:
+                    return False
+            elif role == "array":
+                if value._values is not original:
+                    return False
+            elif role == "list":
+                if len(value) != len(original) or any(
+                    left is not right for left, right in zip(value, original, strict=True)
+                ):
+                    return False
+            elif len(value) != len(original) or any(
+                key is not old_key or item is not old_item
+                for (key, item), (old_key, old_item) in zip(value.items(), original, strict=True)
+            ):
+                return False
+        return True
+    except AttributeError, RuntimeError, TypeError, ValueError:
+        return False
 
 
 def _detach(catalog):
@@ -182,8 +227,11 @@ def declared_contract_catalog(records, *, maximum_records=MAX_CAPABILITY_CONTRAC
     ):
         return original(records, maximum_records=maximum_records)
     records = tuple(records)
+    bindings = []
+    limits = (_MAX_NODES, _MAX_DEPTH, _MAX_ENTRY_BYTES)
+    fields = tuple(_FIELDS.items())
     try:
-        captured, key = _snapshot(records, maximum_records)
+        captured, key = _snapshot(records, maximum_records, bindings=bindings)
     except Exception:
         return original(records, maximum_records=maximum_records)
     with _lock:
@@ -196,7 +244,15 @@ def declared_contract_catalog(records, *, maximum_records=MAX_CAPABILITY_CONTRAC
     # under the original key. The public kernel factory remains authoritative.
     catalog = original(captured, maximum_records=maximum_records)
     try:
-        _, current_key = _snapshot(records, maximum_records)
+        stable = (all(left is right for left, right in zip(
+            _CAPTURE_INPUT_PROTOCOL, (_capture, _snapshot, json.dumps), strict=True
+        )) and limits == (_MAX_NODES, _MAX_DEPTH, _MAX_ENTRY_BYTES)
+            and len(fields) == len(_FIELDS)
+            and all(_FIELDS.get(kind) is names for kind, names in fields)
+            and _bindings_unchanged(bindings))
+        # The first bounded visitor already captured every mutable input edge.
+        # A changed edge/protocol uses the original complete second snapshot.
+        current_key = key if stable else _snapshot(records, maximum_records)[1]
         size = _retained_size(key) + _retained_size(catalog)
         if current_key != key or size > min(_MAX_ENTRY_BYTES, _MAX_TOTAL_BYTES):
             return _detach(catalog)

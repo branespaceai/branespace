@@ -13,6 +13,7 @@ fresh admission. A lost signal is repaired by reconciliation or restart; no inte
 
 | Amendment | Scope |
 | --- | --- |
+| Owner-approved 2026-11-16 with ADR-167 | Replaces operator-only unfinished-index retirement with one bounded automatic local recovery; avoids permanent user repair for interrupted derived work without replaying uncertain effects. |
 | Clarified 2026-11-08 | Prospective live no-entry custody; provider-owned terminal proof and uncertainty fences. |
 | In-place amended on 2026-11-07 with owner approval | Immutable-message eligibility before new embedding dispatch closes the archive-during-preparation gap. |
 | Owner-approved 2026-10-31, coordinated with ADR-175 | Immutable logical base inheritance replaces physical seed copying in unreleased v1; bounded serving-slot reuse. |
@@ -117,14 +118,19 @@ entry, and preserve the historical bookkeeping marker in its terminal `aborted`
 tombstone. The proof grants no authority and cannot be inferred from a failure code,
 reconstructed after restart, or used to rewrite an existing `effect_unresolved`
 terminal. Lost commit, cleanup or retirement acknowledgement retains uncertainty.
-Any current or prior model dispatch whose effect cannot be proved instead returns `outcome_unknown`/`effect_unresolved`; Core durably freezes the exact generation as `outcome_unknown`, retains the operation and proof, and blocks automatic recovery, successors, or re-embedding for that source authority, corpus, and plugin across route or provider drift until explicit operator resolution exists.
+Any current or prior model dispatch whose effect cannot be proved instead returns `outcome_unknown`/`effect_unresolved`; Core durably freezes the exact generation, retains its operation and proof, and blocks successors for that source authority, corpus, and plugin across route or provider drift until the exact retirement proof below exists. No uncertain operation is replayed.
 
-Explicit registered operator recovery may retire the exact unfinished generation only after disclosing that
-rebuilding may repeat an embedding call. Abandonment never resolves the prior effect's uncertainty. Core
+Explicit registered operator recovery may retire the exact unfinished generation after disclosing that
+rebuilding may repeat an embedding call. The maintenance owner may instead automatically retire once per source
+since its last successful promotion, only for the same currently authorized embedding target with `none` or
+`local_process` egress and fresh source, maintenance and model authority; a successor may repeat local embedding computation. Durable evidence consumes this allowance
+across restart and competing workers; target drift cannot reset it. Repeated failure or external egress requires
+operator action. Existing worker wakes/reconciliation own recovery; status reads and new polling do not.
+Abandonment never resolves the prior effect's uncertainty. Core
 preserves the frozen Job, operation, outcome, and failure history; an append-only abandonment fact binds the
 target and provider retirement receipt. The provider retires only its private unfinished index, preserving
 canonical data, the promoted base, and uncertainty. The content-free retirement context has no source or model
-authority. An activated replacement release may retire its predecessor only through this explicit recovery,
+authority. An activated replacement release may retire its predecessor only through this exact recovery,
 with old target and current runtime fenced; ordinary recovery retains the original release.
 
 Only the confirmed receipt and Core fact release quarantine. Lost replies recover that receipt without

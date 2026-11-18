@@ -83,6 +83,14 @@ class RelevanceMaterialIneligible(RelevanceHostProjectionMaintenanceUnavailable)
     """A positively observed source is ineligible; not a storage/read failure."""
 
 
+class RelevanceFrozenProjectionObserved(RelevanceHostProjectionMaintenanceUnavailable):
+    """A content-free scheduling hint; the worker must read the exact Job again."""
+
+    def __init__(self, job_id: str):
+        super().__init__("relevance maintenance requires exact recovery")
+        self.job_id = job_id
+
+
 class RelevanceHostProjectionSourceAdvanced(RelevanceHostProjectionMaintenanceUnavailable):
     """Only a read-only plan was overtaken by a committed source mutation."""
 

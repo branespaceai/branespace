@@ -2520,7 +2520,7 @@ settlement; its original credential owner completes any already admitted
 exchange under its own live authority and uncertainty fences. Remote revocation
 does not claim to undo or cancel an already dispatched credential exchange.
 
-Only a complete, exactly equivalent canonical observation may join the original
+Only a complete canonical observation equivalent for every selected definition may join the original
 selection for new preparation. The fixed 300,000-millisecond observation
 interval and permanent mismatch quarantine including change-back remain unchanged.
 Under the 2026-09-30 amendment, an admitted Run retains its pinned witness and
@@ -8001,7 +8001,7 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.remote_client.cleared | selection_id, expected_revision, record, record_digest | exact selected predecessor; only state/revision change; no provider or effect authority |
 | kernel.agent_tool.catalog.reserved | operation_id, source_binding_digest, client_binding_digest, record, record_digest | revision=1; absent operation; exact current catalog grant and connection; atomic operation brane and causal relation |
 | kernel.agent_tool.catalog.dispatch_started | operation_id, source_binding_digest, client_binding_digest, expected_revision, record_digest, dispatched_at_epoch_ms, dispatch_fence_digest | revision=2; exact reserved predecessor; current source/client/connection/grant and conditional credential fence; one-use durable marker before request or credential release |
-| kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |
+| kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest; v2 adds tool_definition_digests, tool_inventory_digest | complete admitted catalog; bearer admission required exactly for bearer source |
 | kernel.agent_tool.catalog.rejected | operation_id, source_binding_digest, client_binding_digest, diagnostic_code | one terminal catalog outcome; no rejected content or content digest |
 | kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, record, run_id, source_model_move_id, transitioned_at | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
 | kernel.agent_tool.invocation.reserved | invocation_id, run_id, move_id, source_model_move_id, binding_digest, request_commitment_digest, approval_record_digest, allowance_digest, leaf_requirement_digest, operation_seal_digest, call_ordinal, record, record_digest | exactly one approval/allowance digest nonnull; complete content-free reservation record; atomic budget/Move/intent/consumption |
@@ -8063,6 +8063,20 @@ fixed diagnostic is one of the catalog response's six failure codes; it retains
 no rejected content or digest. Missing, repeated, skipped or terminal-successor
 facts reject. A rejected catalog is not proof of no network request.
 
+The owner-approved 2026-11-16 selected-equivalence amendment writes observed facts
+with `schema_version=2`. `tool_definition_digests` is the complete sorted unique list
+of existing definition digests, with exactly `accepted_count` entries (at most 128).
+Each digest already commits the remote id, name, description and canonical schema;
+no raw tool ids or unselected definitions become durable. `tool_inventory_digest` equals
+H(`agent.tool.remote_catalog_inventory.v1`, that list). Admission and replay reject
+duplicates, count/order/digest mismatches and malformed entries. All facts retain
+their 32,768-byte cap, including the complete bounded v2 digest inventory.
+Existing observed v1 facts retain their original schema and whole-catalog comparison rule.
+Original/readiness witnesses and the first conflict undergo complete operation replay.
+Intervening canonical observations use one set comparison of structurally valid selected
+definition facts under the same reserved-operation joins; their inventory checksum is
+not an additional permission proof and is recomputed only when the fact is replayed.
+
 Only admitted catalog metadata is canonical durable observation truth; the
 complete validated definitions remain bounded transient custody for at most
 300 seconds and their original operation's mounted generation. Process restart,
@@ -8074,14 +8088,23 @@ Run preparation may join those saved definitions to current durable catalog
 metadata after restart, within the same bounded observation readiness window.
 That join restores neither discovery contents nor operation authority.
 The original saved observation first passes canonical lineage validation and the
-existing permanent later-mismatch check. New preparation then uses the latest
+permanent later selected-definition mismatch check. New preparation then uses the latest
 complete canonical observation for that exact source/client/connection, or the
-original when no later observation exists. Its full catalog digest, authority
-scope, connection id and canonical connection revision must equal the original.
+original when no later observation exists. Its authority scope, connection id and
+canonical connection revision must equal the original. Under the owner-approved
+2026-11-16 amendment, a different full catalog digest is admitted only when complete
+per-tool evidence proves every saved selected definition unchanged. Definition identity
+includes remote id, public name, description and canonical argument schema; names or
+schema equality alone cannot prove equivalence. New evidence retains bounded inert
+definition digests, not raw tool identities or complete unselected definitions.
 The entire operation lineage, projections and conditional response-admission
 metadata validate; equality of a selected tool name or schema alone is insufficient.
-A mismatching later catalog permanently invalidates the original selection even
-if a subsequent observation changes back. Rejected or unfinished operations are
+A later missing or changed selected definition permanently invalidates the original
+selection even if a subsequent observation changes back. A legacy differing catalog
+without complete per-tool evidence also fails closed; new evidence cannot retroactively
+prove that gap unchanged. Old records remain readable and are never rewritten.
+Unrelated tool changes select no new tool and change no saved identity, consent or grant.
+Rejected or unfinished operations are
 never readiness evidence. The selected readiness fact must satisfy
 `observed_at_epoch_ms <= now < expires_at_epoch_ms`; its monotonic cutoff is derived
 from that remaining interval. An unadmitted prepared tool retains this exact

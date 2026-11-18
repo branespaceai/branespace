@@ -48,8 +48,76 @@ class FrozenJsonArray(Sequence[Any]):
         return repr(list(self._values))
 
 
+_FROZEN_JSON_PROTOCOL = tuple(vars(FrozenJsonArray).items())
+
+
+def _original_array_protocol():
+    namespace = vars(FrozenJsonArray)
+    return len(namespace) == len(_FROZEN_JSON_PROTOCOL) and all(
+        name in namespace and namespace[name] is member
+        for name, member in _FROZEN_JSON_PROTOCOL
+    )
+
+
 class ValueDetachmentError(Exception):
     """A value is outside the inert, already-validated record graph."""
+
+
+def owned_json_witness(value):
+    """Observe a newly frozen, privately owned JSON graph, never arbitrary input.
+
+    Scalar leaves cannot change. Array backing and mapping bindings are guarded
+    by identity: even a mapping proxy can expose its dictionary through a
+    reflected comparison/operator callback. This never validates caller input.
+    """
+    if not _original_array_protocol():
+        return None
+    arrays, mappings, pending = [], [], [value]
+    while pending:
+        item = pending.pop()
+        kind = type(item)
+        if kind is MappingProxyType:
+            mappings.append((item, tuple(item.items())))
+            pending.extend(item.values())
+        elif kind is FrozenJsonArray:
+            backing = object.__getattribute__(item, "_values")
+            if type(backing) is not tuple:
+                return None
+            arrays.append((item, backing))
+            pending.extend(backing)
+        elif item is not None and kind not in (str, int, bool, float):
+            return None
+    return value, tuple(arrays), tuple(mappings)
+
+
+def owned_json_unchanged(witness, value):
+    """Check mutable bindings of a graph captured directly after freeze."""
+    if witness is None or value is not witness[0]:
+        return False
+    if not _original_array_protocol():
+        return False
+    try:
+        return all(type(array) is FrozenJsonArray
+                   and object.__getattribute__(array, "_values") is backing
+                   for array, backing in witness[1]) and owned_mapping_bindings_unchanged(witness[2])
+    except AttributeError:
+        return False
+
+
+def owned_mapping_bindings_unchanged(mappings):
+    """Exact binding identities in captured private mapping proxies; never equality."""
+    try:
+        return all(
+            type(mapping) is MappingProxyType and len(mapping) == len(bindings) and all(
+                name is original_name and item is original
+                for (name, item), (original_name, original) in zip(mapping.items(), bindings, strict=True)
+            )
+            for mapping, bindings in mappings
+        )
+    except RuntimeError, ValueError:
+        # A reflected callback may have lent the dictionary to another thread.
+        # A changed iteration is not an unchanged proof; use the ordinary reader.
+        return False
 
 
 def detached_value(value, memo=None):
@@ -70,7 +138,11 @@ def detached_value(value, memo=None):
     elif type(value) in (tuple, frozenset):
         result = type(value)(detached_value(item, memo) for item in value)
     elif type(value) is FrozenJsonArray:
-        result = FrozenJsonArray(detached_value(item, memo) for item in value)
+        # Preserve aliases to owned backing tuples, including a DTO's captured
+        # freeze witness; the tuple and every mutable descendant are still new.
+        result = FrozenJsonArray(detached_value(value._values, memo)) if type(value._values) is tuple else (
+            FrozenJsonArray(detached_value(item, memo) for item in value)
+        )
     elif is_dataclass(value) and not isinstance(value, type):
         result = object.__new__(type(value))
         for field in fields(value):

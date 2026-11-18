@@ -20,8 +20,8 @@ internal model operations; outer channel admission and exact grants are unchange
 
 Amended with ADR-159 on 2026-09-27 for bounded new-task catalog preflight through
 private route-affine custody, preserving its exact saved-lineage and grant joins.
-Further amended with ADR-159 on 2026-09-30 with owner approval: catalog freshness
-admits a new Run; its fixed selected definitions retain its original approved lifetime.
+Further amended with ADR-159 on 2026-09-30 and 2026-11-16 with owner approval: fresh catalogs admit new Runs;
+selected-definition equality replaces whole-catalog equality to avoid unrelated drift; original Run lifetime remains.
 
 Clarified on 2026-09-28 for single-session transports: a route's sends may use its
 live receive session; each send remains one Core-custodied attempt.
@@ -184,18 +184,18 @@ command key suppress duplicate dispatch; no separate durable preflight object
 or generic remote catalog command is introduced. Valid unchanged canonical
 saved lineage and the exact active catalog grant are required; expiry or at
 most 60 seconds' remaining readiness permits one refresh per selected source,
-client and connection for that request. Missing lineage, changed definitions,
+client and connection for that request. Missing lineage, changed selected definitions,
 revoked authority and pending or unknown discovery fail closed.
 
 Route, Profile, stop/cancellation and source/credential authority remain live
 through reservation, network and credential release, dispatch and response
 admission. Independent OAuth maintenance rechecks the route before initiation
 and after settlement; its original owner retains authority over an already
-admitted exchange. Complete exactly equivalent canonical observations support only
+admitted exchange. Complete canonical observations with exactly equivalent selected definitions support only
 new preparation. Freshness admits a new Run; its original approved deadline and
 mismatch quarantine remain binding. Uncertain results stop without automatic retry.
 Status, approval and cancellation messages, startup, timers and tool calls never
-trigger discovery. No tool, grant, credential access, changed catalog or local-command
+trigger discovery. No new tool, grant, credential access, changed selected definition or local-command
 impersonation is admitted. ADR-159's existing exact companion owns the mechanics.
 
 Inbound messages are untrusted data until exact account, route, participant,

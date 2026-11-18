@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import sys
 import unittest
 from collections import UserDict
 from dataclasses import replace
@@ -277,6 +278,93 @@ class DeclaredCatalogMemoTests(unittest.TestCase):
         self.assertEqual(len(memo._memo), 0)
         object.__setattr__(profile, "document", original_text)
         self.assert_matches_factory(current)
+
+    def test_unchanged_compile_miss_captures_and_encodes_current_inputs_once(self):
+        current = records()
+        calls = []
+
+        def observe(frame, event, arg):
+            if event == "call" and frame.f_code is memo._snapshot.__code__:
+                calls.append(True)
+
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(observe)
+            first = memo.declared_contract_catalog(current)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(values(first), values(DeclaredCapabilityContractCatalog.from_source_records(current)))
+
+    def test_mapping_callback_mutation_uses_the_complete_second_snapshot(self):
+        current = records()
+        schema = current[0].manifest.capabilities.contracts[0].request_schema.schema
+        factory = DeclaredCapabilityContractCatalog.from_source_records
+        expected = values(factory(current))
+
+        class ChangeType:
+            def __ror__(self, backing):
+                backing["type"] = "string"
+                return {}
+
+        def compile(captured, **kwargs):
+            _ = schema | ChangeType()
+            return factory(captured, **kwargs)
+
+        calls = []
+
+        def observe(frame, event, arg):
+            if event == "call" and frame.f_code is memo._snapshot.__code__:
+                calls.append(True)
+
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(observe)
+            with patch.object(DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile):
+                actual = memo.declared_contract_catalog(current)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(values(actual), expected)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(memo._memo), 0)
+
+    def test_substituted_encoder_cannot_skip_its_second_observation(self):
+        current = records()
+        original = memo.json.dumps
+        calls = []
+
+        def encoding(value, **kwargs):
+            result = original(value, **kwargs)
+            if type(value) is list and len(value) == 2 and value[0] == 4096:
+                calls.append(True)
+                return result + " " * len(calls)
+            return result
+
+        with patch.object(memo.json, "dumps", side_effect=encoding):
+            memo.declared_contract_catalog(current)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(memo._memo), 0)
+
+    def test_changed_capture_protocol_still_uses_second_snapshot(self):
+        current = records()
+        factory, original = DeclaredCapabilityContractCatalog.from_source_records, memo._snapshot
+        calls = []
+
+        def replacement(*args, **kwargs):
+            calls.append(True)
+            raise memo._Uncacheable
+
+        def compile(captured, **kwargs):
+            memo._snapshot = replacement
+            return factory(captured, **kwargs)
+
+        try:
+            with patch.object(DeclaredCapabilityContractCatalog, "from_source_records", side_effect=compile):
+                memo.declared_contract_catalog(current)
+        finally:
+            memo._snapshot = original
+        self.assertEqual(calls, [True])
+        self.assertEqual(len(memo._memo), 0)
 
     def test_aba_edit_during_miss_cannot_poison_captured_content(self):
         current = records()

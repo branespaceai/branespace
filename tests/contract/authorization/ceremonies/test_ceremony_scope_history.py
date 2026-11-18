@@ -1,5 +1,6 @@
 """Recorded scope choices retain their meaning across the discovery amendment."""
 
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,7 +8,14 @@ from unittest.mock import patch
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
+    detached_value,
+    to_json_compatible,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+    ceremony_approvals,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
@@ -88,6 +96,63 @@ def ceremony_payload(*, current):
 
 
 class CeremonyScopeHistoryTests(unittest.TestCase):
+    def test_owned_review_digest_encodes_once_without_replacing_implementation(self):
+        review = detached_value(OAuthCeremonyApproval(ceremony_payload(current=True)))
+        encodings = []
+
+        def observe(frame, event, _result):
+            if event == "call" and frame.f_code is value_digest.__code__:
+                encodings.append(None)
+
+        previous = sys.getprofile()
+        sys.setprofile(observe)
+        try:
+            first = review.digest
+            for _ in range(20):
+                self.assertEqual(review.digest, first)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(len(encodings), 1)
+
+    def test_review_digest_tracks_backing_payload_and_reader_substitution(self):
+        review = OAuthCeremonyApproval(ceremony_payload(current=True))
+        first = review.digest
+        copied = detached_value(review)
+        copied.payload["parents"]["requested_scopes"]._values = ("changed",)
+        self.assertNotEqual(copied.digest, first)
+        self.assertEqual(copied.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, copied.payload))
+        self.assertEqual(review.digest, first)
+        with patch.object(ceremony_approvals, "value_digest", return_value="substituted") as encoder:
+            self.assertEqual(review.digest, "substituted")
+            encoder.assert_called_once()
+        changed = dict(review.payload) | {"revision": 123}
+        object.__setattr__(review, "payload", changed)
+        self.assertEqual(review.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, changed))
+        self.assertNotEqual(review.digest, first)
+
+    def test_review_digest_does_not_hide_frozen_array_reader_substitution(self):
+        review = OAuthCeremonyApproval(ceremony_payload(current=True))
+        first = review.digest
+        original = FrozenJsonArray.__iter__
+        with patch.object(FrozenJsonArray, "__iter__", lambda self: iter(("changed",))):
+            self.assertEqual(review.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, review.payload))
+            self.assertNotEqual(review.digest, first)
+        self.assertIs(FrozenJsonArray.__iter__, original)
+        self.assertEqual(review.digest, first)
+
+    def test_review_digest_tracks_mapping_proxy_reflected_operator_mutation(self):
+        review = OAuthCeremonyApproval(ceremony_payload(current=True))
+        first = review.digest
+
+        class ChangeRevision:
+            def __ror__(self, backing):
+                backing["revision"] = 123
+                return {}
+
+        _ = review.payload | ChangeRevision()
+        self.assertEqual(review.digest, value_digest(CEREMONY_APPROVAL_SCHEMA_ID, review.payload))
+        self.assertNotEqual(review.digest, first)
+
     def test_replay_validates_each_incoming_review_once(self):
         for current_scope in (False, True):
             with self.subTest(current_scope=current_scope):

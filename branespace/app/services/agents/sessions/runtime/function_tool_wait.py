@@ -35,7 +35,7 @@ def _await(self, owner, service, claimed, wake):
         except (CoreStorageUnavailable, TransactionScopeError):
             self._require_initial_wait_current(owner)
             wake.failed()
-            wake.wait(observed, _deadline(owner))
+            _wait(wake, observed, owner)
             continue
         if settled is not None:
             self._publish("finished")
@@ -45,7 +45,7 @@ def _await(self, owner, service, claimed, wake):
             self._deciding = command is not None
         if command is None:
             self._require_initial_wait_current(owner)
-            wake.wait(observed, _deadline(owner))
+            _wait(wake, observed, owner)
             continue
         try:
             result = owner.decide_web_and_consume(
@@ -72,6 +72,14 @@ def _await(self, owner, service, claimed, wake):
         return result
     raise FunctionToolWebTurnUnavailable()
 
+
+def _wait(wake, observed, owner):
+    # Rejected decisions may have acquired facts since the previous wait.
+    source = owner._prepared.conversation_source
+    observations = getattr(getattr(source, "context_owner", None), "prompt_observations", None)
+    if observations is not None:
+        observations.discard_prompt_facts()
+    wake.wait(observed, _deadline(owner))
 
 
 def _deadline(owner):

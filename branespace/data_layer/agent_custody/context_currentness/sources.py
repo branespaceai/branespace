@@ -9,7 +9,7 @@ from branespace.data_layer.agent_custody.graph_sets.rowsets import (
     selector_table,
     unpack,
 )
-from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.data_layer.transactions.observations import detached, native_readers_match
 from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.ports.models.currentness import ContextMessageGraphFacts
@@ -42,6 +42,22 @@ def read_source_graphs(session, sources, *, conversation_id, adapter):
     ):
         return NotImplemented
     dialect = adapter.dialect
+    observed = getattr(session, "_prompt_observations", None)
+    if observed is not None:
+        # Eligibility precedes lookup: a substituted native reader must take
+        # its ordinary path even when this prompt has already read the graph.
+        # Only canonical graph rows are retained, never the owner's permission
+        # decision or message bytes. Source/content validation remains outside.
+        facts = observed.read_in_session(session,
+            ("context.message_graphs", dialect, conversation_id, tuple(
+                (source.source_id, source.source_revision, source.start, source.end) for source in sources)),
+            lambda: _read_source_graphs(session, sources, dialect=dialect),
+            dependency="history", retain=lambda _: len(sources) <= 4096)
+        return detached(facts)
+    return _read_source_graphs(session, sources, dialect=dialect)
+
+
+def _read_source_graphs(session, sources, *, dialect):
     selectors = []
     for source in sources:
         selectors.extend(

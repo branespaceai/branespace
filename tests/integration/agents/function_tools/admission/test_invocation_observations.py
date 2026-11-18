@@ -108,6 +108,8 @@ class InvocationReadbackContract(journal_fixture.SelectedJournalFixture):
                     authority_scope=payload, authority_scope_digest=scoped_authority_scope_digest(payload),
                     actor_id="fixture.operator",
                 ).to_grant())
+        grants.append(replace(grants[0], authority_scope_digest=scoped_authority_scope_digest(
+            {"provider_id": "fixture.absent"})))
         acquired = []
         original = FactComponents.read
 
@@ -120,15 +122,26 @@ class InvocationReadbackContract(journal_fixture.SelectedJournalFixture):
         for label in ("cold", "warm"):
             with self.run_storage.read("fixture_grant_pair") as phase:
                 self.assertIsNotNone(phase.session.scoped_permissions._retained_fact_binding)
+                with self.assertRaises(ScopedPermissionGrantReadError):
+                    phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                        grants=(grants[0], grants[0]))
                 acquired.clear()
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
                 with patch.object(FactComponents, "read", observe), meter.enabled(), meter.measure(label):
                     results.append(phase.session.scoped_permissions.get_current_set_with_event_revisions(
                         grants=tuple(grants),
                     ))
+                from dataclasses import asdict
+
+                with meter.enabled(), meter.measure("individual"):
+                    for grant, expected in zip(grants, results[-1], strict=True):
+                        self.assertEqual(phase.session.scoped_permissions.get_current_with_event_revision(
+                            **asdict(grant)), expected)
                 report = meter.report()
                 self.assertTrue(report["valid"])
                 self.assertEqual(report["windows"][label]["product"]["execute"], 1)
+                self.assertEqual(report["windows"].get("individual", {}).get("product", {}).get("execute", 0), 0)
+                self.assertEqual(results[-1][-1], (None, None))
                 payloads = {"authority_grant_0_grant", "authority_grant_1_grant"}
                 self.assertEqual(set(acquired) & payloads, payloads if label == "cold" else set())
         self.assertEqual(results[0], results[1])
@@ -341,6 +354,31 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 with self.assertRaises(TransactionScopeError):
                     transfer.for_leaf()
             self.assertEqual(self.provider.connection_owner.state().active, 0)
+
+    def test_unchanged_writer_binding_proof_reads_one_clock_per_owned_phase(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.arrange_runtime()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        proofs = []
+        with meter.enabled():
+            for ordinal in range(2):
+                with self.run_storage.write("fixture_binding_proof_counts") as phase:
+                    with meter.measure(f"acquire-{ordinal}"):
+                        transfer = self.make_transfer(phase)
+                    proofs.append(transfer.before)
+                    with meter.measure(f"reuse-{ordinal}"):
+                        for _ in range(12):
+                            self.assertIs(transfer.for_leaf(), transfer.acquired)
+                    transfer.close()
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        for ordinal in range(2):
+            self.assertEqual(report["windows"][f"acquire-{ordinal}"]["product"]["execute"], 1)
+            self.assertEqual(report["windows"].get(f"reuse-{ordinal}", {}).get("product", {}).get("execute", 0), 0)
+        self.assertNotEqual(proofs[0], proofs[1])
 
     def test_valid_changed_clock_retires_only_transfer_not_fresh_check(self):
         self.arrange_runtime()

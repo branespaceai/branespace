@@ -1,5 +1,6 @@
 """Writer-local Context equality evidence keeps native custody and selection."""
 
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -225,6 +226,88 @@ class ContextSourceObservationContract:
                 # join. No per-source scalar re-runs the selected graph set.
                 grouped = next(row for row in plan if row["detail"] == "MATERIALIZE source_graphs")
                 self.assertEqual(grouped["parent"], 0)
+
+    def prompt_source_fixture(self):
+        from hashlib import sha256
+
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.models.context.sources import conversation_units
+        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+
+        owner, journal, sources = self.local_message_sources()
+        provider = journal.provider
+        if self.dialect == "sqlite":
+            connection_owner = SQLiteConnectionOwner(provider.path)
+            self.addCleanup(connection_owner.close)
+            provider = replace(provider, connection_owner=connection_owner)
+        observed = self.enterContext(PreparationObservations(
+            provider=provider, history=provider.expected_history, require_local=lambda: None))
+        owner = replace(owner, storage_provider=provider, prompt_observations=observed)
+        texts = ("first source", "second source")
+        units = conversation_units(tuple(SimpleNamespace(
+            message_id=source.source_id, content_object_id=source.source_revision,
+            text_blocks=(), role="user",
+            text_metadata=(len(text), len(text.encode()), sha256(text.encode()).hexdigest()),
+        ) for source, text in zip(sources, texts, strict=True)), owner=owner)
+        return owner, sources, units, observed
+
+    def test_prompt_reuses_source_graph_and_independently_reads_message_content(self):
+        from branespace.app.services.models.context import sources as source_read
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+
+        owner, sources, units, observed = self.prompt_source_fixture()
+        with (patch.object(graph_read, "_read", wraps=graph_read._read) as graphs,
+              patch.object(source_read, "_read_message_content",
+                           wraps=source_read._read_message_content) as content):
+            first = history_text(units)
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(graphs.call_count, 1)
+            self.assertEqual(content.call_count, 2 * len(sources))
+            observed.discard_prompt_facts()
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(graphs.call_count, 2)
+            observed.close()
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(graphs.call_count, 3)
+
+    def test_retained_source_graph_keeps_native_reader_dispatch_and_detached_values(self):
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.app.services.models.context.sources import _message_graph_facts
+
+        owner, sources, units, _ = self.prompt_source_fixture()
+        history_text(units)
+        with (owner.storage_provider.phase_session(readonly=True) as phase,
+              phase.admitted_read() as (session, _)):
+            def read():
+                return _message_graph_facts(session, sources, owner.conversation_id, owner=owner)
+            _, first = read()
+            original = first[0].creation.payload
+            object.__setattr__(first[0].creation, "payload", {"consumer": "changed"})
+            _, second = read()
+            self.assertEqual(second[0].creation.payload, original)
+            with patch.object(session.branes, "get_branes", wraps=session.branes.get_branes) as custom:
+                messages, facts = read()
+            self.assertIsNone(facts)
+            self.assertEqual(len(messages), len(sources))
+            self.assertEqual(custom.call_count, 1)
+
+    def test_rolled_back_writer_discards_retained_source_graph(self):
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.data_layer.agent_custody.context_currentness import sources as graph_read
+
+        owner, _, units, _ = self.prompt_source_fixture()
+        with patch.object(graph_read, "_read", wraps=graph_read._read) as graphs:
+            first = history_text(units)
+            with (self.assertRaisesRegex(ValueError, "discard writer"),
+                  owner.storage_provider.session() as session, session.transaction()):
+                session.events.append(event_type="fixture.source_rollback", source="fixture",
+                                      actor_id=None, payload={})
+                raise ValueError("discard writer")
+            self.assertEqual(history_text(units), first)
+            self.assertEqual(graphs.call_count, 2)
 
     def selected_provider(self):
         history = self.enroll()
@@ -462,11 +545,31 @@ class ContextSourceObservationContract:
         with journal.provider.session() as session:
             session_type = type(session)
         original_observe = session_type.observe_core_writer_reads
-        observations, callbacks = [], []
+        observations, callbacks, fresh_checks = [], [], []
 
         def observed(session, **values):
-            result = original_observe(session, **values)
+            transactions = session.transactions
+            programs = (("checkpoint", transactions.phase_checkpoint.__code__),
+                        ("unchanged", transactions.require_phase_unchanged.__code__),
+                        ("native", transactions._storage_phase._observe.__code__))
+            checks = dict.fromkeys((name for name, _ in programs), 0)
+            previous = sys.getprofile()
+
+            def count(frame, kind, argument):
+                if kind == "call":
+                    for name, code in programs:
+                        if frame.f_code is code:
+                            checks[name] += 1
+                if previous is not None:
+                    previous(frame, kind, argument)
+
+            sys.setprofile(count)
+            try:
+                result = original_observe(session, **values)
+            finally:
+                sys.setprofile(previous)
             observations.append(result)
+            fresh_checks.append(checks)
             return result
 
         def summary(number):
@@ -497,10 +600,13 @@ class ContextSourceObservationContract:
         self.assertEqual(len(observations), 8)
         for index in range(0, 8, 2):
             self.assertEqual(observations[index], observations[index + 1])
-            if index:
-                # Publication applies its writes after these callbacks. Fresh
-                # observations of that unchanged prefix may have equal values.
-                self.assertIsNot(observations[index - 1], observations[index])
+        # The immutable equality token may be reused. Every observer call must
+        # still acquire and compare its native checkpoint around that reuse.
+        self.assertEqual(len(fresh_checks), 8)
+        for checks in fresh_checks:
+            self.assertGreaterEqual(checks["checkpoint"], 1)
+            self.assertGreaterEqual(checks["unchanged"], 1)
+            self.assertGreaterEqual(checks["native"], 2)
         self.assertEqual(callbacks, [(1, 2), (2, 4), (1, 6), (2, 8)])
         actual_generation, units, _ = read_generation(journal, read_source=owner.read_source)
         self.assertEqual(actual_generation, publication.generation_id)
@@ -659,6 +765,37 @@ class SQLiteContextSourceObservationTests(ContextSourceObservationContract, unit
     setUp = history_fixture.SQLiteStorageHistoryTests.setUp
     enroll = history_fixture.SQLiteStorageHistoryTests.enroll
     provider = history_fixture.SQLiteStorageHistoryTests.provider
+
+    def _prompt_source_graph_mutation(self, *, external):
+        import json
+        import subprocess
+        import sys
+
+        from branespace.app.services.models.context.agent_layout import history_text
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        owner, sources, units, _ = self.prompt_source_fixture()
+        history_text(units)
+        sql = "UPDATE relation_participants SET target_id=? WHERE target_id=? AND role='message'"
+        parameters = (sources[1].source_id, sources[0].source_id)
+        if external:
+            result = subprocess.run([sys.executable, "-c",
+                "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+                "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+                str(owner.storage_provider.path), sql, json.dumps(parameters)],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            with owner.storage_provider.session() as session, session.transaction():
+                session._connection.execute(sql, parameters)
+        with self.assertRaises(ContextBudgetError):
+            history_text(units)
+
+    def test_prompt_source_graph_refuses_local_relation_change(self):
+        self._prompt_source_graph_mutation(external=False)
+
+    def test_prompt_source_graph_refuses_other_process_relation_change(self):
+        self._prompt_source_graph_mutation(external=True)
 
     def test_message_graph_batch_preserves_positions_and_bounded_body_reads(self):
         from branespace.app.services.models.context.sources import try_validate_message_sources

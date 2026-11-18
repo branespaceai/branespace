@@ -58,6 +58,7 @@ class OracleUnitOfWork:
         self._observation_retired = False
         self._read_exclusion = self._read_profile = None
         self._structural_profile_candidate = None
+        self._writer_structural_candidate = None
         self._structural_profile_owner = (
             getattr(connection._lease._owner, "_structural_profile_owner", None)
             if type(connection) is LeaseConnection else None
@@ -133,6 +134,13 @@ class OracleUnitOfWork:
         if self._read_profile:
             self._structural_profile_candidate = key
         return self._read_profile
+
+    def _writer_change_tracking(self):
+        """Fresh structural dependencies; no retained writer authority or clock."""
+        from branespace.data_layer.oracle.database.change_tracking import writer_clock_eligible
+
+        self.require_active(self._scope)
+        return writer_clock_eligible(self)
 
     @contextmanager
     def fixed_read_snapshot(self):

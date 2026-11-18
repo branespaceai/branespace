@@ -2,12 +2,23 @@
 
 from dataclasses import replace
 
+from branespace.data_layer.agent_custody.model_start import fragments as _fragments
 from branespace.data_layer.agent_custody.model_start.fragments import (
     MoveStartEvents,
     MoveStartPhase,
     MoveStartRuntime,
 )
-from branespace.data_layer.transactions.observations import same_canonical_facts as _same_facts
+from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.observations import (
+    prompt_domain_command,
+)
+from branespace.data_layer.transactions.observations import (
+    same_canonical_facts as _same_facts,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EVENT_SOURCE,
@@ -31,7 +42,7 @@ from branespace.kernel.ports.tools.model_start import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
-def apply_model_move(session, command, *, scope, dialect):
+def apply_model_move(session, command, *, scope, dialect, write_program=None):
     """Apply inside the caller's exact admitted writer; return provisional facts.
 
     No private writer-exit seal survives this method. The outer owner performs
@@ -59,7 +70,16 @@ def apply_model_move(session, command, *, scope, dialect):
         transactions._storage_phase = fixed
         _require_facts(admitted, command)
         fixed.require_admitted_checkpoint(admitted)
-        result = _write(fixed, command)
+        # The same exact native participants already back model settlement.
+        # Pin this start program too; a substituted fragment executes normally
+        # but cannot preserve any prompt domain.
+        preserved = ("catalog", "authorization") if (
+            type(write_program) is ModelSettlementAdapter and write_program.dialect == dialect
+            and write_program.matches(session)
+            and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+        ) else ()
+        with prompt_domain_command(transactions, preserved=preserved):
+            result = _write(fixed, command)
         session._require_read_participants()
         witness = fixed.witness()
         fixed.close()
@@ -114,3 +134,7 @@ def _write(phase, command):
         actor_id=command.actor_id, source=MODEL_INVOCATION_EVENT_SOURCE,
         payload=command.started_payload())
     return FunctionToolModelStartResult(command, move, selection, intent, started)
+
+
+_COMMAND_IMPLEMENTATIONS = (capture_command_implementations(globals())
+                            + capture_command_implementations(vars(_fragments)))

@@ -382,6 +382,16 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         """Read the exact canonical retirement proof in the caller's snapshot."""
         ...
 
+    def automatic_recovery_available(self, record: RelevanceHostProjectionCoordinationRecord) -> bool:
+        """Read a negative budget hint; a positive answer conveys no authority."""
+        ...
+
+    def claim_automatic_recovery(
+        self, *, scope: TransactionScope, record: RelevanceHostProjectionCoordinationRecord
+    ) -> tuple[Event | None, bool]:
+        """Claim one source allowance per promotion; existing claims permit lookup only."""
+        ...
+
     def append_abandonment(
         self,
         *,
@@ -392,6 +402,7 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         request_digest: str,
         provider_receipt_digest: str,
         provider_runtime_artifact_digest: str,
+        automatic_recovery_claim_id: str | None = None,
     ) -> Event:
         """Retain an exact confirmed retirement; preserve the original unknown effect."""
         ...

@@ -81,3 +81,18 @@ class CeremonyPhaseFacts:
             idle,
             _FACTORY,
         )
+
+
+    @classmethod
+    def _from_closure(cls, *, storage_observation, closure):
+        """Mint this acquisition's facts from privately proven inert provenance."""
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+            CeremonyClosure,
+        )
+        from branespace.data_layer.transactions.observations import detached
+
+        if type(storage_observation) is not CurrentStorageObservation or type(closure) is not CeremonyClosure:
+            raise AuthorizationCeremonyUnavailable
+        state, rows, graph = detached((closure.state, closure.rows, closure.graph))
+        return cls(storage_observation, closure.authorization_id, state, rows,
+                   graph, None, None, None, _FACTORY)
