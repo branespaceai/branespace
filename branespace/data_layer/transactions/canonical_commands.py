@@ -93,6 +93,7 @@ class FixedPromptObservation:
         from .observations import TransactionObservations, _PromptWriteInterval
 
         self.phase, self.admitted, self.program = fixed, admitted, program
+        self._program = program
         self.transactions = fixed.session.transactions
         self.interval = getattr(self.transactions, "_prompt_write_interval", None)
         self.proofs, self.active, self.writing = {}, False, False
@@ -160,17 +161,33 @@ class FixedPromptObservation:
             self._retire()
             return False
         phase.require_scope(phase.scope)
-        # Oracle's ordinary writer STEP_ID does not include session roles,
-        # namespace or maintenance custody. Keep the existing fresh structural
-        # eligibility check; the loan replaces provenance replay, not this guard.
+        # Session context and custody are sampled at native boundaries; this
+        # local eligibility still rejects a retired physical profile.
         if interval.dialect == "oracle" and not self.transactions._writer_change_tracking():
             self._retire()
             return False
-        if interval._witness() != self.frontier:
+        if not self._fixed_native_segment() and interval._witness() != self.frontier:
             self._retire()
             raise TransactionScopeError("Fixed command changed outside its owned fragment.")
         proof = self.proofs.get(dependency)
         return proof is not None and proof.local_owner.prompt_generation == self.generation
+
+    def _fixed_native_segment(self):
+        """Only the captured invocation program can omit internal native probes."""
+        from .observations import _PROMPT_INTERVAL_HANDOFF_METHODS, _PromptWriteInterval
+        from .phase import _ClosedCommandPhase, closed_writer_lifetime_active
+
+        phase, interval = self.phase, self.interval
+        if (interval.dialect != "oracle" or type(interval) is not _PromptWriteInterval
+                or self.program is not self._program
+                or type(phase) is not _ClosedCommandPhase
+                or getattr(phase, "_invocation_observations", None) is not self
+                or getattr(phase, "_invocation_store", None) is None
+                or any(getattr(getattr(interval, name), "__self__", None) is not interval
+                       or getattr(getattr(interval, name), "__func__", None) is not original
+                       for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS)):
+            return False
+        return closed_writer_lifetime_active(self.transactions, phase.scope)
 
     def proof(self, dependency):
         return self.proofs.get(dependency) if self._eligible(dependency) else None
@@ -212,13 +229,14 @@ def eligible_fixed_observation(transactions, *, dependency="authorization"):
 
 def read_phase_authority(transactions, connection, key, read):
     """Read raw boundary rows once per unchanged native phase, never a verdict."""
+    from .admission_rows import phase_record_observations
     from .phase import StorageObservationPhase
 
     phase = getattr(transactions, "_storage_phase", None)
     if type(phase) is StorageObservationPhase:
-        if phase._repository_write_depth:
+        records = phase_record_observations(phase)
+        if records is None:
             return read()
-        records = phase._read_records
     elif eligible_fixed_observation(transactions) is not None:
         records = phase._prompt_observation_loan.records
     else:

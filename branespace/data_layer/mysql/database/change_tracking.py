@@ -193,7 +193,7 @@ def writer_profile_dependencies(connection):
 
 
 def capture_mutation_profile(connection):
-    """Audit once under the writer gate; the caller owns its bounded lifetime.
+    """Use an audited selected transport, or fully audit a standalone caller.
 
     Runtime roles have no DDL or grant authority. Supported personal maintenance
     holds initialization custody and enters the same writer gate before DDL;
@@ -207,7 +207,14 @@ def capture_mutation_profile(connection):
         _grants,
         runtime_routine_grant,
     )
+    from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    if type(connection) is LeaseConnection:
+        owner = getattr(connection._lease._owner, "_physical_profile_owner", None)
+        if type(owner) is MySQLRuntimeConnections and owner._revision is not None:
+            return owner.clock_profile(connection)
 
     context = row(
         connection,

@@ -295,16 +295,22 @@ class MessageSourceObservationTests(unittest.TestCase):
             self.assertEqual(self.source.current_revision(), (2, 3))
         self.assertEqual(self.counts, {"facts": 2})
 
-    def test_writers_observe_own_changes_and_savepoint_rollback_without_reuse(self):
+    def test_writers_observe_owned_changes_and_rollback_refuses_release(self):
         self.db.execute("BEGIN")
         try:
-            with observation(self.source, writer=True):
+            with observation(self.source, writer=True) as phase:
                 self.assertEqual(self.source.count(), 1)
                 self.db.execute("SAVEPOINT sample")
                 self.db.execute("INSERT INTO conversation_relevance_messages VALUES(1)")
+                phase.accept_owned_writes(phase.scope)
                 self.assertEqual(self.source.count(), 2)
+                checkpoint = phase.checkpoint(phase.scope)
                 self.db.execute("ROLLBACK TO sample")
+                with self.assertRaises(TransactionScopeError):
+                    phase.require_unchanged(phase.scope, checkpoint)
                 self.assertEqual(self.source.count(), 1)
+                with self.assertRaises(TransactionScopeError):
+                    phase.finish()
             self.assertEqual(self.counts["facts"], 3)
         finally:
             self.db.execute("ROLLBACK")
@@ -345,7 +351,7 @@ class MessageSourceObservationTests(unittest.TestCase):
                 self.source.current_revision()
         self.assertFalse(self.counts)
 
-    def test_all_five_sources_share_the_same_closed_observation_contract(self):
+    def test_all_five_sources_share_snapshot_reuse_and_fresh_unproved_writer_reads(self):
         for module_name, class_name in _SOURCES:
             with self.subTest(adapter=module_name):
                 source_type = getattr(
@@ -368,8 +374,9 @@ class MessageSourceObservationTests(unittest.TestCase):
                         source.current_revision()
                         source.count()
                         source.count()
-                    # A writer with an unchanged witness shares its raw facts.
-                    self.assertEqual(reader.call_count, 2)
+                    # This synthetic writer supplies no fixed program or native
+                    # observation owner; each ordinary getter must read afresh.
+                    self.assertEqual(reader.call_count, 5)
 
 
 class WriterStageFactsTests(unittest.TestCase):
@@ -451,14 +458,18 @@ class WriterStageFactsTests(unittest.TestCase):
             return read_observed_record(reader, participant="local_identity", key="current", read=acquire)
 
         self.assertEqual(read(), read())
-        self.assertEqual(current["reads"], 1)
-        current["revision"] += 1
-        self.assertEqual(read(), {"revision": 1})
         self.assertEqual(current["reads"], 2)
+        current["revision"] += 1
+        # An open writer without native reuse evidence reads afresh. Its
+        # boundary still refuses the unacknowledged mutation before release.
+        self.assertEqual(read(), {"revision": 1})
+        self.assertEqual(current["reads"], 3)
         with self.assertRaises(TransactionScopeError):
             phase.finish()
+        self.assertEqual(read(), {"revision": 1})
+        self.assertEqual(current["reads"], 4)
 
-    def test_ordinary_writer_checkpoint_reads_native_witness_and_retains_only_unchanged_facts(self):
+    def test_unproved_writer_reads_fresh_and_checkpoint_keeps_native_mutation_guard(self):
         from branespace.data_layer.transactions.phase import read_observed_record
 
         phase, reader, scope, current, acquire = self.stage()
@@ -470,13 +481,13 @@ class WriterStageFactsTests(unittest.TestCase):
         read()
         phase.require_unchanged(scope, checkpoint)
         self.assertEqual(read(), {"revision": 0})
-        self.assertEqual(current["reads"], 1)
-        self.assertGreaterEqual(phase._observe.call_count, 5)
+        self.assertEqual(current["reads"], 3)
+        self.assertEqual(phase._observe.call_count, 2)
         current["revision"] += 1  # Native witnesses also advance on rolled-back writes.
         with self.assertRaises(TransactionScopeError):
             phase.require_unchanged(scope, checkpoint)
         self.assertEqual(read(), {"revision": 1})
-        self.assertEqual(current["reads"], 2)
+        self.assertEqual(current["reads"], 4)
         phase.close()
         with self.assertRaises(TransactionScopeError):
             read()

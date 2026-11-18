@@ -59,10 +59,15 @@ class ResourceOwnershipEvidenceContract:
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
+        from branespace.data_layer.transactions import fact_readers
         from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
 
         provider = self.ownership_provider()
+        sqlite_fixture = type(provider) is SQLiteConversationStorageProvider
         with provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         provider = replace(provider, expected_history=history)
@@ -70,22 +75,33 @@ class ResourceOwnershipEvidenceContract:
             # Absence is also a fact, but only for this immutable observation.
             with owner.admitted_read() as (session, _):
                 module = import_module(type(session.local_identity).__module__)
-                with patch.object(
-                    module, "read_local_identity", wraps=module.read_local_identity
-                ) as load:
+                with (
+                    patch.object(module, "read_local_identity", wraps=module.read_local_identity) as load,
+                    patch.object(
+                        fact_readers, "_acquire_retained_identity",
+                        wraps=fact_readers._acquire_retained_identity,
+                    ) as retained_load,
+                ):
                     for _ in range(4):
                         self.assertIsNone(session.local_identity.read())
-                    load.assert_called_once()
+                    self.assertEqual(load.call_count + retained_load.call_count, 1)
             with (
                 owner.admitted_transaction() as (session, scope, _),
                 patch.object(
                     module, "read_local_identity", wraps=module.read_local_identity
                 ) as load,
+                patch.object(
+                    fact_readers, "_acquire_retained_identity",
+                    wraps=fact_readers._acquire_retained_identity,
+                ) as retained_load,
             ):
                 self.assertIsNone(session.local_identity.read())
                 self.assertIsNone(session.local_identity.read())
-                # An unchanged writer retains raw identity facts across visits.
-                self.assertEqual(load.call_count, 1)
+                # SQLite excludes other writers with BEGIN IMMEDIATE. These
+                # ordinary native writers have no protected prompt interval.
+                self.assertEqual(
+                    load.call_count + retained_load.call_count, 1 if sqlite_fixture else 2
+                )
                 identity = initialize_local_identity_in_session(session, scope=scope)
                 self.assertEqual(session.local_identity.read(), identity)
                 session.transactions.accept_phase_owned_writes(scope)
@@ -95,16 +111,29 @@ class ResourceOwnershipEvidenceContract:
                     patch.object(
                         module, "read_local_identity", wraps=module.read_local_identity
                     ) as load,
+                    patch.object(
+                        fact_readers, "_acquire_retained_identity",
+                        wraps=fact_readers._acquire_retained_identity,
+                    ) as retained_load,
                 ):
                     self.assertEqual(session.local_identity.read(), identity)
-                    with patch.object(
+                    # This concrete fixture uses SQLite's guarded local stamp;
+                    # all native fixtures retain the original witness assertion.
+                    native_method = "checkpoint" if sqlite_fixture else "_observe"
+                    if sqlite_fixture:
+                        self.assertIsNotNone(session.transactions._phase_guard)
+                        self.assertTrue(session.transactions._phase_guard_active)
+                    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[3])
+                    with (patch.object(
                         session.transactions._storage_phase,
-                        "_observe",
+                        native_method,
                         side_effect=AssertionError("Repeated native observation"),
-                    ):
+                    ), meter.enabled(), meter.measure("identity_hits")):
                         for _ in range(4):
                             self.assertEqual(session.local_identity.read(), identity)
-                    load.assert_called_once()
+                    self.assertEqual(meter.report()["windows"].get("identity_hits", {})
+                                     .get("product", {}).get("execute", 0), 0)
+                    self.assertEqual(load.call_count + retained_load.call_count, 1)
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         foreign = executor.submit(session.local_identity.read)
                         with self.assertRaises(TransactionScopeError):
@@ -114,7 +143,7 @@ class ResourceOwnershipEvidenceContract:
                         self.assertRaises(TransactionScopeError),
                     ):
                         session.local_identity.read()
-                    load.assert_called_once()
+                    self.assertEqual(load.call_count + retained_load.call_count, 1)
         # A later observation must inspect the current canonical graph again.
         with provider.session() as session, session.transaction():
             self.ownership_edit(

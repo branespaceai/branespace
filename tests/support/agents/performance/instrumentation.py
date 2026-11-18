@@ -2,10 +2,12 @@
 
 import http.client
 import json
+import re
 import ssl
 import subprocess
 from importlib import import_module
 from importlib.util import find_spec
+from inspect import unwrap
 from threading import Condition
 
 from branespace.data_layer.transactions.leased_handles import LeaseConnection, LeaseCursor
@@ -79,10 +81,63 @@ _STAGES = (
 )
 
 
+_STRUCTURAL_TABLE = re.compile(
+    r"\b(?:all_tables|all_triggers|all_tab_privs|all_col_privs|"
+    r"session_privs|role_tab_privs|role_sys_privs|user_role_privs|dba_role_privs)\b", re.I
+)
+_SESSION_CUSTODY = re.compile(r"\bsession_roles\b|\bSYS_CONTEXT\s*\(\s*'USERENV'", re.I)
+_SCHEMA_CURRENTNESS = re.compile(r"\bcore_schema_current\b", re.I)
+
+
+def _statement_checks(statement):
+    # A bundled admission/custody block still counts when it reads structural
+    # metadata. Current enabled-role identity (session_roles) alone is not an
+    # inventory of role definitions or privileges. Canonical admission's fresh
+    # schema revision is currentness; physical audits are explicitly watched.
+    # Never retain the SQL text.
+    return tuple(label for label, pattern in (
+        ("native_structure", _STRUCTURAL_TABLE), ("native_session_custody", _SESSION_CUSTODY),
+        ("native_schema_currentness", _SCHEMA_CURRENTNESS),
+    ) if pattern.search(statement))
+
+
+def _oracle_checks(timer):
+    from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
+    from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    timer.watch(OracleUnitOfWork._native_witness, kind="storage_check", label="native_witness")
+    timer.watch(change_tracking_eligible, kind="storage_check", label="native_structure")
+    timer.watch(OracleConnectionOwner._audit_transport, kind="storage_check", label="native_structure")
+    for function, label in ((OracleUnitOfWork.transaction, "native_write_visit"),
+                            (OracleUnitOfWork.read_snapshot, "native_read_visit"),
+                            (_snapshot, "native_fixed_read_visit")):
+        timer.watch(unwrap(function), kind="storage_visit", label=label)
+    timer.storage_check_reasons((
+        (unwrap(OracleUnitOfWork.transaction), "entry"),
+        (unwrap(OracleUnitOfWork.read_snapshot), "entry"),
+        (unwrap(_snapshot), "entry"),
+        (OracleUnitOfWork._verify_writer_exit, "end"),
+        (StorageObservationPhase.finish, "end"),
+        (StorageObservationPhase.accept_owned_writes, "write"),
+        (OracleUnitOfWork.phase_checkpoint, "callback"),
+        (OracleUnitOfWork.require_phase_unchanged, "callback"),
+        (StorageObservationPhase.checkpoint, "callback"),
+        (StorageObservationPhase.require_unchanged, "callback"),
+    ))
+
+
 def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="full"):
     if mode not in {"full", "minimal"}:
         raise ValueError("Unknown diagnostic timer mode.")
-    timer = StageTimer(observe_statement=observe_statement)
+    timer = StageTimer(
+        observe_statement=observe_statement,
+        statement_check_classifier=_statement_checks if mode == "full" else None,
+        statement_check_labels=("native_structure", "native_session_custody", "native_schema_currentness")
+        if mode == "full" else (),
+    )
     for module, attribute, label in _STAGES:
         value = import_module(module)
         for part in attribute.split("."):
@@ -141,6 +196,7 @@ def create_timer(*, model_port, observe_statement=None, mcp_http=None, mode="ful
                             (http.client.HTTPResponse.read1, "http_read")):
         timer.watch(function, kind="network", label=label)
     if find_spec("oracledb") is not None:
+        _oracle_checks(timer)
         driver = import_module("oracledb")
         for name in ("execute", "executemany", "fetchone", "fetchmany", "fetchall"):
             timer.watch_native_statement(getattr(driver.Cursor, name))

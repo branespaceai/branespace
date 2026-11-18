@@ -892,11 +892,9 @@ class WorkerCurrentInputsContract:
 
     def test_shared_currentness_withholds_result_if_counting_is_overtaken_by_revocation(self):
         record, prepared = self.prepared_operation()
-        provider = self.resolver._storage.provider
-        reader_factory = type(provider).preparation_reader
+        authorize = self.require_maintenance
         cardinality = self.resolver._source_item_upper_bound
         counted, revoked = False, False
-        test = self
 
         def count(**values):
             nonlocal counted
@@ -904,33 +902,45 @@ class WorkerCurrentInputsContract:
             counted = True
             return result
 
-        def confirmation_reader(instance):
-            reader = reader_factory(instance)
-            if instance is not provider:
-                return reader
-
-            class Confirmation:
-                def observe_current(self, *, cursor):
-                    nonlocal revoked
-                    if counted and not revoked:
-                        test.revoke(prepared)
-                        revoked = True
-                    return reader.observe_current(cursor=cursor)
-
-                def close(self):
-                    reader.close()
-
-            return Confirmation()
+        def authorize_release(authority, *, storage=None):
+            nonlocal revoked
+            if storage is None and counted and not revoked:
+                self.revoke(prepared)
+                revoked = True
+            return authorize(authority, storage=storage)
 
         with self.resolver._embedding_bindings.scope():
             self.revalidate_operation(record, prepared)
             with (
-                patch.object(type(provider), "preparation_reader", confirmation_reader),
+                patch.object(self, "require_maintenance", authorize_release),
                 patch.object(self.resolver, "_source_item_upper_bound", count),
                 self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
             ):
                 self.revalidate_operation(record, prepared)
             self.assertTrue(counted and revoked)
+        self.assertFalse(self.call_log.exists())
+
+    def test_coordination_admission_does_not_reclassify_started_or_unknown_work(self):
+        from branespace.app.services.relevance.maintenance.custody import _ProjectionAdmissionBusy
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+            TransactionOutcomeUnknownError,
+        )
+
+        service, _ = self.start()
+        for error in (TransactionAdmissionBusy("already entered"), TransactionOutcomeUnknownError("unknown")):
+            with self.subTest(error=type(error).__name__):
+                with self.assertRaises(TransactionError) as caught, service._write_projection() as selected:
+                    job = selected.jobs.create_job_in_current_transaction(
+                        scope=selected.scope, job_type="synthetic.admission.body",
+                        payload={}, actor_id=None)
+                    raise error
+                self.assertNotIsInstance(caught.exception, _ProjectionAdmissionBusy)
+                if type(error) is TransactionOutcomeUnknownError:
+                    self.assertIs(caught.exception, error)
+                with self.storage.session(readonly=True) as session, session.read_snapshot():
+                    self.assertIsNone(session.runtime.get_job(job.id))
         self.assertFalse(self.call_log.exists())
 
     def test_currentness_replans_changed_cardinality_outside_the_host_observation(self):

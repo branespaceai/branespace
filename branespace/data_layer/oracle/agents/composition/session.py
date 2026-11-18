@@ -823,6 +823,8 @@ class OracleConversationSession:
             pass
 
     def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
+        from functools import partial
+
         if type(defer_unstarted) is not bool or (defer_unstarted and not writer):
             raise TransactionScopeError("Only a writer can defer unstarted admission.")
         from branespace.data_layer.transactions.phase import native_observation_phase
@@ -833,7 +835,7 @@ class OracleConversationSession:
             confirm,
             writer=writer,
             boundary=(
-                (lambda: self.transactions.transaction(defer_unstarted=True))
+                partial(self.transactions.transaction, defer_unstarted=True)
                 if defer_unstarted
                 else self.transactions.transaction
             )

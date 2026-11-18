@@ -123,8 +123,14 @@ def readonly_revision(connection, transactions):
 
 def change_tracking_eligible(connection):
     from branespace.data_layer.sqlserver.runtime.privileges import require_runtime_privileges
+    from branespace.data_layer.sqlserver.transactions.ownership import SQLServerRuntimeConnections
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
+    if type(connection) is LeaseConnection:
+        owner = getattr(connection._lease._owner, "_physical_profile_owner", None)
+        if type(owner) is SQLServerRuntimeConnections and owner._revision is not None:
+            return owner.clock_profile(connection)
     try:
         require_runtime_privileges(connection, connection.destination)
     except CoreStorageUnavailable:

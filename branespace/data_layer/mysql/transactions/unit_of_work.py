@@ -70,11 +70,21 @@ class MySQLUnitOfWork:
         self._fixed_profile_context = None
 
     def _read_profile_eligible(self):
-        """Provisional fixed-read reuse, pending a fresh post-rollback generation."""
+        """Use physical eligibility; retain conservative unowned-read auditing."""
         from branespace.data_layer.mysql.database.change_tracking import change_tracking_eligible
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
         from branespace.data_layer.transactions.schema_maintenance import _head
 
         owner = self._structural_profile_owner
+        if (type(self) is MySQLUnitOfWork and type(owner) is MySQLRuntimeConnections
+                and owner._revision is not None and type(self._connection) is LeaseConnection
+                and type(owner._history) is CoreHistoryAdmission
+                and self._connection._lease._owner is owner._owner
+                and type(self._native_observations) is NativeCustodyObservations
+                and self._native_observations._key(self._connection) is not None):
+            profile = owner.clock_profile(self._connection)
+            return profile is not None and profile.context == self._read_token[1].context
         if not self._fixed_read_active or owner is None:
             return change_tracking_eligible(self._connection)
         if self._read_profile is not None:
@@ -214,10 +224,18 @@ class MySQLUnitOfWork:
         return self._writer_mutation_profile(scope.native_observation) is not None
 
     def _writer_mutation_profile(self, current):
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
         scope = self._scope
         self.require_active(scope)
         if scope.native_context_changed or current.context != scope.native_observation.context:
             return None
+        owner = self._structural_profile_owner
+        if (type(owner) is MySQLRuntimeConnections and owner._revision is not None
+                and type(self._connection) is LeaseConnection
+                and self._connection._lease._owner is owner._owner):
+            owner.clock_profile(self._connection)
         if scope.mutation_profile is None:
             profile = self._acquire_writer_profile(current.context)
             if type(profile) is not MutationProfile or profile.context != current.context:
@@ -246,25 +264,15 @@ class MySQLUnitOfWork:
                     (capture_mutation_profile, writer_profile_dependencies),
                     _WRITER_PROFILE_READERS, strict=True))):
             return capture_mutation_profile(connection)
-        # The original scope/native checks precede this fresh first snapshot
-        # under the writer gate. No profile reuses native activity or authority.
-        dependencies = writer_profile_dependencies(connection)
-        if dependencies is None or dependencies[1] != context:
-            return None
-        head, _, namespace_revision = dependencies
-        key = owner._revision, owner._history, context, tuple(sorted(head.items()))
-        entry = owner._structural_profile_entry
-        if (entry is not None and entry[0] == key and type(entry[1]) is MutationProfile
-                and entry[1].context == context and entry[1].namespace_revision == namespace_revision):
-            return entry[1]
-        profile = capture_mutation_profile(connection)
-        if (type(profile) is not MutationProfile or profile.context != context
-                or profile.namespace_revision != namespace_revision):
-            return None
-        # Existing reset/reusable-lease acknowledgement publishes this same
-        # candidate slot. Unknown outcomes and failed cleanup still clear it.
-        self._structural_profile_candidate = key, profile
-        return profile
+        profile = owner.clock_profile(connection)
+        return profile if profile is not None and profile.context == context else None
+
+    def _require_structure_revision(self, revision):
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+        owner = self._structural_profile_owner
+        if type(owner) is MySQLRuntimeConnections and owner._revision is not None:
+            owner.require_structure_revision(self._connection, revision)
 
     @publishes_storage_changes
     @contextmanager

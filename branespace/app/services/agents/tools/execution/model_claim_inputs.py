@@ -2,8 +2,16 @@
 
 from contextlib import contextmanager
 from inspect import getattr_static
-from types import MethodType
+from types import FunctionType, MethodType
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    _PUBLIC_CURRENTNESS_DISPATCH,
+    RunStorage,
+    RunStoragePhase,
+)
+from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+    _InvocationParentRows,
+)
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _original_dispatch,
     _plain_fields,
@@ -64,9 +72,6 @@ def capture_claim_inputs(bound):
 def owned_claim_inputs(captured, phase):
     """The same native writer owns all inputs; unsupported stores stay ordinary."""
     from branespace.app.runtime.storage.selection import select_claim_inputs
-    from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-        _InvocationParentRows,
-    )
 
     if captured is None:
         yield None
@@ -105,8 +110,15 @@ class _ClaimInputs:
         current = capture_claim_inputs(self.captured[0])
         if current is None or any(left is not right for left, right in zip(current, self.captured, strict=True)):
             raise TransactionScopeError("Model claim dispatch changed after acquisition.")
-        self.rows.require_native()
+        fixed = (_original_dispatch(self, _ClaimInputs, _CLAIM_INPUT_DISPATCH)
+                 and _original_dispatch(self.rows, _InvocationParentRows, _PARENT_ROW_DISPATCH)
+                 and _original_dispatch(self.rows.storage, RunStorage, _PUBLIC_CURRENTNESS_DISPATCH)
+                 and _original_dispatch(self.phase, RunStoragePhase, _STORAGE_PHASE_DISPATCH))
+        self.rows.require_current()
         self.native.require()
+        if not fixed:
+            # Substituted host/read programs remain callback boundaries.
+            self.rows.transactions.require_phase_unchanged(self.rows.scope, self.rows.checkpoint)
 
     def parents(self, admission):
         self.require()
@@ -127,6 +139,7 @@ class _ClaimInputs:
 
     def retire(self):
         self.require()
+        self.rows.transactions.require_phase_unchanged(self.rows.scope, self.rows.checkpoint)
         self.close()
 
     def close(self):
@@ -145,3 +158,11 @@ def current_claim_inputs(phase):
         raise TransactionScopeError("Model claim inputs lost their exact host phase.")
     value.require()
     return value
+
+
+_CLAIM_INPUT_DISPATCH = tuple((name, value) for name, value in vars(_ClaimInputs).items()
+                            if type(value) is FunctionType)
+_PARENT_ROW_DISPATCH = tuple((name, value) for name, value in vars(_InvocationParentRows).items()
+                           if type(value) is FunctionType)
+_STORAGE_PHASE_DISPATCH = tuple((name, value) for name, value in vars(RunStoragePhase).items()
+                               if type(value) in (FunctionType, staticmethod, classmethod, property))

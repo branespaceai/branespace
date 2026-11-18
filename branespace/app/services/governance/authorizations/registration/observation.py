@@ -38,7 +38,7 @@ def _observe_oauth_sources(
     _source_inputs=None,
     _activation_facts=None,
 ):
-    """Read anew inside the caller's snapshot; never retain across joins or callbacks."""
+    """Bind a new join to this session; only proven canonical facts may be reused."""
     resolve_home(home)
     if database is not None:
         raise ValueError("oauth_source_unavailable")
@@ -53,8 +53,11 @@ def _observe_oauth_sources(
         # Only these already borrowed declarations can contribute to this
         # join. Unrelated installed plugins cannot become source candidates.
         candidates = tuple(candidates)
-        _activation_facts = storage_session.lifecycle.current_activation_facts(
-            plugin_ids=tuple(sorted({candidate.plugin_id for candidate in candidates}))
+        plugin_ids = tuple(sorted({candidate.plugin_id for candidate in candidates}))
+        observed = getattr(storage_session.lifecycle, "observed_activation_facts", None)
+        _activation_facts = (
+            storage_session.lifecycle.current_activation_facts(plugin_ids=plugin_ids)
+            if observed is None else observed(storage_session=storage_session, plugin_ids=plugin_ids)
         )
     # A host-owned storage phase may also supply the exact current facts.
     # Either acquisition still joins them to the borrowed loaded releases.

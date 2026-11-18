@@ -1,7 +1,7 @@
 """MySQL runtime ownership with local driver stubs, not native-engine qualification."""
 
 import unittest
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from threading import get_ident
 from types import SimpleNamespace
@@ -65,6 +65,14 @@ class FakeCursor:
 
 class MySQLResourceTests(unittest.TestCase):
     def setUp(self):
+        from branespace.data_layer.mysql.database import locks
+        from branespace.data_layer.mysql.database.change_tracking import MutationProfile
+        from branespace.data_layer.transactions import schema_maintenance
+
+        self.enterContext(patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext()))
+        self.enterContext(patch.object(schema_maintenance, "_head", return_value={"complete": 1, "revision": 1}))
+        self.enterContext(patch.object(connections, "capture_mutation_profile", return_value=MutationProfile(
+            ("test_owned", "test_runtime", "NONE"), 1, "a" * 64, "b" * 64, "c" * 64)))
         self.password = "disposable-first"
         self.password_reads = 0
 

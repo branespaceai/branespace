@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid5
 
 from branespace.data_layer.authorization_journal.source.current_slot import (
@@ -29,6 +29,7 @@ from branespace.data_layer.sqlite.governance.connections.store import SQLiteConn
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -111,11 +112,11 @@ class SQLiteAuthorizationRegistrationSelectionStore:
             return (self._registrations.get_current(registration_slot_digest),
                     self.get_current(selection_slot_digest))
         with self._snapshot():
-            return read_graph_observation(
+            return read_provenance(
                 self, ("current_pair", registration_slot_digest, selection_slot_digest),
                 lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
-                participant=None, implementations=_GRAPH_READERS,
-                additional_readers=owners[4:],
+                implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
+                additional_readers=owners[4:], current_configuration=True,
             )
 
     def _read_current_pair(self, registration_slot_digest, selection_slot_digest):
@@ -579,15 +580,11 @@ class SQLiteAuthorizationRegistrationSelectionStore:
 
     @contextmanager
     def _snapshot(self):
-        owns = not self._connection.in_transaction
-        with self._boundary():
-            try:
-                if owns:
-                    self._connection.execute("BEGIN")
-                yield
-            finally:
-                if owns and self._connection.in_transaction:
-                    self._connection.execute("ROLLBACK")
+        with self._boundary(), (
+            nullcontext() if self._connection.in_transaction else
+            sqlite_read_snapshot(self._connection, transactions=self._transactions)
+        ):
+            yield
 
     @contextmanager
     def _mutation(self, scope):

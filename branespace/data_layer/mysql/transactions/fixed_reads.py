@@ -40,6 +40,37 @@ def _profile_observation(connection):
     return head, context
 
 
+def _physical_profile(transactions):
+    from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+    owner = transactions._structural_profile_owner
+    if type(owner) is MySQLRuntimeConnections and owner._revision is not None:
+        return owner.clock_profile(transactions._connection)
+    return None
+
+
+def _native_profile_observation(connection, *, completed=False):
+    """Fresh context, plus the post-rollback revision needed without read locks."""
+    records = rows(connection, "SELECT " +
+        ("revision,complete," if completed else "") +
+        "DATABASE() AS profile_database,CURRENT_USER() AS profile_principal,"
+        "CURRENT_ROLE() AS profile_roles" +
+        (" FROM core_schema_current WHERE singleton=1 LIMIT 2" if completed else ""))
+    if len(records) != 1:
+        raise TransactionScopeError("Fixed MySQL native profile is ambiguous.")
+    record = records[0]
+    context = tuple(record[name] for name in (
+        "profile_database", "profile_principal", "profile_roles",
+    ))
+    if any(type(value) is not str or not value for value in context):
+        raise TransactionScopeError("Fixed MySQL profile has no native context.")
+    revision = record.get("revision") if completed else None
+    if completed and (type(revision) is not int or not 1 <= revision < 2**63 - 1
+            or type(record["complete"]) is not int or record["complete"] != 1):
+        raise TransactionScopeError("Fixed MySQL schema revision is unavailable.")
+    return revision, context
+
+
 def acquire_currentness_probe(session, components):
     with currentness_snapshot(session, components) as (observation, clock, _):
         return observation, clock
@@ -55,11 +86,21 @@ def read_boundary(session):
     """
     transactions, connection = session.transactions, session._connection
     try:
+        physical = _physical_profile(transactions)
         with _snapshot(transactions):
-            profile = _profile_observation(connection)
+            profile = (_profile_observation(connection) if physical is None
+                       else _native_profile_observation(connection))
+            if physical is not None and profile[1] != physical.context:
+                raise TransactionScopeError("Fixed MySQL native profile changed.")
             yield profile
-        if _profile_observation(connection) != profile:
-            raise TransactionScopeError("MySQL structural profile changed during fixed read.")
+        if physical is None:
+            if _profile_observation(connection) != profile:
+                raise TransactionScopeError("MySQL structural profile changed during fixed read.")
+        else:
+            revision, context = _native_profile_observation(connection, completed=True)
+            transactions._require_structure_revision(revision)
+            if context != profile[1]:
+                raise TransactionScopeError("MySQL native profile changed during fixed read.")
     except BaseException:
         transactions._structural_profile_candidate = None
         transactions._retire_observation()
@@ -85,7 +126,8 @@ def currentness_snapshot(session, components):
         return value
 
     with read_boundary(session) as (head, context):
-        eligible = retained_clock_profile(transactions, components, head, context)
+        eligible = (True if head is None
+                    else retained_clock_profile(transactions, components, head, context))
         observation, clock = _current_clock(session, components, eligible=eligible)
         yield observation, clock, witness
 

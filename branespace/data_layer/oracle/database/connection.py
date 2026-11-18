@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -439,6 +438,9 @@ class OracleConnectionOwner:
         self._structural_profile = None
         self._prepared_tables = None
         self._preparation = {}
+        self._physical_profiles = {}
+        self._lifecycle_profile = (expected_revision is not None and not destination.proxy_user
+                                   and destination.user != destination.namespace)
         self._owner._structural_profile_owner = self
 
     def require_selection(self, destination, revision, history):
@@ -459,8 +461,11 @@ class OracleConnectionOwner:
             _log_driver_code(error)
             raise ConversationStorageError("Oracle storage is unavailable.") from None
         try:
+            if self._lifecycle_profile:
+                self._audit_transport(connection)
             yield connection
         finally:
+            self._physical_profiles.pop(id(connection), None)
             if id(connection) in self._closed_natives:
                 self._closed_natives.remove(id(connection))
             else:
@@ -468,7 +473,59 @@ class OracleConnectionOwner:
 
     def _close_native(self, native):
         native.close()
+        self._physical_profiles.pop(id(native), None)
         self._closed_natives.add(id(native))
+
+    def _audit_transport(self, connection):
+        """Verify immutable runtime structure once for this physical connection."""
+        from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
+        from branespace.data_layer.oracle.database.locks import session_lock
+        from branespace.data_layer.oracle.runtime.provider_selection import (
+            require_current_session_admission,
+        )
+        from branespace.data_layer.transactions.schema_maintenance import _head
+
+        generation = self.changes.structure_generation
+        _prepare_connection(connection, self.destination, required_tables=_SUBSTRATE_TABLES)
+        with (session_lock(connection, self.destination.namespace, "initialization", shared=True),
+              session_lock(connection, self.destination.namespace, "managed:barrier", shared=True)):
+            head = _head(connection, "oracle")
+            eligible = False
+            if head["complete"] == 1:
+                require_current_session_admission(connection,
+                    expected_store_id=self._revision.identity.store_id,
+                    expected_revision=self._revision, expected_history=self._history)
+                eligible = change_tracking_eligible(connection)
+            schema_revision = head["revision"]
+        if generation != self.changes.structure_generation:
+            raise ConversationStorageError("Oracle structure changed while opening a transport.")
+        self._physical_profiles[id(connection)] = connection, generation, eligible, schema_revision
+
+    def _physical_profile(self, connection):
+        """Local custody only; ordinary data currentness comes from visit counters."""
+        if type(connection) is LeaseConnection:
+            connection._require_live()
+        native = connection._lease.connection if type(connection) is LeaseConnection else connection
+        profile = self._physical_profiles.get(id(native))
+        if (profile is None or profile[0] is not native
+                or profile[1] != self.changes.structure_generation):
+            return None
+        return profile[2]
+
+    def _require_structure_revision(self, connection, revision):
+        """A supported foreign maintenance commit retires this audited transport."""
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        if type(connection) is LeaseConnection:
+            connection._require_live()
+        native = connection._lease.connection if type(connection) is LeaseConnection else connection
+        profile = self._physical_profiles.get(id(native))
+        if (profile is None or profile[0] is not native
+                or profile[1] != self.changes.structure_generation or not profile[2] or profile[3] != revision):
+            if type(connection) is LeaseConnection:
+                connection._lease.discard()
+            self.changes.invalidate_structure()
+            raise TransactionScopeError("Oracle structural admission changed; reopen the physical connection.")
 
     @contextmanager
     def lease(self, *, readonly, confirmation=False, nonblocking=False):
@@ -580,21 +637,14 @@ class OracleConnectionOwner:
 
 
     def _prepare_owned(self, lease):
-        """Audit table presence at one exact selected structural generation."""
+        """Borrow current maintenance custody; structure was audited at physical open."""
         from branespace.data_layer.oracle.database.locks import _lock_id
-        from branespace.data_layer.oracle.runtime.provider_selection import (
-            require_current_session_admission,
-        )
-        from branespace.data_layer.transactions.schema_current import COLUMNS
 
         destination, connection = self.destination, lease.connection
-        # None is the exact initial, unenrolled-history expectation. Canonical
-        # admission still rejects an enrolled history, including on later uses.
-        # Requiring an external history pin here excluded ordinary fresh homes
-        # from the same protected preparation used by enrolled homes.
-        if (self._revision is None or destination.proxy_user
-                or destination.user == destination.namespace):
+        if not self._lifecycle_profile:
             return None
+        if self._physical_profile(connection) is None:
+            raise ConversationStorageError("Oracle physical structure profile is unavailable.")
         if connection.transaction_in_progress:
             raise ConversationStorageError("Oracle preparation requires an idle native connection.")
         connection.call_timeout = 5000
@@ -605,11 +655,6 @@ class OracleConnectionOwner:
         try:
             with connection.cursor() as cursor:
                 status = {name: cursor.var(int) for name in ("init_status", "managed_status")}
-                numeric = {"singleton", "format_version", "revision", "complete", "migration_count"}
-                head = {name: cursor.var(int if name in numeric else str, size=4096) for name in COLUMNS}
-                context = {name: cursor.var(str, size=4096)
-                           for name in ("principal", "selected_schema", "current_user", "proxy")}
-                roles = cursor.var(oracledb.DB_TYPE_CLOB)
                 sql = (
                     "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP=BINARY NLS_SORT=BINARY "
                     "NLS_NUMERIC_CHARACTERS=''.,'' CURRENT_SCHEMA=\"" + destination.namespace + "\"'; "
@@ -617,51 +662,17 @@ class OracleConnectionOwner:
                     "timeout=>0,release_on_commit=>FALSE); "
                     "IF :init_status=0 THEN :managed_status:=SYS.DBMS_LOCK.REQUEST(id=>:managed_key,"
                     "lockmode=>4,timeout=>0,release_on_commit=>FALSE); "
-                    "ELSE :managed_status:=-1; END IF; "
-                    "IF :init_status=0 AND :managed_status=0 THEN "
-                    "SELECT SYS_CONTEXT('USERENV','SESSION_USER'),SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),"
-                    "SYS_CONTEXT('USERENV','CURRENT_USER'),SYS_CONTEXT('USERENV','PROXY_USER'),"
-                    "(SELECT JSON_ARRAYAGG(role ORDER BY role RETURNING CLOB) FROM session_roles) "
-                    "INTO :principal,:selected_schema,:current_user,:proxy,:roles FROM dual; "
-                    "SELECT " + ','.join(COLUMNS) + " INTO " + ','.join(':' + name for name in COLUMNS)
-                    + ' FROM "' + destination.namespace + '".core_schema_current; END IF; END;'
+                    "ELSE :managed_status:=-1; END IF; END;"
                 )
                 try:
-                    cursor.execute(sql, status | head | context | {
-                        "roles": roles, "init_key": keys[0], "managed_key": keys[1],
-                    })
+                    cursor.execute(sql, status | {"init_key": keys[0], "managed_key": keys[1]})
                 finally:
                     held = tuple(key for name, key in zip(status, keys, strict=True)
                                  if status[name].getvalue() == 0)
                 if held != keys:
                     raise ConversationStorageError("Oracle preparation exclusion is unavailable.")
-                observed_head = tuple((name, head[name].getvalue()) for name in COLUMNS)
-                role_value = roles.getvalue()
-                enabled_roles = json.loads(role_value.read()) if role_value is not None else []
-                observed_context = tuple(value.getvalue() for value in context.values())
-            if (observed_context != (destination.user, destination.namespace, destination.user, None)
-                    or type(enabled_roles) is not list
-                    or any(type(role) is not str or not role for role in enabled_roles)
-                    or enabled_roles != sorted(set(enabled_roles))):
-                raise ConversationStorageError("Oracle preparation identity is unavailable.")
-            cache_key = (self._revision, self._history, observed_context, tuple(enabled_roles), observed_head)
-            if cache_key != self._prepared_tables:
-                present = {record["table_name"] for record in rows(
-                    connection, "SELECT table_name FROM all_tables WHERE owner=:owner",
-                    {"owner": destination.namespace},
-                )}
-                if not present >= _SUBSTRATE_TABLES:
-                    raise ConversationStorageError("Selected Oracle substrate is incomplete.")
-                # A new cache key must pass the complete existing canonical decoder,
-                # including every schema-head field, terminal migration and history.
-                # Session custody survives the validator's read rollback. Ordinary
-                # consumers retain their own current admission and authority checks.
-                require_current_session_admission(
-                    connection, expected_store_id=self._revision.identity.store_id,
-                    expected_revision=self._revision, expected_history=self._history,
-                )
             state = dict(lease=lease, native=connection, thread=get_ident(), keys=keys,
-                         active=True, joined=set(), cache_key=cache_key)
+                         active=True, joined=set(), cache_key=(self._revision, self._history))
             self._preparation[lease] = state
             return state
         except BaseException:

@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from contextlib import contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -137,17 +137,16 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
         )
 
     def assert_grant_phase_reads(self, request, *, provider):
-        from dataclasses import asdict, replace
-
         from branespace.data_layer.transactions import admission_rows, fact_readers
-        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 
-        # Retained grant and identity readers need an admitted shared owner;
-        # standalone providers keep their original fresh scalar reads.
         storage = RunStorage(provider, self.history)
         self.addCleanup(storage.close)
-        for factory in (storage.read, storage.write):
+        for readonly, factory in ((True, storage.read), (False, storage.write)):
+            # Snapshots and SQLite BEGIN IMMEDIATE permit reuse. These other
+            # ordinary native writers lack a closed program/global exclusion.
+            reusable = readonly or self.dialect == "sqlite"
             with factory("fixture_grant_phase") as phase:
+                self.assertEqual(phase.scope is None, readonly)
                 store = phase.session.scoped_permissions
                 self.assertIsNotNone(getattr(store, "_retained_fact_binding", None))
                 with (
@@ -155,6 +154,8 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                                  wraps=admission_rows._acquire_current_grant_set) as batch,
                     patch.object(fact_readers, "_acquire_retained_grant",
                                  wraps=fact_readers._acquire_retained_grant) as scalar,
+                    patch.object(fact_readers, "_acquire_retained_identity",
+                                 wraps=fact_readers._acquire_retained_identity) as identities,
                 ):
                     expected = store.get_current_set_with_event_revisions(grants=request.grants)
                     first = store.get_current_with_event_revision(**asdict(request.grants[0]))
@@ -164,13 +165,11 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                     native.require_unchanged(native.scope, checkpoint)
                     self.assertEqual(store.get_current_set_with_event_revisions(grants=request.grants), expected)
                     self.assertEqual(store.get_current_with_event_revision(**asdict(request.grants[0])), first)
-                    with patch.object(fact_readers, "_acquire_retained_identity",
-                                      side_effect=AssertionError("repeated same-phase identity")):
-                        self.assertEqual(phase.session.local_identity.read(), identity)
+                    self.assertEqual(phase.session.local_identity.read(), identity)
+                    self.assertEqual(identities.call_count, 1 if reusable else 2)
                     self.assertEqual(expected, (first,))
-                    self.assertEqual(batch.call_count, 1)
-                    compose = native.scope is None or fixed_writer_reads_excluded(phase.session)
-                    self.assertEqual(scalar.call_count, 0 if compose else 1)
+                    self.assertEqual(batch.call_count, 1 if reusable else 2)
+                    self.assertEqual(scalar.call_count, 0 if reusable else 2)
                     absent = tuple(replace(request.grants[0], capability_name=f"fixture.phase.absent.{i}")
                                    for i in range(2))
                     meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
@@ -184,10 +183,11 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
                     self.assertTrue(meter.report()["valid"])
                     if self.dialect == "sqlite":
                         self.assertEqual(meter.report()["windows"]["overlapping_grants"]["product"]["execute"], 2)
-                    self.assertEqual(batch.call_count, 3 if compose else 4)
-                    if compose:
-                        self.assertEqual(tuple(call.args[1] for call in batch.call_args_list),
-                                         (request.grants, (absent[0],), (absent[1],)))
+                    self.assertEqual(batch.call_count, 3 if reusable else 5)
+                    expected_calls = ((request.grants, (absent[0],), (absent[1],)) if reusable else (
+                        request.grants, request.grants, (request.grants[0], absent[0]),
+                        absent, (absent[1], request.grants[0], absent[0])))
+                    self.assertEqual(tuple(call.args[1] for call in batch.call_args_list), expected_calls)
 
     def current_boundary(self, scope, selected, *, phase):
         return self.outer.read_current_boundary(scope, selected, phase=phase)
@@ -732,14 +732,19 @@ class InvocationRowsContract:
                 ), patch.object(session, "observe_core_writer_reads",
                                 side_effect=AssertionError("unnecessary reuse clock")):
                     native_phase = session.transactions._storage_phase
+                    # SQLite stamps are local; network witness assertions remain unchanged.
+                    native_method = "checkpoint" if self.dialect == "sqlite" else "_observe"
+                    if native_phase is not None and self.dialect == "sqlite":
+                        self.assertIsNotNone(session.transactions._phase_guard)
+                        self.assertTrue(session.transactions._phase_guard_active)
                     with (nullcontext() if native_phase is None else patch.object(
-                        native_phase, "_observe", wraps=native_phase._observe,
+                        native_phase, native_method, wraps=getattr(native_phase, native_method),
                     )) as native:
                         facts = session.read_function_tool_invocation_currentness(
                             request, scope=phase.scope
                         )
                         if native is not None:
-                            self.assertEqual(native.call_count, 2)
+                            native.assert_not_called()
                     self.assertEqual((facts.job, facts.run, facts.delegation, facts.turn), expected)
                     self.assertEqual(facts.private_turn, facts.turn.turn)
                     self.assertIsNot(facts.private_turn, facts.turn.turn)
@@ -758,7 +763,7 @@ class InvocationRowsContract:
                         with (
                             patch.object(session, "read_function_tool_invocation_currentness", capture),
                             (nullcontext() if native_phase is None else patch.object(
-                                native_phase, "_observe", wraps=native_phase._observe,
+                                native_phase, native_method, wraps=getattr(native_phase, native_method),
                             )) as boundary_native,
                         ):
                             first = self.outer._rows(phase=phase, row_read=rows)
@@ -766,9 +771,9 @@ class InvocationRowsContract:
                             object.__setattr__(observed[0].job, "payload", {"fixture": "discard"})
                             second = self.outer._rows(phase=phase, row_read=rows)
                             if boundary_native is not None:
-                                # The first acquisition has two native checks;
+                                # The first acquisition checks the supplied callback boundary;
                                 # reuse checks the original checkpoint once.
-                                self.assertEqual(boundary_native.call_count, 3)
+                                self.assertEqual(boundary_native.call_count, 2)
                             isolated = rows.read()
                             self.assertEqual(isolated.job.payload, payload)
                             object.__setattr__(isolated.job, "payload", {"fixture": "consumer edit"})

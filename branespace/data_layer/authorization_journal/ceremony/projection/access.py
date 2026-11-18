@@ -167,6 +167,7 @@ def current_records(projection, authorization_id, operation_id, **selectors):
     proofs; they retain their own exact read and mutation protocol.
     """
     from branespace.data_layer.authorization_journal.ceremony.acquisition import current
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
     from branespace.data_layer.transactions.phase import StorageObservationPhase
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -190,7 +191,10 @@ def current_records(projection, authorization_id, operation_id, **selectors):
             or phase.session._connection is not journal._db):
         raise TransactionScopeError("Ceremony rows belong to another storage owner.")
     phase.require_scope(phase.scope)
-    return phase._read_records.read(("ceremony_current_rows", projection._dialect,
+    records = phase_record_observations(phase)
+    if records is None:
+        return read()
+    return records.read(("ceremony_current_rows", projection._dialect,
         projection._event, authorization_id, operation_id, tuple(sorted(selectors.items()))), read)
 
 

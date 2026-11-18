@@ -104,7 +104,17 @@ class RuntimeAuthorityFacts:
 class AuthorityScopedPermissions(
     ScopedPermissionGrantStore, ScopedPermissionGrantCurrentReader, ScopedPermissionGrantSetReader, Protocol
 ):
-    pass
+    def get_projection_set(
+        self, *, grants: tuple[ScopedPermissionGrant, ...]
+    ) -> tuple[ScopedPermissionGrantRecord | None, ...]:
+        """Optional fresh set equivalent to scalar ``get`` in the caller's snapshot.
+
+        Preserve selectors' order and duplicates, projection decoding and native
+        coordinate checks. This deliberately adds no canonical-event comparison:
+        consumption compares these rows with its separately captured authority.
+        Missing rows remain None; malformed projections retain scalar refusal.
+        """
+        ...
 
 
 class AuthorityConnections(ConnectionStore, ConnectionCurrentReader, Protocol):

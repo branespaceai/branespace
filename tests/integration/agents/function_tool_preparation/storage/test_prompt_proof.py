@@ -343,11 +343,72 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.assertEqual(len(clocks), 2)
 
     def test_read_phase_clock_reuse_still_requires_current_native_eligibility(self):
-        with (self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _),
-              patch("branespace.data_layer.transactions.fact_readers._clock_witness",
-                    side_effect=((True, None), (False, None)))):
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
             self.assertIsNotNone(session.observe_prompt_reads(dependency="catalog"))
+            # Supported own maintenance invalidates the physical profile before
+            # it changes structure. No old per-visit counter may outlive that cut.
+            self.provider.local_changes.invalidate_structure()
             self.assertIsNone(session.observe_prompt_reads(dependency="catalog"))
+
+    def test_rolled_back_acquisition_callback_cannot_publish(self):
+        self.read()
+        with (self.assertRaises(TransactionScopeError), self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, __)):
+            def mutate():
+                session._connection.execute("SAVEPOINT callback_mutation")
+                session._connection.execute("UPDATE connections SET display_name='0'")
+                session._connection.execute("ROLLBACK TO callback_mutation")
+                session._connection.execute("RELEASE callback_mutation")
+                return "obsolete"
+            self.observed.read_in_session(session, "callback", mutate, dependency="catalog")
+            self.fail("A rolled-back raw callback mutation escaped its native bracket.")
+        self.assertNotIn("callback", self.observed._prompt_answers)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
+    def test_retention_callback_mutation_cannot_publish(self):
+        self.read()
+        with (self.assertRaises(TransactionScopeError), self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, __)):
+            def retain(_result):
+                session._connection.execute("UPDATE connections SET display_name='0'")
+                return True
+            self.observed.read_in_session(session, "callback", lambda: "obsolete",
+                                          dependency="catalog", retain=retain)
+            self.fail("A raw retention callback mutation escaped its native bracket.")
+        self.assertNotIn("callback", self.observed._prompt_answers)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
+    def test_mutating_acquisition_is_refused_before_retention_callback(self):
+        from unittest.mock import Mock
+
+        self.read()
+        retain = Mock(return_value=True)
+        with (self.assertRaises(TransactionScopeError), self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, __)):
+            def mutate():
+                session._connection.execute("UPDATE connections SET display_name='0'")
+                return "obsolete"
+            self.observed.read_in_session(session, "callback", mutate,
+                                          dependency="catalog", retain=retain)
+            self.fail("An unchecked acquisition reached its retention callback.")
+        retain.assert_not_called()
+        self.assertNotIn("callback", self.observed._prompt_answers)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
+    def test_acquisition_callback_cannot_replace_its_transaction_owner(self):
+        self.read()
+        with (self.assertRaises(TransactionScopeError), self.provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, __)):
+            transactions = session.transactions
+            def mutate():
+                session.transactions = object()
+                return "obsolete"
+            try:
+                self.observed.read_in_session(session, "callback", mutate, dependency="catalog")
+                self.fail("A callback replaced its captured transaction owner.")
+            finally:
+                session.transactions = transactions
+        self.assertNotIn("callback", self.observed._prompt_answers)
 
 
 class SQLiteMemoryPromptDomainTests(unittest.TestCase):
@@ -505,6 +566,17 @@ class SQLiteFixedPromptLoanTests(unittest.TestCase):
     setUp = SQLitePromptDomainTests.setUp
     read = SQLitePromptDomainTests.read
 
+    def fresh_read(self, session):
+        from branespace.data_layer.transactions.canonical_commands import read_phase_authority
+
+        result = {}
+        for domain in self.sql_reads:
+            def acquire(domain=domain):
+                self.sql_reads[domain] += 1
+                return int(session._connection.execute("SELECT display_name FROM connections").fetchone()[0])
+            result[domain] = read_phase_authority(session.transactions, session._connection, domain, acquire)
+        return result
+
     def fixed(self, *, absent_proof=False):
         from contextlib import contextmanager, nullcontext
 
@@ -561,12 +633,12 @@ class SQLiteFixedPromptLoanTests(unittest.TestCase):
         with self.fixed() as (session, _, loan):
             self.program_current = False
             self.assertIsNone(loan.proof("authorization"))
-            self.read(session)
+            self.fresh_read(session)
             self.program_current = True
             with prompt_domain_command(session.transactions, preserved=()):
                 session._connection.execute("UPDATE connections SET display_name='0'")
             self.assertIsNone(loan.proof("authorization"))
-            self.assertEqual(self.read(session), {"catalog": 0, "authorization": 0})
+            self.assertEqual(self.fresh_read(session), {"catalog": 0, "authorization": 0})
         self.assertEqual(self.sql_reads, {"catalog": 3, "authorization": 3})
 
     def test_program_drift_retires_other_prompt_keys_at_commit(self):
@@ -623,8 +695,19 @@ class SQLiteFixedPromptLoanTests(unittest.TestCase):
                 self.assertIsNone(loan.proof("authorization"))
             finally:
                 loan.phase._exit_owner = None
-            self.assertEqual(self.read(session), {"catalog": 1, "authorization": 1})
+            self.assertEqual(self.fresh_read(session), {"catalog": 1, "authorization": 1})
         self.assertIsNone(loan.proof("authorization"))
+
+    def test_closed_command_does_not_run_a_host_callback_when_loan_is_unavailable(self):
+        from unittest.mock import Mock
+
+        self.read()
+        with self.fixed() as (session, _, __):
+            self.program_current = False
+            callback = Mock(return_value="not called")
+            with self.assertRaises(TransactionScopeError):
+                self.observed.read_in_session(session, "callback", callback, dependency="catalog")
+            callback.assert_not_called()
 
     def test_independent_writer_is_excluded_then_next_phase_reads_its_change(self):
         self.read()

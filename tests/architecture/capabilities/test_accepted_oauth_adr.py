@@ -23,7 +23,11 @@ class AcceptedOAuthAdrTests(unittest.TestCase):
             "projection-only mutations/deletions and other processes",
             "cannot replace rollback-sensitive native mutation",
             "Changed evidence cannot rebase an operation's sealed authority",
-            "Supported schema, privilege, trigger and dynamic-layout changes",
+            "Schema, trigger, privilege and dynamic-layout structure is audited at startup, "
+            "physical connection open and owned maintenance",
+            "Supported structural changes use maintenance custody",
+            "schema-current revision detects another Core's maintenance",
+            "before and after callbacks outside the adapter",
             "an old MVCC snapshot is insufficient",
             "unaffected promoted/Core availability",
             "admitted database-only plugin callbacks retain witnesses",

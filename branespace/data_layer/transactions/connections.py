@@ -65,6 +65,7 @@ class LocalStorageChanges:
         self._versions, self._writers, self._listeners = {}, set(), set()
         self._reconciliation_listeners = set()
         self._reconciled_clock = None
+        self._structure_generation = 0
         self._prompt_clock = None
         self._prompt_epochs = dict.fromkeys(PROMPT_DEPENDENCIES, 0)
         self._prompt_seen = dict.fromkeys(PROMPT_DEPENDENCIES)
@@ -222,6 +223,17 @@ class LocalStorageChanges:
             return self._sequence
 
     @property
+    def structure_generation(self):
+        """Process-local physical-profile retirement, never database change proof."""
+        with self._lock:
+            return self._structure_generation
+
+    def invalidate_structure(self):
+        """Own maintenance retires audited transports before and after its work."""
+        with self._lock:
+            self._structure_generation += 1
+
+    @property
     def prompt_generation(self):
         """Local invalidation only, including begin/rollback; not database proof."""
         with self._lock:
@@ -278,10 +290,12 @@ def fence_local_storage_mutation(identity):
     every observation on exit, including failure and uncertain completion.
     """
     changes = local_storage_changes(identity)
+    changes.invalidate_structure()
     token = changes.begin()
     try:
         yield
     finally:
+        changes.invalidate_structure()
         changes.settle(token, outcome="unknown")
 
 
@@ -437,6 +451,7 @@ class _Transport:
     connection: object = None
     state: str = "opening"
     observation_exposed: bool = False
+    structure_generation: int = 0
 
 
 class ConnectionLease:
@@ -668,20 +683,23 @@ class ConnectionOwner:
     def _checkout(self, profile, binding):
         with self._condition:
             self._require_open()
+            structure_generation = self.changes.structure_generation
             for transport in self._transports:
                 if (
                     transport.state == "idle"
                     and transport.profile == profile
                     and transport.binding == binding
+                    and transport.structure_generation == structure_generation
                 ):
                     transport.state = "leased"
                     return transport
             idle = [item for item in self._transports if item.state == "idle"]
-            stale = next((item for item in idle if item.binding != binding), None)
+            stale = next((item for item in idle if item.binding != binding
+                          or item.structure_generation != structure_generation), None)
             retiring = stale or (
                 idle[0] if len(self._transports) == self._physical_capacity and idle else None
             )
-            transport = _Transport(profile, binding)
+            transport = _Transport(profile, binding, structure_generation=structure_generation)
             if retiring is not None:
                 retiring.state = "closing"
             elif len(self._transports) >= self._physical_capacity:
@@ -709,13 +727,13 @@ class ConnectionOwner:
             raise
         with self._condition:
             transport.state = "leased"
-            closing = self._closing
+            closing = self._closing or structure_generation != self.changes.structure_generation
             if closing:
                 transport.state = "closing"
         if closing:
             self._close_transport(transport)
             raise CoreStorageUnavailable(
-                "Selected storage closed while a physical resource opened."
+                "Selected storage closed or changed structure while a physical resource opened."
             )
         return transport
 
@@ -729,6 +747,7 @@ class ConnectionOwner:
                 return
             reusable = (
                 lease._reusable and not lease._discard and not body_failed and not self._closing
+                and lease._transport.structure_generation == self.changes.structure_generation
             )
             transport = lease._transport
             if reusable:

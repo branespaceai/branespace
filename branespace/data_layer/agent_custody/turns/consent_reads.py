@@ -156,7 +156,9 @@ class ConsentReadAdapter:
         if phase is not None and phase.session is not session:
             raise TransactionScopeError("Turn facts require their exact observation phase.")
         session.require_participants(scope)
-        checkpoint, thread = transactions.phase_checkpoint(scope), get_ident()
+        checkpoint = (phase.read_checkpoint(scope) if phase is not None
+                      else transactions.phase_checkpoint(scope))
+        thread = get_ident()
         result = self._acquire(session, store, turn_id, history)
         session.require_participants(scope)
         if (get_ident() != thread or session.transactions is not transactions
@@ -164,7 +166,10 @@ class ConsentReadAdapter:
                 or transactions._storage_phase is not phase or session._expected_history is not history
                 or session._expected_revision is not revision or not self.eligible(session, store)):
             raise TransactionScopeError("Turn facts changed their selected owner.")
-        transactions.require_phase_unchanged(scope, checkpoint)
+        if phase is None:
+            transactions.require_phase_unchanged(scope, checkpoint)
+        else:
+            phase.require_read_unchanged(scope, checkpoint)
         return detached(result)
 
     def _acquire(self, session, store, turn_id, history):

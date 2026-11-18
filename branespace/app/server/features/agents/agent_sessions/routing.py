@@ -7,7 +7,11 @@ from dataclasses import asdict
 from threading import Event, RLock, Thread
 from uuid import UUID, uuid4, uuid5
 
-from branespace.app.runtime.agent_worker.diagnostics import capture_host_failure
+from branespace.app.runtime.agent_worker.diagnostic_capture import failure_diagnostic_extra
+from branespace.app.runtime.agent_worker.diagnostics import (
+    capture_host_exception_families,
+    capture_host_failure,
+)
 from branespace.app.services.agents.routing.catalog_readiness import (
     RoutingCatalogPreflightFailed,
     refresh_routed_catalogs,
@@ -572,6 +576,11 @@ class AppRoutingSessionEndpoint:
                     record.state,
                     sites,
                     database_errors,
+                    extra=failure_diagnostic_extra(
+                        "routing", attempt_id=record.attempt_id, stage=record.state,
+                        host_sites=sites, database_errors=database_errors,
+                        exception_families=capture_host_exception_families(error),
+                    ),
                 )
             current = self._read(record.attempt_id)
             if current is not None and current.state in ROUTING_ACTIVE_STATES:

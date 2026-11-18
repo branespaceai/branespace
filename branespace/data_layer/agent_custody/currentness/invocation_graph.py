@@ -151,6 +151,17 @@ class InvocationGraphAdapter:
             return NotImplemented
         return graph, private[0], private[1]
 
+    def fixed_readers(self, session):
+        """Recognize the fixed native program before borrowing a visit check."""
+        return all(getattr(getattr(self, name), "__func__", None) is method
+                   for name, method in _GRAPH_METHODS) and native_readers_match((
+            session.function_tool_turns, session.turns, session.local_identity,
+            session.sequential_challenges, session.personal_turns, session.history,
+            session.ownership,
+        ), self.readers, session._connection) and all(
+            getattr(module, name) is function for module, name, function in self.functions
+        )
+
     def acquire(self, session, request, *, scope, parents_request=None):
         from branespace.data_layer.transactions.phase import owned_storage_phase
 
@@ -177,14 +188,7 @@ class InvocationGraphAdapter:
             session.ownership,
         )
         history = session._expected_history
-        if (
-            history is None
-            or history.transition_event_id is not None
-            or not native_readers_match(owners, self.readers, session._connection)
-            or any(
-                getattr(module, name) is not function for module, name, function in self.functions
-            )
-        ):
+        if history is None or history.transition_event_id is not None or not self.fixed_readers(session):
             return NotImplemented
         personal, function = session.personal_turns, session.function_tool_turns
         for participant in owners:
@@ -399,3 +403,7 @@ class InvocationGraphAdapter:
             tuple(row["iv_private_turn_id"] for row in rows("iv_private_candidate")),
             parents[3], parents[4],
         )
+
+
+_GRAPH_METHODS = tuple((name, method) for name, method in vars(InvocationGraphAdapter).items()
+                       if type(method) is FunctionType)

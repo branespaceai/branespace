@@ -539,15 +539,23 @@ class SQLServerConnectionOwnershipTests(SQLServerRestoreFixture):
             with self.assertRaises(TransactionScopeError):
                 old_cursor_factory()
 
-        # An explicit raw cursor can set state outside the fixed adapter profile.
-        # That lease is discarded; no general undocumented reset is assumed.
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        # Raw exposure retires the transport but cannot certify the logical read.
+        # Physical close is confirmed separately; no general reset is assumed.
+        with (
+            self.assertRaisesRegex(TransactionScopeError,
+                r"^SQL Server storage cleanup is unconfirmed\.$"),
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             escaped = session._connection.native_for_validation()
             cursor = session._connection.cursor()
             cursor.execute(
                 "EXEC sys.sp_set_session_context @key=N'fixture_pool_state',@value=N'private'"
             )
             cursor.close()
+        self.assertIs(session._fact_cleanup_receipt.confirmed, False)
+        self.assertIs(escaped._physical_cleanup_receipt.confirmed, True)
+        self.assertEqual(connections.state().active, 0)
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNot(session._connection.native_for_validation(), escaped)
             self.assertEqual(
@@ -561,11 +569,18 @@ class SQLServerConnectionOwnershipTests(SQLServerRestoreFixture):
             with self.assertRaises(TransactionScopeError):
                 cursor.execute("SELECT 1")
 
-        # A swallowed transaction-identity failure still poisons the transport.
-        with provider.session(readonly=True) as session:
+        # Catching the inner identity failure cannot certify the logical read.
+        with (
+            self.assertRaisesRegex(TransactionScopeError,
+                r"^SQL Server storage cleanup is unconfirmed\.$"),
+            provider.session(readonly=True) as session,
+        ):
             retired = session._connection.native_for_validation()
             with self.assertRaises(TransactionScopeError), session.read_snapshot():
                 execute(session._connection, "COMMIT TRANSACTION")
+        self.assertIs(session._fact_cleanup_receipt.confirmed, False)
+        self.assertIs(retired._physical_cleanup_receipt.confirmed, True)
+        self.assertEqual(connections.state().active, 0)
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNot(session._connection.native_for_validation(), retired)
             self.assertEqual(session.history.current().identity, self.identity)

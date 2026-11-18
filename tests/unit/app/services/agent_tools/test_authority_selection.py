@@ -163,6 +163,57 @@ class ScopedGrantSetCompositionTests(unittest.TestCase):
             with self.subTest(result=type(invalid).__name__), self.assertRaises(ScopedPermissionGrantReadError):
                 read_current_grant_set(provider, self.grants)
 
+    def test_overlapping_authorities_share_one_read_and_preserve_caller_order(self):
+        from branespace.app.services.agents.runs.core.authority_commands import (
+            read_current_scoped_grants,
+        )
+
+        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        requested = (*self.grants, self.grants[0])
+        self.assertEqual(read_current_scoped_grants(provider, requested), (*self.records, self.records[0]))
+        provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
+        provider.get_current_set_with_event_revisions.return_value = ((None, None), self.values[1])
+        self.assertEqual(read_current_scoped_grants(provider, requested), (None, self.records[1], None))
+        self.assertEqual(provider.get_current_set_with_event_revisions.call_count, 2)
+
+    def test_routing_set_keeps_scope_comparison_and_fresh_authority_reads(self):
+        from branespace.app.services.agents.routing_profiles.authority import routing_grant_states
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileUnavailable
+
+        requests = tuple(("routing", SimpleNamespace(grant=grant, authority_scope=record.authority_scope),
+                          "fixture.model", "local_process")
+                         for grant, record in zip(self.grants, self.records, strict=True))
+        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        self.assertEqual(routing_grant_states(provider, requests), self.values)
+        provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
+        requests[0][1].authority_scope = {"provider_id": "another.model"}
+        with self.assertRaises(RoutingProfileUnavailable):
+            routing_grant_states(provider, requests)
+        self.assertEqual(provider.get_current_set_with_event_revisions.call_count, 2)
+
+    def test_consumption_grant_set_keeps_revocation_and_invalidation_code(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.runs.sequential.preparation.session import (
+            challenge_initialization as consumption,
+        )
+
+        provider = SimpleNamespace(get_projection_set=Mock(return_value=self.records))
+        self.assertEqual(consumption._read_consumption_grants(provider, self.grants), self.records)
+        provider.get_projection_set.assert_called_once_with(grants=self.grants)
+        code = consumption.SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+        expectation = consumption._SequentialConsumptionGrantExpectation(
+            grant=self.grants[0], authority_scope=self.records[0].authority_scope, invalidation_code=code,
+        )
+        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
+                          revoked_at="2026-01-01T00:01:00.000Z")
+        provider.get_projection_set.return_value = (revoked, self.records[1])
+        current = consumption._read_consumption_grants(provider, self.grants)
+        with self.assertRaises(consumption._SequentialConsumptionAuthorityDrift) as failure:
+            consumption._capture_grant_snapshot(record=current[0], expectation=expectation)
+        self.assertEqual(failure.exception.invalidation_code, code)
+        self.assertEqual(provider.get_projection_set.call_count, 2)
+
     def test_substituted_policy_checker_is_called_at_the_original_points(self):
         from branespace.app.services.agents.tools.authority.grants import require_grant_set
 

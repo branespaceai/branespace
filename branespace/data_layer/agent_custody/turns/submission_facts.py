@@ -155,10 +155,11 @@ def prepare_personal_submission(session, request, *, scope, adapter):
         request.__post_init__()
         request = detached(request)
         request.__post_init__()
-        phase.require_unchanged(scope, phase._initial)
         if (not adapter.matches(session) or request.history != phase.observation.history
                 or request.history.transition_event_id is not None):
+            phase.require_unchanged(scope, phase._initial)
             return NotImplemented
+        phase.require_read_unchanged(scope, phase._initial)
         # Even expired target receipts keep the original reserve/replay path.
         # No DELETE, reservation or other write has occurred at this point.
         if session.idempotency.get(scope=request.receipt_scope,
@@ -171,6 +172,8 @@ def prepare_personal_submission(session, request, *, scope, adapter):
             session.turns.active_for_conversation(request.conversation_id),
             session.agent_profile_presets.get(request.selection.preset_id))
         session.require_participants(scope)
-        phase.require_unchanged(scope, phase._initial)
+        if not adapter.matches(session):
+            raise TransactionScopeError("Personal submission changed its fixed native readers.")
+        phase.require_read_unchanged(scope, phase._initial)
         phase._personal_submission_facts = detached(facts)
         return facts

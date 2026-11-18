@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -147,6 +149,44 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         self.assert_readers_closed(connections)
         self.f.check_use()
 
+    def test_real_catalog_callbacks_borrow_provenance_but_keep_fresh_authority(self):
+        from branespace.app.services.governance.authorizations.lifecycle import readiness
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
+
+        dispatch = readiness._resolve_catalog_dispatch_snapshot.__code__
+        canonical = reuse.read_prompt_current.__code__
+        callbacks, acquisitions, owners = [], [], []
+
+        def observe(frame, event, _result):
+            context = self.f.catalog._live
+            if context is None or not context._open:
+                return
+            if frame.f_code is dispatch and event == "call":
+                owner = context._observations
+                callbacks.append(getattr(frame.f_locals["storage"], "_prompt_observations", None) is owner)
+                if not owners or owners[-1] is not owner:
+                    owners.append(owner)
+            elif frame.f_code is canonical and event == "return" and _result is not None:
+                acquisitions.append((context._observations, frame.f_locals["loaded"]))
+
+        prior = sys.getprofile()
+        try:
+            sys.setprofile(observe)
+            with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("proven")]})) as requests:
+                result = self.f.discover()
+        finally:
+            sys.setprofile(prior)
+
+        self.assertEqual(result.status, "observed", result)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(callbacks), 9)
+        self.assertTrue(all(callbacks))
+        self.assertEqual(len(owners), 1)
+        self.assertTrue(owners[0]._closed)
+        self.assertTrue(any(owner is owners[0] and not loaded for owner, loaded in acquisitions),
+                        "The composed callback never reused a proven canonical closure.")
+        self.f.check_use()
+
     def test_grant_revoked_after_last_materialization_is_denied_before_vault_access(self):
         original_guard = credentials.require_catalog_bearer_current
         original_prepare = self.authority._prepare_catalog_participants
@@ -247,3 +287,69 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         self.assertEqual(len(requests), 0)
         vault.assert_not_called()
         self.assert_readers_closed(connections)
+
+    def _change_between_proven_callbacks(self, *, foreign):
+        from branespace.app.services.governance.connections import disable_connection
+        from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
+
+        guard = credentials.require_catalog_bearer_current
+        native_code = reuse.read_prompt_current.__code__
+        observed, passed, rejected = [], [], []
+        provider = self.authority._provider
+
+        def trace(frame, event, _value):
+            if frame.f_code is native_code and event == "call":
+                observed.append(frame.f_locals["observations"])
+
+        def guarded(context):
+            try:
+                result = guard(context)
+            except Exception:
+                rejected.append(context)
+                raise
+            passed.append(context)
+            self.assertIn(context._observations, observed)
+            self.assertEqual(provider.connection_owner.state().active, 0)
+            generation = provider.local_changes.prompt_generation
+            if foreign:
+                script = """
+import sys
+from pathlib import Path
+from branespace.app.services.governance.connections import disable_connection
+from tests.support.substrate.home import sqlite_storage_provider
+home = Path(sys.argv[1])
+disable_connection(home=home, connection_id=sys.argv[2], command_origin="local.cli",
+                   storage_provider=sqlite_storage_provider(home))
+"""
+                subprocess.run([sys.executable, "-c", script, str(self.f.home),
+                                self.f.connection.connection_id], check=True, capture_output=True,
+                               text=True, timeout=20)
+                self.assertEqual(provider.local_changes.prompt_generation, generation)
+            else:
+                disable_connection(home=self.f.home, connection_id=self.f.connection.connection_id,
+                                   command_origin="local.cli", storage_provider=provider)
+                self.assertGreater(provider.local_changes.prompt_generation, generation)
+            return result
+
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(trace)
+            with (patch.object(credentials, "require_catalog_bearer_current", guarded),
+                  patch.object(self.f.vault, "read_secret",
+                               side_effect=AssertionError("Stale source reached vault")) as vault,
+                  fault_server(self.f.http, lambda body, _: reply(body, {"tools": []})) as requests):
+                result = self.f.discover()
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(len(passed), 1)
+        self.assertEqual(rejected, passed)
+        self.assertTrue(passed[0]._observations._closed)
+        self.assertNotEqual(result.status, "observed")
+        self.assertEqual(len(requests), 0)
+        vault.assert_not_called()
+
+    def test_proven_callback_rechecks_local_source_change_before_credential_release(self):
+        self._change_between_proven_callbacks(foreign=False)
+
+    def test_proven_callback_rechecks_foreign_source_change_before_credential_release(self):
+        self._change_between_proven_callbacks(foreign=True)

@@ -6,7 +6,7 @@ import math
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -787,32 +787,37 @@ class RemoteCatalogAuthority:
 
         if (_storage_session is None
                 and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, option_dispatch)):
-            with _catalog_read_session(self) as storage:
+            with (nullcontext() if _prompt_observations is None else _prompt_observations.decode_events(),
+                  _catalog_read_session(self) as storage):
                 return self._require_operation_current(requirement, maintenance=maintenance,
                     _storage_session=storage, _prompt_observations=_prompt_observations)
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
-        self._options._revalidate_selection(requirement.selection, requirement.generation,
-            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
-            _prompt_observations=_prompt_observations)
-        if (
-            self._options._require_saved_selection(
-                requirement.selection, _storage_session=_storage_session
+        # The whole callback shares this operation's proven canonical facts.
+        # OAuth readers still acquire their direct consent/binding guard fresh.
+        with (nullcontext() if _prompt_observations is None or _storage_session is None
+              else _prompt_observations.bind_session(_storage_session)):
+            self._options._revalidate_selection(requirement.selection, requirement.generation,
+                _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+                _prompt_observations=_prompt_observations)
+            if (
+                self._options._require_saved_selection(
+                    requirement.selection, _storage_session=_storage_session
+                )
+                != requirement.saved_selection
+            ):
+                raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+            authority, grant, _ = self._derive_authority(
+                requirement.selection,
+                requirement.generation,
+                admission=False,
+                maintenance=maintenance,
+                _storage_session=_storage_session,
+                _transaction_scope=_transaction_scope,
+                **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
             )
-            != requirement.saved_selection
-        ):
-            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-        authority, grant, _ = self._derive_authority(
-            requirement.selection,
-            requirement.generation,
-            admission=False,
-            maintenance=maintenance,
-            _storage_session=_storage_session,
-            _transaction_scope=_transaction_scope,
-            **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
-        )
-        if authority != requirement.authority or grant != requirement.grant:
-            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+            if authority != requirement.authority or grant != requirement.grant:
+                raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
     def _require(self, identity):
         self._expire()

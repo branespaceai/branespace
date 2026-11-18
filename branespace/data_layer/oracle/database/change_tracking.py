@@ -148,6 +148,13 @@ def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
 
 
 def change_tracking_eligible(connection):
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    if type(connection) is LeaseConnection:
+        owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
+        if type(owner) is OracleConnectionOwner and owner._lifecycle_profile:
+            return owner._physical_profile(connection) is True
     identity = row(
         connection,
         "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
@@ -215,6 +222,9 @@ def writer_clock_eligible(transactions):
         and connection._lease._owner is owner._owner
     )
     state = owner._preparation.get(connection._lease) if selected else None
+    if state is not None and getattr(owner, "_lifecycle_profile", False):
+        _require_writer_profile_owner(transactions, owner, state)
+        return owner._physical_profile(connection) is True
     if state is None:
         namespace = row(connection,
             "SELECT phase FROM managed_namespace_history ORDER BY revision DESC FETCH FIRST 1 ROWS ONLY")

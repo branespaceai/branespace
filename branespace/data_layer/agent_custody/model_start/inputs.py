@@ -57,7 +57,9 @@ class _ClaimReads:
         self.session, self.scope, self.adapter = session, scope, adapter
         self.transactions, self.phase = session.transactions, session.transactions._storage_phase
         self.closed, self.request, self.facts = False, None, None
-        self.checkpoint = self.transactions.phase_checkpoint(scope)
+        if type(self.phase) is not StorageObservationPhase:
+            raise TransactionScopeError("Model inputs require their original storage visit.")
+        self.checkpoint = self.phase.read_checkpoint(scope)
         self.require()
 
     def require(self):
@@ -69,7 +71,7 @@ class _ClaimReads:
         if not self.adapter.eligible(self.session):
             raise TransactionScopeError("Model input dispatch changed in its writer.")
         self.session.require_participants(self.scope)
-        self.transactions.require_phase_unchanged(self.scope, self.checkpoint)
+        self.phase.require_read_unchanged(self.scope, self.checkpoint)
 
     def bind(self, request):
         self.require()

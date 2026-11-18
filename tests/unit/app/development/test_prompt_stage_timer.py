@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from contextlib import contextmanager
 from datetime import datetime
 from threading import Thread
 from types import ModuleType, SimpleNamespace
@@ -10,6 +11,116 @@ from tests.support.agents.performance.timer import StageTimer, _duration
 
 
 class PromptStageTimerTests(unittest.TestCase):
+    def test_oracle_registry_includes_private_fixed_read_lifetime(self):
+        from inspect import unwrap
+
+        from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
+        from tests.support.agents.performance.instrumentation import _oracle_checks
+
+        timer = StageTimer()
+        _oracle_checks(timer)
+        code = unwrap(_snapshot).__code__
+        self.assertEqual(timer._watches[code].kind, "storage_visit")
+        self.assertEqual(timer._watches[code].label, "native_fixed_read_visit")
+        self.assertEqual(timer._storage_reason_codes[code], "entry")
+
+    def test_native_visits_span_generator_yield_and_separate_check_reasons(self):
+        now = [0]
+
+        class Cursor:
+            def execute(self, statement):
+                now[0] += 1_000_000
+                return self
+
+        def witness():
+            Cursor().execute("BEGIN private_native_check; END;")
+
+        def callback():
+            witness()
+
+        def write():
+            callback()
+
+        @contextmanager
+        def visit():
+            witness()
+            yield
+            witness()
+
+        timer = StageTimer(clock=lambda: now[0])
+        timer.watch(Cursor.execute, kind="native_statement", label="execute")
+        timer.watch(witness, kind="storage_check", label="native_witness")
+        timer.watch(visit.__wrapped__, kind="storage_visit", label="native_read_visit")
+        timer.storage_check_reasons(((visit.__wrapped__, "entry"),
+                                     (write, "write"), (callback, "callback")))
+        with timer, visit():
+            callback()
+            write()
+        result = timer.snapshot(include_timeline=True)
+        visit_row, = result["timeline"]["storage_visits_ns"]
+        self.assertEqual((visit_row[0], visit_row[1], visit_row[3], visit_row[4]),
+                         (0, 4_000_000, "native_read_visit", False))
+        checks = result["timeline"]["storage_check_executions_ns"]
+        self.assertEqual(len(checks), len(result["timeline"]["executions_ns"]))
+        self.assertEqual([row[4] for row in checks],
+                         [("entry",), ("callback",), ("write",), ("end",)])
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_failed_visit_is_not_counted_as_success_and_partial_visit_is_rejected(self):
+        @contextmanager
+        def visit():
+            yield
+
+        timer = StageTimer()
+        timer.watch(visit.__wrapped__, kind="storage_visit", label="native_read_visit")
+        with timer, self.assertRaises(ValueError), visit():
+            raise ValueError("private failure")
+        row, = timer.snapshot(include_timeline=True)["timeline"]["storage_visits_ns"]
+        self.assertTrue(row[4])
+        pending = visit()
+        timer = StageTimer()
+        timer.watch(visit.__wrapped__, kind="storage_visit", label="native_read_visit")
+        with self.assertRaisesRegex(RuntimeError, "outlived"), timer:
+            pending.__enter__()
+        pending.__exit__(None, None, None)
+
+    def test_native_sql_categories_keep_bundled_audits_and_separate_currentness(self):
+        from tests.support.agents.performance.instrumentation import _statement_checks
+
+        class Cursor:
+            def execute(self, statement):
+                return self
+
+        def eligibility():
+            Cursor().execute("SELECT SYS_CONTEXT('USERENV','SESSION_USER') FROM dual")
+            Cursor().execute("SELECT privilege FROM session_privs")
+
+        def physical_audit():
+            Cursor().execute("BEGIN SELECT complete INTO :private FROM core_schema_current; END;")
+
+        timer = StageTimer(statement_check_classifier=_statement_checks,
+                           statement_check_labels=("native_structure", "native_session_custody",
+                                                   "native_schema_currentness"))
+        timer.watch(Cursor.execute, kind="native_statement", label="execute")
+        timer.watch(eligibility, kind="storage_check", label="native_structure")
+        timer.watch(physical_audit, kind="storage_check", label="native_structure")
+        with timer:
+            eligibility()
+            physical_audit()
+            Cursor().execute("SELECT revision FROM core_schema_current")
+            Cursor().execute("SELECT privilege FROM session_privs")
+            Cursor().execute("SELECT trigger_body FROM all_triggers")
+            Cursor().execute("SELECT revision FROM oracle_storage_changes")
+            Cursor().execute("SELECT role FROM session_roles")
+        result = timer.snapshot(include_timeline=True)
+        checks = result["timeline"]["storage_check_executions_ns"]
+        self.assertEqual(len(checks), 7)
+        self.assertEqual(sum("native_structure" in row[3] for row in checks), 5)
+        self.assertEqual(sum("native_session_custody" in row[3] for row in checks), 2)
+        self.assertEqual(sum("native_schema_currentness" in row[3] for row in checks), 2)
+        self.assertEqual(len(result["timeline"]["executions_ns"]), 8)
+        self.assertNotIn("private", json.dumps(result))
+
     def test_approval_wait_attributes_executions_and_keeps_repeated_model_sends(self):
         now = [0]
 

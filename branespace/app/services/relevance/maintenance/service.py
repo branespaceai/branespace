@@ -214,7 +214,7 @@ class RelevanceHostProjectionMaintenanceService:
         """Own coordination and Job transitions together before any provider callback."""
         entered = False
         try:
-            with self._storage.write() as storage:
+            with self._storage.write(defer_unstarted=True) as storage:
                 entered = True
                 if authority_scope is not None:
                     self._require_authorization(authority_scope, storage=storage)

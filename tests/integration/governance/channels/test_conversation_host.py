@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_channel_grants,
 )
 from branespace.app.services.computer_executions.custody import live_challenge_owners
+from branespace.app.services.governance.remote_channels import setup as channel_setup
 from branespace.app.services.governance.remote_channels import worker
 from branespace.app.services.governance.remote_channels.commands import _ChannelProviderCalls
 from branespace.app.services.governance.remote_channels.control import (
@@ -93,7 +95,29 @@ class ChannelConversationHostTests(unittest.TestCase):
                 ),
             ),
         )
-        calls.participant = SimpleNamespace(_require_current=lambda **kwargs: None)
+        # Only this fixture's transport publication is synthetic. Preserve the
+        # real observer for every mounted profile/model participant and verify
+        # the synthetic participant is used with its exact scope and observation.
+        observed_transport = object()
+
+        def require_transport(**coordinates):
+            self.assertIs(coordinates["runtime_snapshot"], calls.runtime)
+            self.assertEqual(coordinates["home"], home)
+            self.assertEqual(coordinates["plugin_source_roots"], calls.roots)
+            self.assertIs(coordinates["runtime_observation"], observed_transport)
+
+        calls.participant = SimpleNamespace(_require_current=require_transport)
+        observe_real = channel_setup.observe_runtime_publications
+
+        @contextmanager
+        def observe_transport(publications, **coordinates):
+            if type(publications) is tuple and len(publications) == 1 and publications[0] is calls.participant:
+                yield observed_transport
+            else:
+                with observe_real(publications, **coordinates) as observed:
+                    yield observed
+
+        self.enterContext(patch.object(channel_setup, "observe_runtime_publications", observe_transport))
         self.enterContext(
             patch.object(
                 calls,

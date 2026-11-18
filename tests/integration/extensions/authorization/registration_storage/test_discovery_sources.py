@@ -105,7 +105,8 @@ class DiscoverySourceContract(SelectionFixture):
     def test_source_join_reads_only_its_exact_candidate_activation_set(self):
         selected = self.select()
         with self.reopen().session(readonly=True) as session:
-            code = type(session.lifecycle).current_activation_facts.__code__
+            reader = getattr(type(session.lifecycle), "observed_activation_facts", None)
+            code = (reader or type(session.lifecycle).current_activation_facts).__code__
         expected = tuple(sorted({candidate.plugin_id for candidate in
             discover_activation_manifest_candidates(discover_source_plugins(self.roots))}))
         selectors = []

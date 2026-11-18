@@ -118,11 +118,11 @@ class MySQLAuthorizationRegistrationSelectionStore:
             return (self._registrations.get_current(registration_slot_digest),
                     self.get_current(selection_slot_digest))
         with self._snapshot():
-            return read_graph_observation(
+            return read_provenance(
                 self, ("current_pair", registration_slot_digest, selection_slot_digest),
                 lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
-                participant=None, implementations=_GRAPH_READERS,
-                additional_readers=owners[4:],
+                implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
+                additional_readers=owners[4:], current_configuration=True,
             )
 
     def _read_current_pair(self, registration_slot_digest, selection_slot_digest):

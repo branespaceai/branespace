@@ -7,6 +7,7 @@ from threading import get_ident
 from branespace.data_layer.transactions.admission import CurrentStorageObservation
 from branespace.data_layer.transactions.admission_rows import (
     initial_writer_admission,
+    refresh_local_checkpoint,
 )
 from branespace.data_layer.transactions.admission_rows import (
     read_observed_record as read_observed_record,
@@ -697,16 +698,19 @@ class StorageObservationPhase:
     Policy/evidence participants must bracket every callback with checkpoint and
     require_unchanged. Callback writes, including rolled-back savepoints, are not
     owner writes and cannot be acknowledged. No observation survives close().
-    Callback phases supply a fresh native mutation witness through ``observe``.
-    A fixed callback-free read may lend a local custody witness to nested pure
-    validators; its enclosing owner must compare native entry/exit witnesses
-    before releasing facts. ``active`` validates owner-only access. Ordinary
-    callback checkpoints never inherit that fixed-reader exemption.
+    Native witnesses belong to visit entry/exit, completed owned write fragments
+    and explicit callback boundaries. Fixed adapter reads share that visit's
+    local checkpoint; they never turn a getter into another native round trip.
+    ``active`` validates owner-only access, not permission or change evidence.
     """
 
     def __init__(self, *, session, scope, observation, observe, active, _acquired_witness=None):
         self.session, self.scope, self.observation = session, scope, observation
         self._admission = _storage_admission_pin(session)
+        if type(observation) is CurrentStorageObservation and observation.schema_revision is not None:
+            require_structure = getattr(session.transactions, "_require_structure_revision", None)
+            if require_structure is not None:
+                require_structure(observation.schema_revision)
         previous = getattr(session.transactions, "_storage_phase", None)
         if type(previous) is StorageObservationPhase:
             if previous.session is not session:
@@ -723,6 +727,7 @@ class StorageObservationPhase:
         self._observe, self._active = observe, active
         self._thread = get_ident()
         self._closed = False
+        self._visit_epoch = self._write_epoch = 0
         self._repository_write_depth = 0
         self._read_records = TransactionObservations(self._read_record_witness)
         self._record_checkpoint = _acquired_witness
@@ -754,19 +759,25 @@ class StorageObservationPhase:
         return original
 
     def _read_record_witness(self):
-        self.require_scope(self.scope)
-        if self.scope is not None and _active_command_owner(self) is None:
-            # An ordinary writer may run arbitrary host participants. Compare
-            # its native mutation witness on each access; do not lend the fixed
-            # command's exemption. Any mutation changes the cache segment,
-            # including savepoint-rolled-back writes. Reading current facts
-            # never acknowledges those writes; command/exit checks still reject
-            # changes that the fixed writer has not explicitly acknowledged.
-            witness = self._observe()
-            if witness is None:
-                raise TransactionScopeError("Writer facts have no native mutation witness.")
-            return self, witness
-        return self
+        return self.read_checkpoint(self.scope), self._write_epoch
+
+    def clock_segment(self):
+        """An unchanged fixed-read segment; no authority or cross-visit witness."""
+        self.read_checkpoint(self.scope)
+        return self, self._visit_epoch
+
+    def read_checkpoint(self, scope):
+        """Borrow the last boundary check only inside a fixed adapter read."""
+        self.require_scope(scope)
+        refresh_local_checkpoint(self)
+        if self._record_checkpoint is None:
+            raise TransactionScopeError("The storage visit has no native checkpoint.")
+        return self, self._record_checkpoint
+
+    def require_read_unchanged(self, scope, checkpoint):
+        if self.read_checkpoint(scope) != checkpoint:
+            self._read_records.invalidate()
+            raise TransactionScopeError("A fixed read changed its storage visit.")
 
     def require_scope(self, scope):
         self._require_lifetime(scope)
@@ -775,7 +786,13 @@ class StorageObservationPhase:
 
     def checkpoint(self, scope):
         self._require_lifetime(scope)
-        value = self._observe()
+        self._visit_epoch += 1
+        try:
+            value = self._observe()
+        except BaseException:
+            self._record_checkpoint = None
+            self._read_records.invalidate()
+            raise
         if value is None or value != self._record_checkpoint:
             self._read_records.clear()
         self._record_checkpoint = value
@@ -795,24 +812,32 @@ class StorageObservationPhase:
             self._read_records.invalidate()
             raise TransactionScopeError("A storage participant changed the observed phase.")
 
-    def accept_owned_writes(self, scope):
+    def accept_owned_writes(self, scope, *, _checked=None):
         if scope is None:
             raise TransactionScopeError("A read observation cannot acknowledge writes.")
         self._require_lifetime(scope)
+        self._visit_epoch += 1
         self._read_records.clear()
         if (owner := _active_command_owner(self)) is not None:
             owner._pending_writes = True
             return
-        self._accepted = self.checkpoint(scope)
+        if _checked is None:
+            self._accepted = self.checkpoint(scope)
+        else:
+            self.require_scope(scope)
+            self._record_checkpoint = _checked
+            self._accepted = self, _checked
 
     def finish(self):
         if _active_command_owner(self) is not None:
             self.require_scope(self.scope)
             return
         self.require_unchanged(self.scope, self._accepted)
+        return self._record_checkpoint
 
     def close(self):
         self._closed = True
+        self._visit_epoch += 1
         self._read_records.invalidate()
         self._graph_participants.clear()
         self._event_decoding.close()
@@ -919,7 +944,11 @@ def native_observation_phase(
                     return True
                 return read_active()
 
-            initial = witness()
+            entry = getattr(transactions, "_phase_entry_witness", None)
+            initial = NotImplemented if entry is None else entry(boundary, scope)
+            fixed_boundary = initial is not NotImplemented
+            initial = witness() if not fixed_boundary else initial
+            require_owner()
             if initial is None:
                 raise TransactionScopeError("Storage observation has no trustworthy write witness.")
             with _read_acquisition_scope(
@@ -944,10 +973,18 @@ def native_observation_phase(
                 yield scope, facts
                 session._require_read_participants()
                 phase.finish()
+                if fixed_boundary and not writer:
+                    transactions._seal_phase_read_exit(phase)
                 if writer:
                     confirmed(observation)
                     session._require_read_participants()
                     phase.finish()
+                    if fixed_boundary:
+                        exit_owner = _ClosedWriterExit(transactions, scope)
+                        try:
+                            exit_owner.seal(phase._record_checkpoint)
+                        finally:
+                            exit_owner.close()
             finally:
                 session._preparation_snapshot_active = False
                 transactions._storage_phase = None

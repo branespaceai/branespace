@@ -4,6 +4,8 @@ import json
 import subprocess
 import sys
 from contextlib import ExitStack, closing
+from hashlib import sha256
+from pathlib import Path
 from time import monotonic, sleep
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
@@ -11,6 +13,16 @@ from tests.support.agents.performance.fixture import model_server
 from tests.support.agents.performance.homes import FixedHomes
 from tests.support.agents.performance.instrumentation import create_timer
 from tests.support.agents.performance.plans import ReadPlans
+
+
+def measurement_recipe_sha256():
+    """Pin the same test implementation on both engines, outside timing."""
+    digest = sha256()
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(path.name.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def measure_child(
@@ -232,6 +244,7 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         scenario=scenario,
         role_set=role_set, prompt_ordinal=prompt_ordinal, approval_delay_seconds=approval_delay,
         timer_mode=timer_mode,
+        measurement_recipe_sha256=measurement_recipe_sha256(),
         send_preparation="shell_http_no_recent_ui_hint",
         profile_features=metadata["scenarios"]["profile_features"],
         timer=result,
@@ -242,6 +255,8 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
         state="completed",
         query_plans=query_plans,
         native_network=None if network_counter is None else network_counter.report(),
+        native_network_window=(None if network_counter is None else
+                               "before Send preparation through diagnostic callback drain"),
         statement_coverage=(
             "leased repository statements; Oracle cursor admission and cleanup "
             "also observed when the optional driver is installed"
@@ -356,5 +371,33 @@ def measure_matrix(root, output):
                 failures.append(f"{key}: {type(error).__name__}: {error}")
     measured, budgets = require_matrix_budget(matrix)
     result = dict(measured=measured, failures=failures + budgets)
+    (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def measure_oracle_reference(root, output):
+    """Small-home same-build references for one later Oracle-first pass.
+
+    A restored/expired first tool prompt and its warm second prompt share one
+    process. Every three-sample pair starts from the exact frozen home bytes.
+    Existing broad acceptance gates remain separate and unchanged.
+    """
+    from .budgets import SCENARIOS
+
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    failures, completed = [], []
+    for scenario in SCENARIOS:
+        key = "small-" + scenario
+        try:
+            samples = measure(root, scale="small", samples=3, scenario=scenario,
+                              entrypoint="queued", role_set="full", prompts=2,
+                              catalog_state="restored" if scenario in {"fixed_tools", "routed_mcp"} else "fresh")
+            (output / (key + ".json")).write_text(json.dumps(samples, indent=2) + "\n")
+            completed.append(key)
+        except Exception as error:
+            failures.append(f"{key}: {type(error).__name__}: {error}")
+    result = dict(completed=completed, failures=failures,
+                  scope="same-build SQLite references; not acceptance by themselves")
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

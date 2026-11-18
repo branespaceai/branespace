@@ -556,6 +556,10 @@ def read_serialized_clock(session, *, dialect, scope, checkpoint=None):
 
     transactions = session.transactions
     components = clock_components(session, dialect=dialect)
+    current = writer_clock_observation(session, scope, components, checkpoint)
+    retained = None if current is None else getattr(current[0], "_serialized_clock", None)
+    if retained is not None and retained[0] == current[1]:
+        return components, retained[1]
     if dialect == "mysql":
         eligible = transactions._writer_mutation_profile(scope.native_observation) is not None
     elif dialect in {"sqlserver", "oracle"}:
@@ -568,14 +572,20 @@ def read_serialized_clock(session, *, dialect, scope, checkpoint=None):
         eligible = False
     if not eligible:
         raise TransactionScopeError("Serialized Core committed-change profile is unavailable.")
-    current = writer_clock_observation(session, scope, components, checkpoint)
-    retained = None if current is None else getattr(current[0], "_serialized_clock", None)
-    if retained is not None and retained[0] == current[1]:
-        return components, retained[1]
-    sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
-    clock = components.clock.decode(components.read(session._connection, sql, parameters))
+    tracked = getattr(transactions, "_prompt_write_interval", None)
+    tracked = tracked if (type(tracked) is _PromptWriteInterval and tracked.session is session
+        and tracked.scope is scope and tracked.dialect == dialect and not tracked.depth) else None
+    if tracked is not None:
+        tracked.unchanged()
+    clock = (tracked._counter_value if current is not None and tracked is not None and tracked.safe
+             and tracked._counter_segment in (None, current[1]) else None)
+    if clock is None:
+        sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
+        clock = components.clock.decode(components.read(session._connection, sql, parameters))
     if current is not None:
         current[0]._serialized_clock = current[1], clock
+        if tracked is not None and tracked.safe:
+            tracked._counter_value, tracked._counter_segment = clock, current[1]
     return components, clock
 
 
@@ -649,15 +659,30 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
     if scope is None:
         clock = read_committed_revision(session, dialect=dialect)
     else:
-        checkpoint = transactions.phase_checkpoint(scope)
+        phase = transactions._storage_phase
+        from .phase import StorageObservationPhase
+        checkpoint = (phase.read_checkpoint(scope) if type(phase) is StorageObservationPhase
+                      else transactions.phase_checkpoint(scope))
         _, clock = read_serialized_clock(session, dialect=dialect, scope=scope, checkpoint=checkpoint)
-        transactions.require_phase_unchanged(scope, checkpoint)
+        if type(phase) is StorageObservationPhase:
+            phase.require_read_unchanged(scope, checkpoint)
+        else:
+            transactions.require_phase_unchanged(scope, checkpoint)
     if clock is None or changes.prompt_generation != local:
         return {}
     if dependencies == (None,):
         encoded = json.dumps(clock, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
         return {None: CorePromptReadObservation(history, revision, sha256(encoded).hexdigest(), changes, local)}
-    interval = None if tracked is None else (tracked.before, tracked.unchanged())
+    if tracked is None:
+        interval = None
+    else:
+        # The protected clock and its preserved dependencies share one exact
+        # segment. Explicit callbacks and writes retire that segment together.
+        phase = transactions._storage_phase
+        segment = tracked._counter_segment
+        same = (segment is not None and segment[0] is session and segment[2] is transactions
+                and segment[3] is scope and segment[4] == phase.clock_segment())
+        interval = tracked.before, (tracked.preserved if same and tracked.safe else tracked.unchanged())
     if tracked is not None and not tracked.safe:
         return {}
     observations = {}
@@ -741,11 +766,20 @@ class _PromptWriteInterval:
         self.fragments = []
         if dialect == "oracle":
             from branespace.data_layer.oracle.database.statements import row
+            if not self.transactions._writer_change_tracking():
+                raise TransactionScopeError("Prompt change clock structure is unavailable.")
+            self.components = clock_components(session, dialect=dialect)
             value = row(session._connection,
-                "SELECT revision FROM oracle_storage_changes WHERE singleton=1 FOR UPDATE WAIT 5")
+                "SELECT revision AS committed_change_revision,ORA_ROWSCN AS committed_change_commit_scn,"
+                "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS committed_change_namespace "
+                "FROM oracle_storage_changes WHERE singleton=1 FOR UPDATE WAIT 5")
             if value is None:
                 raise TransactionScopeError("Prompt change clock is unavailable.")
-        self.components, clock = read_serialized_clock(session, dialect=dialect, scope=self.scope)
+            clock = self.components.clock.decode((dict(value, record_role="committed_change",
+                                                       record_key="1", record_position=None),))
+        else:
+            self.components, clock = read_serialized_clock(session, dialect=dialect, scope=self.scope)
+        self._counter_value, self._counter_segment = clock, None
         self.before = _prompt_clock(clock, dialect)
         self.last = self._witness()
 
@@ -757,15 +791,16 @@ class _PromptWriteInterval:
             raise TransactionScopeError("Prompt writer lost its native witness.")
         return witness
 
-    def unchanged(self):
-        if self.depth or self._witness() != self.last:
+    def unchanged(self, *, _checked=None):
+        if self.depth or (self._witness() if _checked is None else _checked) != self.last:
             self.safe = False
         return self.preserved if self.safe else frozenset()
 
-    def enter(self, preserved, *, fragments=()):
+    def enter(self, preserved, *, fragments=(), _checked=None):
         from .connections import _prompt_dependencies
 
         fragments = tuple(fragments)
+        self._counter_value = self._counter_segment = None
         if len(fragments) > 8 or any(
             getattr(item, "_transactions", None) is not self.transactions
             or getattr(item, "_connection", None) is not self.session._connection
@@ -774,7 +809,7 @@ class _PromptWriteInterval:
             self.safe = False
             raise TransactionScopeError("Prompt command fragment belongs to another writer.")
         if not self.depth:
-            self.preserved = self.unchanged()
+            self.preserved = self.unchanged(_checked=_checked)
         self.preserved &= _prompt_dependencies(preserved)
         self.fragments.append(fragments)
         self.depth += 1
@@ -789,10 +824,14 @@ class _PromptWriteInterval:
         self.depth -= 1
         if not self.depth:
             self.last = self._witness()
+            return self.last
+        return None
 
     def finish(self):
         from branespace.data_layer.transactions.query_parts import statement
         preserved = self.unchanged()
+        if self.safe and self._counter_value is not None:
+            return self.before, _prompt_clock(self._counter_value, self.dialect), preserved
         initial = self._witness()
         sql, parameters = statement((self.components.clock.parts(),), dialect=self.dialect, maximum_rows=1)
         clock = self.components.clock.decode(self.components.read(self.session._connection, sql, parameters))
@@ -800,6 +839,9 @@ class _PromptWriteInterval:
             preserved = frozenset()
         return self.before, _prompt_clock(clock, self.dialect), preserved
 
+
+_PROMPT_INTERVAL_HANDOFF_METHODS = tuple((name, getattr(_PromptWriteInterval, name))
+    for name in ("enter", "leave", "unchanged", "_witness", "command_domains"))
 
 
 def prompt_history_command(store, *, preserved, prompt_unchanged=()):
@@ -814,18 +856,22 @@ def prompt_domain_command(transactions, *, preserved, fragments=()):
     This does not acknowledge a phase write or replace any native guard. The
     original command still owns those checks; this records only invalidation.
     """
+    from .admission_rows import invalidate_phase_records
+
+    invalidate_phase_records(transactions)
     tracked = getattr(transactions, "_prompt_write_interval", None)
-    if tracked is None:
-        yield
-        return
-    tracked.enter(preserved, fragments=fragments)
+    if tracked is not None:
+        tracked.enter(preserved, fragments=fragments)
     try:
         yield
     except BaseException:
-        tracked.safe = False
+        if tracked is not None:
+            tracked.safe = False
         raise
     finally:
-        tracked.leave()
+        invalidate_phase_records(transactions)
+        if tracked is not None:
+            tracked.leave()
 
 
 def observe_core_writer_reads(session, *, scope, dialect):

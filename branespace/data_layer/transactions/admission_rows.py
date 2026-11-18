@@ -1,6 +1,8 @@
 """Bounded canonical admission rows and fixed dependency acquisitions."""
 
 from contextlib import contextmanager
+from dataclasses import replace
+from functools import lru_cache
 
 from branespace.data_layer.transactions.admission import (
     CurrentAdmissionEvidence,
@@ -18,6 +20,7 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 _ROLES = frozenset(
     (
@@ -48,6 +51,75 @@ _ROLES = frozenset(
         "runtime_changed",
     )
 )
+
+
+@lru_cache(maxsize=128)
+def _projection_grant_query(dialect, count):
+    fields = ("caller_plugin_id", "capability_name", "risk_class",
+              "authority_scope_schema_id", "authority_scope_digest")
+    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (lambda name: "%(" + name + ")s")
+    if dialect in ("sqlite", "postgresql"):
+        where = " OR ".join("(" + " AND ".join(
+            field + "=" + bind(f"g{index}_{offset}") for offset, field in enumerate(fields)
+        ) + ")" for index in range(count))
+    else:
+        where = "coordinate_key IN (" + ",".join(bind(f"g{index}") for index in range(count)) + ")"
+    table = "[__core__].scoped_permission_grants" if dialect == "sqlserver" else "scoped_permission_grants"
+    return "SELECT * FROM " + table + " WHERE " + where
+
+
+def read_projected_grant_set(store, grants, *, dialect, decode, native_reader):
+    """One fresh projection set with exactly the scalar getter's validation.
+
+    Unlike current canonical grant sets this acquisition must expose projection
+    drift to the original consumption validator, not turn it into a read error.
+    The caller owns the snapshot/writer; nothing is retained between visits.
+    """
+    from dataclasses import asdict
+    from importlib import import_module
+
+    from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+    if type(grants) is not tuple or any(type(grant) is not ScopedPermissionGrant for grant in grants):
+        raise ValueError("Scoped projection selectors are invalid.")
+    if not native_reader:
+        return tuple(store.get(**asdict(grant)) for grant in grants)
+    coordinates = tuple(asdict(ScopedPermissionGrant(**asdict(grant))) for grant in grants)
+    for coordinate in coordinates:
+        coordinate["risk_class"] = coordinate["risk_class"].value
+    fields = ("caller_plugin_id", "capability_name", "risk_class",
+              "authority_scope_schema_id", "authority_scope_digest")
+    hashed = dialect not in ("sqlite", "postgresql")
+    projection = import_module(f"branespace.data_layer.{dialect}.governance.permissions.projection") if hashed else None
+    keys = tuple(projection.coordinate_key(value.values()) if hashed else tuple(value[name] for name in fields)
+                 for value in coordinates)
+    requested = dict(zip(keys, coordinates, strict=True))
+    unique = tuple(requested)
+    found = {}
+    for offset in range(0, len(requested), 128):
+        selected = unique[offset:offset + 128]
+        values = ({f"g{index}": key for index, key in enumerate(selected)} if hashed else
+                  {f"g{index}_{column}": value for index, key in enumerate(selected)
+                   for column, value in enumerate(key)})
+        sql = _projection_grant_query(dialect, len(selected))
+        if dialect in ("sqlite", "postgresql"):
+            cursor = store._connection.execute(sql, values)
+            try:
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
+        else:
+            rows = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
+                store._connection, sql, values,
+            )
+        for row in rows:
+            key = row["coordinate_key"] if hashed else tuple(row[name] for name in fields)
+            if key not in selected or key in found:
+                raise ValueError("Scoped projection set contains contradictory coordinates.")
+            if hashed:
+                store._rows.validate(row, requested[key])
+            found[key] = decode(row)
+    return tuple(found.get(key) for key in keys)
 
 
 def read_current_grant_set(store, grants, *, dialect, native_reader=True):
@@ -104,15 +176,57 @@ def initial_writer_admission(phase):
 
     if phase._accepted != phase._initial or not fixed_writer_reads_excluded(phase.session):
         return None
-    original = phase.checkpoint(phase.scope)
-    if original != phase._initial:
-        return None
     transactions = phase.session.transactions
+    original = phase.read_checkpoint(phase.scope)
+    if (type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"
+            and phase_record_observations(phase) is not phase._read_records):
+        original = phase.checkpoint(phase.scope)
+    if phase._write_epoch or original != phase._initial:
+        return None
     if (type(transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work"
             and not transactions._writer_change_tracking()):
         return None
-    phase.require_unchanged(phase.scope, original)
+    phase.require_read_unchanged(phase.scope, original)
     return phase.observation
+
+
+def refresh_local_checkpoint(phase):
+    """Observe SQLite activity; selected guarded owners need no SQL.
+
+    Native network adapters retain their explicit callback/write boundaries.
+    SQLite exposes rollback-resistant local activity. Ordinary unguarded owners
+    retain their original fresh witness, including its schema-version read.
+    """
+    transactions = phase.session.transactions
+    if (phase._record_checkpoint is None
+            or type(transactions).__module__ != "branespace.data_layer.sqlite.transactions.unit_of_work"):
+        return
+    try:
+        value = phase._observe()
+    except BaseException:
+        phase._record_checkpoint = None
+        phase._read_records.invalidate()
+        raise
+    if value is None:
+        phase._record_checkpoint = None
+        phase._read_records.invalidate()
+        raise TransactionScopeError("The local storage mutation witness is unavailable.")
+    if value != phase._record_checkpoint:
+        phase._record_checkpoint = value
+        phase._visit_epoch += 1
+        phase._read_records.clear()
+
+
+def invalidate_phase_records(transactions):
+    """Forget a known fragment's reads without acknowledging any of its writes."""
+    from .phase import StorageObservationPhase
+
+    phase = getattr(transactions, "_storage_phase", None)
+    if type(phase) is StorageObservationPhase:
+        phase.require_scope(phase.scope)
+        phase._write_epoch += 1
+        phase._visit_epoch += 1
+        phase._read_records.clear()
 
 
 def writer_clock_observation(session, scope, components, checkpoint):
@@ -135,7 +249,7 @@ def writer_clock_observation(session, scope, components, checkpoint):
     phase.require_scope(scope)
     if not fixed_writer_reads_excluded(session):
         return None
-    return phase, (session, connection, transactions, scope, checkpoint,
+    return phase, (session, connection, transactions, scope, phase.clock_segment(), checkpoint,
                    components, components.clock, components.read)
 
 
@@ -482,8 +596,9 @@ def decode_current_admission_rows(
             raise ValueError
         provider = event("provider")
         manifest = compiled_manifest(migrations) if schema_manifest is None else schema_manifest
+        schema = one("schema_current", "sc_")
         require_schema_current(
-            one("schema_current", "sc_"),
+            schema,
             one("migration", "m_"),
             manifest=manifest,
             identity=identity,
@@ -544,13 +659,13 @@ def decode_current_admission_rows(
             event("cursor"),
             bool(one("runtime_changed")["scalar_value"]),
         )
-        return validate_current_admission(
+        return replace(validate_current_admission(
             facts,
             expected_identity=expected_identity,
             expected_revision=expected_revision,
             expected_history=expected_history,
             cursor=cursor,
-        )
+        ), schema_revision=schema["revision"])
     except ValueError, TypeError, KeyError, AttributeError:
         raise CoreStorageUnavailable("Current storage evidence is unavailable.") from None
 
@@ -601,9 +716,40 @@ def _record_observations(reader, participant):
     ):
         raise TransactionScopeError("Record observation belongs to another storage owner.")
     phase.require_scope(phase.scope)
+    return phase_record_observations(phase)
+
+
+def phase_record_observations(phase):
+    """Use a fixed reader loan or a guarded SQLite writer's live local stamp."""
+    from .observations import TransactionObservations, fixed_writer_reads_excluded
+    from .phase import _active_command_owner
+
     if phase._repository_write_depth:
         return None
-    return phase._read_records
+    transactions = phase.session.transactions
+    if phase.scope is None or _active_command_owner(phase) is not None:
+        return phase._read_records
+    fixed = getattr(phase, "_fixed_graph_records", None)
+    if fixed is not None:
+        if fixed is not phase._read_records or fixed is not transactions.observations:
+            raise TransactionScopeError("Fixed graph records changed their native owner.")
+        return fixed
+    if (getattr(transactions, "_scope", None) is not phase.scope
+            or not fixed_writer_reads_excluded(phase.session)):
+        return None
+    from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+    if (type(transactions) is SQLiteUnitOfWork
+            and transactions._storage_phase is phase
+            and transactions._phase_guard is not None and transactions._phase_guard_active):
+        return phase._read_records
+    records = transactions.observations
+    witness, native = getattr(records, "_witness", None), transactions._observation_witness
+    if (type(records) is not TransactionObservations
+            or getattr(witness, "__self__", None) is not transactions
+            or getattr(witness, "__func__", None) is not getattr(native, "__func__", None)):
+        return None
+    return records
 
 
 @contextmanager
@@ -614,20 +760,31 @@ def repository_write(store, scope, *, history_unchanged=False, prompt_unchanged=
     operation cannot erase mutation evidence even if its savepoint rolls back.
     This boundary never encloses callbacks; ordinary transactions stay unchanged.
     """
+    from .observations import _PROMPT_INTERVAL_HANDOFF_METHODS, _PromptWriteInterval
     from .phase import StorageObservationPhase
 
     transactions = store._transactions
     tracked = None if transactions is None else getattr(transactions, "_prompt_write_interval", None)
     phase = None if transactions is None else transactions._storage_phase
+    fixed = (type(phase) is StorageObservationPhase and type(tracked) is _PromptWriteInterval
+        and tracked.transactions is transactions and tracked.scope is scope
+        and tracked.session is phase.session and getattr(store, "_connection", None) is transactions._connection)
+    def original_interval():
+        return all(getattr(getattr(tracked, name), "__func__", None) is method
+                   and getattr(getattr(tracked, name), "__self__", None) is tracked
+                   for name, method in _PROMPT_INTERVAL_HANDOFF_METHODS)
+    fixed = fixed and original_interval()
+    checked = completed = None
     if phase is not None:
         phase.require_scope(scope)
-        phase.finish()
+        checked = phase.finish()
         if type(phase) is StorageObservationPhase:
-            phase._read_records.clear()
+            invalidate_phase_records(transactions)
             phase._repository_write_depth += 1
     if tracked is not None:
         domains = frozenset(prompt_unchanged) | ({"history"} if history_unchanged else set())
-        tracked.enter(tracked.command_domains(store, domains))
+        options = {"_checked": checked} if fixed and checked is not None else {}
+        tracked.enter(tracked.command_domains(store, domains), **options)
     try:
         yield
     except BaseException:
@@ -637,8 +794,13 @@ def repository_write(store, scope, *, history_unchanged=False, prompt_unchanged=
     finally:
         if type(phase) is StorageObservationPhase:
             phase._repository_write_depth -= 1
-            phase._read_records.clear()
+            # A failed savepoint fragment also ends the read segment. Its DML
+            # witness remains unacknowledged and the next native check rejects.
+            invalidate_phase_records(transactions)
         if tracked is not None:
-            tracked.leave()
+            completed = tracked.leave()
     if phase is not None:
-        transactions.accept_phase_owned_writes(scope)
+        if fixed and completed is not None and original_interval():
+            phase.accept_owned_writes(scope, _checked=completed)
+        else:
+            transactions.accept_phase_owned_writes(scope)

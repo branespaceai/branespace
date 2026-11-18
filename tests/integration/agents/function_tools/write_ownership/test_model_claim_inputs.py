@@ -6,7 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -68,6 +71,37 @@ class ModelClaimInputTests(AgentContextRuntimeTests):
         for call in statements:
             self.assertFalse(any("/graph_sets/run_policy.py:" in site
                                  or "acquire_model_prefix" in site for site in call["sites"]))
+
+    def test_original_claim_getters_borrow_checkpoint_and_retirement_checks_native(self):
+        custody = self.consume()
+        calls = {"getters": 0, "getter_native": 0, "retirement_native": 0}
+        previous = sys.getprofile()
+        require = model_claim_inputs._ClaimInputs.require.__code__
+        retire = model_claim_inputs._ClaimInputs.retire.__code__
+
+        def observe(frame, event, result):
+            if previous is not None:
+                previous(frame, event, result)
+            if event != "call":
+                return
+            if frame.f_code is require:
+                calls["getters"] += 1
+            elif frame.f_code.co_name == "require_phase_unchanged":
+                if frame.f_back.f_code is require:
+                    calls["getter_native"] += 1
+                elif frame.f_back.f_code is retire:
+                    calls["retirement_native"] += 1
+
+        sys.setprofile(observe)
+        try:
+            result = execute_function_tool_cli_turn(custody)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(result.state.value, "completed")
+        self.assertGreater(calls["getters"], 2)
+        self.assertEqual(calls["getter_native"], 0)
+        self.assertEqual(calls["retirement_native"], 1)
+        self.assertEqual(len(self.source.requests()), 1)
 
     def test_substituted_current_policy_reader_keeps_ordinary_claim_dispatch(self):
         custody = self.consume()
@@ -186,6 +220,38 @@ class ModelClaimInputTests(AgentContextRuntimeTests):
         self.assert_no_moves()
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNone(reader.events.get_event(mutations[0]))
+
+    def _storage_callback_mutation_refuses_claim(self, kind, name):
+        original, changed = getattr(kind, name), []
+
+        def callback(owner, *args, **kwargs):
+            phase = owner if kind is RunStoragePhase else args[0]
+            session = phase.session
+            native = session.transactions._storage_phase
+            if not changed and getattr(native, "_model_claim_host_inputs", None) is not None:
+                changed.append(True)
+                connection = session._connection
+                connection.execute("SAVEPOINT claim_callback").close()
+                connection.execute(
+                    "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+                ).close()
+                connection.execute("ROLLBACK TO SAVEPOINT claim_callback").close()
+                connection.execute("RELEASE SAVEPOINT claim_callback").close()
+            return original(owner, *args, **kwargs)
+
+        custody = self.consume()
+        with patch.object(kind, name, callback), self.claim_calls() as calls:
+            result = execute_function_tool_cli_turn(custody)
+        self.assertEqual(changed, [True])
+        self.assertEqual(calls, ["__init__"])  # Refused by the getter, before retirement.
+        self.assertNotEqual(result.state.value, "completed")
+        self.assert_no_moves()
+
+    def test_substituted_storage_phase_callback_keeps_fresh_mutation_check(self):
+        self._storage_callback_mutation_refuses_claim(RunStorage, "require_phase")
+
+    def test_substituted_phase_require_callback_keeps_fresh_mutation_check(self):
+        self._storage_callback_mutation_refuses_claim(RunStoragePhase, "require")
 
     def _committed_claim_failure(self, error):
         writer, failed = RunStorage.model_start_writer, []

@@ -266,8 +266,20 @@ class SQLiteProfileTests(SelectedProfileContract, unittest.TestCase):
 )
 class PostgreSQLProfileTests(SelectedProfileContract, unittest.TestCase):
     def setUp(self):
-        native.PostgreSQLConversationStorageTests.setUp(self)
-        self.addCleanup(fixture.drop_native_namespace, self.destination)
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        # Selected runtime readers must never borrow the fixture administrator.
+        # This existing owner provisions a separate LOGIN role and its exact
+        # managed grants, then closes connections before dropping schema/role.
+        self.profile_native = PostgreSQLRestoreFixture()
+        self.addCleanup(self.profile_native.doCleanups)
+        self.profile_native.setUp()
+        self.destination = self.profile_native.runtime
+        self.store_id = self.profile_native.identity.store_id
+        self.provider = self.reopen()
         fixture.arrange(self)
 
     def reopen(self):

@@ -145,12 +145,22 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-175/159/160's owner-approved 2026-11-18 native visit amendment replaces
+repeated checks inside fixed adapter reads with native checks at visit entry/exit,
+after indivisible owned write commands and around outside-adapter callbacks.
+One counter read may serve an unchanged read segment within a visit only under
+proven isolation/currentness; writes or callbacks end the segment, not the visit.
+Structural audits belong to startup/physical-open/owned-maintenance; supported
+changes invalidate/re-audit pooled connections. Privileged out-of-band structural
+changes require close/restart. Direct release authority rows, rollback-sensitive
+witnesses, foreign-data-write detection and successful cleanup remain mandatory.
+
 ADR-175/159/160's owner-approved 2026-11-16 in-place amendment replaces the
 2026-11-12 timed host-only and 2026-11-15 writer-only limits with explicit
 prompt-owned change proofs. Complete local dependency coverage and a current
 protected database counter justify reuse; otherwise read again. Irreversible
 exits read direct authorization rows fresh. Human waits, rollback and prompt end
-discard observations. Native, custody and public plugin checks stay unchanged.
+discard observations. Native checks follow the 2026-11-18 rule above; custody and public plugin checks stay unchanged.
 
 ADR-095/105/138/175's owner-approved 2026-11-14 in-place amendments replace
 repeated Context unit and history-selection writes with verified parent/change

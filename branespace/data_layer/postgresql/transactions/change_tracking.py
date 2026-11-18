@@ -10,6 +10,61 @@ FUNCTION_NAME = "maintain_storage_change_revision"
 MAX_REVISION = 2**63 - 1
 
 
+def require_physical_mutation_profile(connection, destination):
+    """Verify clock structure only when a selected physical transport opens."""
+    from branespace.data_layer.postgresql.database.migrations import load_migrations
+    from branespace.data_layer.postgresql.runtime.privileges import (
+        CORE_PROTECTED_TABLES,
+        require_runtime_privileges,
+    )
+    from branespace.data_layer.transactions.schema_maintenance import _head
+
+    head = _head(connection, "postgresql")
+    if head["complete"] != 1:
+        raise TransactionScopeError("PostgreSQL schema profile is incomplete.")
+    source = next(item.source for item in load_migrations() if item.version == "0032")
+    body = source.split("$clock$")[1].strip()
+    records = connection.execute(
+        "SELECT c.relname AS table_name,t.tgname,t.tgtype,t.tgenabled,t.tgnargs,t.tgargs,t.tgqual,"
+        "p.proname,p.pronargs,p.prorettype='pg_catalog.trigger'::regtype AS trigger_function,"
+        "p.prosecdef,p.proconfig,p.prosrc,l.lanname,n.oid=c.relnamespace AS same_namespace "
+        "FROM pg_class c JOIN pg_namespace selected ON selected.oid=c.relnamespace "
+        "LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND NOT t.tgisinternal "
+        "LEFT JOIN pg_proc p ON p.oid=t.tgfoid LEFT JOIN pg_namespace n ON n.oid=p.pronamespace "
+        "LEFT JOIN pg_language l ON l.oid=p.prolang "
+        "WHERE selected.nspname=current_schema() AND c.relkind IN ('r','p') AND c.relname<>%s",
+        (CLOCK_TABLE,),
+    ).fetchall()
+    # Operator lifecycle tables use their own exclusion/phase protocol. They
+    # must be protected from runtime writes but are not part of the data clock.
+    managed = {"managed_namespace_history", "managed_migration_steps"}
+    all_tables = {item["table_name"] for item in records}
+    require_runtime_privileges(connection, destination,
+        protected_tables=(*CORE_PROTECTED_TABLES, *sorted(all_tables & managed)))
+    tables, verified = all_tables - managed, set()
+    for item in records:
+        if item["table_name"] in managed:
+            continue
+        if item["proname"] != FUNCTION_NAME:
+            continue
+        record = dict(item)
+        table = record.pop("table_name")
+        trigger = record.pop("tgname")
+        if type(record["prosrc"]) is str:
+            record["prosrc"] = record["prosrc"].strip()
+        if (table in verified or trigger not in (TRIGGER_NAME, table + "_c") or record != {
+            "tgtype": 30, "tgenabled": "O", "tgnargs": 0, "tgargs": b"", "tgqual": None,
+            "proname": FUNCTION_NAME, "pronargs": 0, "trigger_function": True,
+            "prosecdef": True, "proconfig": ["search_path=pg_catalog"], "prosrc": body,
+            "lanname": "plpgsql", "same_namespace": True,
+        }):
+            raise TransactionScopeError("PostgreSQL committed-change trigger profile differs.")
+        verified.add(table)
+    if not tables or tables != verified:
+        raise TransactionScopeError("PostgreSQL committed-change trigger coverage is incomplete.")
+    return head["revision"]
+
+
 def trigger_sql(table):
     return sql.SQL(
         "CREATE TRIGGER {} BEFORE INSERT OR UPDATE OR DELETE ON {} "

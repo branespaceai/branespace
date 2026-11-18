@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.agent_worker.diagnostics import _CORE_PREFIX
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.sequential.preparation.initial import preparation
 from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
@@ -69,7 +70,7 @@ class SequentialStartDiagnosticsTests(unittest.TestCase):
             self.assertIn("stage=" + stage, message)
             self.assertIn("app.services.agents.sessions.runtime.sequential_runtime:", message)
             self.assertNotIn("PRIVATE", message)
-            self.assertNotIn(diagnostics._CORE_PREFIX, message)
+            self.assertNotIn(_CORE_PREFIX, message)
             if method == "_run_limits":
                 self.assertIn("database_errors=storage_admission_busy", message)
 

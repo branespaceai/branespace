@@ -1,6 +1,7 @@
 """The selected session owns exact consent, replay and rollback on each engine."""
 
 import os
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -593,17 +594,27 @@ class SQLiteCeremonyStoreTests(CeremonyStoreContract, unittest.TestCase):
                             journal.get_authorization(uid(2))
                     self.assertEqual(replay.call_count, 1 if kind == "observed" else 2)
 
-    def test_pristine_replay_does_not_hide_schema_changes_without_dml(self):
+    def test_pristine_replay_is_invalidated_when_runtime_denies_schema_change(self):
         expected = self.prepare()
         with self.provider.session() as session, session.transaction() as scope:
             journal = self.store(session)
             with journal.coherent_reads(scope):
                 self.assert_current_matches_history(journal.get_authorization(uid(2)), expected)
+                self.assertTrue(session.transactions.pristine_writer(scope))
                 with self.rollback_trial(journal):
-                    journal._db.execute("DROP TABLE relation_participants")
-                    with self.assertRaises(AuthorizationCeremonyUnavailable):
-                        journal.get_authorization(uid(2))
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        journal._db.execute("DROP TABLE relation_participants")
+                    self.assertFalse(session.transactions.pristine_writer(scope))
+                self.assertFalse(session.transactions.pristine_writer(scope))
                 self.assert_current_matches_history(journal.get_authorization(uid(2)), expected)
+
+    def test_standalone_read_uses_and_closes_owned_native_snapshot(self):
+        expected = self.prepare()
+        with self.provider.session(readonly=True) as session:
+            self.assertFalse(session._connection.in_transaction)
+            current = self.store(session, historical=True).get_authorization(uid(2))
+            self.assert_current_matches_history(current, expected)
+            self.assertFalse(session._connection.in_transaction)
 
     def erase_projection(self, session, relation_id):
         session._connection.execute("DELETE FROM relations WHERE id = ?", (relation_id,))

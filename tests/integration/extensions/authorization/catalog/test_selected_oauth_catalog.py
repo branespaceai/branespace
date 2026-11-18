@@ -585,7 +585,9 @@ class TypedMetadataContract(CallbackRecoveryFixture, TypedSelectionFixture):
     def test_selected_typed_readiness_is_metadata_only_and_preserves_binding(self):
         with self.pending_callback() as (query, uri, vault):
             with self.callback_context(query, uri) as (attempt, validated):
-                before = exchange.exchange_authorization_code(attempt, validated)
+                published = exchange.exchange_authorization_code(attempt, validated)
+            before = self.inspect()
+            self.assertEqual(before.binding, published.binding)
             args = dict(
                 home=self.home,
                 plugin_source_roots=self.roots,

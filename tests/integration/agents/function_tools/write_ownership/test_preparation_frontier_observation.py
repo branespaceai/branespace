@@ -37,12 +37,17 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
               self.run_storage.write("fixture_writer_clock_segments") as phase):
             transactions, connection = phase.session.transactions, phase.session._connection
 
-            def read(label):
-                checkpoint = transactions.phase_checkpoint(phase.scope)
+            def read(label, *, callback_boundary=False):
+                owner = transactions._storage_phase
+                checkpoint = (transactions.phase_checkpoint(phase.scope) if callback_boundary
+                              else owner.read_checkpoint(phase.scope))
                 with meter.enabled(), meter.measure(label):
                     result = read_serialized_clock(phase.session, dialect="sqlite", scope=phase.scope,
                                                    checkpoint=checkpoint)[1]
-                transactions.require_phase_unchanged(phase.scope, checkpoint)
+                if callback_boundary:
+                    transactions.require_phase_unchanged(phase.scope, checkpoint)
+                else:
+                    owner.require_read_unchanged(phase.scope, checkpoint)
                 return result
 
             first = read("first")
@@ -53,14 +58,15 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             changed = read("owned_write")
             self.assertNotEqual(changed, first)
             self.assertEqual(read("same_owned_cut"), changed)
+            self.assertEqual(read("callback_boundary", callback_boundary=True), changed)
             connection.execute("SAVEPOINT clock_callback")
             phase.session.events.append(event_type="fixture.rolled_clock", source="fixture",
                                          actor_id=None, payload={})
             connection.execute("ROLLBACK TO clock_callback")
             connection.execute("RELEASE clock_callback")
-            self.assertEqual(read("rolled_back_write"), changed)
+            self.assertEqual(read("rolled_back_write", callback_boundary=True), changed)
         windows = meter.report()["windows"]
-        for label in ("first", "owned_write", "rolled_back_write"):
+        for label in ("first", "owned_write", "callback_boundary", "rolled_back_write"):
             self.assertEqual(windows[label]["product"]["execute"], 1)
         for label in ("same_cut", "same_owned_cut"):
             self.assertEqual(windows.get(label, {}).get("product", {}).get("execute", 0), 0)
@@ -97,6 +103,57 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
                     cursor=before, runtime_only=True, scope=phase.scope)
             self.assertEqual(observed.cursor.event_id, event.id)
             self.assertGreater(meter.report()["windows"]["after_write"]["product"]["execute"], 0)
+
+    def _assert_post_acknowledgment_identity_memo_invalidated(self, *, rollback):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
+
+        with self.provider.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+        self.arrange_runtime()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (self.assertRaises(TransactionScopeError),
+              self.run_storage.write("fixture_post_ack_identity") as current):
+            session, scope = current.session, current.scope
+            transactions, connection = session.transactions, session._connection
+            phase = transactions._storage_phase
+            self.assertIsNotNone(transactions._phase_guard)
+            self.assertTrue(transactions._phase_guard_active)
+            session.events.append(event_type="fixture.identity_memo", source="fixture",
+                                  actor_id=None, payload={})
+            transactions.accept_phase_owned_writes(scope)
+            accepted = phase._accepted
+            with meter.enabled(), meter.measure("first_after_ack"):
+                self.assertEqual(session.local_identity.read(), identity)
+            with meter.enabled(), meter.measure("unchanged_after_ack"):
+                self.assertEqual(session.local_identity.read(), identity)
+            if rollback:
+                connection.execute("SAVEPOINT identity_callback")
+            connection.execute("DELETE FROM local_identity_bindings")
+            if rollback:
+                connection.execute("ROLLBACK TO identity_callback")
+                connection.execute("RELEASE identity_callback")
+            with meter.enabled(), meter.measure("after_raw_write"):
+                if rollback:
+                    self.assertEqual(session.local_identity.read(), identity)
+                else:
+                    with self.assertRaises(LocalIdentityUnavailable):
+                        session.local_identity.read()
+            self.assertIs(phase._accepted, accepted)
+            with self.assertRaises(TransactionScopeError):
+                phase.finish()
+        windows = meter.report()["windows"]
+        self.assertGreater(windows["first_after_ack"]["product"]["execute"], 0)
+        self.assertEqual(windows.get("unchanged_after_ack", {}).get("product", {}).get("execute", 0), 0)
+        self.assertGreater(windows["after_raw_write"]["product"]["execute"], 0)
+
+    def test_post_acknowledgment_raw_write_discards_identity_memo(self):
+        self._assert_post_acknowledgment_identity_memo_invalidated(rollback=False)
+
+    def test_post_acknowledgment_savepoint_rollback_discards_identity_memo(self):
+        self._assert_post_acknowledgment_identity_memo_invalidated(rollback=True)
 
     def test_local_runtime_mutation_cannot_reuse_entry_admission(self):
         self.arrange_runtime()

@@ -72,8 +72,14 @@ def currentness_snapshot(session, components):
     namespace = transactions._structural_profile_owner.destination.namespace
     try:
         with read_boundary(session, namespace=namespace):
-            head, context = _profile_observation(connection)
-            eligible = retained_clock_profile(transactions, components, head, context)
+            owner = transactions._structural_profile_owner
+            if getattr(owner, "_lifecycle_profile", False):
+                if transactions._native_witness() is None:
+                    raise TransactionScopeError("Fixed Oracle profile lost its native context.")
+                eligible = owner._physical_profile(connection) is True
+            else:
+                head, context = _profile_observation(connection)
+                eligible = retained_clock_profile(transactions, components, head, context)
             observation, clock = _current_clock(session, components, eligible=eligible)
             yield observation, clock, transactions._native_witness
     except BaseException:

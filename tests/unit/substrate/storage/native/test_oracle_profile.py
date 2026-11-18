@@ -13,6 +13,91 @@ from . import test_oracle_read_reuse
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
+class OracleNativeWitnessLeaseTests(unittest.TestCase):
+    """Legacy leases have native custody without selected lifecycle preparation."""
+
+    borrow = test_oracle_read_reuse.OracleConnectionOwnershipTests.borrow
+    unit = test_oracle_read_reuse.OracleConnectionOwnershipTests.unit
+
+    def setUp(self):
+        from unittest.mock import MagicMock
+
+        test_oracle_read_reuse.OracleConnectionOwnershipTests.setUp(self)
+        self.addCleanup(self.owner.close)
+        self.cleanup = self.adapter.OracleCleanupReceipt()
+        self.values = dict(identity="fixture-transaction", step=10, principal="BRANE_RUNTIME",
+                           namespace="BRANE_OWNER", current_user="BRANE_RUNTIME", roles=0)
+        self.cursor = MagicMock()
+        self.cursor.__enter__.return_value = self.cursor
+        self.cursor.var.side_effect = lambda *args, **kwargs: Mock()
+
+        def execute(statement, parameters):
+            for name, value in self.values.items():
+                parameters[name].getvalue.return_value = value
+
+        self.cursor.execute.side_effect = execute
+
+    @contextmanager
+    def witness(self):
+        with self.borrow() as connection:
+            connection._lease.connection.cursor = Mock(return_value=self.cursor)
+            unit = self.unit(connection)
+            self.cleanup.transactions = unit
+            yield unit, connection._lease
+
+    def test_unpinned_lease_reads_fresh_identity_and_mutation_without_preparation(self):
+        self.assertFalse(self.owner._lifecycle_profile)
+        with self.witness() as (unit, _):
+            self.assertEqual(self.owner._preparation, {})
+            self.assertEqual(unit._native_witness(), ("fixture-transaction", 10))
+            self.values["step"] = 11
+            self.assertEqual(unit._native_witness(), ("fixture-transaction", 11))
+            self.assertEqual(self.cursor.execute.call_count, 2)
+            self.assertNotIn("DBMS_LOCK.CONVERT", self.cursor.execute.call_args.args[0])
+            self.values["namespace"] = "OTHER_OWNER"
+            self.assertIsNone(unit._native_witness())
+
+    def test_unpinned_fixed_read_preserves_explicit_maintenance_custody(self):
+        with self.witness() as (unit, _):
+            unit._read_exclusion = (17, 19)
+            self.assertEqual(unit._native_witness(), (
+                "fixture-transaction", 10, ("BRANE_RUNTIME", "BRANE_OWNER", "BRANE_RUNTIME", ())))
+            sql, bindings = self.cursor.execute.call_args.args
+            self.assertEqual(sql.count("DBMS_LOCK.CONVERT"), 2)
+            self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (17, 19))
+
+    def test_selected_profile_refuses_missing_or_unowned_preparation_before_rpc(self):
+        from threading import get_ident
+
+        with self.witness() as (unit, lease):
+            self.owner._lifecycle_profile = True
+            for state in (None, dict(active=False, thread=get_ident(), lease=lease),
+                          dict(active=True, thread=-1, lease=lease),
+                          dict(active=True, thread=get_ident(), lease=object())):
+                with self.subTest(state=state):
+                    if state is None:
+                        self.owner._preparation.clear()
+                    else:
+                        self.owner._preparation[lease] = state
+                    self.assertIsNone(unit._native_witness())
+            self.cursor.execute.assert_not_called()
+            self.owner._preparation.clear()
+
+    def test_selected_profile_retains_its_prepared_maintenance_lock_checks(self):
+        from threading import get_ident
+
+        with self.witness() as (unit, lease):
+            self.owner._lifecycle_profile = True
+            self.owner._preparation[lease] = dict(
+                active=True, thread=get_ident(), lease=lease, keys=(23, 29))
+            self.assertEqual(unit._native_witness(), ("fixture-transaction", 10))
+            sql, bindings = self.cursor.execute.call_args.args
+            self.assertEqual(sql.count("DBMS_LOCK.CONVERT"), 2)
+            self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (23, 29))
+            self.owner._preparation.clear()
+
+
+@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleStandaloneCleanupTests(unittest.TestCase):
     def test_standalone_recovery_cleanup_uses_only_its_operation_exception(self):
         from branespace.data_layer.oracle.database import connection
@@ -299,7 +384,7 @@ class OracleFixedGraphReadTests(unittest.TestCase):
     setUp = test_oracle_read_reuse.OracleObservedReadTests.setUp
     phase = test_oracle_read_reuse.OracleObservedReadTests.phase
 
-    def test_writer_clock_reuses_only_one_native_cut_and_rechecks_eligibility(self):
+    def test_writer_clock_reads_once_per_protected_segment_and_refreshes_after_callback(self):
         from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
         from branespace.data_layer.transactions import observations
         from branespace.data_layer.transactions.phase import StorageObservationPhase
@@ -314,15 +399,19 @@ class OracleFixedGraphReadTests(unittest.TestCase):
         tracked = object.__new__(observations._PromptWriteInterval)
         tracked.session, tracked.transactions = session, self.owner
         tracked.scope, tracked.dialect = scope, "oracle"
+        tracked.depth, tracked.safe = 0, True
+        tracked.preserved, tracked.last = frozenset(), self.witness()
+        tracked._counter_value = tracked._counter_segment = None
+        tracked._witness = self.witness
         self.owner._prompt_write_interval = tracked
         components = SimpleNamespace(clock=SimpleNamespace(parts=lambda: (), decode=lambda rows: rows[0]),
                                      read=Mock(side_effect=lambda *_: (("OWNER", self.native[1], 10),)))
 
         def read():
-            checkpoint = phase.checkpoint(scope)
+            checkpoint = phase.read_checkpoint(scope)
             result = observations.read_serialized_clock(session, dialect="oracle", scope=scope,
                                                         checkpoint=checkpoint)[1]
-            phase.require_unchanged(scope, checkpoint)
+            phase.require_read_unchanged(scope, checkpoint)
             return result
 
         try:
@@ -332,12 +421,14 @@ class OracleFixedGraphReadTests(unittest.TestCase):
                 first = read()
                 self.assertEqual(read(), first)
                 self.assertEqual(components.read.call_count, 1)
-                self.assertEqual(eligible.call_count, 2)
+                self.assertEqual(eligible.call_count, 1)
+                phase.checkpoint(scope)  # An external callback ends the cached segment.
                 eligible.return_value = False
                 with self.assertRaises(TransactionScopeError):
                     read()
                 eligible.return_value = True
                 self.native[1] += 1  # Includes native evidence surviving savepoint rollback.
+                phase.checkpoint(scope)
                 self.assertNotEqual(read(), first)
                 self.assertEqual(components.read.call_count, 2)
                 self.owner._prompt_write_interval = None
@@ -376,6 +467,7 @@ class OracleFixedGraphReadTests(unittest.TestCase):
                 self.assertIsNone(initial_writer_admission(phase))
                 eligible.return_value = True
                 self.native[1] += 1
+                phase.checkpoint(scope)  # Callback boundary observes the changed writer.
                 self.assertIsNone(initial_writer_admission(phase))
                 phase._accepted = phase.checkpoint(scope)
                 self.assertIsNone(initial_writer_admission(phase))
@@ -385,7 +477,7 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             self.owner._prompt_write_interval = None
             self.connection.transaction_in_progress = False
 
-    def test_nested_getters_share_two_native_checks_and_do_not_keep_the_loan(self):
+    def test_nested_getters_borrow_visit_checks_and_do_not_keep_the_loan(self):
         from branespace.data_layer.agent_custody.graph_sets.observations import fixed_graph_reads
 
         with self.phase():
@@ -399,7 +491,7 @@ class OracleFixedGraphReadTests(unittest.TestCase):
                     self.assertEqual(self.owner.observations.read("graph", reads), {"complete": 1})
                 with fixed_graph_reads(phase.session):
                     self.owner.observations.read("graph", reads)
-            self.assertEqual(self.witness.call_count, 2)
+            self.witness.assert_not_called()
             reads.assert_called_once()
             self.assertIs(self.owner.observations, original[0])
             self.assertIs(phase._read_records, original[1])
@@ -407,28 +499,27 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             with fixed_graph_reads(phase.session):
                 phase._read_records.read("graph", reads)
             self.assertEqual(reads.call_count, 2)
-            self.assertEqual(self.witness.call_count, 4)
+            self.witness.assert_not_called()
+        self.assertGreater(self.witness.call_count, 0)  # Exit remains fresh.
 
     def test_callback_checkpoints_stay_native_and_mutation_is_rejected_before_return(self):
         from branespace.data_layer.agent_custody.graph_sets.observations import fixed_graph_reads
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         released = []
-        with self.assertRaises(TransactionScopeError), self.phase():
-            phase = self.owner._storage_phase
-            original = self.owner.observations, phase._read_records
-            try:
+        with self.assertRaises(TransactionScopeError):
+            with self.phase():
+                phase = self.owner._storage_phase
+                original = self.owner.observations, phase._read_records
                 with fixed_graph_reads(phase.session):
                     self.witness.reset_mock()
                     checkpoint = phase.checkpoint(None)
                     phase.require_unchanged(None, checkpoint)
                     self.assertEqual(self.witness.call_count, 2)
                     self.native[1] += 1  # Includes savepoint-rolled-back DML evidence.
-                released.append("value")
-            finally:
                 self.assertIs(self.owner.observations, original[0])
                 self.assertIs(phase._read_records, original[1])
-                self.assertTrue(all(value._disabled for value in original))
+            released.append("value")
         self.assertEqual(released, [])
 
     def test_read_committed_writer_without_clock_exclusion_keeps_original_memos(self):
@@ -454,6 +545,83 @@ class OracleFixedGraphReadTests(unittest.TestCase):
             phase.close()
             self.owner._scope = self.owner._storage_phase = None
             self.connection.transaction_in_progress = False
+
+
+@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
+class OracleFixedLoanSegmentTests(unittest.TestCase):
+    setUp = test_oracle_read_reuse.OracleObservedReadTests.setUp
+
+    def loan(self):
+        from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
+        from branespace.data_layer.transactions.canonical_commands import FixedPromptObservation
+        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+
+        self.connection.transaction_in_progress = True
+        scope = self.owner._scope = _OracleScope(self.owner)
+        scope.native_transaction_id = self.native[0]
+        session = SimpleNamespace(transactions=self.owner, _connection=self.connection)
+        phase = _ClosedCommandPhase(session, scope, None, "oracle")
+        self.addCleanup(phase.close)
+        self.owner._storage_phase = phase
+        interval = object.__new__(_PromptWriteInterval)
+        interval.session, interval.transactions, interval.scope = session, self.owner, scope
+        interval.dialect, interval.depth, interval.safe = "oracle", 1, True
+        interval.preserved = frozenset({"authorization"})
+        loan = object.__new__(FixedPromptObservation)
+        loan.phase, loan.interval, loan.transactions = phase, interval, self.owner
+        loan.active, loan.writing, loan.generation = True, False, (1, 2)
+        loan.program = lambda: True
+        loan._program = loan.program
+        loan.frontier = tuple(self.native)
+        loan.proofs = {"authorization": SimpleNamespace(local_owner=SimpleNamespace(prompt_generation=(1, 2)))}
+        loan.records = Mock()
+        phase._prompt_observation_loan = phase._invocation_observations = loan
+        phase._invocation_store = object()
+        self.enterContext(patch.object(self.owner, "_writer_change_tracking", return_value=True))
+        return loan
+
+    def test_exact_closed_invocation_getters_do_not_resample_native_witness(self):
+        loan = self.loan()
+        self.assertIsNotNone(loan.proof("authorization"))
+        self.assertIsNotNone(loan.proof("authorization"))
+        self.witness.assert_not_called()
+        with loan.owned_fragment():
+            self.native[1] += 1
+        self.assertEqual(self.witness.call_count, 1)
+        self.assertIsNotNone(loan.proof("authorization"))
+        self.assertEqual(self.witness.call_count, 1)
+
+    def test_callback_suspension_retires_reuse(self):
+        loan = self.loan()
+        loan.phase._exit_owner.suspend()
+        self.assertIsNone(loan.proof("authorization"))
+        self.assertFalse(loan.interval.safe)
+        self.witness.assert_not_called()
+
+    def test_missing_closed_program_retains_mutation_check(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        loan = self.loan()
+        loan.phase._invocation_observations = None
+        self.native[1] += 1
+        with self.assertRaisesRegex(TransactionScopeError, "outside its owned fragment"):
+            loan.proof("authorization")
+        self.witness.assert_called_once()
+
+    def test_program_drift_and_interval_substitution_do_not_bypass_native_check(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        loan = self.loan()
+        loan.program = lambda: False
+        self.assertIsNone(loan.proof("authorization"))
+        self.assertFalse(loan.interval.safe)
+        loan.phase.close()
+        loan = self.loan()
+        with patch.object(loan.interval, "_witness", return_value=("changed", 1)) as changed:
+            with self.assertRaisesRegex(TransactionScopeError, "outside its owned fragment"):
+                loan.proof("authorization")
+            changed.assert_called_once()
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")

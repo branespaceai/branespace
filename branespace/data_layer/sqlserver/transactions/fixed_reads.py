@@ -68,19 +68,22 @@ def _maintenance_controls(connection):
     return begin, end, abort, keys
 
 
-def _profile_observation(connection):
+def _profile_observation(connection, *, structural=True):
     from branespace.data_layer.sqlserver.transactions.unit_of_work import _native_context
 
     records = rows(connection,
-        "SELECT TOP (2) core_schema_current.*,DB_ID() AS profile_database_id,"
+        "SELECT TOP (2) " + ("core_schema_current.*," if structural else "") +
+        "DB_ID() AS profile_database_id,"
         "USER_ID() AS profile_user_id,SUSER_SID() AS profile_login_sid,"
         "SCHEMA_NAME() AS profile_namespace,(SELECT TOP(1) phase "
         "FROM managed_namespace_history ORDER BY revision DESC) AS profile_phase "
-        "FROM core_schema_current")
+        + ("FROM core_schema_current" if structural else ""))
     contexts = tuple({name: record.pop("profile_" + name) for name in (
         "database_id", "user_id", "login_sid", "namespace", "phase",
     )} for record in records)
-    head = decode_head(records)
+    if len(contexts) != 1:
+        raise TransactionScopeError("Fixed SQL Server native profile is ambiguous.")
+    head = decode_head(records) if structural else None
     context = _native_context(contexts[0])
     if context is None or contexts[0]["phase"] not in (None, "ready"):
         raise TransactionScopeError("Fixed SQL Server profile is unavailable.")
@@ -108,8 +111,10 @@ def currentness_snapshot(session, components):
     transactions, connection = session.transactions, session._connection
     try:
         with read_boundary(session):
-            head, context = _profile_observation(connection)
-            eligible = retained_clock_profile(transactions, components, head, context)
+            physical = transactions._physical_clock_profile()
+            head, context = _profile_observation(connection, structural=physical is None)
+            eligible = (transactions._physical_clock_profile(context) if physical is not None
+                        else retained_clock_profile(transactions, components, head, context))
             observation, clock = _current_clock(session, components, eligible=eligible)
             yield observation, clock, transactions._native_read_state if eligible else None
     except BaseException:
@@ -142,12 +147,15 @@ def _initial_read_observation(transactions):
     )
 
     connection = transactions._connection
+    physical = transactions._physical_clock_profile()
+    head_columns = "core_schema_current.*," if physical is None else ""
+    head_join = " CROSS JOIN core_schema_current" if physical is None else ""
     records = rows(connection,
-        "SELECT TOP (2) core_schema_current.*," + _READ_STATE_SQL + ","
+        "SELECT TOP (2) " + head_columns + _READ_STATE_SQL + ","
         "APPLOCK_MODE('public',%(initialization)s,'Session') AS initialization_mode,"
         "APPLOCK_MODE('public',%(barrier)s,'Session') AS barrier_mode,"
         "(SELECT TOP(1) phase FROM managed_namespace_history ORDER BY revision DESC) AS profile_phase "
-        "FROM sys.dm_exec_sessions s CROSS JOIN core_schema_current WHERE s.session_id=@@SPID",
+        "FROM sys.dm_exec_sessions s" + head_join + " WHERE s.session_id=@@SPID",
         dict(zip(("initialization", "barrier"), transactions._read_exclusion, strict=True)),
     )
     native = tuple({name: record.pop(name) for name in (
@@ -155,10 +163,15 @@ def _initial_read_observation(transactions):
         "database_id", "user_id", "login_sid", "namespace", "initialization_mode",
         "barrier_mode", "profile_phase",
     )} for record in records)
-    head = decode_head(records)
+    if len(native) != 1:
+        raise TransactionScopeError("SQL Server snapshot admission is ambiguous.")
+    head = decode_head(records) if physical is None else None
     state = transactions._remember_native_read_state(native[0])
     if state is None or native[0]["profile_phase"] not in (None, "ready"):
         raise TransactionScopeError("SQL Server snapshot admission is unavailable.")
+    if physical is not None:
+        transactions._read_profile = transactions._physical_clock_profile(state[4:8])
+        return state
     owner = transactions._structural_profile_owner
     key = owner._revision, owner._history, state[4:-1], tuple(sorted(head.items()))
     eligible = head["complete"] == 1 and (

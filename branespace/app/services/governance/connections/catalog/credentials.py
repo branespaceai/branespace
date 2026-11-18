@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
 )
@@ -197,9 +199,9 @@ def _require_oauth_bearer_current(context):
 def _coherent_oauth_bearer_current(context):
     """Join one callback's unchanged host validators in one fresh native cut.
 
-    Every credential/response callback still reacquires its own facts. Nothing
-    is retained across vault, provider or transport entry, and native cleanup
-    finishes before pure participant comparison or credential release.
+    Every credential/response callback reads direct authority fresh. Canonical
+    provenance may be borrowed under this operation's current change proof;
+    native cleanup still precedes credential or response release.
     """
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         _resolve_catalog_dispatch_snapshot,
@@ -221,7 +223,9 @@ def _coherent_oauth_bearer_current(context):
     ):
         if observed.source_inputs is None:
             return NotImplemented
-        with _catalog_read_session(owner) as storage:
+        with (nullcontext() if context._observations is None else context._observations.decode_events(),
+              _catalog_read_session(owner) as storage,
+              nullcontext() if context._observations is None else context._observations.bind_session(storage)):
             storage.require_observed_history(observed.history)
             changes = storage.preparation_changes.read(cursor=observed.cursor, runtime_only=True)
             authority._options._revalidate_selection(
@@ -266,7 +270,19 @@ def _read_bearer(context):
             OAuthCredentialVault,
         )
 
-        authorization = context._owner._authority._oauth(selected, admission=False)
+        from .saved_observations import _original_source_pipeline, public_materializers_original
+
+        # This metadata acquisition belongs to the same catalog attempt as
+        # the fresh vault callbacks; lend its existing canonical proof owner.
+        if (context._observations is not None and _original_source_pipeline(context._owner)
+                and public_materializers_original()):
+            with (context._observations.decode_events(), _catalog_read_session(context._owner) as storage,
+                  context._observations.bind_session(storage)):
+                authorization = context._owner._authority._oauth(
+                    selected, admission=False, storage_session=storage,
+                )
+        else:
+            authorization = context._owner._authority._oauth(selected, admission=False)
         material = OAuthCredentialVault(context._owner._vault).read_candidate(
             connection_id=selected.connection_id,
             metadata=authorization.metadata,

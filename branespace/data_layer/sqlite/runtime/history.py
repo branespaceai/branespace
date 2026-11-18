@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from uuid import UUID, uuid5
 
 from branespace.data_layer.sqlite.runtime.initialization import (
@@ -835,13 +836,13 @@ def decode_current_admission_records(
             single("cursor"),
             bool(header["runtime_changed"]),
         )
-        return validate_current_admission(
+        return replace(validate_current_admission(
             evidence,
             expected_identity=expected_identity,
             expected_revision=expected_revision,
             expected_history=expected_history,
             cursor=cursor,
-        )
+        ), schema_revision=header["schema_revision"])
     except ValueError, TypeError, KeyError, AttributeError:
         raise CoreStorageUnavailable(
             "Current storage admission is unavailable or changed."

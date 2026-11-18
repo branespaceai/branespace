@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import unittest
+from copy import deepcopy
 from types import ModuleType
 from unittest.mock import patch
 
@@ -102,6 +103,147 @@ class ScopedPlanScanTests(unittest.TestCase):
                 self.assertTrue(result["growing_table_scans"])
                 self.assertTrue(result["unverified"])
                 self.assertNotIn("proven_nonphysical_alias_scans", result)
+
+
+class OracleFirstBudgetTests(unittest.TestCase):
+    @staticmethod
+    def prompt(scenario, *, oracle, ordinal):
+        executions = [(point, "unattributed", f"sql-{point}") for point in range(1, 51 if oracle else 41)]
+        checks = [(point, stage, digest, ("native_witness",), ("entry",))
+                  for point, stage, digest in executions[:8]]
+        checks += [(point, stage, digest, ("native_structure",), ())
+                   for point, stage, digest in executions[8:18]]
+        return dict(
+            scenario=scenario, state="completed", role_set="full", timer_mode="full",
+            entrypoint="asgi_queued_submission", send_preparation="shell_http_no_recent_ui_hint",
+            prompt_ordinal=ordinal, measurement_recipe_sha256="recipe",
+            catalog_state="restored" if ordinal == 0 and scenario in {"fixed_tools", "routed_mcp"} else "fresh",
+            durable_milestones=[],
+            native_network=dict(round_trips_upper_bound=87) if oracle else None,
+            timer=dict(failures=[], storage_check_coverage=dict(
+                visits=["native_read_visit", "native_write_visit", "native_fixed_read_visit"],
+                checks=["native_witness", "native_structure", "native_session_custody"],
+            ), timeline=dict(
+                markers_ns=dict(send_preparation_started=0, request_received=1,
+                                provider_request_sent=75, turn_completed=100, final_answer=100),
+                executions_ns=executions, rows_ns=[], intervals_ns=[],
+                storage_visits_ns=[(0, 20, 1, "native_read_visit", False),
+                                   (25, 90, 1, "native_write_visit", False)],
+                storage_check_executions_ns=checks,
+            )),
+        )
+
+    def pairs(self, scenario="routed_mcp", *, oracle=True):
+        identity = dict(database_id=123, instance_name="fixture", startup_time="fixed", pdb="FREEPDB1")
+        return [self.prompt(scenario, oracle=oracle, ordinal=0) | dict(
+            source_artifact="same-core", scale="small", sample=index,
+            database_restore=dict(schema="owned-oracle-logical-restore.v1",
+                database_snapshot_kind="logical_schema_datapump", database_restarted=False,
+                container_id="owned", database_sha256="logical", dump_sha256="dump",
+                instance_before=dict(identity), instance_after=dict(identity)),
+            second_prompt=self.prompt(scenario, oracle=oracle, ordinal=1),
+        ) for index in range(3)]
+
+    def test_all_scenarios_enforce_both_phases_and_keep_sql_and_rpc_distinct(self):
+        for scenario in budgets.SCENARIOS:
+            with self.subTest(scenario=scenario):
+                result, failures = budgets.require_oracle_first_budget(
+                    self.pairs(scenario), self.pairs(scenario, oracle=False), scenario)
+                self.assertEqual(failures, [])
+                for phase in ("cold", "warm"):
+                    self.assertEqual(result[phase]["sql_execution_ratio"], 1.25)
+                    self.assertEqual(result[phase]["oracle"]["executions"], 50)
+                    self.assertEqual(result[phase]["oracle"]["network_round_trips_upper_bound"], 87)
+                    native, *_ = result[phase]["oracle"]["native_samples"]
+                    self.assertEqual(native["native_witness_sql_per_visit"], 4)
+                    self.assertEqual(native["structural_check_sql"], 10)
+                    self.assertIn("local_send_ms", result[phase]["oracle"])
+                    self.assertIn("local_final_ms", result[phase]["oracle"])
+
+    def test_failed_warm_or_unmatched_source_recipe_sample_or_catalog_cannot_pass(self):
+        cases = (
+            ("source_artifact", "another-core"), ("measurement_recipe_sha256", "another-recipe"),
+            ("sample", 1), ("scale", "short"),
+        )
+        for key, value in cases:
+            oracle = self.pairs()
+            oracle[0][key] = value
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                budgets.require_oracle_first_budget(oracle, self.pairs(oracle=False), "routed_mcp")
+        for key, value in (("state", "failed"), ("catalog_state", "restored"),
+                           ("prompt_ordinal", 0), ("timer_mode", "minimal"),
+                           ("measurement_recipe_sha256", "another-recipe")):
+            oracle = self.pairs()
+            oracle[0]["second_prompt"][key] = value
+            with self.subTest(warm_key=key), self.assertRaises(AssertionError):
+                budgets.require_oracle_first_budget(oracle, self.pairs(oracle=False), "routed_mcp")
+
+    def test_all_exceeded_gates_are_retained_including_warm_only_failure(self):
+        oracle = self.pairs()
+        for sample in oracle:
+            warm = sample["second_prompt"]["timer"]["timeline"]
+            warm["executions_ns"] += [(51, "unattributed", "extra")] * 20
+            warm["storage_check_executions_ns"] += [
+                (51, "unattributed", "extra", ("native_witness", "native_structure"), ("write",))]
+        result, failures = budgets.require_oracle_first_budget(
+            oracle, self.pairs(oracle=False), "routed_mcp")
+        self.assertEqual(result["warm"]["sql_execution_ratio"], 1.75)
+        self.assertEqual(len(failures), 7)
+        self.assertTrue(all("warm" in failure for failure in failures))
+        self.assertTrue(any("structural check SQL 11 > 10" in failure for failure in failures))
+        self.assertTrue(any("SQL/outer visit 4.500 > 4" in failure for failure in failures))
+
+    def test_missing_coverage_unreconciled_checks_and_fake_segments_cannot_pass(self):
+        sample = self.prompt("fixed_basic", oracle=True, ordinal=0)
+        invalid = deepcopy(sample)
+        invalid["timer"]["storage_check_coverage"]["checks"] = []
+        with self.assertRaisesRegex(AssertionError, "coverage"):
+            budgets.native_storage_counts(invalid)
+        invalid = deepcopy(sample)
+        invalid["timer"]["timeline"]["storage_check_executions_ns"].append(
+            (99, "unattributed", "missing", ("native_witness",), ("end",)))
+        with self.assertRaisesRegex(AssertionError, "reconcile"):
+            budgets.native_storage_counts(invalid)
+        invalid = deepcopy(sample)
+        invalid["timer"]["timeline"]["storage_visits_ns"].append((2, 3, 1, "counter_segment", False))
+        with self.assertRaisesRegex(AssertionError, "actual native"):
+            budgets.native_storage_counts(invalid)
+
+    def test_fixed_reads_are_visible_without_relaxing_witness_denominator(self):
+        sample = self.prompt("fixed_basic", oracle=True, ordinal=0)
+        sample["timer"]["timeline"]["storage_visits_ns"].append(
+            (21, 24, 1, "native_fixed_read_visit", False))
+        counts = budgets.native_storage_counts(sample)
+        self.assertEqual(counts["all_completed_outer_visits"], 3)
+        self.assertEqual(counts["completed_fixed_read_visits"], 1)
+        self.assertEqual(counts["completed_outer_visits"], 2)
+        self.assertEqual(counts["native_witness_sql_per_visit"], 4)
+        sample["timer"]["storage_check_coverage"]["visits"].remove("native_fixed_read_visit")
+        with self.assertRaisesRegex(AssertionError, "coverage"):
+            budgets.native_storage_counts(sample)
+
+    def test_failed_and_partial_visits_do_not_inflate_denominator(self):
+        sample = self.prompt("fixed_basic", oracle=True, ordinal=0)
+        sample["timer"]["timeline"]["storage_visits_ns"] += [
+            (10, 20, 2, "native_write_visit", True), (30, 101, 2, "native_read_visit", False)]
+        counts = budgets.native_storage_counts(sample)
+        self.assertEqual(counts["completed_outer_visits"], 2)
+        self.assertEqual(counts["failed_outer_visits"], 1)
+        self.assertEqual(counts["partially_overlapping_visits"], 1)
+        self.assertEqual(counts["native_witness_sql_per_visit"], 4)
+
+    def test_restart_changed_instance_or_dump_and_missing_restore_proof_cannot_pass(self):
+        for field, value in (("database_restarted", True), ("schema", "physical-copy"),
+                             ("container_id", "other"), ("dump_sha256", "other-dump"),
+                             ("instance_before", None)):
+            oracle = self.pairs()
+            oracle[0]["database_restore"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "Oracle samples"):
+                budgets.require_oracle_first_budget(oracle, self.pairs(oracle=False), "routed_mcp")
+        oracle = self.pairs()
+        oracle[0]["database_restore"]["instance_after"]["startup_time"] = "restarted"
+        with self.assertRaisesRegex(AssertionError, "without instance restart"):
+            budgets.require_oracle_first_budget(oracle, self.pairs(oracle=False), "routed_mcp")
 
 
 class StatementAcquisitionTests(unittest.TestCase):

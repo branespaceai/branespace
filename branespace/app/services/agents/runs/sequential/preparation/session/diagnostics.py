@@ -5,7 +5,11 @@ import math
 import time
 from contextlib import suppress
 
-from branespace.app.runtime.agent_worker.diagnostics import capture_host_failure
+from branespace.app.runtime.agent_worker.diagnostic_capture import failure_diagnostic_extra
+from branespace.app.runtime.agent_worker.diagnostics import (
+    capture_host_exception_families,
+    capture_host_failure,
+)
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     _CALLBACK_FAILURE_REASONS,
 )
@@ -121,4 +125,12 @@ def report_run_failure(
             sites,
             database_errors,
             timing,
+            extra=failure_diagnostic_extra(
+                "run", turn_id=turn_id, challenge_id=challenge_id, run_id=run_id, stage=stage,
+                host_sites=sites, database_errors=database_errors,
+                exception_families=capture_host_exception_families(error),
+                invocation_id=invocation_id, tool_phase=tool_phase,
+                tool_response_code=tool_response_code, memory_failure_reason=memory_failure_reason,
+                worker_operation=worker_operation,
+            ),
         )

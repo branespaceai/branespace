@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -42,6 +43,327 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
     ReadRefreshCurrent,
 )
+
+
+class AdapterVisitCheckpointTests(unittest.TestCase):
+    """Read segments borrow a native check; explicit boundaries still decide."""
+
+    def setUp(self):
+        from .test_phase import NativePhaseWitnessTests
+
+        NativePhaseWitnessTests.setUp(self)
+
+    def phase(self, **options):
+        from .test_phase import NativePhaseWitnessTests
+
+        return NativePhaseWitnessTests.phase(self, **options)
+
+    def test_fixed_read_hits_do_not_issue_native_witnesses_in_any_scope(self):
+        for writer in (False, True):
+            with self.subTest(writer=writer):
+                self.witness.reset_mock()
+                with self.phase(writer=writer):
+                    phase = self.transactions._storage_phase
+                    initial = phase.read_checkpoint(phase.scope)
+                    epoch = phase.clock_segment()
+                    read = Mock(return_value=("canonical", self.version))
+                    before = self.witness.call_count
+                    for _ in range(50):
+                        self.assertEqual(phase._read_records.read("same", read), ("canonical", self.version))
+                        phase.require_read_unchanged(phase.scope, initial)
+                        self.assertEqual(phase.clock_segment(), epoch)
+                    self.assertEqual(self.witness.call_count, before)
+                    read.assert_called_once_with()
+                self.assertEqual(self.witness.call_count, 4 if writer else 3)
+
+    def test_callbacks_end_counter_segment_and_mutation_refuses_next_native_check(self):
+        with self.assertRaises(TransactionScopeError), self.phase():
+            phase = self.transactions._storage_phase
+            segment = phase.clock_segment()
+            before = phase.checkpoint(self.scope)
+            self.assertNotEqual(phase.clock_segment(), segment)
+            segment = phase.clock_segment()
+            phase.require_unchanged(self.scope, before)
+            self.assertNotEqual(phase.clock_segment(), segment)
+            self.version += 1  # Outside-adapter callback changed this transaction.
+            with self.assertRaises(TransactionScopeError):
+                phase.require_unchanged(self.scope, before)
+
+    def test_known_fragments_invalidate_records_without_interval_or_acknowledgment(self):
+        from branespace.data_layer.transactions.observations import prompt_domain_command
+
+        for failed in (False, True):
+            with self.subTest(failed=failed), self.assertRaises(TransactionScopeError), self.phase():
+                phase = self.transactions._storage_phase
+                read = Mock(side_effect=lambda: self.version)
+                phase._read_records.read("fact", read)
+                accepted, native_reads = phase._accepted, self.witness.call_count
+                try:
+                    with prompt_domain_command(self.transactions, preserved=()):
+                        self.version += 1
+                        if failed:
+                            raise ValueError("failed local fragment")
+                except ValueError:
+                    self.assertTrue(failed)
+                self.assertEqual(phase._read_records.read("fact", read), self.version)
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(phase._accepted, accepted)
+                self.assertEqual(self.witness.call_count, native_reads)
+                self.assertGreater(phase._write_epoch, 0)
+
+    def test_failed_local_mutation_stamp_cannot_revive_cached_checkpoint(self):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+        from branespace.data_layer.transactions.admission_rows import refresh_local_checkpoint
+
+        transactions = object.__new__(SQLiteUnitOfWork)
+        transactions._phase_guard = object()
+        phase = SimpleNamespace(session=SimpleNamespace(transactions=transactions),
+            _record_checkpoint=(1, "owner"), _read_records=Mock(),
+            _observe=Mock(side_effect=OSError("lost local custody")))
+        with self.assertRaises(OSError):
+            refresh_local_checkpoint(phase)
+        self.assertIsNone(phase._record_checkpoint)
+        phase._read_records.invalidate.assert_called_once_with()
+        phase._observe.reset_mock(side_effect=True)
+        phase._observe.return_value = (1, "owner")
+        refresh_local_checkpoint(phase)
+        phase._observe.assert_not_called()
+
+    def test_open_writer_uses_native_memo_while_exact_fixed_reader_keeps_its_loan(self):
+        from branespace.data_layer.transactions.admission_rows import phase_record_observations
+        from branespace.data_layer.transactions.observations import TransactionObservations
+
+        class Owner:
+            changed, calls = False, 0
+
+            def _observation_witness(self):
+                self.calls += 1
+                return None if self.changed else self
+
+        owner = Owner()
+        native = owner.observations = TransactionObservations(owner._observation_witness)
+        borrowed = TransactionObservations(lambda: "closed native segment")
+        phase = SimpleNamespace(session=SimpleNamespace(transactions=owner), scope=object(),
+            _repository_write_depth=0, _read_records=borrowed, _fixed_graph_records=None)
+        owner._scope = phase.scope
+        with (
+            patch("branespace.data_layer.transactions.phase._active_command_owner", return_value=None),
+            patch("branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                  return_value=True) as excluded,
+        ):
+            self.assertIs(phase_record_observations(phase), native)
+            self.assertEqual(native.read("row", lambda: "before"), "before")
+            owner.changed = True
+            self.assertEqual(phase_record_observations(phase).read("row", lambda: "after"), "after")
+            excluded.return_value = False
+            self.assertIsNone(phase_record_observations(phase))
+            phase._fixed_graph_records = owner.observations = borrowed
+            calls, acquire = owner.calls, Mock(return_value="fixed")
+            for _ in range(5):
+                self.assertEqual(phase_record_observations(phase).read("row", acquire), "fixed")
+            self.assertEqual(owner.calls, calls)
+            acquire.assert_called_once_with()
+            owner.observations = native
+            with self.assertRaises(TransactionScopeError):
+                phase_record_observations(phase)
+
+    def test_owned_write_refreshes_checkpoint_and_closure_prevents_reuse(self):
+        with self.phase():
+            phase = self.transactions._storage_phase
+            before, segment = phase.read_checkpoint(self.scope), phase.clock_segment()
+            self.version += 1
+            phase.accept_owned_writes(self.scope)
+            self.assertNotEqual(phase.read_checkpoint(self.scope), before)
+            self.assertNotEqual(phase.clock_segment(), segment)
+        with self.assertRaises(TransactionScopeError):
+            phase.clock_segment()
+        with self.assertRaises(TransactionScopeError):
+            phase.read_checkpoint(self.scope)
+
+    def test_fixed_fragment_hands_each_fresh_witness_to_the_next_owner_once(self):
+        from branespace.data_layer.transactions.admission_rows import repository_write
+        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+
+        for substitute in (False, True):
+            with self.subTest(substitute=substitute), self.phase():
+                phase = self.transactions._storage_phase
+                tracked = object.__new__(_PromptWriteInterval)
+                tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
+                tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
+                tracked.preserved, tracked.fragments, tracked.last = frozenset({"authorization"}), [], self.version
+                self.transactions._prompt_write_interval = tracked
+                self.transactions.accept_phase_owned_writes = (
+                    lambda scope, phase=phase: phase.accept_owned_writes(scope)
+                )
+                store = SimpleNamespace(_transactions=self.transactions, _connection=self.session._connection)
+                original = self.witness.call_count
+                with (
+                    patch.object(tracked, "enter", wraps=tracked.enter) if substitute else nullcontext(),
+                    repository_write(store, self.scope, prompt_unchanged=("authorization",)),
+                ):
+                    self.version += 1
+                # An original fixed fragment checks once before and once after.
+                # A supplied interval keeps its conservative separate checks.
+                self.assertEqual(self.witness.call_count - original, 4 if substitute else 2)
+                self.assertEqual(phase.read_checkpoint(self.scope), (phase, self.version))
+                self.assertEqual(tracked.last, self.version)
+                self.assertEqual(tracked.depth, 0)
+            self.transactions._prompt_write_interval = None
+
+    def test_failed_fragment_does_not_acknowledge_its_returned_write_witness(self):
+        from branespace.data_layer.transactions.admission_rows import repository_write
+        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+
+        with self.assertRaises(TransactionScopeError), self.phase():
+            phase = self.transactions._storage_phase
+            tracked = object.__new__(_PromptWriteInterval)
+            tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
+            tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
+            tracked.preserved, tracked.fragments, tracked.last = frozenset(), [], self.version
+            self.transactions._prompt_write_interval = tracked
+            before = phase._accepted
+            store = SimpleNamespace(_transactions=self.transactions, _connection=self.session._connection)
+            with self.assertRaises(ValueError), repository_write(store, self.scope):
+                self.version += 1
+                raise ValueError("failed owned fragment")
+            self.assertEqual(phase._accepted, before)
+            self.assertFalse(tracked.safe)
+        self.transactions._prompt_write_interval = None
+
+    def test_failed_or_replaced_native_owner_never_lends_previous_read_checkpoint(self):
+        with self.phase():
+            phase = self.transactions._storage_phase
+            checkpoint = phase.read_checkpoint(self.scope)
+            for owner, attribute in ((self.transactions, "_connection"), (self.transactions, "_scope"),
+                                     (self.session, "transactions")):
+                with patch.object(owner, attribute, object()), self.assertRaises(TransactionScopeError):
+                    phase.require_read_unchanged(self.scope, checkpoint)
+            with (
+                patch.object(phase, "_observe", side_effect=OSError("lost native owner")),
+                self.assertRaises(OSError),
+            ):
+                phase.checkpoint(self.scope)
+            with self.assertRaises(TransactionScopeError):
+                phase.clock_segment()
+            # Only an explicit fresh native boundary can establish another cut.
+            self.assertEqual(phase.checkpoint(self.scope), checkpoint)
+
+
+class OracleVisitContextWitnessTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import MagicMock
+
+        self.values = dict(identity="native-tx", step=1, principal="RUNTIME", namespace="CORE",
+                           current_user="RUNTIME", roles=0)
+        self.cursor = MagicMock()
+        self.cursor.__enter__.return_value = self.cursor
+        self.cursor.var.side_effect = lambda *_args, **_options: SimpleNamespace(getvalue=lambda: None)
+
+        def execute(_sql, bindings):
+            for name, value in self.values.items():
+                bindings[name].getvalue = lambda value=value: value
+        self.cursor.execute.side_effect = execute
+        self.connection = SimpleNamespace(cursor=lambda: self.cursor, autocommit=False,
+                                          transaction_in_progress=True)
+        self.transactions = OracleUnitOfWork(self.connection)
+
+    def test_entry_check_is_lent_only_to_the_exact_native_boundary(self):
+        from functools import partial
+
+        from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
+
+        manager = self.transactions
+        manager._reading, manager._read_token = True, (object(), ("native-tx", 1))
+        self.assertIs(manager._phase_entry_witness(manager.read_snapshot, None), manager._read_token[0])
+        self.assertIs(manager._phase_entry_witness(lambda: manager.read_snapshot(), None), NotImplemented)
+        manager._reading, manager._scope = False, _OracleScope(manager)
+        manager._scope.native_transaction_id, manager._admission_step = "native-tx", 1
+        self.assertEqual(manager._phase_entry_witness(manager.transaction, manager._scope), ("native-tx", 1))
+        self.assertEqual(manager._phase_entry_witness(
+            partial(manager.transaction, defer_unstarted=True), manager._scope), ("native-tx", 1))
+        with patch.object(manager, "transaction", wraps=manager.transaction):
+            self.assertIs(manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented)
+        self.cursor.execute.assert_not_called()
+
+    def test_entry_check_uses_the_protected_clock_lock_witness(self):
+        from branespace.data_layer.oracle.transactions.unit_of_work import _OracleScope
+        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+
+        manager = self.transactions
+        manager._scope = _OracleScope(manager)
+        manager._scope.native_transaction_id, manager._admission_step = "native-tx", 1
+        tracked = object.__new__(_PromptWriteInterval)
+        tracked.session = SimpleNamespace(_connection=self.connection)
+        tracked.transactions, tracked.scope, tracked.dialect = manager, manager._scope, "oracle"
+        tracked.safe, tracked.depth, tracked.last = True, 0, ("native-tx", 2)
+        manager._prompt_write_interval = tracked
+        self.assertEqual(manager._phase_entry_witness(manager.transaction, manager._scope), tracked.last)
+        tracked.depth = 1
+        self.assertIs(manager._phase_entry_witness(manager.transaction, manager._scope), NotImplemented)
+        self.cursor.execute.assert_not_called()
+
+    def test_read_exit_receipt_is_one_use_and_refuses_a_replaced_owner(self):
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        manager = self.transactions
+        for replace_owner in (False, True):
+            manager._reading, manager._read_thread = True, get_ident()
+            manager._read_token = object(), ("native-tx", 1)
+            session = SimpleNamespace(transactions=manager, _connection=self.connection)
+            phase = StorageObservationPhase(session=session, scope=None, observation=None,
+                observe=lambda: manager._read_token[0], active=lambda: True)
+            manager._storage_phase = phase
+            phase.finish()
+            manager._seal_phase_read_exit(phase)
+            phase.close()
+            manager._storage_phase = None
+            if replace_owner:
+                with patch.object(manager, "_connection", object()), self.assertRaises(TransactionScopeError):
+                    manager._consume_phase_read_exit()
+            else:
+                self.assertTrue(manager._consume_phase_read_exit())
+            self.assertFalse(manager._consume_phase_read_exit())
+        self.cursor.execute.assert_not_called()
+
+    def test_writer_witness_rejects_current_schema_user_or_role_drift(self):
+        for field, value in (("namespace", "OTHER"), ("principal", "OTHER"), ("current_user", "OTHER")):
+            with self.subTest(field=field):
+                self.transactions._visit_native_context = None
+                original = self.values[field]
+                self.assertEqual(self.transactions._native_witness(), ("native-tx", 1))
+                self.values[field] = value
+                self.assertIsNone(self.transactions._native_witness())
+                self.values[field] = original
+        self.transactions._visit_native_context = None
+        self.values["roles"] = 1
+        with patch("branespace.data_layer.oracle.transactions.unit_of_work.rows",
+                   side_effect=[({"role": "ONE"},), ({"role": "TWO"},)]):
+            self.assertEqual(self.transactions._native_witness(), ("native-tx", 1))
+            self.assertIsNone(self.transactions._native_witness())
+
+    def test_read_witness_proves_existing_maintenance_locks(self):
+        self.transactions._read_exclusion = (11, 12)
+        self.assertEqual(self.transactions._native_witness(),
+                         ("native-tx", 1, ("RUNTIME", "CORE", "RUNTIME", ())))
+        statement, bindings = self.cursor.execute.call_args.args
+        self.assertIn("DBMS_LOCK.CONVERT", statement)
+        self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (11, 12))
+
+    def test_writer_witness_proves_selected_lease_locks_and_rejects_lost_owner(self):
+        self.connection._lease = lease = object()
+        state = dict(active=True, thread=get_ident(), lease=lease, keys=(21, 22))
+        self.transactions._structural_profile_owner = SimpleNamespace(
+            _lifecycle_profile=True, _preparation={lease: state},
+            destination=SimpleNamespace(user="RUNTIME", namespace="CORE"))
+        with patch("branespace.data_layer.oracle.transactions.unit_of_work.LeaseConnection", SimpleNamespace):
+            self.assertEqual(self.transactions._native_witness(), ("native-tx", 1))
+            statement, bindings = self.cursor.execute.call_args.args
+            self.assertIn("DBMS_LOCK.CONVERT", statement)
+            self.assertEqual((bindings["schema_lock"], bindings["barrier_lock"]), (21, 22))
+            state["active"] = False
+            calls = self.cursor.execute.call_count
+            self.assertIsNone(self.transactions._native_witness())
+            self.assertEqual(self.cursor.execute.call_count, calls)
 
 
 class OracleClosedReadLifetimeTests(unittest.TestCase):

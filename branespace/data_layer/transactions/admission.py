@@ -169,6 +169,7 @@ class CurrentStorageObservation:
     history: CoreHistoryAdmission
     revision: CoreStorageRevision | None
     cursor: ProfilePreparationChangeCursor
+    schema_revision: int | None = None
 
 
 def current_confirmation_inputs(owner, *, cursor):

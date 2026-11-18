@@ -31,6 +31,7 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
+    TransactionScopeError,
 )
 
 _NAMESPACE = re.compile(r"[a-z][a-z0-9_]{0,62}\Z")
@@ -381,6 +382,7 @@ class PostgreSQLConnectionOwner:
     def __init__(self, destination, *, expected_revision=None, expected_history=None):
         self.destination = destination
         self._revision, self._history = expected_revision, expected_history
+        self._clock_profiles = {}
         selection = (expected_revision, expected_history)
         self._resources = ConnectionOwner(
             binding=lambda: _runtime_binding(destination, selection), opener=self._open,
@@ -389,6 +391,7 @@ class PostgreSQLConnectionOwner:
         )
         self.fact_retention = self._resources.fact_retention
         self.changes = self._resources.changes
+        self._resources._physical_profile_owner = self
 
     @contextmanager
     def _open(self, profile, binding):
@@ -409,8 +412,27 @@ class PostgreSQLConnectionOwner:
                     else None
                 ),
             ) as connection:
+                if self._revision is not None:
+                    from branespace.data_layer.postgresql.database.schema import (
+                        _custody_lock,
+                        _initialization_lock,
+                    )
+                    from branespace.data_layer.postgresql.transactions.change_tracking import (
+                        require_physical_mutation_profile,
+                    )
+
+                    with (_initialization_lock(connection, destination.namespace, shared=True),
+                          _custody_lock(connection, "branespace.managed:" + destination.namespace + ":barrier",
+                                        shared=True)):
+                        schema_revision = require_physical_mutation_profile(connection, destination)
+                    self._clock_profiles[id(connection)] = (
+                        connection, self._revision, self._history, schema_revision,
+                    )
                 yielded = True
-                yield connection
+                try:
+                    yield connection
+                finally:
+                    self._clock_profiles.pop(id(connection), None)
         except BaseException:
             if receipt.opened and not receipt.disposal_confirmed and not yielded:
                 raise ConnectionOpenCleanupError(
@@ -419,6 +441,20 @@ class PostgreSQLConnectionOwner:
             raise
         if not receipt.disposal_confirmed:
             raise ConversationStorageError("PostgreSQL physical connection closure is unavailable.")
+
+    def require_structure_revision(self, connection, revision):
+        if self._revision is None:
+            return
+        if type(connection) is not LeaseConnection or connection._lease._owner is not self._resources:
+            raise TransactionScopeError("PostgreSQL mutation profile belongs to another connection.")
+        native = connection._lease.connection
+        entry = self._clock_profiles.get(id(native))
+        if (connection._lease._transport.structure_generation != self.changes.structure_generation
+                or entry is None or entry[:3] != (native, self._revision, self._history)
+                or type(revision) is not int or entry[3] != revision):
+            connection._lease.discard()
+            self.changes.invalidate_structure()
+            raise TransactionScopeError("PostgreSQL schema changed after the physical mutation audit.")
 
     def close(self):
         self._resources.close()

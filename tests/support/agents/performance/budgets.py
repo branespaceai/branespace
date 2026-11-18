@@ -234,3 +234,133 @@ def require_matrix_budget(matrix):
         except (AssertionError, KeyError) as error:
             failures.append(f"{scenario} scaling: {error}")
     return measured, failures
+
+
+def native_storage_counts(sample):
+    """Actual closed outer visits and SQL checks, never internal proof epochs."""
+    timer = sample["timer"]
+    timeline, coverage = timer["timeline"], timer.get("storage_check_coverage", {})
+    visit_kinds = {"native_read_visit", "native_write_visit", "native_fixed_read_visit"}
+    if (not visit_kinds <= set(coverage.get("visits", ()))
+            or not {"native_witness", "native_structure", "native_session_custody"}
+            <= set(coverage.get("checks", ()))):
+        raise AssertionError("Native witness, structural SQL and outer-visit coverage is required.")
+    marks = timeline["markers_ns"]
+    low, high = marks["send_preparation_started"], marks["final_answer"]
+    if any(len(row) != 5 or row[0] > row[1] or type(row[4]) is not bool
+           or row[3] not in visit_kinds
+           for row in timeline["storage_visits_ns"]):
+        raise AssertionError("Only closed actual native read/write visits can form the denominator.")
+    receipts = [row for row in timeline["storage_check_executions_ns"] if low <= row[0] <= high]
+    executions = Counter(tuple(row) for row in timeline["executions_ns"] if low <= row[0] <= high)
+    tagged = Counter(tuple(row[:3]) for row in receipts)
+    if tagged - executions:
+        raise AssertionError("Native check SQL receipts do not reconcile with real executions.")
+    visits = [row for row in timeline["storage_visits_ns"] if low <= row[0] and row[1] <= high]
+    all_completed = [row for row in visits if not row[4]]
+    # Keep the originally published, stricter denominator. Fixed native reads
+    # are real visits and are now visible, but must not improve this ratio.
+    completed = [row for row in all_completed if row[3] != "native_fixed_read_visit"]
+    witnesses = [row for row in receipts if "native_witness" in row[3]]
+    if not completed:
+        raise AssertionError("The native sample has no completed outer storage visits.")
+    return dict(
+        completed_outer_visits=len(completed),
+        witness_denominator_scope="public_native_read_and_write_visits",
+        all_completed_outer_visits=len(all_completed),
+        completed_fixed_read_visits=len(all_completed) - len(completed),
+        completed_visit_kinds=dict(Counter(row[3] for row in all_completed)),
+        failed_outer_visits=sum(row[4] for row in visits),
+        partially_overlapping_visits=sum(a < high and b > low and not (low <= a and b <= high)
+                                        for a, b, *_ in timeline["storage_visits_ns"]),
+        native_witness_sql=len(witnesses),
+        native_witness_sql_per_visit=len(witnesses) / len(completed),
+        native_witness_reasons=dict(Counter(reason for row in witnesses for reason in row[4])),
+        structural_check_sql=sum("native_structure" in row[3] for row in receipts),
+        native_session_custody_sql=sum("native_session_custody" in row[3] for row in receipts),
+        schema_currentness_sql=sum("native_schema_currentness" in row[3] for row in receipts),
+    )
+
+
+def require_oracle_first_budget(oracle, sqlite, scenario):
+    """Same-build small-home paired gates; times and RPC counts stay distinct.
+
+    Return all measurements and failures together. No earlier broad budget is
+    relaxed by these additional Oracle-specific gates. Round trips cover the
+    diagnostic scope through callback drain, not the exact final-answer cut.
+    """
+    if scenario not in SCENARIOS or any(len(values) != 3 for values in (oracle, sqlite)):
+        raise AssertionError("Oracle-first comparison requires three pairs for one known scenario.")
+    artifacts = {sample.get("source_artifact") for values in (oracle, sqlite) for sample in values}
+    recipes = {sample.get("measurement_recipe_sha256") for values in (oracle, sqlite) for sample in values}
+    if (len(artifacts) != 1 or None in artifacts or len(recipes) != 1 or None in recipes):
+        raise AssertionError("Both engines must carry the exact same source and measurement recipe.")
+    if any(sample.get("scale") != "small" for values in (oracle, sqlite) for sample in values):
+        raise AssertionError("Oracle-first budgets require the small fixed home.")
+    if any(sorted(sample.get("sample", -1) for sample in values) != [0, 1, 2]
+           for values in (oracle, sqlite)):
+        raise AssertionError("Each engine requires three distinct restored sample pairs.")
+    restores = []
+    for sample in oracle:
+        receipt = sample.get("database_restore", {})
+        before, after = receipt.get("instance_before"), receipt.get("instance_after")
+        if (receipt.get("schema") != "owned-oracle-logical-restore.v1"
+                or receipt.get("database_snapshot_kind") != "logical_schema_datapump"
+                or receipt.get("database_restarted") is not False
+                or type(before) is not dict or before != after
+                or set(before) != {"database_id", "instance_name", "startup_time", "pdb"}
+                or before["pdb"] != "FREEPDB1" or any(value in (None, "") for value in before.values())
+                or any(not receipt.get(key) for key in ("container_id", "database_sha256", "dump_sha256"))):
+            raise AssertionError("Oracle samples require verified logical restore without instance restart.")
+        restores.append((receipt["container_id"], receipt["database_sha256"], receipt["dump_sha256"],
+                         tuple(sorted(before.items()))))
+    if len(set(restores)) != 1:
+        raise AssertionError("Oracle samples must restore the same dump in the same unchanged instance.")
+    result, failures = {}, []
+    for phase, key, ordinal in (("cold", None, 0), ("warm", "second_prompt", 1)):
+        groups = {}
+        for engine, values in (("oracle", oracle), ("sqlite", sqlite)):
+            prompts = [sample if key is None else sample.get(key, {}) for sample in values]
+            expected_catalog = "restored" if ordinal == 0 and scenario in {"fixed_tools", "routed_mcp"} else "fresh"
+            if any(prompt.get("state") != "completed" or prompt.get("scenario") != scenario
+                   or prompt.get("role_set") != "full" or prompt.get("timer_mode") != "full"
+                   or prompt.get("entrypoint") != "asgi_queued_submission"
+                   or prompt.get("send_preparation") != "shell_http_no_recent_ui_hint"
+                   or prompt.get("prompt_ordinal") != ordinal
+                   or prompt.get("catalog_state") != expected_catalog for prompt in prompts):
+                raise AssertionError(f"{engine} {phase}: incomplete or mismatched fixed prompt recipe.")
+            if any(prompt["timer"].get("failures") for prompt in prompts):
+                failures.append(f"{engine} {phase}: timer recorded a failure")
+            if any(prompt.get("measurement_recipe_sha256") not in recipes for prompt in prompts):
+                raise AssertionError("Both cold and warm prompts must use the pinned measurement recipe.")
+            counts = [sample_counts(prompt) for prompt in prompts]
+            groups[engine] = dict(
+                catalog_state=expected_catalog,
+                **{metric: median(row[metric] for row in counts) for metric in (
+                    "executions", "before_send_executions", "local_send_ms", "local_final_ms")},
+            )
+            if engine == "oracle":
+                native = [native_storage_counts(prompt) for prompt in prompts]
+                groups[engine]["native_samples"] = native
+                networks = [prompt.get("native_network") for prompt in prompts]
+                if any(network is None or type(network.get("round_trips_upper_bound")) is not int
+                       or network["round_trips_upper_bound"] < 0 for network in networks):
+                    raise AssertionError("Measured Oracle SQL*Net counts are required separately from SQL.")
+                groups[engine]["network_round_trips_upper_bound"] = median(
+                    network["round_trips_upper_bound"] for network in networks)
+                groups[engine]["network_scope"] = "diagnostic scope including post-final callback drain"
+                for index, measured in enumerate(native):
+                    if measured["native_witness_sql_per_visit"] > 4:
+                        failures.append(f"{phase} sample {index}: native witness SQL/outer visit "
+                                        f"{measured['native_witness_sql_per_visit']:.3f} > 4")
+                    if measured["structural_check_sql"] > 10:
+                        failures.append(f"{phase} sample {index}: structural check SQL "
+                                        f"{measured['structural_check_sql']} > 10")
+        reference = groups["sqlite"]["executions"]
+        if reference <= 0:
+            raise AssertionError("SQLite SQL comparison denominator must be positive.")
+        ratio = groups["oracle"]["executions"] / reference
+        result[phase] = dict(groups, sql_execution_ratio=ratio, maximum_sql_execution_ratio=1.6)
+        if ratio > 1.6:
+            failures.append(f"{phase}: Oracle/SQLite total SQL {ratio:.3f} > 1.6")
+    return result, failures

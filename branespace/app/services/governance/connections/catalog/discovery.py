@@ -510,7 +510,8 @@ class RemoteCatalogDiscovery:
                 raise ValueError
             context._require_live()
             self._network.require_current(pin, deadline_ns=context._cutoff)
-            self._require_current(context)
+            # The observation writer checks these same parents in its own
+            # transaction; no effect occurs between here and that fresh fence.
             observed = self._write(
                 "observe",
                 expected=self._read(operation_id),
@@ -577,7 +578,8 @@ class RemoteCatalogDiscovery:
     def _mark(self, context):
         context._require_live()
         self._network.require_current(context._pin, deadline_ns=context._cutoff)
-        self._require_current(context)
+        # Dispatch is authorized by the following writer's current parent
+        # checks, before the durable marker can release network permission.
         self._write(
             "mark_dispatch_started",
             expected=self._read(context._record.payload["operation_id"]),

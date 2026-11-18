@@ -64,6 +64,47 @@ def authorized_trigger(source):
     )
 
 
+@lru_cache(maxsize=1)
+def _fixed_trigger_definitions():
+    from branespace.data_layer.sqlite.database.manager import (
+        load_migrations,
+        split_sql_statements,
+        strip_leading_sql_comments,
+    )
+
+    wanted, expected = _fixed_trigger_sources(), {}
+    for migration in load_migrations():
+        for statement in split_sql_statements(migration):
+            sql = strip_leading_sql_comments(statement).strip().removesuffix(";")
+            match = re.match(r'CREATE TRIGGER "(sc_[a-z0-9_]+)"', sql)
+            if match is not None and match[1] in wanted:
+                expected[match[1]] = sql
+    if expected.keys() != wanted:
+        raise TransactionScopeError("Bundled committed-change definitions are incomplete.")
+    return tuple(sorted(expected.items()))
+
+
+def change_tracking_eligible(connection):
+    """Audit physical structure at connection open, never on a prompt getter."""
+    from branespace.data_layer.sqlite.transactions.native import _SQLiteRuntimeLease
+    from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+
+    if type(connection) is _SQLiteRuntimeLease:
+        owner = getattr(connection._lease._owner, "_physical_profile_owner", None)
+        if type(owner) is SQLiteConnectionOwner and owner._pins[1] is not None:
+            connection._require_live()
+            native = connection._lease.connection
+            profile = owner._physical_revisions.get(id(native))
+            return (profile is not None and profile[0] is native
+                    and profile[1] == owner.changes.structure_generation and profile[2] is not None)
+    cursor = connection.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'sc_%'")
+    try:
+        actual = {row["name"]: row["sql"].strip().removesuffix(";") for row in cursor}
+    finally:
+        cursor.close()
+    return all(actual.get(name) == sql for name, sql in _fixed_trigger_definitions())
+
+
 def revision_query_parts():
     """A scalar proof joined into the caller's one fixed coherent acquisition."""
     return (

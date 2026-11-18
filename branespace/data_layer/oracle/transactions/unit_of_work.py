@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from functools import partial
 from threading import get_ident
 
 from oracledb import Connection, DatabaseError
@@ -13,7 +14,10 @@ from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
-from branespace.data_layer.transactions.phase import require_read_observation
+from branespace.data_layer.transactions.phase import (
+    StorageObservationPhase,
+    require_read_observation,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -59,6 +63,8 @@ class OracleUnitOfWork:
         self._read_exclusion = self._read_profile = None
         self._structural_profile_candidate = None
         self._writer_structural_candidate = None
+        self._visit_native_context = None
+        self._phase_read_exit = None
         self._structural_profile_owner = (
             getattr(connection._lease._owner, "_structural_profile_owner", None)
             if type(connection) is LeaseConnection else None
@@ -66,24 +72,35 @@ class OracleUnitOfWork:
 
     def _native_witness(self):
         """One native RPC binds mutation evidence to its actual transaction."""
+        exclusion, expected_context = self._read_exclusion, None
+        owner = self._structural_profile_owner
+        if owner is not None and type(self._connection) is LeaseConnection:
+            expected_context = owner.destination.user, owner.destination.namespace, owner.destination.user
+            if owner._lifecycle_profile:
+                state = owner._preparation.get(self._connection._lease)
+                if (state is None or not state["active"] or state["thread"] != get_ident()
+                        or state["lease"] is not self._connection._lease):
+                    return None
+                exclusion = exclusion if exclusion is not None else state["keys"]
         with self._connection.cursor() as cursor:
             identity, step = cursor.var(str, size=128), cursor.var(int)
             bindings = {"identity": identity, "step": step}
-            context_sql = ""
-            if self._read_exclusion is not None:
-                context = tuple(cursor.var(str, size=128) for _ in range(3))
-                roles = cursor.var(int)
-                bindings.update(zip(("principal", "namespace", "current_user"), context, strict=True))
-                bindings.update(roles=roles, schema_lock=self._read_exclusion[0],
-                                barrier_lock=self._read_exclusion[1])
-                context_sql = (
-                    ":principal := SYS_CONTEXT('USERENV','SESSION_USER'); "
-                    ":namespace := SYS_CONTEXT('USERENV','CURRENT_SCHEMA'); "
-                    ":current_user := SYS_CONTEXT('USERENV','CURRENT_USER'); "
-                    "SELECT COUNT(*) INTO :roles FROM session_roles; "
+            context = tuple(cursor.var(str, size=128) for _ in range(3))
+            roles = cursor.var(int)
+            bindings.update(zip(("principal", "namespace", "current_user"), context, strict=True))
+            bindings["roles"] = roles
+            context_sql = (
+                ":principal := SYS_CONTEXT('USERENV','SESSION_USER'); "
+                ":namespace := SYS_CONTEXT('USERENV','CURRENT_SCHEMA'); "
+                ":current_user := SYS_CONTEXT('USERENV','CURRENT_USER'); "
+                "SELECT COUNT(*) INTO :roles FROM session_roles; "
+            )
+            if exclusion is not None:
+                bindings.update(schema_lock=exclusion[0], barrier_lock=exclusion[1])
+                context_sql += (
                     "IF SYS.DBMS_LOCK.CONVERT(id=>:schema_lock,lockmode=>4,timeout=>0) <> 0 "
                     "OR SYS.DBMS_LOCK.CONVERT(id=>:barrier_lock,lockmode=>4,timeout=>0) <> 0 "
-                    "THEN RAISE_APPLICATION_ERROR(-20023,'Read maintenance custody changed'); END IF; "
+                    "THEN RAISE_APPLICATION_ERROR(-20023,'Visit maintenance custody changed'); END IF; "
                 )
             cursor.execute(
                 "BEGIN :identity := SYS.DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(FALSE); "
@@ -91,37 +108,38 @@ class OracleUnitOfWork:
                 bindings,
             )
             identity, step = identity.getvalue(), step.getvalue()
-            if self._read_exclusion is not None:
-                profile_context = tuple(value.getvalue() for value in context) + (roles.getvalue(),)
+            profile_context = tuple(value.getvalue() for value in context) + (roles.getvalue(),)
         if type(identity) is not str or not identity or type(step) is not int or step < 0:
             return None
-        if self._read_exclusion is not None:
-            role_count = profile_context[3]
-            if (
-                any(type(value) is not str or not value for value in profile_context[:3])
+        role_count = profile_context[3]
+        if (any(type(value) is not str or not value for value in profile_context[:3])
                 or type(role_count) is not int or role_count < 0
-            ):
-                return None
-            # Existing runtime admission permits policy-conforming role grants.
-            # The ordinary role-free owner needs no additional statement; role
-            # users bind retention to the exact enabled set, not merely its size.
-            enabled_roles = tuple(
-                value["role"] for value in rows(
-                    self._connection, "SELECT role FROM session_roles ORDER BY role"
-                )
-            ) if role_count else ()
-            if len(enabled_roles) != role_count or any(
-                type(role) is not str or not role for role in enabled_roles
-            ):
-                return None
-            return identity, step, profile_context[:3] + (enabled_roles,)
+                or expected_context is not None and profile_context[:3] != expected_context):
+            return None
+        enabled_roles = tuple(value["role"] for value in rows(
+            self._connection, "SELECT role FROM session_roles ORDER BY role")) if role_count else ()
+        if len(enabled_roles) != role_count or any(type(role) is not str or not role for role in enabled_roles):
+            return None
+        current_context = profile_context[:3] + (enabled_roles,)
+        if self._visit_native_context is not None and self._visit_native_context != current_context:
+            return None
+        self._visit_native_context = current_context
+        if self._read_exclusion is not None:
+            return identity, step, current_context
         return identity, step
+
+    def _require_structure_revision(self, revision):
+        owner = self._structural_profile_owner
+        if owner is not None and getattr(owner, "_lifecycle_profile", False):
+            owner._require_structure_revision(self._connection, revision)
 
     def _read_profile_eligible(self):
         from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
         from branespace.data_layer.transactions.schema_maintenance import _head
 
         owner = self._structural_profile_owner
+        if owner is not None and getattr(owner, "_lifecycle_profile", False):
+            return owner._physical_profile(self._connection) is True
         if self._read_exclusion is None or owner is None:
             return change_tracking_eligible(self._connection)
         if self._read_profile is not None:
@@ -189,6 +207,7 @@ class OracleUnitOfWork:
             raise TransactionError("Cannot start a nested Oracle transaction.")
         if self._connection.autocommit:
             raise TransactionError("Oracle transaction custody requires autocommit to be disabled.")
+        self._visit_native_context = None
 
     def _observation_witness(self):
         if self._observation_retired:
@@ -199,6 +218,52 @@ class OracleUnitOfWork:
             self._require_read_snapshot()
             return self._read_token[0]
         return None
+
+    def _phase_entry_witness(self, boundary, scope):
+        """Lend only the exact native boundary's just-acquired entry check."""
+        if type(boundary) is partial and not boundary.args and boundary.keywords == {"defer_unstarted": True}:
+            boundary = boundary.func
+        if getattr(boundary, "__self__", None) is not self:
+            return NotImplemented
+        selected = getattr(boundary, "__func__", None)
+        if scope is None and selected is _PHASE_BOUNDARIES[1] and self._reading:
+            return self._read_token[0] if self._read_token is not None else NotImplemented
+        if scope is self._scope and scope is not None and selected is _PHASE_BOUNDARIES[0]:
+            self.require_active(scope)
+            tracked = getattr(self, "_prompt_write_interval", None)
+            if tracked is not None:
+                from branespace.data_layer.transactions.observations import _PromptWriteInterval
+
+                if (type(tracked) is not _PromptWriteInterval or tracked.transactions is not self
+                        or tracked.scope is not scope or tracked.session._connection is not self._connection
+                        or tracked.dialect != "oracle" or not tracked.safe or tracked.depth):
+                    return NotImplemented
+                return tracked.last  # The protected-clock lock may have advanced STEP_ID.
+            return scope.native_transaction_id, self._admission_step
+        return NotImplemented
+
+    def _seal_phase_read_exit(self, phase):
+        """Bind the final native check to the immediate callback-free read exit."""
+        if type(phase) is not StorageObservationPhase:
+            raise TransactionScopeError("Oracle read exit has no exact admitted phase.")
+        phase.require_scope(None)
+        if (self._phase_read_exit is not None or self._read_token is None
+                or phase.session.transactions is not self or phase._record_checkpoint is not self._read_token[0]):
+            raise TransactionScopeError("Oracle read exit has no exact final witness.")
+        self._phase_read_exit = phase, self._read_token, get_ident()
+
+    def _consume_phase_read_exit(self):
+        receipt, self._phase_read_exit = self._phase_read_exit, None
+        if receipt is None:
+            return False
+        phase, token, thread = receipt
+        if (not phase._closed or self._storage_phase is not None or token is not self._read_token
+                or phase.session.transactions is not self or phase.session._connection is not self._connection
+                or thread != get_ident() or thread != self._read_thread or self._uncertain
+                or self._observation_retired or not self._reading or self._connection.autocommit
+                or not self._connection.transaction_in_progress):
+            raise TransactionScopeError("Oracle read exit changed its exact checked owner.")
+        return True
 
     def pristine_writer(self, scope: TransactionScope) -> bool:
         """Reuse admission only before any local DML under the serialized writer."""
@@ -363,7 +428,8 @@ class OracleUnitOfWork:
                 raise TransactionScopeError("Oracle read transaction identity is unavailable.")
             self._read_token = object(), witness
             yield
-            self._require_read_snapshot()
+            if not self._consume_phase_read_exit():
+                self._require_read_snapshot()
         finally:
             try:
                 self._rollback(require_active=False)
@@ -376,6 +442,7 @@ class OracleUnitOfWork:
                 self._reading = False
                 self._read_thread = None
                 self._read_token = None
+                self._phase_read_exit = None
                 self.observations.clear()
 
     @contextmanager
@@ -514,3 +581,6 @@ class OracleUnitOfWork:
             raise TransactionScopeError("Transaction scope does not belong to this manager.")
         if scope.thread_id != get_ident():
             raise TransactionScopeError("Transaction scope cannot be used from another thread.")
+
+
+_PHASE_BOUNDARIES = OracleUnitOfWork.transaction, OracleUnitOfWork.read_snapshot

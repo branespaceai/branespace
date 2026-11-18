@@ -1,7 +1,7 @@
 """SQL Server ownership control-flow checks; native reset proof runs separately."""
 
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -73,6 +73,15 @@ class _Native:
 
 class SQLServerConnectionOwnershipTests(unittest.TestCase):
     def setUp(self):
+        from branespace.data_layer.sqlserver.database import change_tracking, locks
+        from branespace.data_layer.transactions import schema_maintenance
+
+        self.eligibility = change_tracking.change_tracking_eligible
+        self.profile_audit = self.enterContext(patch.object(change_tracking,
+            "change_tracking_eligible", return_value=True))
+        self.profile_head = self.enterContext(patch.object(schema_maintenance, "_head",
+            return_value={"complete": 1, "revision": 1}))
+        self.enterContext(patch.object(locks, "session_lock", side_effect=lambda *a, **k: nullcontext()))
         self.secret = "synthetic-first-credential"
         self.binding_reads = 0
         self.destination = SQLServerDestination(
@@ -227,6 +236,143 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             ):
                 pass
         self.assertEqual(len(self.native), 1)
+
+    def selected_owner(self):
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        owner = ownership.SQLServerRuntimeConnections(self.destination,
+            expected_revision=revision, expected_history=history)
+        self.addCleanup(owner.close)
+        return owner, dict(expected_revision=revision, expected_history=history)
+
+    def test_selected_physical_profile_audits_once_and_new_transports_reaudit(self):
+        owner, pins = self.selected_owner()
+        for _ in range(3):
+            with owner.borrow(self.destination, **pins) as connection:
+                self.assertIs(owner.clock_profile(connection), True)
+                self.assertIs(owner.clock_profile(connection), True)
+        self.profile_audit.assert_called_once()
+        self.profile_head.assert_called_once()
+        with owner.borrow(self.destination, readonly=True, **pins) as connection:
+            self.assertIs(owner.clock_profile(connection), True)
+        self.assertEqual(self.profile_audit.call_count, 2)
+        self.assertEqual(len(self.native), 2)
+
+    def test_alternate_clock_callers_use_only_exact_selected_physical_profile(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            self.assertIs(self.eligibility(connection), True)
+            owner.changes.invalidate_structure()
+            with self.assertRaises(TransactionScopeError):
+                self.eligibility(connection)
+        self.profile_audit.assert_called_once()
+
+    def test_fixed_currentness_reads_context_without_repeating_full_schema_head(self):
+        from branespace.data_layer.sqlserver.transactions import fixed_reads
+        from branespace.data_layer.transactions import fact_readers
+
+        owner, pins = self.selected_owner()
+        context = dict(profile_database_id=5, profile_user_id=2, profile_login_sid=b"runtime",
+            profile_namespace="dbo", profile_phase="ready")
+        with owner.borrow(self.destination, readonly=True, **pins) as connection:
+            unit = SQLServerUnitOfWork(connection, readonly=True)
+            session = SimpleNamespace(_connection=connection, transactions=unit)
+            with (patch.object(fixed_reads, "read_boundary", side_effect=lambda _: nullcontext()),
+                  patch.object(fixed_reads, "rows", return_value=(context,)) as reads,
+                  patch.object(fact_readers, "_current_clock", return_value=("admitted", "clock")) as clock):
+                components = object()
+                with fixed_reads.currentness_snapshot(session, components) as result:
+                    self.assertEqual(result[:2], ("admitted", "clock"))
+                clock.assert_called_once_with(session, components, eligible=True)
+                reads.assert_called_once()
+                self.assertNotIn("core_schema_current", reads.call_args.args[1])
+        self.profile_audit.assert_called_once()
+
+    def test_fresh_native_context_must_match_physical_audit_before_clock_reuse(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            unit = SQLServerUnitOfWork(connection)
+            self.assertTrue(unit._physical_clock_profile((5, 2, b"runtime", "dbo")))
+            for context in ((6, 2, b"runtime", "dbo"), (5, 3, b"runtime", "dbo"),
+                    (5, 2, b"other", "dbo"), (5, 2, b"runtime", "other")):
+                with self.subTest(context=context), self.assertRaises(TransactionScopeError):
+                    unit._physical_clock_profile(context)
+
+    def test_selected_profile_is_evicted_and_reaudited_after_own_maintenance(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins):
+            pass
+        first = self.native[-1]
+        owner.changes.invalidate_structure()
+        with owner.borrow(self.destination, **pins) as connection:
+            self.assertTrue(first.closed)
+            self.assertIs(owner.clock_profile(connection), True)
+        self.assertEqual(self.profile_audit.call_count, 2)
+        self.assertEqual(len(self.native), 2)
+
+    def test_selected_active_profile_rejects_generation_change_and_retires_on_return(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            self.assertIs(owner.clock_profile(connection), True)
+            owner.changes.invalidate_structure()
+            with self.assertRaises(TransactionScopeError):
+                owner.clock_profile(connection)
+        self.assertTrue(self.native[-1].closed)
+        self.assertEqual(owner._clock_profiles, {})
+
+    def test_selected_profile_failure_closes_before_any_borrower_is_exposed(self):
+        owner, pins = self.selected_owner()
+        for audit, complete in ((False, 1), (True, 0)):
+            self.profile_audit.return_value = audit
+            self.profile_head.return_value = {"complete": complete, "revision": 1}
+            with (
+                self.subTest(audit=audit), self.assertRaises(ConversationStorageError),
+                owner.borrow(self.destination, **pins),
+            ):
+                self.fail("An unaudited SQL Server transport was exposed")
+            self.assertTrue(self.native[-1].closed)
+            self.assertEqual(owner._clock_profiles, {})
+            self.assertEqual(owner.state().owned, 0)
+
+    def test_selected_profile_rejects_foreign_owner_raw_handle_and_changed_identity(self):
+        owner, pins = self.selected_owner()
+        other, _ = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            native = connection.native_for_validation()
+            for lookup, candidate in ((other, connection), (owner, native)):
+                with self.assertRaises(TransactionScopeError):
+                    lookup.clock_profile(candidate)
+            identity = native._native_identity
+            native._native_identity = (*identity[:3], identity[3] + 1)
+            with self.assertRaises(TransactionScopeError):
+                owner.clock_profile(connection)
+            native._native_identity = identity
+
+    def test_selected_profile_rejects_changed_history_pin(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            history = owner._history
+            owner._history = replace(history, anchor_id=str(uuid4()), anchor_digest="f" * 64)
+            with self.assertRaises(TransactionScopeError):
+                owner.clock_profile(connection)
+            owner._history = history
+
+    def test_foreign_core_maintenance_revision_discards_then_reaudits_physical_profile(self):
+        owner, pins = self.selected_owner()
+        with owner.borrow(self.destination, **pins) as connection:
+            unit = SQLServerUnitOfWork(connection)
+            unit._require_structure_revision(1)
+            with self.assertRaises(TransactionScopeError):
+                unit._require_structure_revision(2)
+            self.assertTrue(connection.discarded)
+        self.assertTrue(self.native[-1].closed)
+        self.profile_head.return_value = {"complete": 1, "revision": 2}
+        with owner.borrow(self.destination, **pins) as connection:
+            SQLServerUnitOfWork(connection)._require_structure_revision(2)
+        self.assertEqual(self.profile_audit.call_count, 2)
 
     def test_warm_borrows_reuse_physical_transport_with_new_logical_owners(self):
         with self.owner.borrow(self.destination, readonly=True) as first:

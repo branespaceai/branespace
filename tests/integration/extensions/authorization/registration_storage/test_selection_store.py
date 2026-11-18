@@ -249,6 +249,17 @@ class SelectionStoreContract(SelectionFixture):
 
 
 class SQLiteSelectionStoreTests(SelectionStoreContract, unittest.TestCase):
+    def test_standalone_registration_and_selection_reads_close_owned_native_snapshots(self):
+        selected = self.select()
+        with self.provider.session(readonly=True) as session:
+            self.assertFalse(session._connection.in_transaction)
+            registration = session.registration_store(require_origin_current=self.deny_admission)
+            record = registration.get_registration(selected.payload["registration_id"])
+            self.assertEqual(record.payload["registration_id"], selected.payload["registration_id"])
+            self.assertFalse(session._connection.in_transaction)
+            self.assertEqual(self.inspect(session).get_current(selected.payload["slot_digest"]), selected)
+            self.assertFalse(session._connection.in_transaction)
+
     setUp = SelectionFixture.sqlite_setup
     reopen = storage.SQLiteConversationStorageTests.reopen
 

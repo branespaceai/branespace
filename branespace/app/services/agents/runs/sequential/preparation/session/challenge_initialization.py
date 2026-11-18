@@ -258,12 +258,15 @@ def _capture_sequential_run_consumption_authority_snapshot(
             for expectation in normalized_activations
         )
         grant_store = session.scoped_permissions
+        current_grants = _read_consumption_grants(
+            grant_store, tuple(expectation.grant for expectation in normalized_grants),
+        )
         grant_snapshots = tuple(
             _capture_grant_snapshot(
-                grant_store=grant_store,
+                record=record,
                 expectation=expectation,
             )
-            for expectation in normalized_grants
+            for expectation, record in zip(normalized_grants, current_grants, strict=True)
         )
         if physical_resource_lock_id in (
             session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
@@ -376,17 +379,9 @@ def _capture_participant_snapshot(
 
 def _capture_grant_snapshot(
     *,
-    grant_store: AuthorityScopedPermissions,
+    record: ScopedPermissionGrantRecord | None,
     expectation: _SequentialConsumptionGrantExpectation,
 ) -> _SequentialConsumptionGrantSnapshot:
-    grant = expectation.grant
-    record = grant_store.get(
-        caller_plugin_id=grant.caller_plugin_id,
-        capability_name=grant.capability_name,
-        risk_class=grant.risk_class,
-        authority_scope_schema_id=grant.authority_scope_schema_id,
-        authority_scope_digest=grant.authority_scope_digest,
-    )
     if record is None or record.status is ScopedPermissionGrantStatus.REVOKED:
         raise _SequentialConsumptionAuthorityDrift(expectation.invalidation_code)
     if not _grant_record_matches_expectation(record=record, expectation=expectation):
@@ -669,16 +664,11 @@ def _consumption_authority_drift_in_current_transaction(
         ):
             return participant.invalidation_code
 
-    for expected in sealed.grants:
-        record = expected.record
-        current = grant_store.get(
-            caller_plugin_id=record.caller_plugin_id,
-            capability_name=record.capability_name,
-            risk_class=record.risk_class,
-            authority_scope_schema_id=record.authority_scope_schema_id,
-            authority_scope_digest=record.authority_scope_digest,
-        )
-        if current != record:
+    current_grants = _read_consumption_grants(
+        grant_store, tuple(expected.record.to_grant() for expected in sealed.grants),
+    )
+    for expected, current in zip(sealed.grants, current_grants, strict=True):
+        if current != expected.record:
             return expected.invalidation_code
 
     if sealed.physical_resource_lock_id in (
@@ -686,6 +676,23 @@ def _consumption_authority_drift_in_current_transaction(
     ):
         return SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
     return None
+
+
+def _read_consumption_grants(grant_store: AuthorityScopedPermissions, grants):
+    """Read the complete authority set once at each existing consumption fence."""
+    acquire = getattr(grant_store, "get_projection_set", None)
+    if callable(acquire):
+        records = acquire(grants=grants)
+        if type(records) is not tuple or len(records) != len(grants):
+            raise ValueError("Consumption grant projection set is incomplete.")
+        return records
+    return tuple(grant_store.get(
+        caller_plugin_id=grant.caller_plugin_id,
+        capability_name=grant.capability_name,
+        risk_class=grant.risk_class,
+        authority_scope_schema_id=grant.authority_scope_schema_id,
+        authority_scope_digest=grant.authority_scope_digest,
+    ) for grant in grants)
 
 
 def _require_function_tool_consent(value, *, binding_digest, physical_resource_lock_id):

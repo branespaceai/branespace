@@ -4,6 +4,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     current_runtime_loading_result,
@@ -360,16 +361,7 @@ def _result_from_derived_authority(
 
 def read_current_scoped_grants(store, grants):
     """Validate each current row against its canonical event in the caller's snapshot."""
-    return tuple(
-        store.get_current_with_event_revision(
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            authority_scope_schema_id=grant.authority_scope_schema_id,
-            authority_scope_digest=grant.authority_scope_digest,
-        )[0]
-        for grant in grants
-    )
+    return tuple(record for record, _ in read_current_grant_set(store, tuple(grants)))
 
 
 def read_required_from_store(store, derived):
@@ -381,15 +373,8 @@ def read_required_from_store(store, derived):
 
 
 def read_required_with_review(store, derived):
-    states = tuple(
-        store.get_current_with_event_revision(
-            caller_plugin_id=requirement.caller_plugin_id,
-            capability_name=requirement.capability_name,
-            risk_class=requirement.risk_class,
-            authority_scope_schema_id=requirement.scope_schema_id,
-            authority_scope_digest=requirement.scope_digest,
-        )
-        for requirement in derived.requirements
+    states = read_current_grant_set(
+        store, tuple(requirement.grant() for requirement in derived.requirements),
     )
     records = tuple(record for record, _ in states)
     validate_record_scopes(records, requirements=derived.requirements)

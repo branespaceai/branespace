@@ -346,7 +346,9 @@ class SQLiteDirectResourceTests(
             patch.object(composition, "SQLiteDirectResourceInvocationStore", PublicJournal),
             self.observe_effect_leases(vault) as effects,
         ):
-            invoked, socket, _ = self.invoke_resource(vault)
+            # A caller callback deliberately selects the generic public journal
+            # protocol; the closed native command has its own exact-reader tests.
+            invoked, socket, _ = self.invoke_resource(vault, pre_handler_check=lambda: None)
         self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
         self.assertEqual(commands, ["reserve", "mark_dispatch", "settle"])
         self.assertEqual([name for name, _ in fences], ["reserve", "mark_dispatch"])

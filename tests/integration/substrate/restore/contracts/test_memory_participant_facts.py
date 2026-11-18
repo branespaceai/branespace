@@ -1,7 +1,8 @@
 """Closed Memory facts preserve fresh grants and defer all changed frontiers."""
 
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -38,6 +39,91 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 
 
 class MemoryParticipantFactsContract:
+    def test_projection_grant_set_preserves_scalar_order_absence_and_canonical_drift(self):
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+        )
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+
+        self.prepare_facts()
+        missing = replace(self.grant, capability_name="fixture.absent")
+        wanted = (self.grant, missing, self.grant)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with self.selected.session() as session, session.transaction():
+            store = session.scoped_permissions
+            expected = tuple(store.get(**asdict(grant)) for grant in wanted)
+            with meter.enabled(), meter.measure("projection_set"):
+                self.assertEqual(store.get_projection_set(grants=wanted), expected)
+            with meter.enabled(), meter.measure("empty_set"):
+                self.assertEqual(store.get_projection_set(grants=()), ())
+            # The consumption owner compares raw rows with its captured set.
+            # A contradictory latest event must not change this reader into
+            # the separately available canonical reconciliation interface.
+            session.events.append(event_type=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+                source="fixture.invalid.authority", actor_id="fixture.operator",
+                payload=asdict(self.grant) | {"authority_scope": self.grant_payload})
+            self.assertEqual(store.get_projection_set(grants=wanted), expected)
+            with self.assertRaises(ScopedPermissionGrantReadError):
+                store.get_current_with_event_revision(**asdict(self.grant))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["projection_set"]["product"]["execute"], 1)
+        self.assertEqual(report["windows"].get("empty_set", {}).get("product", {}).get("execute", 0), 0)
+
+    def _mutate_projection_grants(self, session, assignment):
+        table = "[__core__].scoped_permission_grants" if self.dialect == "sqlserver" else "scoped_permission_grants"
+        sql = "UPDATE " + table + " SET " + assignment
+        if self.dialect in ("sqlite", "postgresql"):
+            session._connection.execute(sql).close()
+        else:
+            import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(session._connection, sql)
+
+    def test_projection_grant_set_preserves_raw_revocation_and_malformed_refusal(self):
+        self.prepare_facts()
+        with self.selected.session() as session, session.transaction():
+            store = session.scoped_permissions
+            original = store.get_projection_set(grants=(self.grant,))[0]
+            self._mutate_projection_grants(session,
+                "status='revoked',revoked_by='fixture.operator',revoked_at='2026-11-18T00:00:00.000Z'")
+            scalar = store.get(**asdict(self.grant))
+            self.assertNotEqual(scalar, original)
+            self.assertEqual(scalar.status.value, "revoked")
+            self.assertEqual(store.get_projection_set(grants=(self.grant,)), (scalar,))
+            self._mutate_projection_grants(session, "authority_scope_json='{}'")
+            with self.assertRaises(ValueError) as scalar_error:
+                store.get(**asdict(self.grant))
+            with self.assertRaises(type(scalar_error.exception)):
+                store.get_projection_set(grants=(self.grant,))
+
+    def test_projection_grant_set_runs_substituted_scalar_and_validator(self):
+        self.prepare_facts()
+        with self.selected.session(readonly=True) as session, session.read_snapshot():
+            store = session.scoped_permissions
+            self.assertIsNotNone(store.get_projection_set(grants=(self.grant,))[0])
+            with (patch.object(store, "get", side_effect=RuntimeError("scalar veto")) as called,
+                  self.assertRaisesRegex(RuntimeError, "scalar veto")):
+                store.get_projection_set(grants=(self.grant,))
+            self.assertEqual(called.call_count, 1)
+            module = import_module(type(store).__module__)
+            with (patch.object(module, "ScopedPermissionGrant", side_effect=RuntimeError("selector veto")) as called,
+                  self.assertRaisesRegex(RuntimeError, "selector veto")):
+                store.get_projection_set(grants=(self.grant,))
+            self.assertEqual(called.call_count, 1)
+            decoder = "record_from_row" if self.dialect == "sqlite" else "_record_from_row"
+            with (patch.object(module, decoder, side_effect=RuntimeError("decoder veto")) as called,
+                  self.assertRaisesRegex(RuntimeError, "decoder veto")):
+                store.get_projection_set(grants=(self.grant,))
+            self.assertEqual(called.call_count, 1)
+            if self.dialect == "postgresql":
+                with patch.object(module, "_KEY_PREDICATE", module._KEY_PREDICATE + " AND 1=0"):
+                    self.assertIsNone(store.get(**asdict(self.grant)))
+                    self.assertEqual(store.get_projection_set(grants=(self.grant,)), (None,))
+            if self.dialect not in ("sqlite", "postgresql"):
+                with (patch.object(store._rows, "validate", side_effect=RuntimeError("coordinate veto")) as called,
+                      self.assertRaisesRegex(RuntimeError, "coordinate veto")):
+                    store.get_projection_set(grants=(self.grant,))
+                self.assertEqual(called.call_count, 1)
+
     def test_pair_authority_is_one_snapshot_with_current_grants_and_scoped_runtime_changes(self):
         self.prepare_facts()
         request = replace(self.request.authority,

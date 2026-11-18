@@ -17,7 +17,10 @@ from branespace.data_layer.transactions.event_commands import (
     StoredEventDecodeMemo,
     bind_stored_event_decoding,
 )
-from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
+from branespace.kernel.ports.substrate.transactions import (
+    CorePromptReadObservation,
+    TransactionScopeError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,16 +154,36 @@ class PreparationObservations:
         if before is not None and previous is not None and before == previous[0]:
             return previous[1]
         self._prompt_answers.pop(key, None)
+        transactions = getattr(session, "transactions", None)
+        checkpoint_reader = getattr(transactions, "phase_checkpoint", None)
+        require_unchanged = getattr(transactions, "require_phase_unchanged", None)
+        guarded = callable(checkpoint_reader) and callable(require_unchanged)
+        scope = getattr(transactions, "_scope", None)
         try:
+            # Caller-supplied acquisition and retention callbacks are not a
+            # fixed adapter program, even when their named proof is retained.
+            checkpoint = checkpoint_reader(scope) if guarded else None
             result = read()
-            after = None if before is None else observe(dependency=dependency)
+            if guarded:
+                if session.transactions is not transactions:
+                    raise TransactionScopeError("Prompt acquisition changed its transaction owner.")
+                require_unchanged(scope, checkpoint)
+            retained = True
+            if retain is not None:
+                # The just-checked unchanged checkpoint also opens this adjacent
+                # callback; acquisition must be accepted before it sees a value.
+                retained = retain(result)
+                if guarded:
+                    if session.transactions is not transactions:
+                        raise TransactionScopeError("Prompt retention changed its transaction owner.")
+                    require_unchanged(scope, checkpoint)
             self.require_open()
+            after = None if before is None else observe(dependency=dependency)
             if discard_revision != self._discard_revision:
                 raise ValueError("host_preparation_observation_discarded")
         except BaseException:
             self.discard_prompt_facts()
             raise
-        retained = retain is None or retain(result)
         if discard_revision != self._discard_revision:
             raise ValueError("host_preparation_observation_discarded")
         if (before is not None and before == after and retained

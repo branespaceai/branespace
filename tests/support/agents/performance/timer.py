@@ -55,7 +55,8 @@ class StageTimer:
 
     def __init__(self, *, maximum_intervals=500_000, clock=perf_counter_ns, observe_statement=None,
                  thread_clock=thread_time_ns, process_clock=process_time_ns,
-                 capture_statement_callsites=False, maximum_statement_callsite_frames=64):
+                 capture_statement_callsites=False, maximum_statement_callsite_frames=64,
+                 statement_check_classifier=None, statement_check_labels=()):
         if type(capture_statement_callsites) is not bool:
             raise ValueError("Statement callsite capture must be explicitly enabled.")
         if (type(maximum_statement_callsite_frames) is not int
@@ -91,6 +92,26 @@ class StageTimer:
         self._failures = []
         self._observe_statement = observe_statement
         self._native_statement_methods = {}
+        if (type(statement_check_labels) is not tuple
+                or any(label not in {"native_structure", "native_session_custody", "native_schema_currentness"}
+                       for label in statement_check_labels)
+                or bool(statement_check_labels) != (statement_check_classifier is not None)):
+            raise ValueError("Statement check classification requires explicit registered labels.")
+        self._statement_check_classifier = statement_check_classifier
+        self._statement_check_labels = frozenset(statement_check_labels)
+        self._statement_checks = {}
+        self._storage_visits, self._storage_visit_receipts = {}, []
+        self._storage_check_executions = []
+        self._storage_reason_codes, self._storage_reasons = {}, {}
+
+    def storage_check_reasons(self, bindings):
+        """Register exact code identities for diagnostic boundary attribution."""
+        if self._tool is not None:
+            raise RuntimeError("Register storage reasons before starting the timer.")
+        for function, reason in bindings:
+            if reason not in {"entry", "end", "write", "callback"}:
+                raise ValueError("Unknown storage-check reason.")
+            self._storage_reason_codes[function.__code__] = reason
 
     def watch_native_statement(self, function):
         # python-oracledb 26 shares one sync wrapper and does not execute its
@@ -107,7 +128,7 @@ class StageTimer:
         if self._tool is not None:
             raise RuntimeError("Register timer boundaries before starting it.")
         if kind not in {"stage", "decode", "statement", "native_statement", "cursor_next", "child",
-                        "send", "network", "marker", "count", "wait"}:
+                        "send", "network", "marker", "count", "wait", "storage_visit", "storage_check"}:
             raise ValueError("Unknown diagnostic interval kind.")
         if re.fullmatch(r"[a-z][a-z0-9_.-]{0,99}", label) is None:
             raise ValueError("Diagnostic labels must be fixed content-free names.")
@@ -141,6 +162,26 @@ class StageTimer:
         if frame.f_code is not code:
             raise RuntimeError("Monitoring did not expose the observed frame.")
         kind, label, statement = watch.kind, watch.label, None
+        if kind == "storage_visit":
+            # Contextmanager generators resume once for cleanup. Preserve one
+            # visit across the yield instead of counting enter and exit twice.
+            with self._lock:
+                self._storage_visits.setdefault(id(frame), (self._clock(), get_ident(), label, False))
+            return
+        if kind == "storage_check":
+            reasons, caller = set(), frame.f_back
+            while caller is not None:
+                reason = self._storage_reason_codes.get(caller.f_code)
+                if reason is not None:
+                    visit = self._storage_visits.get(id(caller))
+                    if reason == "entry" and visit is not None and visit[3]:
+                        reason = "end"
+                    reasons.add(reason)
+                caller = caller.f_back
+            self._storage_reasons[id(frame)] = next(
+                (reason for reason in ("write", "end", "callback", "entry") if reason in reasons),
+                "internal",
+            )
         if kind == "count":
             stack = self._stacks[get_ident()]
             parents = [self._active[item][2] for item in stack if self._active[item][1] == "stage"]
@@ -202,6 +243,11 @@ class StageTimer:
             cursor = native_cursor if native_cursor is not None else getattr(call, "__self__", None)
             if method in {"execute", "executemany"} and arguments and type(arguments[0]) is str:
                 statement = sha256(arguments[0].encode()).hexdigest()
+                if self._statement_check_classifier is not None:
+                    checks = frozenset(self._statement_check_classifier(arguments[0]))
+                    if not checks <= self._statement_check_labels:
+                        raise RuntimeError("Unregistered storage statement classification.")
+                    self._statement_checks[id(frame)] = checks
                 self._cursor_statements[id(cursor)] = statement
                 if self._observe_statement is not None:
                     self._observe_statement(arguments, many=method == "executemany")
@@ -257,11 +303,39 @@ class StageTimer:
     def _leave(self, code, offset, result=None):
         if code not in self._watches:
             return
+        if self._watches[code].kind == "storage_visit":
+            self._finish_storage_visit(id(sys._getframe(1)), failed=False)
+            return
         self._finish(id(sys._getframe(1)), result, failed=False)
+
+    def _yield(self, code, offset, result=None):
+        if code not in self._watches:
+            return
+        identity = id(sys._getframe(1))
+        if self._watches[code].kind == "storage_visit":
+            with self._lock:
+                if identity in self._storage_visits:
+                    start, thread, label, _ = self._storage_visits[identity]
+                    self._storage_visits[identity] = start, thread, label, True
+            return
+        self._finish(identity, result, failed=False)
+
+    def _finish_storage_visit(self, identity, *, failed):
+        with self._lock:
+            visit = self._storage_visits.pop(identity, None)
+            if visit is not None:
+                if len(self._storage_visit_receipts) >= self._limit:
+                    self._overflow = True
+                else:
+                    start, thread, label, _ = visit
+                    self._storage_visit_receipts.append((start, self._clock(), thread, label, failed))
 
     def _unwind(self, code, offset, error):
         if code in self._watches:
             watch = self._watches[code]
+            if watch.kind == "storage_visit":
+                self._finish_storage_visit(id(sys._getframe(1)), failed=True)
+                return
             if watch.kind == "stage" and len(self._failures) < 64:
                 frames, current = [], error.__traceback__
                 while current is not None:
@@ -281,6 +355,7 @@ class StageTimer:
             if current is None:
                 return
             start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = current
+            self._storage_reasons.pop(identity, None)
             cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
             self._stacks[thread].remove(identity)
             if len(self._intervals) >= self._limit:
@@ -300,6 +375,14 @@ class StageTimer:
                 if label in {"execute", "executemany"} and not self._overflow:
                     self._execution_receipts.append((start, stage, statement))
                     self._thread_executions.append((start, thread, stage, statement))
+                    checks = tuple(sorted(self._statement_checks.pop(identity, frozenset()) | {
+                        self._active[item][2] for item in self._stacks[thread]
+                        if self._active[item][1] == "storage_check"}))
+                    if checks:
+                        reasons = tuple(sorted({self._storage_reasons.get(item, "internal")
+                                                for item in self._stacks[thread]
+                                                if self._active[item][1] == "storage_check"}))
+                        self._storage_check_executions.append((start, stage, statement, checks, reasons))
                 if not failed and label == "execute" and result is not None:
                     self._cursor_statements[id(result)] = statement
             if not failed:
@@ -344,8 +427,8 @@ class StageTimer:
         try:
             for event in (events.PY_START, events.PY_RESUME):
                 monitor.register_callback(tool, event, self._enter)
-            for event in (events.PY_RETURN, events.PY_YIELD):
-                monitor.register_callback(tool, event, self._leave)
+            monitor.register_callback(tool, events.PY_RETURN, self._leave)
+            monitor.register_callback(tool, events.PY_YIELD, self._yield)
             monitor.register_callback(tool, events.PY_UNWIND, self._unwind)
             monitor.set_events(tool, events.PY_UNWIND)
             for code in self._watches:
@@ -362,7 +445,7 @@ class StageTimer:
         self._tool, self._stop = None, self._clock()
         self._cpu_stop = self._process_clock()
         self._cpu_samples.append((self._stop, self._cpu_stop))
-        if self._active:
+        if self._active or self._storage_visits:
             raise RuntimeError("A watched operation outlived the timing scope.")
 
     def snapshot(self, *, include_timeline=False):
@@ -431,6 +514,13 @@ class StageTimer:
                 dict(stage=stage, statement_sha256=digest, source_sites=sites, executions=count)
                 for (stage, digest, sites), count in sorted(self._statement_callsites.items())
             ]
+        result["storage_check_coverage"] = {
+            "visits": sorted({watch.label for watch in self._watches.values()
+                              if watch.kind == "storage_visit"}),
+            "checks": sorted(self._statement_check_labels | {
+                watch.label for watch in self._watches.values() if watch.kind == "storage_check"}),
+            "scope": "SQL executions inside registered checks; closed native transaction/read visits",
+        }
         if include_timeline:
             # Explicit live diagnostics can join durable milestones afterwards.
             # Retain only fixed labels, offsets and counts, never arguments/SQL.
@@ -447,6 +537,11 @@ class StageTimer:
                                      for point, thread, stage, digest in self._thread_executions],
                 thread_statements_ns=[(low-self._start, high-self._start, thread, stage, digest, label)
                                       for low, high, thread, stage, digest, label in self._thread_statements],
+                storage_visits_ns=[(low-self._start, high-self._start, thread, label, failed)
+                                   for low, high, thread, label, failed in self._storage_visit_receipts],
+                storage_check_executions_ns=[(point-self._start, stage, digest, checks, reasons)
+                                            for point, stage, digest, checks, reasons
+                                            in self._storage_check_executions],
             )
         return result
 

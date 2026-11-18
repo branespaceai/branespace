@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -16,6 +18,7 @@ from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
 from branespace.data_layer.sqlite.transactions.change_tracking import (
     CLOCK_TABLE,
     MAX_REVISION,
+    change_tracking_eligible,
     decode_revision,
     revision_query_parts,
     trigger_name,
@@ -48,6 +51,119 @@ class SQLiteCommittedClockTests(unittest.TestCase):
     def revision(self, connection=None):
         sql, parameters = statement((revision_query_parts(),), dialect="sqlite", maximum_rows=1)
         return decode_revision((connection or self.reader).execute(sql, parameters).fetchall())
+
+    def test_physical_audit_rejects_missing_and_replaced_clock_trigger(self):
+        self.assertTrue(change_tracking_eligible(self.reader))
+        name = trigger_name("events", "INSERT")
+        original = self.writer.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()[0]
+        self.writer.execute(f'DROP TRIGGER "{name}"')
+        self.assertFalse(change_tracking_eligible(self.reader))
+        self.writer.execute(f'CREATE TRIGGER "{name}" BEFORE INSERT ON events BEGIN SELECT 1; END')
+        self.assertFalse(change_tracking_eligible(self.reader))
+        self.writer.execute(f'DROP TRIGGER "{name}"')
+        self.writer.execute(original)
+        self.assertTrue(change_tracking_eligible(self.reader))
+
+    def _clock_phase(self):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        unit = SQLiteUnitOfWork(self.reader)
+        session = SimpleNamespace(transactions=unit, _connection=self.reader,
+            _fact_components=FactComponents("sqlite"), require_coherent_read=lambda: None)
+        phase = StorageObservationPhase(session=session, scope=None, observation=None,
+            observe=lambda: self.reader.total_changes, active=lambda: True)
+        unit._storage_phase = phase
+        self.addCleanup(phase.close)
+        return session, phase
+
+    def test_counter_reads_once_in_segment_and_again_after_callback_checkpoint(self):
+        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+
+        session, phase = self._clock_phase()
+        statements = []
+        self.reader.set_trace_callback(statements.append)
+        first = read_committed_revision(session, dialect="sqlite")
+        self.assertEqual(read_committed_revision(session, dialect="sqlite"), first)
+        def counter_reads():
+            return sum("JOIN core_storage_changes c" in sql for sql in statements)
+        self.assertEqual(counter_reads(), 1)
+        with patch.object(phase, "_observe", wraps=phase._observe) as native:
+            checkpoint = phase.checkpoint(None)
+            phase.require_unchanged(None, checkpoint)
+            self.assertEqual(native.call_count, 2)
+        self.assertEqual(read_committed_revision(session, dialect="sqlite"), first)
+        self.assertEqual(counter_reads(), 1)
+        checkpoint = phase.checkpoint(None)
+        self.reader.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+        with self.assertRaises(TransactionScopeError):
+            phase.require_unchanged(None, checkpoint)
+        self.assertNotEqual(read_committed_revision(session, dialect="sqlite"), first)
+        self.assertEqual(counter_reads(), 2)
+        phase.close()
+        with self.assertRaises(TransactionScopeError):
+            read_committed_revision(session, dialect="sqlite")
+
+    def test_replaced_counter_reader_keeps_fresh_native_guard(self):
+        from branespace.data_layer.transactions.fact_readers import read_committed_revision
+
+        session, _ = self._clock_phase()
+        read_committed_revision(session, dialect="sqlite")
+        original = session._fact_components.read
+
+        def replaced(connection, sql, parameters):
+            records = original(connection, sql, parameters)
+            connection.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            return records
+
+        session._fact_components.read = replaced
+        with self.assertRaises(TransactionScopeError):
+            read_committed_revision(session, dialect="sqlite")
+
+    def test_replaced_counter_row_extractor_cannot_hide_behind_warm_clock(self):
+        from branespace.data_layer.transactions import fact_readers
+
+        session, phase = self._clock_phase()
+        self.assertIsNotNone(fact_readers.read_committed_revision(session, dialect="sqlite"))
+        with (patch.object(fact_readers, "cursor_records",
+                           side_effect=TransactionScopeError("substituted extractor veto")) as extractor,
+              patch.object(phase, "_observe", wraps=phase._observe) as native,
+              self.assertRaisesRegex(TransactionScopeError, "substituted extractor veto")):
+            fact_readers.read_committed_revision(session, dialect="sqlite")
+        extractor.assert_called_once()
+        self.assertGreater(native.call_count, 0)
+
+    def test_rebound_counter_receiver_and_statement_builder_keep_native_guards(self):
+        from branespace.data_layer.transactions import fact_readers
+
+        session, phase = self._clock_phase()
+        foreign = fact_readers.FactComponents("sqlite")
+        original_read = foreign.read
+
+        def mutating_read(connection, sql, parameters, **_):
+            foreign.statements = None
+            try:
+                records = original_read(connection, sql, parameters)
+            finally:
+                foreign.statements = SimpleNamespace(rows=mutating_read)
+            connection.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            return records
+
+        foreign.statements = SimpleNamespace(rows=mutating_read)
+        session._fact_components.read = foreign.read
+        with self.assertRaises(TransactionScopeError):
+            fact_readers.read_committed_revision(session, dialect="sqlite")
+        phase.close()
+        session, _ = self._clock_phase()
+        original_statement = fact_readers.statement
+
+        def mutating_statement(*args, **kwargs):
+            self.reader.execute("UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'")
+            return original_statement(*args, **kwargs)
+
+        with patch.object(fact_readers, "statement", mutating_statement), self.assertRaises(TransactionScopeError):
+            fact_readers.read_committed_revision(session, dialect="sqlite")
 
     def test_every_final_application_table_has_all_three_exact_triggers(self):
         tables = {

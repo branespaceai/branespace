@@ -6,6 +6,10 @@ from branespace.data_layer.agent_custody.inputs.context_operations import (
     context_operation_parameters,
     summary_candidate_predicate,
 )
+from branespace.data_layer.agent_custody.turns.private_owner import (
+    private_session_reader_implementations,
+    private_session_readers_current,
+)
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
 )
@@ -17,9 +21,16 @@ from branespace.data_layer.oracle.agents.conversations.queries import (
     SELECT_SESSION,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.governance.identity.local_identity import (
+    OracleLocalIdentityStore,
+)
+from branespace.data_layer.oracle.governance.identity.ownership import (
+    OracleResourceOwnershipStore,
+)
 from branespace.data_layer.oracle.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
 from branespace.data_layer.oracle.substrate.events import _event
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnValidationError,
@@ -227,6 +238,14 @@ class OracleConversationMetadataStore:
         )
 
     def get_private_session(self, conversation_id: str, principal_scope: PrincipalScope):
+        if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
+            return self._get_private_session(conversation_id, principal_scope)
+        return read_observed_record(
+            self, participant="conversations", key=("private_session", conversation_id, principal_scope),
+            read=lambda: self._get_private_session(conversation_id, principal_scope),
+        )
+
+    def _get_private_session(self, conversation_id, principal_scope):
         conversation_id = validate_uuid("conversation_id", conversation_id)
         with self._transactions.coherent_read():
             values = self._private_values(principal_scope) | {"conversation_id": conversation_id}
@@ -331,3 +350,8 @@ def _list_arguments(limit, include_archived):
     _limit(limit)
     if type(include_archived) is not bool:
         raise AgentSessionTurnValidationError("include_archived is invalid.")
+
+
+_PRIVATE_SESSION_READERS = private_session_reader_implementations(
+    OracleConversationMetadataStore, OracleResourceOwnershipStore, OracleLocalIdentityStore,
+)

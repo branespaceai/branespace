@@ -88,7 +88,13 @@ class ContextSourceObservationContract:
               owner.admitted_readback_transaction() as (session, scope, history)):
             phase = session.transactions._storage_phase
             initial = phase._accepted
-            with patch.object(phase, "_observe", wraps=phase._observe) as native:
+            # Guarded SQLite stamps use local counters. Count its explicit
+            # native boundaries, keeping network adapters' witness assertions.
+            native_method = "checkpoint" if self.dialect == "sqlite" else "_observe"
+            if self.dialect == "sqlite":
+                self.assertIsNotNone(session.transactions._phase_guard)
+                self.assertTrue(session.transactions._phase_guard_active)
+            with patch.object(phase, native_method, wraps=getattr(phase, native_method)) as native:
                 first = session.observe_core_writer_reads(scope=scope)
                 self.assertEqual(native.call_count, 2)
                 self.assertEqual(first, session.observe_core_writer_reads(scope=scope))

@@ -35,7 +35,6 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.features.agents.routing_profiles.routes import router
-from tests.integration.agents.routing import test_selected_storage as native
 from tests.integration.agents.routing.runtime_fixture import (
     MODEL_ID,
     MODEL_PROVIDER,
@@ -97,6 +96,8 @@ class RoutingApplicationContract:
             router_provider_id=ROUTER_PROVIDER,
             candidates=self.profile.document.candidates,
             fallback_alias="answer",
+            compaction_provider_id=self.profile.document.compaction_provider_id,
+            compaction_provider_plugin_id=self.profile.document.compaction_provider_plugin_id,
         )
 
     def events(self):
@@ -149,7 +150,10 @@ class RoutingApplicationContract:
                 path + "/review", headers=headers, params={"expected_revision": profile["revision"]}
             )
             self.assertEqual(reviewed.status_code, 200, reviewed.text)
-            self.assertEqual(len(reviewed.json()["requirements"]), 2)
+            self.assertCountEqual(
+                [item["role"] for item in reviewed.json()["requirements"]],
+                ["routing_disclosure", "classifier_model", "context_compaction", "compaction_summary"],
+            )
             granted = client.post(
                 path + "/authorize",
                 headers=headers,
@@ -429,7 +433,7 @@ class RoutingApplicationContract:
 @unittest.skipUnless(ROUTER_AVAILABLE, "standalone routing plugin required")
 class SQLiteRoutingApplicationTests(RoutingApplicationContract, unittest.TestCase):
     setUp = runtime_native.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteRoutingStorageTests.reopen
+    reopen = runtime_native.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
@@ -437,6 +441,22 @@ class SQLiteRoutingApplicationTests(RoutingApplicationContract, unittest.TestCas
     "disposable PostgreSQL and routing plugin required",
 )
 class PostgreSQLRoutingApplicationTests(RoutingApplicationContract, unittest.TestCase):
-    setUp = native.PostgreSQLRoutingStorageTests.setUp
-    reopen = native.PostgreSQLRoutingStorageTests.reopen
-    drop_namespace = native.PostgreSQLRoutingStorageTests.drop_namespace
+    def setUp(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        self.routing_native = PostgreSQLRestoreFixture()
+        self.addCleanup(self.routing_native.doCleanups)
+        self.routing_native.setUp()
+        # Runtime catalog reads and later custody use the limited runtime role,
+        # with identity/history captured before any mounted application work.
+        with self.routing_native.provider().session(readonly=True) as session, session.read_snapshot():
+            self.catalog_history = session.history.current()
+        identity = self.catalog_history.identity
+        self.catalog_revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
+        self.provider = self.reopen()
+
+    def reopen(self):
+        # Reopening preserves the original selection; it must not adopt drift.
+        return replace(self.routing_native.provider(self.catalog_history),
+                       expected_revision=self.catalog_revision)

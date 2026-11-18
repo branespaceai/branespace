@@ -238,6 +238,9 @@ def begin_profile_change(connection, dialect):
         or before["source_event_id"] is None
     ):
         raise CoreStorageUnavailable("Profile maintenance initialization differs.")
+    from .connections import local_storage_changes
+
+    local_storage_changes(identity).invalidate_structure()
     revision = invalidate(connection, dialect)
     expected = dict(before, complete=0, revision=revision)
     if _head(connection, dialect) != expected:
@@ -263,6 +266,9 @@ def complete_profile_change(connection, dialect, change, *, transactions, scope)
         or _head(connection, dialect) != dict(change.head)
     ):
         raise CoreStorageUnavailable("Profile completion lost its exact invalidation.")
+    from .connections import local_storage_changes
+
+    local_storage_changes(change.identity).invalidate_structure()
     # Native record preparation commits its intent before any DDL/grant. A
     # later unrelated successful operation cannot settle an earlier unknown
     # native outcome. Online vector slots use their own scoped receipts and

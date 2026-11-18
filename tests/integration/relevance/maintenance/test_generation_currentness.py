@@ -96,7 +96,7 @@ class _EmbeddingGuardContext:
         self._embed_documents = embed_documents
 
     def embed_documents(self, *, text_inputs):
-        return self._embed_documents(text_inputs=text_inputs)
+        return self._embed_documents(text_inputs=text_inputs, before_dispatch=lambda: None)
 
     def _revoke(self) -> None:
         self.projection_storage.revoke()
@@ -349,7 +349,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             planner=planner,
             vault=None,
         )
-        prefix = "branespace.app.services.relevance.maintenance.worker_protocol."
+        prefix = "branespace.app.services.relevance.maintenance.authorization."
         with (
             patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
         ):
@@ -442,7 +442,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 side_effect=open_storage,
             ),
             patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
+                "branespace.app.services.relevance.maintenance.authorization."
                 "require_relevance_host_projection_maintenance_authorization"
             ) as require_authorization,
         ):
@@ -515,7 +515,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
+                "branespace.app.services.relevance.maintenance.authorization."
                 "require_relevance_host_projection_maintenance_authorization",
                 side_effect=require_authorization,
             ),
@@ -587,7 +587,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 side_effect=invoke_embedding,
             ) as embedding,
             patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
+                "branespace.app.services.relevance.maintenance.authorization."
                 "require_relevance_host_projection_maintenance_authorization"
             ),
         ):
@@ -641,7 +641,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
+                "branespace.app.services.relevance.maintenance.authorization."
                 "require_relevance_host_projection_maintenance_authorization"
             ) as require_authorization,
         ):
@@ -850,7 +850,7 @@ def _recovery_prepared(
     worker = _Worker(response)
     return (
         PreparedRelevanceHostProjectionRecovery(
-            source=SimpleNamespace(source_plugin_id="crm.records"),
+            source=SimpleNamespace(source_plugin_id="crm.records", semantic_facets=()),
             selected_authority=SimpleNamespace(mode=SimpleNamespace(id="local")),
             sealed_route=SimpleNamespace(marker=route_marker),
             source_coordinate=SimpleNamespace(
@@ -881,7 +881,7 @@ def _ordinary_planner(storage, prepared):
 def _ordinary_prepared(*, response):
     prepared = object.__new__(PreparedRelevanceHostProjection)
     values = {
-        "source": SimpleNamespace(source_plugin_id="crm.records"),
+        "source": SimpleNamespace(source_plugin_id="crm.records", semantic_facets=()),
         "activated_records": (),
         "selected_authority": SimpleNamespace(mode=SimpleNamespace(id="local")),
         "sealed_route": object(),

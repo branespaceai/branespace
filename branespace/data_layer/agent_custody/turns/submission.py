@@ -51,7 +51,6 @@ def apply_personal_submission(session, command, *, scope, adapter):
         if (request.history != phase.observation.history or facts.conversation is None
                 or facts.conversation.archived or facts.active_turn is not None):
             raise TransactionScopeError("Personal submission no longer has fresh intake facts.")
-        phase.finish()
         owner = (None if adapter.dialect == "sqlite" else
             _ClosedWriterExit(session.transactions, scope, command_phase=phase))
         try:

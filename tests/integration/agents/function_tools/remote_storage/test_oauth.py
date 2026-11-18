@@ -18,9 +18,7 @@ from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolExecutionUnavailable,
     RemoteToolSettlementUnavailable,
 )
-from branespace.app.services.governance.connections.lifecycle import storage as provider_selection
 from branespace.data_layer.authorization_journal.resource.resource_custody import (
-    TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -50,6 +48,32 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 class OAuthToolContract(OAuthToolFixture):
     assert_unknown = SelectedRemoteContract.assert_unknown
     revoke_leaf = SelectedRemoteContract.revoke_leaf
+
+    @contextmanager
+    def fail_custody_write(self, *, operation, method):
+        transaction, injected = self.journal._transaction, []
+
+        @contextmanager
+        def failing_writer(current_operation="tool_invocation"):
+            with transaction(current_operation) as phase:
+                if current_operation != operation:
+                    yield phase
+                    return
+
+                def unavailable(**values):
+                    # Fault the public repository actually reached by this
+                    # admitted writer, after its original host evidence passes.
+                    self.assertIs(values["scope"], phase.scope)
+                    phase.require(scope=values["scope"])
+                    self.assertIsNone(values["require_evidence"](values["expected"]))
+                    injected.append(values["expected"].reservation.payload["invocation_id"])
+                    raise ValueError("synthetic custody write unavailable")
+
+                with patch.object(phase.session.tool_invocations, method, side_effect=unavailable):
+                    yield phase
+
+        with patch.object(self.journal, "_transaction", failing_writer):
+            yield injected
 
     def closure(self, record):
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -152,12 +176,11 @@ class OAuthToolContract(OAuthToolFixture):
 
     def test_failed_reflection_write_never_exposes_result_or_releases_the_fence(self):
         with self.ready_tool():
-            with patch.object(
-                self.storage.tool_invocations,
-                "invalidate_oauth_recipient",
-                side_effect=ValueError("synthetic rejection unavailable"),
-            ):
+            with self.fail_custody_write(
+                operation="remote_tool_recipient_rejection", method="invalidate_oauth_recipient",
+            ) as injected:
                 current = self.unknown_response(text=TOKEN)
+            self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
             self.assertTrue(self.catalog._closed.is_set())
             self.assertIsNone(self.closure(current))
             with self.assertRaises(AuthorizationCeremonyConflict):
@@ -165,13 +188,11 @@ class OAuthToolContract(OAuthToolFixture):
 
     def test_failed_closure_keeps_unknown_and_requires_explicit_proof(self):
         with self.ready_tool():
-            store = self.storage.tool_invocations
-            with patch.object(
-                store,
-                "close_credential_custody",
-                side_effect=ValueError("synthetic closure unavailable"),
-            ):
+            with self.fail_custody_write(
+                operation="remote_tool_credential_closure", method="close_credential_custody",
+            ) as injected:
                 current = self.unknown_response()
+            self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
             self.assertIsNone(self.closure(current))
             with self.assertRaises(AuthorizationCeremonyConflict):
                 self.check_use()
@@ -191,31 +212,35 @@ class OAuthToolContract(OAuthToolFixture):
 
     def test_lost_dispatch_ack_releases_no_token_and_sends_no_request(self):
         with self.ready_tool():
-            transaction, lost = self.storage.transaction, []
+            storage_type = type(self.run_storage)
+            write, reached, injected = storage_type.write, [], []
+            failure = TransactionCommitOutcomeUnknownError(
+                "synthetic lost dispatch acknowledgement"
+            )
 
             @contextmanager
-            def uncertain():
-                with transaction() as scope:
-                    yield scope
-                    rows = self.storage.tool_invocations.list_for_run(self.parents["run_id"])
-                    dispatched = rows and rows[0].dispatch is not None
-                if dispatched and not lost:
-                    lost.append(True)
-                    raise TransactionCommitOutcomeUnknownError(
-                        "synthetic lost dispatch acknowledgement"
-                    )
+            def uncertain(owner, operation):
+                with write(owner, operation) as phase:
+                    yield phase
+                if owner is self.run_storage and operation == "tool_dispatch_marker":
+                    # The real writer committed and closed before its caller
+                    # loses acknowledgement. Other stages remain unchanged.
+                    reached.append(operation)
+                    injected.append(failure)
+                    raise failure
 
             with (
-                patch.object(self.storage, "transaction", uncertain),
+                patch.object(storage_type, "write", uncertain),
                 patch.object(self.vault, "read_secret") as secret,
                 fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
-                self.assertRaises(ToolInvocationOutcomeUnknown),
             ):
-                self.invoke()
-            self.assertEqual(lost, [True])
-            self.assertEqual(seen, [])
-            secret.assert_not_called()
-            self.assert_unknown()
+                with self.assertRaises(ToolInvocationOutcomeUnknown):
+                    self.invoke()
+                self.assert_unknown()
+                self.assertEqual(reached, ["tool_dispatch_marker"])
+                self.assertEqual(injected, [failure])
+                self.assertEqual(seen, [])
+                secret.assert_not_called()
 
     def test_revocation_after_dispatch_prevents_credential_release(self):
         with self.ready_tool():
@@ -290,37 +315,50 @@ class OAuthToolContract(OAuthToolFixture):
     def test_closure_requires_exact_scope_record_and_nonconflicting_history(self):
         with self.ready_tool():
             current = self.unknown_response()
-            expected = self.closure(current)
-            with self.reopen().session() as session, session.transaction() as scope:
-                store = session.tool_invocations
-                args = dict(
-                    scope=scope,
-                    expected=current,
-                    closure_method="provider_call_ended",
-                    require_evidence=lambda value: self.assertEqual(value, current),
-                )
-                before = session.events.list_events()
-                self.assertEqual(store.close_credential_custody(**args), expected)
-                self.assertEqual(session.events.list_events(), before)
-                with self.assertRaises(OAuthResourceUseUnavailable):
-                    store.close_credential_custody(
-                        **(args | {"closure_method": "owner_reconciled"})
+            expected, evidence = self.closure(current), []
+
+            def prove(value):
+                self.assertEqual(value, current)
+                evidence.append(value)
+
+            with self.reopen().session() as session:
+                with session.transaction() as scope:
+                    store = session.tool_invocations
+                    args = dict(
+                        scope=scope,
+                        expected=current,
+                        closure_method="provider_call_ended",
+                        require_evidence=prove,
                     )
-                with self.assertRaises(OAuthResourceUseUnavailable):
-                    store.close_credential_custody(
-                        **(
-                            args
-                            | {
-                                "expected": replace(
-                                    current, dispatch_event_id="synthetic-stale-dispatch"
-                                )
-                            }
+                    before = session.events.list_events()
+                    self.assertEqual(store.close_credential_custody(**args), expected)
+                    self.assertEqual(evidence, [current])
+                    self.assertEqual(session.events.list_events(), before)
+                    with self.assertRaises(OAuthResourceUseUnavailable):
+                        store.close_credential_custody(
+                            **(args | {"closure_method": "owner_reconciled"})
                         )
-                    )
-                with self.reopen().session() as foreign, self.assertRaises(TransactionScopeError):
-                    foreign.tool_invocations.close_credential_custody(**args)
-            with self.assertRaises(TransactionScopeError):
-                self.storage.tool_invocations.close_credential_custody(**args)
+                    with self.assertRaises(OAuthResourceUseUnavailable):
+                        store.close_credential_custody(
+                            **(
+                                args
+                                | {
+                                    "expected": replace(
+                                        current, dispatch_event_id="synthetic-stale-dispatch"
+                                    )
+                                }
+                            )
+                        )
+                    with self.reopen().session(readonly=True) as foreign:
+                        self.assertIsNot(foreign._connection, session._connection)
+                        self.assertIsNot(foreign.transactions, session.transactions)
+                        with self.assertRaises(TransactionScopeError):
+                            foreign.tool_invocations.close_credential_custody(**args)
+                # Keep the original native connection alive: only the scope
+                # has expired, so a closed-handle error cannot mask this check.
+                with self.assertRaises(TransactionScopeError):
+                    store.close_credential_custody(**args)
+            self.assertEqual(evidence, [current])
             self.assertEqual(self.closure(current), expected)
             self.assertEqual(self.records(), (current,))
 
@@ -391,6 +429,8 @@ class OAuthToolContract(OAuthToolFixture):
             )
 
     def test_captured_provider_survives_ambient_selection_change(self):
+        from branespace.app.runtime.storage import selection as provider_selection
+
         with self.ready_tool():
             with (
                 patch.object(
@@ -400,6 +440,12 @@ class OAuthToolContract(OAuthToolFixture):
                 ) as ambient,
                 fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
             ):
+                # Prove the real ambient selector seam is armed, then observe
+                # only the public invocation's attempted reselection calls.
+                with self.assertRaisesRegex(ValueError, "synthetic ambient change"):
+                    provider_selection.select_core_storage(self.home)
+                ambient.assert_called_once_with(self.home)
+                ambient.reset_mock()
                 result = self.invoke()
             ambient.assert_not_called()
             self.assertEqual(len(seen), 1)
@@ -430,26 +476,38 @@ class OAuthToolContract(OAuthToolFixture):
 
     def test_lost_closure_ack_preserves_canonical_proof_without_replaying_effect(self):
         with self.ready_tool():
-            transaction, lost = self.storage.transaction, []
+            storage_type = type(self.run_storage)
+            write, reached, injected = storage_type.write, [], []
+            failure = TransactionCommitOutcomeUnknownError(
+                "synthetic lost closure acknowledgement"
+            )
 
             @contextmanager
-            def uncertain():
-                with transaction() as scope:
-                    yield scope
-                    closed = any(
-                        event.event_type == TOOL_CUSTODY_CLOSED_EVENT
-                        for event in self.storage.events.list_events()
-                    )
-                if closed and not lost:
-                    lost.append(True)
-                    raise TransactionCommitOutcomeUnknownError(
-                        "synthetic lost closure acknowledgement"
-                    )
+            def uncertain(owner, operation):
+                with write(owner, operation) as phase:
+                    yield phase
+                if owner is self.run_storage and operation == "remote_tool_credential_closure":
+                    reached.append(operation)
+                    injected.append(failure)
+                    raise failure
 
-            with patch.object(self.storage, "transaction", uncertain):
-                current = self.unknown_response()
-            self.assertEqual(lost, [True])
-            self.assertIsNotNone(self.closure(current))
+            response = {
+                "content": [{"type": "text", "text": "synthetic remote error"}],
+                "isError": True,
+            }
+            with (
+                patch.object(storage_type, "write", uncertain),
+                fault_server(self.http, lambda body, _: reply(body, response)) as seen,
+            ):
+                with self.assertRaises(ToolInvocationOutcomeUnknown):
+                    self.invoke()
+                current = self.assert_unknown()
+                self.assertEqual(reached, ["remote_tool_credential_closure"])
+                self.assertEqual(injected, [failure])
+                self.assertEqual(len(seen), 1)
+            closure = self.closure(current)
+            self.assertIsNotNone(closure)
+            self.assertEqual(closure["invocation_id"], current.reservation.payload["invocation_id"])
             self.check_use()
             self.assertEqual(self.records(), (current,))
 
@@ -509,7 +567,8 @@ class OAuthToolContract(OAuthToolFixture):
                 if frame.f_code is read_code and frame.f_back.f_code is clock_code:
                     clock = frame.f_back.f_locals
                     if clock["checkpoint"] is not None:
-                        clock_cuts.append(clock["checkpoint"])
+                        current = clock["current"]
+                        clock_cuts.append(None if current is None else current[1])
                 if frame.f_code is phase_code:
                     phases.append(frame.f_locals["operation"])
                 if frame.f_code is fence_code and frame.f_back.f_code is revalidation_code:
@@ -547,11 +606,13 @@ class OAuthToolContract(OAuthToolFixture):
                 self.assertEqual(phases.count("tool_revalidation"), 10)
             self.assertTrue(all(visits), visits)
             self.assertEqual(len(owners), 1)
-            # Each protected native cut reads its clock once despite all the
-            # actual catalog/authorization proof checks. Writer interval entry
-            # retains its independent fresh clock acquisition.
+            # Each unchanged native segment reads its clock once. A callback
+            # ends the segment even when its before/after witness is equal;
+            # the serialized-clock key also includes that segment identity.
+            # Writer entry retains its independent fresh clock acquisition.
             if isinstance(self, SQLiteOAuthToolTests):
                 self.assertGreater(len(clock_cuts), 2)
+                self.assertNotIn(None, clock_cuts)
                 self.assertEqual(len(clock_cuts), len(set(clock_cuts)))
             self.assertTrue({"tool_preparation", "tool_reservation", "tool_settlement"} <= operations, operations)
             self.assertIsNone(self.gate._prompt_observations)
@@ -670,212 +731,7 @@ class SQLiteOAuthToolTests(OAuthToolContract, unittest.TestCase):
 
 
 class NativeOAuthToolContract(OAuthToolContract):
-    """Correct seams for selected native wrappers; the SQLite baseline stays intact."""
-
-    @contextmanager
-    def fail_custody_write(self, *, operation, method):
-        transaction, injected = self.journal._transaction, []
-
-        @contextmanager
-        def failing_writer(current_operation="tool_invocation"):
-            with transaction(current_operation) as phase:
-                if current_operation != operation:
-                    yield phase
-                    return
-
-                def unavailable(**values):
-                    # Fault the public repository actually reached by this
-                    # admitted writer, after its original host evidence passes.
-                    self.assertIs(values["scope"], phase.scope)
-                    phase.require(scope=values["scope"])
-                    self.assertIsNone(values["require_evidence"](values["expected"]))
-                    injected.append(values["expected"].reservation.payload["invocation_id"])
-                    raise ValueError("synthetic custody write unavailable")
-
-                with patch.object(phase.session.tool_invocations, method, side_effect=unavailable):
-                    yield phase
-
-        with patch.object(self.journal, "_transaction", failing_writer):
-            yield injected
-
-    def test_failed_reflection_write_never_exposes_result_or_releases_the_fence(self):
-        with self.ready_tool():
-            with self.fail_custody_write(
-                operation="remote_tool_recipient_rejection", method="invalidate_oauth_recipient",
-            ) as injected:
-                current = self.unknown_response(text=TOKEN)
-            self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
-            self.assertTrue(self.catalog._closed.is_set())
-            self.assertIsNone(self.closure(current))
-            with self.assertRaises(AuthorizationCeremonyConflict):
-                self.check_use()
-
-    def test_failed_closure_keeps_unknown_and_requires_explicit_proof(self):
-        with self.ready_tool():
-            with self.fail_custody_write(
-                operation="remote_tool_credential_closure", method="close_credential_custody",
-            ) as injected:
-                current = self.unknown_response()
-            self.assertEqual(injected, [current.reservation.payload["invocation_id"]])
-            self.assertIsNone(self.closure(current))
-            with self.assertRaises(AuthorizationCeremonyConflict):
-                self.check_use()
-            with (
-                self.reopen().session() as session,
-                session.transaction() as scope,
-                self.assertRaises(OAuthResourceUseUnavailable),
-            ):
-                session.tool_invocations.close_credential_custody(
-                    scope=scope,
-                    expected=current,
-                    closure_method="provider_call_ended",
-                    require_evidence=lambda _: True,
-                )
-            self.assertIsNone(self.closure(current))
-            self.assertEqual(self.records(), (current,))
-
-    def test_lost_dispatch_ack_releases_no_token_and_sends_no_request(self):
-        with self.ready_tool():
-            storage_type = type(self.run_storage)
-            write, reached, injected = storage_type.write, [], []
-            failure = TransactionCommitOutcomeUnknownError(
-                "synthetic lost dispatch acknowledgement"
-            )
-
-            @contextmanager
-            def uncertain(owner, operation):
-                with write(owner, operation) as phase:
-                    yield phase
-                if owner is self.run_storage and operation == "tool_dispatch_marker":
-                    # The real writer committed and closed before its caller
-                    # loses acknowledgement. Other stages remain unchanged.
-                    reached.append(operation)
-                    injected.append(failure)
-                    raise failure
-
-            with (
-                patch.object(storage_type, "write", uncertain),
-                patch.object(self.vault, "read_secret") as secret,
-                fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
-            ):
-                with self.assertRaises(ToolInvocationOutcomeUnknown):
-                    self.invoke()
-                self.assert_unknown()
-                self.assertEqual(reached, ["tool_dispatch_marker"])
-                self.assertEqual(injected, [failure])
-                self.assertEqual(seen, [])
-                secret.assert_not_called()
-
-    def test_closure_requires_exact_scope_record_and_nonconflicting_history(self):
-        with self.ready_tool():
-            current = self.unknown_response()
-            expected, evidence = self.closure(current), []
-
-            def prove(value):
-                self.assertEqual(value, current)
-                evidence.append(value)
-
-            with self.reopen().session() as session:
-                with session.transaction() as scope:
-                    store = session.tool_invocations
-                    args = dict(
-                        scope=scope,
-                        expected=current,
-                        closure_method="provider_call_ended",
-                        require_evidence=prove,
-                    )
-                    before = session.events.list_events()
-                    self.assertEqual(store.close_credential_custody(**args), expected)
-                    self.assertEqual(evidence, [current])
-                    self.assertEqual(session.events.list_events(), before)
-                    with self.assertRaises(OAuthResourceUseUnavailable):
-                        store.close_credential_custody(
-                            **(args | {"closure_method": "owner_reconciled"})
-                        )
-                    with self.assertRaises(OAuthResourceUseUnavailable):
-                        store.close_credential_custody(
-                            **(
-                                args
-                                | {
-                                    "expected": replace(
-                                        current, dispatch_event_id="synthetic-stale-dispatch"
-                                    )
-                                }
-                            )
-                        )
-                    with self.reopen().session(readonly=True) as foreign:
-                        self.assertIsNot(foreign._connection, session._connection)
-                        self.assertIsNot(foreign.transactions, session.transactions)
-                        with self.assertRaises(TransactionScopeError):
-                            foreign.tool_invocations.close_credential_custody(**args)
-                # Keep the original native connection alive: only the scope
-                # has expired, so a closed-handle error cannot mask this check.
-                with self.assertRaises(TransactionScopeError):
-                    store.close_credential_custody(**args)
-            self.assertEqual(evidence, [current])
-            self.assertEqual(self.closure(current), expected)
-            self.assertEqual(self.records(), (current,))
-
-    def test_captured_provider_survives_ambient_selection_change(self):
-        from branespace.app.runtime.storage import selection as provider_selection
-
-        with self.ready_tool():
-            with (
-                patch.object(
-                    provider_selection,
-                    "select_core_storage",
-                    side_effect=ValueError("synthetic ambient change"),
-                ) as ambient,
-                fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen,
-            ):
-                # Prove the real ambient selector seam is armed, then observe
-                # only the public invocation's attempted reselection calls.
-                with self.assertRaisesRegex(ValueError, "synthetic ambient change"):
-                    provider_selection.select_core_storage(self.home)
-                ambient.assert_called_once_with(self.home)
-                ambient.reset_mock()
-                result = self.invoke()
-            ambient.assert_not_called()
-            self.assertEqual(len(seen), 1)
-            self.assertEqual(result.observation.payload["settlement"], "succeeded")
-            self.assertEqual(self.records()[0].settlement["settlement"], "succeeded")
-
-    def test_lost_closure_ack_preserves_canonical_proof_without_replaying_effect(self):
-        with self.ready_tool():
-            storage_type = type(self.run_storage)
-            write, reached, injected = storage_type.write, [], []
-            failure = TransactionCommitOutcomeUnknownError(
-                "synthetic lost closure acknowledgement"
-            )
-
-            @contextmanager
-            def uncertain(owner, operation):
-                with write(owner, operation) as phase:
-                    yield phase
-                if owner is self.run_storage and operation == "remote_tool_credential_closure":
-                    reached.append(operation)
-                    injected.append(failure)
-                    raise failure
-
-            response = {
-                "content": [{"type": "text", "text": "synthetic remote error"}],
-                "isError": True,
-            }
-            with (
-                patch.object(storage_type, "write", uncertain),
-                fault_server(self.http, lambda body, _: reply(body, response)) as seen,
-            ):
-                with self.assertRaises(ToolInvocationOutcomeUnknown):
-                    self.invoke()
-                current = self.assert_unknown()
-                self.assertEqual(reached, ["remote_tool_credential_closure"])
-                self.assertEqual(injected, [failure])
-                self.assertEqual(len(seen), 1)
-            closure = self.closure(current)
-            self.assertIsNotNone(closure)
-            self.assertEqual(closure["invocation_id"], current.reservation.payload["invocation_id"])
-            self.check_use()
-            self.assertEqual(self.records(), (current,))
+    """Native adapters use the same selected-owner fault seams as SQLite."""
 
 
 @unittest.skipUnless(

@@ -3,6 +3,10 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
 
+from branespace.data_layer.authorization_journal.source.provenance import (
+    activation_dependencies,
+    read_activation_configuration,
+)
 from branespace.data_layer.mysql.database.statements import execute, ordered_text_keys, row, rows
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
@@ -111,6 +115,10 @@ class MySQLPluginLifecycleStore:
             )
         )
         return self._required(plugin_id)
+
+    def observed_activation_facts(self, *, storage_session, plugin_ids):
+        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS, dialect="mysql")
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)
@@ -324,3 +332,6 @@ def complete_activation_projection(connection, *, require_custody=None):
         _complete_pending_activation(connection, transactions, require_custody=require_custody)
         if require_custody is not None:
             require_custody()
+
+
+_ACTIVATION_READERS = activation_dependencies(MySQLPluginLifecycleStore)

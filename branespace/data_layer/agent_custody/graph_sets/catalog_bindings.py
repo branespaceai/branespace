@@ -3,6 +3,7 @@
 from importlib import import_module
 from sys import modules
 
+from branespace.data_layer.transactions.admission_rows import phase_record_observations
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_EVENTS,
@@ -84,9 +85,10 @@ def saved_binding_guard(store, original, *, dialect, implementations):
     def acquire():
         return _read_binding_rows(store, original, context=context, dialect=dialect)
 
-    if phase._repository_write_depth:
+    records = phase_record_observations(phase)
+    if records is None:
         return acquire()
-    return phase._read_records.read(("catalog_operations", ("saved_binding", source_id, connection_id)),
+    return records.read(("catalog_operations", ("saved_binding", source_id, connection_id)),
         acquire, related=lambda facts: {
             ("connections", ("active_revision", connection_id)): (facts.connection, facts.connection_revision),
         })

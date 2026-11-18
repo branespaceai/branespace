@@ -4,7 +4,10 @@ from contextlib import contextmanager
 
 import pymysql
 
-from branespace.data_layer.mysql.database.change_tracking import MutationProfile
+from branespace.data_layer.mysql.database.change_tracking import (
+    MutationProfile,
+    capture_mutation_profile,
+)
 from branespace.data_layer.mysql.database.connection import (
     SESSION_SQL_MODE,
     open_connection,
@@ -16,6 +19,7 @@ from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def reset_runtime_connection(connection, destination):
@@ -47,17 +51,63 @@ class MySQLRuntimeConnections:
     def __init__(self, destination, *, expected_revision=None, expected_history=None):
         self.destination = destination
         self._revision, self._history = expected_revision, expected_history
+        self._clock_profiles = {}
         self._owner = ConnectionOwner(
             storage_identity=(getattr(expected_revision, "identity", None)
                               or getattr(expected_history, "identity", None)),
             binding=lambda: resolve_runtime_binding(destination),
-            opener=lambda _profile, binding: open_connection(
-                destination, runtime_binding=binding, strict_cleanup=True
-            ),
+            opener=self._open,
         )
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes
+        self._owner._physical_profile_owner = self
         self._structural_profile_entry = None
+
+    @contextmanager
+    def _open(self, _profile, binding):
+        """Audit structure once for this exact selected physical connection."""
+        from branespace.data_layer.mysql.database.locks import session_lock
+        from branespace.data_layer.transactions.schema_maintenance import _head
+
+        with open_connection(self.destination, runtime_binding=binding, strict_cleanup=True) as native:
+            if self._revision is not None:
+                with (session_lock(native, self.destination.database, "initialization", shared=True),
+                      session_lock(native, self.destination.database, "managed:barrier", shared=True)):
+                    head = _head(native, "mysql")
+                    # Selection's provenance inspection must remain available
+                    # to explicit recovery while an earlier DDL is nonready.
+                    # Such a transport cannot supply committed-clock evidence.
+                    profile = capture_mutation_profile(native) if head["complete"] == 1 else None
+                    if head["complete"] == 1 and type(profile) is not MutationProfile:
+                        raise CoreStorageUnavailable("MySQL runtime mutation profile is unavailable.")
+                self._clock_profiles[id(native)] = native, self._revision, self._history, profile, head["revision"]
+            try:
+                yield native
+            finally:
+                self._clock_profiles.pop(id(native), None)
+
+    def clock_profile(self, connection):
+        """A physical audit grants no authority and survives only this transport."""
+        if self._revision is None:
+            return None
+        if type(connection) is not LeaseConnection or connection._lease._owner is not self._owner:
+            raise TransactionScopeError("MySQL mutation profile belongs to another connection.")
+        native = connection._lease.connection
+        entry = self._clock_profiles.get(id(native))
+        if (connection._lease._transport.structure_generation != self.changes.structure_generation
+                or entry is None or entry[:3] != (native, self._revision, self._history)):
+            raise TransactionScopeError("MySQL mutation profile requires a new physical connection.")
+        return entry[3]
+
+    def require_structure_revision(self, connection, revision):
+        if self._revision is None:
+            return
+        self.clock_profile(connection)
+        native = connection._lease.connection
+        if type(revision) is not int or self._clock_profiles[id(native)][4] != revision:
+            connection._lease.discard()
+            self.changes.invalidate_structure()
+            raise TransactionScopeError("MySQL schema changed after the physical mutation audit.")
 
     @property
     def _structural_profile(self):

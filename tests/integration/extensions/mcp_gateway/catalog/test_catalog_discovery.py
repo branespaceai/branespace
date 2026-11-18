@@ -5,6 +5,8 @@ import copy
 import json
 import pickle
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,7 +15,11 @@ from threading import Thread
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import (
+    create_connection,
+    disable_connection,
+    update_connection,
+)
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.app.services.governance.connections.catalog.context import (
     RemoteCatalogContextUnavailable,
@@ -212,6 +218,54 @@ class CatalogDiscoveryTests(unittest.TestCase):
             result = self.discover()
         self.assertEqual((result.status, result.dispatch_status), ("rejected", "not_started"))
         self.assertEqual(seen, [])
+
+    def _disable_at_catalog_writer(self, method, *, foreign):
+        self.authorize()
+        original = self.discovery._write
+        changes = []
+
+        def write(current_method, **fields):
+            if current_method == method and not changes:
+                changes.append(current_method)
+                if foreign:
+                    script = """
+import sys
+from pathlib import Path
+from branespace.app.services.governance.connections import disable_connection
+from tests.support.substrate.home import sqlite_storage_provider
+home = Path(sys.argv[1])
+disable_connection(home=home, connection_id=sys.argv[2], command_origin="local.cli",
+                   storage_provider=sqlite_storage_provider(home))
+"""
+                    subprocess.run([sys.executable, "-c", script, str(self.home),
+                                    self.connection.connection_id], check=True, capture_output=True,
+                                   text=True, timeout=20)
+                else:
+                    disable_connection(home=self.home, connection_id=self.connection.connection_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        storage_provider=sqlite_storage_provider(self.home))
+            return original(current_method, **fields)
+
+        with (patch.object(self.discovery, "_write", write),
+              fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as requests):
+            result = self.discover()
+        self.assertEqual(changes, [method])
+        self.assertNotEqual(result.status, "observed")
+        self.assertIsNone(result.response)
+        self.assertEqual(len(requests), 0 if method == "mark_dispatch_started" else 1)
+        self.assertEqual(result.dispatch_status, "not_started" if method == "mark_dispatch_started" else "started")
+
+    def test_dispatch_writer_rechecks_a_local_connection_change(self):
+        self._disable_at_catalog_writer("mark_dispatch_started", foreign=False)
+
+    def test_dispatch_writer_rechecks_a_foreign_connection_change(self):
+        self._disable_at_catalog_writer("mark_dispatch_started", foreign=True)
+
+    def test_observation_writer_rechecks_a_local_connection_change(self):
+        self._disable_at_catalog_writer("observe", foreign=False)
+
+    def test_observation_writer_rechecks_a_foreign_connection_change(self):
+        self._disable_at_catalog_writer("observe", foreign=True)
 
     def test_host_dns_drift_at_marker_prevents_dispatch(self):
         self.authorize()

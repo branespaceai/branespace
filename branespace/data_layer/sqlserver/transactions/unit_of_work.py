@@ -226,7 +226,10 @@ class SQLServerUnitOfWork:
             # this phase's already admitted snapshot owner.
             self._require_read_snapshot()
             try:
-                if self._read_exclusion is None:
+                physical = self._physical_clock_profile(self._read_token[1][4:8])
+                if physical is not None:
+                    eligible = physical
+                elif self._read_exclusion is None:
                     eligible = change_tracking_eligible(self._connection)
                 else:
                     if self._read_profile is None:
@@ -255,6 +258,9 @@ class SQLServerUnitOfWork:
         """
         from branespace.data_layer.transactions.schema_maintenance import _head
 
+        physical = self._physical_clock_profile(self._read_token[1][4:8])
+        if physical is not None:
+            return physical
         owner = self._structural_profile_owner
         if owner is None:
             return change_tracking_eligible(self._connection)
@@ -272,6 +278,25 @@ class SQLServerUnitOfWork:
         # Only a successfully cleaned borrower may publish this candidate.
         self._structural_profile_candidate = key
         return True
+
+    def _physical_clock_profile(self, context=None):
+        from branespace.data_layer.sqlserver.transactions.ownership import (
+            SQLServerRuntimeConnections,
+        )
+
+        owner = self._structural_profile_owner
+        if type(owner) is not SQLServerRuntimeConnections or owner._revision is None:
+            return None
+        return owner.clock_profile(self._connection, context=context)
+
+    def _require_structure_revision(self, revision):
+        from branespace.data_layer.sqlserver.transactions.ownership import (
+            SQLServerRuntimeConnections,
+        )
+
+        owner = self._structural_profile_owner
+        if type(owner) is SQLServerRuntimeConnections and owner._revision is not None:
+            owner.require_structure_revision(self._connection, revision)
 
     def _read_state_key(self):
         self._require_live()
@@ -398,6 +423,9 @@ class SQLServerUnitOfWork:
         """
         scope = self._scope
         self._require_active_local(scope)
+        physical = self._physical_clock_profile(scope.native_context)
+        if physical is not None:
+            return physical
         if scope.mutation_profile is None:
             namespace = row(
                 self._connection,

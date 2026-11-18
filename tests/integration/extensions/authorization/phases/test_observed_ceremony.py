@@ -676,9 +676,10 @@ class RecipientPhaseRowsTests(unittest.TestCase):
         with self.assertRaises(TransactionScopeError), self.phase():
             self.store.require_recipient_current(binding)
             self.rejection(binding)
-            # A fixed read validates its native witness before releasing facts.
-            # The enclosing phase must refuse this unacknowledged mutation.
-            self.store.require_recipient_current(binding)
+            # The ordinary owner rereads the changed row, and its enclosing
+            # phase still refuses the unacknowledged mutation on release.
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                self.store.require_recipient_current(binding)
         # The unacknowledged write rolls back and the next phase reads again.
         with self.recipient_statements() as statements, self.phase():
             self.store.require_recipient_current(binding)

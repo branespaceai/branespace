@@ -116,6 +116,19 @@ class PostgreSQLScopedPermissionGrantStore:
                 "scoped permission grant registry contains invalid data."
             ) from None
 
+    def get_projection_set(self, *, grants):
+        from branespace.data_layer.transactions.admission_rows import read_projected_grant_set
+
+        native = (type(self) is PostgreSQLScopedPermissionGrantStore
+            and getattr(self.get, "__self__", None) is self
+            and getattr(self.get, "__func__", None) is _PROJECTED_GET
+            and ScopedPermissionGrant is _PROJECTED_SELECTOR
+            and _record_from_row is _PROJECTED_DECODER
+            and _parameters is _PROJECTED_PARAMETERS
+            and _KEY_PREDICATE == _PROJECTED_PREDICATE)
+        return read_projected_grant_set(self, grants, dialect="postgresql",
+                                       decode=_record_from_row, native_reader=native)
+
     def get_current_set_with_event_revisions(self, *, grants):
         from branespace.data_layer.transactions.admission_rows import read_current_grant_set
 
@@ -427,6 +440,12 @@ def decode_current_grant_records(records, grant):
         raise ValueError("Scoped permission evidence belongs to another exact key.")
     return record, row["sequence"]
 
+
+_PROJECTED_GET = PostgreSQLScopedPermissionGrantStore.get
+_PROJECTED_DECODER = _record_from_row
+_PROJECTED_SELECTOR = ScopedPermissionGrant
+_PROJECTED_PARAMETERS = _parameters
+_PROJECTED_PREDICATE = _KEY_PREDICATE
 
 _CURRENT_SET_READERS = tuple((method, getattr(PostgreSQLScopedPermissionGrantStore, method)) for method in (
     "get_current_with_event_revision", "_read_current_grant",

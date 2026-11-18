@@ -177,6 +177,8 @@ class FactComponents:
         self.grants = grants
         self.statements = statements
         self.clock = clock_components(dialect)
+        self._clock_program = (self.clock, self.read.__func__,
+            None if statements is None else statements.rows, statement, cursor_records)
 
     def read(self, connection, sql, parameters):
         if self.statements is not None:
@@ -295,6 +297,9 @@ def _current_clock(session, components, *, eligible):
         expected_revision=revision, expected_history=history, cursor=None,
     )
     require_observation(observation, identity=history.identity, revision=revision, history=history)
+    verify_structure = getattr(session.transactions, "_require_structure_revision", None)
+    if verify_structure is not None and observation.schema_revision is not None:
+        verify_structure(observation.schema_revision)
     if committed and not eligible:
         raise TransactionScopeError("Ineligible observation returned a committed clock.")
     return observation, clock.decode(tuple(committed)) if eligible else None
@@ -352,7 +357,7 @@ def probe_currentness(provider, request, *, dialect):
 
 
 def read_committed_revision(session, *, dialect):
-    """One clock value per immutable phase, with fresh native eligibility checks."""
+    """One protected counter per unchanged readonly snapshot, not per consumer."""
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     session.require_coherent_read()
@@ -364,18 +369,37 @@ def read_committed_revision(session, *, dialect):
         or phase.scope is not None
     ):
         raise TransactionScopeError("Committed clock belongs to another read phase.")
-    original = (
-        phase.checkpoint(None) if phase is not None else
-        session.transactions._observation_witness()
-    )
-    if original is None:
-        return None
     components = getattr(session, "_fact_components", None)
     if components is None:
         components = installed_fact_components(dialect)
     if components.dialect != dialect:
         raise TransactionScopeError("Committed clock belongs to another adapter.")
-    eligible, witness = _clock_witness(session, components)
+    fixed = (phase is not None and type(components) is FactComponents
+        and getattr(components.read, "__self__", None) is components
+        and components.clock == clock_components(dialect)
+        and components._clock_program == (components.clock, getattr(components.read, "__func__", None),
+            None if components.statements is None else components.statements.rows, statement, cursor_records))
+    lease = getattr(session._connection, "_lease", None)
+    changes = (getattr(session.transactions, "_local_changes", None) if lease is None else lease._owner.changes)
+    structure = None if changes is None else changes.structure_generation
+    # An unchanged callback checkpoint does not change this immutable snapshot.
+    # Keep its native witness, exact reader program and structure in the key;
+    # callback guards still run and reject a changed owner before reuse.
+    key = None if not fixed else (phase.read_checkpoint(None), components,
+                                  components.clock, components.read, structure)
+    retained = None if phase is None else getattr(phase, "_committed_clock", None)
+    if fixed and retained is not None and retained[0] == key:
+        return retained[1]
+    original = ((phase.read_checkpoint(None) if fixed else phase.checkpoint(None))
+                if phase is not None else session.transactions._observation_witness())
+    if original is None:
+        return None
+    if fixed:
+        eligible, witness = True, None  # The original phase owns entry, callback and exit checks.
+        if components.clock.eligible is not None:
+            eligible = components.clock.eligible(session._connection)
+    else:
+        eligible, witness = _clock_witness(session, components)
     if not eligible and phase is not None and components.clock.eligible is not None:
         # The admitted phase already owns the original native witness. An
         # ordinary phase may have no separate getter token; audit its protected
@@ -387,12 +411,16 @@ def read_committed_revision(session, *, dialect):
         sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
         return components.clock.decode(components.read(session._connection, sql, parameters))
 
-    result = acquire() if phase is None else phase._read_records.read(
-        ("committed_change", dialect, components, components.clock, components.read), acquire)
+    result = acquire()
     _require_clock_witness(session, components, witness)
     session.require_coherent_read()
     if phase is not None:
-        phase.require_unchanged(None, original)
+        if fixed:
+            phase.require_read_unchanged(None, original)
+        else:
+            phase.require_unchanged(None, original)
+        if fixed and phase.read_checkpoint(None) == key[0]:
+            phase._committed_clock = key, result
     elif session.transactions._observation_witness() is not original:
         raise TransactionScopeError("Committed clock lost its original native snapshot.")
     return result

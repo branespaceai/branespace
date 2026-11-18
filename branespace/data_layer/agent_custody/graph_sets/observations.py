@@ -82,7 +82,7 @@ def fixed_graph_reads(session):
             raise TransactionScopeError("Fixed graph acquisition changed its memo owner.")
         yield
         return
-    checkpoint = phase.checkpoint(phase.scope)
+    checkpoint = phase.read_checkpoint(phase.scope)
     original = transactions.observations, phase._read_records
 
     def witness():
@@ -97,7 +97,7 @@ def fixed_graph_reads(session):
     try:
         yield
         witness()
-        phase.require_unchanged(phase.scope, checkpoint)
+        phase.require_read_unchanged(phase.scope, checkpoint)
     except BaseException:
         for previous in original:
             previous.invalidate()

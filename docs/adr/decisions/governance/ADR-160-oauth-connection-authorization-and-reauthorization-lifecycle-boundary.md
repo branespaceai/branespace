@@ -10,7 +10,7 @@ Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-159/175: sav
 derivations may consume explicit prompt-owned change proofs, replacing the 2026-11-12 host-only/separate-read restriction.
 Catalog expiry and credential deadlines remain binding. Catalog reservation, credential-refresh gates, plugin callbacks,
 bearer releases, vault reads, token requests and response admission read their direct authorization rows fresh. Other
-unchanged facts follow ADR-175's proof rule; native and custody checks and public plugin edges remain unchanged.
+unchanged facts follow ADR-175's proof rule and its owner-approved 2026-11-18 native visit amendment; custody checks and public plugin edges remain unchanged.
 Human waits, rollback and prompt completion discard observations; no retained derivation alone grants an effect or release.
 
 Normative companion: docs/adr/companions/2026-09-06-oauth-authorization-v1-contract.md

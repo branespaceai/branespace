@@ -64,11 +64,13 @@ class SQLiteConnectionOwner:
         self._binding_lock = Lock()
         self._bound = None
         self._changed = False
+        self._physical_revisions = {}
         self._owner = ConnectionOwner(binding=self._binding, opener=self._open,
             storage_identity=expected_identity or getattr(expected_revision, "identity", None)
             or getattr(expected_history, "identity", None))
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes
+        self._owner._physical_profile_owner = self
 
     def _binding(self):
         try:
@@ -131,10 +133,43 @@ class SQLiteConnectionOwner:
                 )
             if readonly:
                 connection.execute("PRAGMA query_only=ON").close()
+            if self._pins[1] is not None:
+                from branespace.data_layer.sqlite.runtime.history import read_current_admission
+                from branespace.data_layer.sqlite.transactions.change_tracking import (
+                    change_tracking_eligible,
+                )
+                from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+                from branespace.data_layer.transactions.schema_maintenance import _head
+
+                generation = self.changes.structure_generation
+                with sqlite_read_snapshot(connection):
+                    schema_revision = None
+                    if _head(connection, "sqlite")["complete"] == 1:
+                        observation = read_current_admission(connection, expected_identity=self._pins[0],
+                            expected_revision=self._pins[1], expected_history=self._pins[2])
+                        if not change_tracking_eligible(connection):
+                            raise CoreStorageUnavailable("SQLite committed-change structure is unavailable.")
+                        schema_revision = observation.schema_revision
+                if generation != self.changes.structure_generation:
+                    raise CoreStorageUnavailable("SQLite structure changed while opening a transport.")
+                self._physical_revisions[id(connection)] = connection, generation, schema_revision
             connection.set_authorizer(_deny)
             yield connection
         finally:
+            self._physical_revisions.pop(id(connection), None)
             connection.close()
+
+    def _require_structure_revision(self, connection, revision):
+        if self._pins[1] is None:
+            return
+        connection._require_live()
+        native = connection._lease.connection
+        profile = self._physical_revisions.get(id(native))
+        if (profile is None or profile[0] is not native
+                or profile[1] != self.changes.structure_generation or profile[2] is None or profile[2] != revision):
+            connection._lease.discard()
+            self.changes.invalidate_structure()
+            raise TransactionScopeError("SQLite structural admission changed; reopen the physical connection.")
 
     def connection(
         self,

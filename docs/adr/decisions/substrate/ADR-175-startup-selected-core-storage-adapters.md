@@ -5,8 +5,8 @@ Date: 2026-10-05
 ## Status
 
 Accepted
-Owner-approved 2026-11-16 with ADR-159/160: prompt-owned change proofs replace the 2026-11-12 timed host-only rule and the 2026-11-15 writer-only retention limit below.
-Native ownership remains fresh; direct exit authority and writer predicates remain current. Unchanged derived facts need no repeated acquisition or reconstruction.
+Owner-approved 2026-11-18 with ADR-159/160: native visit boundaries replace repeated fixed-read witnesses and prompt-time structural audits; direct exit authority and writer predicates stay current.
+The 2026-11-16 prompt-owned change proof replaces the 2026-11-12 timed host-only and 2026-11-15 writer-only limits. Unchanged derived facts need no repeated acquisition or reconstruction.
 With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment uses this same canonical writer and current-boundary discipline on all engines.
 
 The 2026-11-12 ADR-071/159/160/161/162 amendment introduced preparation observations and commit signals. The prompt proof policy below supersedes its retention restrictions; maintenance barriers, independent confirmations and the shared wake reconciliation remain unchanged.
@@ -149,11 +149,14 @@ or contradictory evidence fails closed. Committed-change evidence covers project
 cannot replace rollback-sensitive native mutation and transaction-identity witnesses. Changed evidence cannot rebase an operation's
 sealed authority.
 
-The owner may retain its audited structural profile only with exact provider/API, destination, namespace, principal/roles, history and
-protected generation. Supported schema, privilege, trigger and dynamic-layout changes use maintenance custody: invalidate, change,
-verify, then publish ready evidence. A fresh read intersects that barrier; an old MVCC snapshot is insufficient. Scoped online vector
-preparation retains object-set custody and unaffected promoted/Core availability; global role/guard changes cannot masquerade as scoped
-work. Otherwise full auditing remains required; DBA/rollback claims do not expand.
+Owner-approved 2026-11-18 amendment. Old rule: repeated native witnesses and structural audits could surround each fixed adapter read.
+New rule: native transaction identity and mutation checks run at visit start and end, after each indivisible adapter-owned write command or fragment, and before and after callbacks outside the adapter. No arbitrary callback interleaves a fixed write.
+An unchanged read segment within a visit contains only fixed adapter-owned reads on an untouched connection; writes, outside callbacks or other connection access end the segment, not the visit. Only this segment omits intermediate native probes.
+At most one protected change-counter read serves an unchanged read segment when the adapter proves its isolation/currentness; otherwise fresh counter reads remain required. Another fixed read does not end the segment or create a new visit.
+Schema, trigger, privilege and dynamic-layout structure is audited at startup, physical connection open and owned maintenance, not per prompt. Retention binds exact provider/API, destination, namespace, principal/roles, history and existing admission custody.
+Supported structural changes use maintenance custody: invalidate pooled connections and audited profiles, change, reopen and re-audit before ready. A fresh existing schema-current revision detects another Core's maintenance and retires the stale transport for reopen/re-audit; an old MVCC snapshot is insufficient. Privileged out-of-band schema, trigger or grant changes require close/restart.
+Scoped online vector preparation retains object-set custody and unaffected promoted/Core availability; global role/guard changes cannot masquerade as scoped work. Ordinary foreign data writes remain detected; DBA/rollback claims do not expand.
+Reason: repeated probes inside a fixed read sequence add round trips without new evidence. Unexpected or unknown native state invalidates the visit; native rollback-sensitive witnesses, cleanup and direct release authority remain mandatory.
 
 Fixed callback-free acquisitions compose existing bounded typed fact sets under the same selected history and private scope; a cache miss does not open a second visibility cut.
 Batched event windows preserve independent bounds, exact string correlations, order, input alignment and duplicate evidence; a later call observes preceding writes.
@@ -224,8 +227,8 @@ local commit touched their complete dependencies and a protected database change
 Without that proof it reads again. A time limit alone does not require a reread; semantic credential, consent and catalog deadlines
 still bind. No permission decision or message text survives a prompt. No observation survives a human wait or a rolled-back transaction.
 
-A stage acquires its facts once as sets and explicitly hands them to its pure validators. Native transaction checks, independent
-confirmations, custody/path checks and public plugin edges remain unchanged. No native lease or transaction witness is carried between
+A stage acquires its facts once as sets and explicitly hands them to its pure validators. Native transaction checks follow the 2026-11-18 visit rule;
+independent confirmations, custody/path checks and public plugin edges remain unchanged. No native lease or transaction witness is carried between
 phases. Stored message content is verified on its first read in a prompt and again in the build making the model request, not between
 those points while its change proof holds. Reuse does not substitute object identity, timestamps or notifications for mutation coverage.
 

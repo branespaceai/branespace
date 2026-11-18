@@ -1864,8 +1864,21 @@ rollback and prompt completion discard observations. No message text or
 permission decision is retained across prompts.
 
 Every irreversible effect or disclosure reads its direct grant, consent,
-binding, turn state and cancellation fresh. Native transaction checks,
-custody/path checks and public plugin edges remain unchanged; writers check the
+binding, turn state and cancellation fresh. Under the owner-approved 2026-11-18
+ADR-175 amendment, native transaction identity/mutation checks run at visit entry
+and exit, after indivisible owned write commands or fragments, and before and
+after callbacks outside the adapter. Arbitrary callbacks cannot interleave a fixed write.
+Only fixed adapter-owned reads on an untouched connection omit intermediate
+probes. One counter read may serve an unchanged read segment within a visit only
+under proven isolation/currentness; otherwise fresh reads remain. Writes or
+callbacks end that segment, not the visit. Schema, trigger and privilege
+structure is validated at startup/physical-open/owned-maintenance, not per prompt.
+Supported structural changes invalidate and re-audit pooled connections; the fresh
+existing schema-current revision detects maintenance by another Core and retires
+stale transports. Privileged out-of-band changes require close/restart. Ordinary foreign data
+writes remain detected. Lost/unknown native state fails closed;
+rollback-sensitive witnesses and confirmed cleanup remain required.
+Custody/path checks and public plugin edges remain unchanged; writers check the
 rows they change in their own transaction. Preliminary browser pairing retains
 ADR-162's separate two-second bound, and session issuance reads fresh facts.
 The ten-second shared wake reconciliation is a fallback, not a change proof.

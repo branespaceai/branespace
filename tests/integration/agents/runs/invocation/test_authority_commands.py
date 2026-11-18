@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,7 +65,7 @@ from tests.support.agents.runs.bindings import (
 
 class AgentRunAuthorityCommandTests(unittest.TestCase):
     def test_grant_writes_only_the_exact_golden_caller_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             snapshot = runtime_snapshot()
             with patch.object(
@@ -73,7 +73,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 side_effect=published_runtime(app_home, snapshot),
             ) as load_runtime:
-                result = grant_agent_run_authority(**command_arguments(app_home))
+                result = grant_agent_run_authority(**command_arguments(app_home, resources))
 
             load_runtime.assert_called_once()
             self.assertEqual(result.app_home, app_home.resolve())
@@ -120,18 +120,18 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             )
 
     def test_grant_revoke_are_idempotent_and_reactivate_only_the_exact_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
                 side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
-                first = grant_agent_run_authority(**command_arguments(app_home))
-                second = grant_agent_run_authority(**command_arguments(app_home))
-                revoked = revoke_agent_run_authority(**command_arguments(app_home))
-                revoked_again = revoke_agent_run_authority(**command_arguments(app_home))
-                reactivated = grant_agent_run_authority(**command_arguments(app_home))
+                first = grant_agent_run_authority(**command_arguments(app_home, resources))
+                second = grant_agent_run_authority(**command_arguments(app_home, resources))
+                revoked = revoke_agent_run_authority(**command_arguments(app_home, resources))
+                revoked_again = revoke_agent_run_authority(**command_arguments(app_home, resources))
+                reactivated = grant_agent_run_authority(**command_arguments(app_home, resources))
 
             self.assertFalse(first.already_granted)
             self.assertTrue(second.already_granted)
@@ -146,7 +146,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             self.assertIs(scoped_grants(app_home)[0].status, ScopedPermissionGrantStatus.ACTIVE)
 
     def test_revoke_preserves_provider_model_authority_and_other_agent_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             prepared = prepared_binding()
             grant_scoped_authority(
@@ -163,11 +163,11 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
-                exact = grant_agent_run_authority(**command_arguments(app_home))
+                exact = grant_agent_run_authority(**command_arguments(app_home, resources))
                 other = grant_agent_run_authority(
-                    **command_arguments(app_home, model_id="example-model-2")
+                    **command_arguments(app_home, resources, model_id="example-model-2")
                 )
-                revoked = revoke_agent_run_authority(**command_arguments(app_home))
+                revoked = revoke_agent_run_authority(**command_arguments(app_home, resources))
 
             records = scoped_grants(app_home)
             by_digest = {record.authority_scope_digest: record for record in records}
@@ -190,7 +190,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(revoked.authority_scope_digest, exact.authority_scope_digest)
 
     def test_generic_high_risk_grant_is_not_an_exact_agent_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             grant_generic_agent_run(app_home)
             self.assertEqual(scoped_grants(app_home), ())
@@ -200,7 +200,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
-                result = revoke_agent_run_authority(**command_arguments(app_home))
+                result = revoke_agent_run_authority(**command_arguments(app_home, resources))
 
             self.assertFalse(result.grant_found)
             self.assertTrue(result.already_revoked)
@@ -216,14 +216,14 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(generic.status.value, "active")
 
     def test_manifest_drift_requires_a_new_exact_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
                 side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
-                original = grant_agent_run_authority(**command_arguments(app_home))
+                original = grant_agent_run_authority(**command_arguments(app_home, resources))
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
@@ -234,7 +234,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                     ),
                 ),
             ):
-                drifted = grant_agent_run_authority(**command_arguments(app_home))
+                drifted = grant_agent_run_authority(**command_arguments(app_home, resources))
 
             self.assertEqual(AGENT_MANIFEST_DIGEST, "sha256:" + ("1" * 64))
             self.assertNotEqual(drifted.binding_digest, original.binding_digest)
@@ -294,7 +294,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             )
 
     def test_transaction_outcome_unknown_is_fixed_and_not_misclassified(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             for command, method_name, expected_reason in (
                 (
@@ -322,7 +322,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                     ) as mutation,
                     self.assertRaises(AgentRunAuthorityCommandError) as raised,
                 ):
-                    command(**command_arguments(app_home))
+                    command(**command_arguments(app_home, resources))
 
                 self.assertEqual(str(raised.exception), expected_reason)
                 self.assertNotIn("raw transaction detail", str(raised.exception))
@@ -333,7 +333,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 mutation.assert_called_once()
 
     def test_database_failures_are_fixed_and_do_not_expose_driver_details(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             for command, method, expected_reason in (
                 (
@@ -361,7 +361,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                     ),
                     self.assertRaises(AgentRunAuthorityCommandError) as raised,
                 ):
-                    command(**command_arguments(app_home))
+                    command(**command_arguments(app_home, resources))
 
                 self.assertEqual(str(raised.exception), expected_reason)
                 self.assertNotIn("PRIVATE_DATABASE_DETAIL", str(raised.exception))
@@ -400,10 +400,10 @@ def initialized_home(tmpdir: str) -> Path:
     return app_home
 
 
-def command_arguments(app_home: Path, *, model_id: str = MODEL_ID) -> dict[str, object]:
+def command_arguments(app_home: Path, resources: ExitStack, *, model_id: str = MODEL_ID) -> dict[str, object]:
     return {
         "home": app_home,
-        "storage_provider": select_core_storage(app_home).conversation_storage(),
+        "storage_provider": resources.enter_context(select_core_storage(app_home)).conversation_storage(),
         "caller_plugin_id": CALLER_PLUGIN_ID,
         "agent_provider_id": AGENT_PROVIDER_ID,
         "model_provider_id": MODEL_PROVIDER_ID,

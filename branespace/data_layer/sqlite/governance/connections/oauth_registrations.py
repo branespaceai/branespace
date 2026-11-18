@@ -8,7 +8,7 @@ HTTP request. Reads and rebuilds never rerun that admission or grant authority.
 from __future__ import annotations
 
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.data_layer.authorization_journal.source.current_slot import read_current_slot
 from branespace.data_layer.authorization_journal.source.provenance import (
@@ -25,6 +25,7 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph impor
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
     read_graph_observation,
@@ -521,15 +522,11 @@ class SQLiteAuthorizationRegistrationStore:
 
     @contextmanager
     def _snapshot(self):
-        owns = not self._connection.in_transaction
-        with self._boundary():
-            try:
-                if owns:
-                    self._connection.execute("BEGIN")
-                yield
-            finally:
-                if owns and self._connection.in_transaction:
-                    self._connection.execute("ROLLBACK")
+        with self._boundary(), (
+            nullcontext() if self._connection.in_transaction else
+            sqlite_read_snapshot(self._connection, transactions=self._transactions)
+        ):
+            yield
 
     @contextmanager
     def _mutation(self, scope):

@@ -117,6 +117,78 @@ class OwnershipObservationContract:
             # One unchanged exclusion query and one complete ownership graph.
             self.assertEqual(report["windows"]["scalar_owner"]["product"]["execute"], 2)
 
+    def test_private_session_reuses_only_its_unchanged_visit(self):
+        turn = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        for _ in range(2):
+            with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _)):
+                store = session.conversations
+                first = store.get_private_session(turn.conversation_id, self.principal)
+                self.assertIsNotNone(first)
+                expected_title = first.title_override
+                object.__setattr__(first, "title_override", "caller mutation")
+                with meter.enabled(), meter.measure("unchanged_private_session"):
+                    again = store.get_private_session(turn.conversation_id, self.principal)
+                self.assertEqual(again.title_override, expected_title)
+                self.assertIsNone(store.get_private_session(str(uuid4()), self.principal))
+                with self.assertRaises(ResourceAuthorityError):
+                    store.get_private_session(
+                        turn.conversation_id, PrincipalScope(str(uuid4()), str(uuid4())),
+                    )
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"].get("unchanged_private_session", {}).get("product", {}).get("execute", 0), 0)
+
+    def test_private_session_substituted_record_and_ownership_validators_refuse_first_read(self):
+        from branespace.kernel.domain.agents.sessions import session_turns
+
+        turn = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        for target_name, method in (
+            ('metadata', '_get_private_session'), ('metadata', '_private_record'),
+            ('ownership', 'require_private_scope'), ('ownership', '_require_ownership_fact'),
+            ('ownership', '_require_ownership_records'), ('record', '__post_init__'),
+            ('validator', 'validate_uuid'), ('identity', 'read'),
+        ):
+            with (self.subTest(target=target_name, method=method),
+                  self.storage.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _)):
+                store = session.conversations
+                self.assertIsNotNone(store.get_private_session(turn.conversation_id, self.principal))
+                target = {'metadata': store, 'ownership': store._ownership,
+                          'record': session_turns.AgentSessionRecord, 'validator': session_turns,
+                          'identity': store._ownership._local_identity}[target_name]
+                released = []
+                with (patch.object(target, method, side_effect=ResourceAuthorityError('substituted')) as changed,
+                      self.assertRaisesRegex(ResourceAuthorityError, 'substituted')):
+                    released.append(store.get_private_session(turn.conversation_id, self.principal))
+                self.assertEqual(released, [])
+                changed.assert_called_once()
+
+    def test_private_session_rejects_mutation_before_release_and_rereads_after_rollback(self):
+        turn = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        with (self.assertRaises(TransactionScopeError),
+              self.storage.phase_session(expected_history=history) as owner,
+              owner.admitted_transaction() as (session, _, _)):
+            self.assertIsNotNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+            self.delete_projection(session, turn.conversation_id)
+            # A fixed read may keep its entry facts until the next native
+            # checkpoint. No value crosses the phase's checked exit.
+        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            self.assertIsNotNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+        with self.storage.session() as session, session.transaction():
+            self.delete_projection(session, turn.conversation_id)
+        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            self.assertIsNone(session.conversations.get_private_session(turn.conversation_id, self.principal))
+
     def test_exact_ownership_set_preserves_alignment_and_original_native_owner(self):
         turns = (self.create(), self.create())
         identities = tuple(turn.conversation_id for turn in turns)
@@ -274,13 +346,14 @@ class OwnershipObservationContract:
         self.assertTrue(report["valid"])
         self.assertEqual(report["windows"].get("same_phase", {}).get("product", {}).get("execute", 0), 0)
 
-        with (self.assertRaises(_RollbackFixture),
+        with (self.assertRaises(TransactionScopeError),
                 self.storage.phase_session(expected_history=history) as owner,
                 owner.admitted_transaction() as (session, _, _)):
             self.assertIsNotNone(session.ownership.get_owned(turn.conversation_id, self.principal))
             self.delete_projection(session, turn.conversation_id)
-            self.assertIsNone(session.ownership.get_owned(turn.conversation_id, self.principal))
-            raise _RollbackFixture
+            # Fixed getters borrow this read segment. The next callback/exit
+            # checkpoint rejects an unowned mutation before any value releases.
+            session.transactions._storage_phase.finish()
         with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
                 owner.admitted_read() as (session, _)):
             self.assertIsNotNone(session.ownership.get_owned(turn.conversation_id, self.principal))

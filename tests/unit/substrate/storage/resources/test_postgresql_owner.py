@@ -82,13 +82,20 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
     def setUp(self):
         from psycopg.pq import TransactionStatus
 
-        from branespace.data_layer.postgresql.database import connection
+        from branespace.data_layer.postgresql.database import connection, schema
+        from branespace.data_layer.postgresql.transactions import change_tracking
 
         self.module, self.status = connection, TransactionStatus
         self.natives, self.options = [], []
         self.password, self.resolutions = "synthetic-password-a", 0
         self.configure = lambda native: None
         self.enterContext(patch.object(connection.psycopg, "connect", side_effect=self.connect))
+        self.profile_audit = self.enterContext(patch.object(change_tracking,
+            "require_physical_mutation_profile", return_value=1))
+        self.enterContext(patch.object(schema, "_initialization_lock",
+            side_effect=lambda *a, **k: nullcontext()))
+        self.enterContext(patch.object(schema, "_custody_lock",
+            side_effect=lambda *a, **k: nullcontext()))
 
     def resolve(self):
         self.resolutions += 1
@@ -214,6 +221,69 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
 
     def borrow(self, owner, **options):
         return self.module.runtime_connection(owner.destination, connection_owner=owner, **options)
+
+    def selected_owner(self):
+        from uuid import uuid4
+
+        from branespace.kernel.domain.substrate.storage import (
+            CoreHistoryAdmission,
+            CoreStorageRevision,
+            CoreStoreIdentity,
+        )
+
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        owner = self.module.PostgreSQLConnectionOwner(self.owner().destination,
+            expected_revision=revision, expected_history=history)
+        self.addCleanup(self.drain, owner)
+        return owner
+
+    def test_selected_physical_profile_audits_once_per_transport(self):
+        owner = self.selected_owner()
+        for _ in range(3):
+            with owner.connection(readonly=True):
+                pass
+        self.profile_audit.assert_called_once_with(self.natives[0], owner.destination)
+        with owner.connection(readonly=False):
+            pass
+        self.assertEqual(len(self.natives), 2)
+        self.assertEqual(self.profile_audit.call_count, 2)
+
+    def test_own_maintenance_reopens_and_reaudits_selected_transport(self):
+        owner = self.selected_owner()
+        with owner.connection(readonly=True):
+            pass
+        first = self.natives[0]
+        owner.changes.invalidate_structure()
+        with owner.connection(readonly=True):
+            self.assertTrue(first.closed)
+        self.assertEqual(len(self.natives), 2)
+        self.assertEqual(self.profile_audit.call_count, 2)
+
+    def test_selected_profile_audit_failure_closes_before_exposing_transport(self):
+        owner = self.selected_owner()
+        self.profile_audit.side_effect = TransactionScopeError("Invalid clock fixture")
+        with self.assertRaises(TransactionScopeError), owner.connection():
+            self.fail("An unaudited PostgreSQL transport was exposed")
+        self.assertTrue(self.natives[-1].closed)
+        self.assertEqual(owner.state().owned, 0)
+
+    def test_foreign_core_maintenance_revision_discards_then_reaudits_physical_profile(self):
+        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+
+        owner = self.selected_owner()
+        with owner.connection() as connection:
+            unit = PostgreSQLUnitOfWork(connection)
+            unit._require_structure_revision(1)
+            with self.assertRaises(TransactionScopeError):
+                unit._require_structure_revision(2)
+            self.assertTrue(connection.discarded)
+        self.assertTrue(self.natives[-1].closed)
+        self.profile_audit.return_value = 2
+        with owner.connection() as connection:
+            PostgreSQLUnitOfWork(connection)._require_structure_revision(2)
+        self.assertEqual(self.profile_audit.call_count, 2)
 
     def test_lazy_owner_reuses_clean_native_but_resolves_credential_each_acquisition(self):
         owner = self.owner()

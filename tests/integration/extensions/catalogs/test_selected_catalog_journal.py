@@ -421,25 +421,25 @@ class SelectedCatalogJournalContract(SelectedCatalogEquivalenceContract):
         self.prepare()
         observed, _ = self.observe()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        binding_read_args = (meter, "writer", "/graph_sets/catalog_bindings.py:", "_read_binding_rows")
         with (self.assertRaisesRegex(RuntimeError, "fixture rollback"), self.reopen().phase_session() as owner,
               owner.admitted_transaction() as (storage, _, _),
               meter.enabled(), meter.measure("writer")):
             store = storage.catalog_operations
             first = store.saved_binding_guard(observed)
             self.assertEqual(store.saved_binding_guard(observed), first)
-            before_change = graph_acquisitions(meter, "writer",
-                "/graph_sets/catalog_bindings.py:", "_read_binding_rows")
+            before_change = graph_acquisitions(*binding_read_args)
+            # Only the SQLite fixture excludes all writers through BEGIN IMMEDIATE.
+            self.assertEqual(before_change, 1 if isinstance(self, SQLiteCatalogJournalTests) else 2)
             write_graph_fixture(storage, "UPDATE connections SET display_name=? WHERE connection_id=?",
                 ("Unpublished change", self.connection.connection_id))
             with self.assertRaises(CatalogPersistenceUnavailable):
                 store.saved_binding_guard(observed)
-            self.assertEqual(graph_acquisitions(meter, "writer",
-                "/graph_sets/catalog_bindings.py:", "_read_binding_rows") - before_change, 1)
+            self.assertEqual(graph_acquisitions(*binding_read_args) - before_change, 1)
             with self.assertRaises(ValueError):
                 storage.connections.get_active_with_event_revision(self.connection.connection_id)
             raise RuntimeError("fixture rollback")
-        self.assertEqual(graph_acquisitions(meter, "writer",
-            "/graph_sets/catalog_bindings.py:", "_read_binding_rows"), 2)
+        self.assertEqual(graph_acquisitions(*binding_read_args), before_change + 1)
         with self.reopen().phase_session(readonly=True) as owner, owner.admitted_read() as (storage, _):
             self.assertEqual(storage.catalog_operations.saved_binding_guard(observed), first)
 

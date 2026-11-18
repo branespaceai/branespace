@@ -905,21 +905,16 @@ def invocation_parent_rows(live, phase):
 
 class _InvocationParentRows:
     def __init__(self, live, phase):
-        self.live, self.phase = live, phase
-        self.storage, self.selected = live._storage, live._selected
-        self.session, self.scope = phase.session, phase.scope
-        self.transactions = self.session.transactions
-        self.history = self.storage.history
-        self.thread, self.closed, self.reading = get_ident(), False, False
-        self.revision = None
-        self.facts, self.reader = None, None
-        turn = live._turn
-        self.turn, self.binding, self.profile = turn, live._binding, live._profile
+        self.live, self.phase, self.storage, self.selected = live, phase, live._storage, live._selected
+        self.session, self.scope, self.transactions = phase.session, phase.scope, phase.session.transactions
+        self.history, self.thread, self.closed, self.reading = self.storage.history, get_ident(), False, False
+        self.revision, self.facts, self.reader = None, None, None
+        self.turn, self.binding, self.profile = live._turn, live._binding, live._profile
         self.execution_profile = self.selected._execution_profile
         self.request = FunctionToolInvocationCurrentnessRequest(
             self.history, live._job.id, live._run.id, live._delegation.delegation_id,
-            turn.turn_id, turn.conversation_id, turn.accepted_event_sequence,
-            turn.execution_profile,
+            self.turn.turn_id, self.turn.conversation_id, self.turn.accepted_event_sequence,
+            self.turn.execution_profile,
         )
         self.require_current()
         self.checkpoint = self.transactions.phase_checkpoint(self.scope)
@@ -941,6 +936,12 @@ class _InvocationParentRows:
             raise TransactionScopeError("Invocation facts changed their original selectors.")
 
     def require_native(self):
+        from branespace.app.services.agents.tools.execution.model_claim_inputs import (
+            current_claim_inputs,
+        )
+        claim = current_claim_inputs(self.phase)
+        if claim is not None and claim.rows is self:
+            return
         self.require_current()
         self.transactions.require_phase_unchanged(self.scope, self.checkpoint)
 
@@ -976,8 +977,7 @@ class _InvocationParentRows:
             raise ValueError("function_tool_invocation_facts_invalid")
 
     def close(self):
-        self.closed, self.revision = True, None
-        self.facts, self.reader = None, None
+        self.closed, self.revision, self.facts, self.reader = True, None, None, None
 
 
 def _require_private_invocation_facts(facts, request, execution_profile):

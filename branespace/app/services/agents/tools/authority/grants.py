@@ -1,6 +1,6 @@
 """Exact raw grant sets at existing authority checkpoints, with scalar fallback."""
 
-from dataclasses import asdict
+from dataclasses import asdict, fields
 
 from branespace.app.services.agents.tools.authority.execution_facts import FunctionToolGrantFacts
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -12,26 +12,33 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
+_GRANT_FIELDS = tuple(field.name for field in fields(ScopedPermissionGrant))
+
 
 def read_current_grant_set(store, grants):
     """Storage providers may implement set acquisition without replacing policy."""
+    grants = tuple(grants)
+    unique = tuple(dict.fromkeys(grants))
     acquire = getattr(store, "get_current_set_with_event_revisions", None)
-    result = (acquire(grants=grants) if callable(acquire) else tuple(
-        store.get_current_with_event_revision(**asdict(grant)) for grant in grants
+    result = (acquire(grants=unique) if callable(acquire) else tuple(
+        store.get_current_with_event_revision(**asdict(grant)) for grant in unique
     ))
-    if type(result) is not tuple or len(result) != len(grants):
+    if type(result) is not tuple or len(result) != len(unique):
         raise ScopedPermissionGrantReadError("Scoped grant set is incomplete.")
-    for grant, pair in zip(grants, result, strict=True):
+    for grant, pair in zip(unique, result, strict=True):
         if type(pair) is not tuple or len(pair) != 2:
             raise ScopedPermissionGrantReadError("Scoped grant set is invalid.")
         record, revision = pair
         if record is None and revision is None:
             continue
         if (type(record) is not ScopedPermissionGrantRecord
-                or any(getattr(record, name) != value for name, value in asdict(grant).items())
+                or any(getattr(record, name) != getattr(grant, name) for name in _GRANT_FIELDS)
                 or type(revision) is not int or not 0 < revision < 2**63):
             raise ScopedPermissionGrantReadError("Scoped grant set has inconsistent evidence.")
-    return result
+    if unique == grants:
+        return result
+    indexed = dict(zip(unique, result, strict=True))
+    return tuple(indexed[grant] for grant in grants)
 
 
 def _selectors(caller, requirements):

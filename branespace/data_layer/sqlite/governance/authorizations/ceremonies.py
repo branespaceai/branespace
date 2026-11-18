@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from itertools import islice
 
 from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
@@ -25,6 +25,7 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph impor
 )
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     is_sqlite_unit_of_work,
 )
@@ -262,15 +263,11 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
     @contextmanager
     def _snapshot(self):
-        owns = not self._db.in_transaction
-        with self._boundary():
-            try:
-                if owns:
-                    self._db.execute("BEGIN")
-                yield
-            finally:
-                if owns and self._db.in_transaction:
-                    self._db.execute("ROLLBACK")
+        with self._boundary(), (
+            nullcontext() if self._db.in_transaction else
+            sqlite_read_snapshot(self._db, transactions=self._transactions)
+        ):
+            yield
 
     @contextmanager
     def _mutation(self, scope):

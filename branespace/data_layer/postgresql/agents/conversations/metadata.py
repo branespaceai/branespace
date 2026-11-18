@@ -7,8 +7,15 @@ from psycopg import Connection
 from branespace.data_layer.agent_custody.inputs.context_operations import (
     context_operation_parameters,
 )
+from branespace.data_layer.agent_custody.turns.private_owner import (
+    private_session_reader_implementations,
+    private_session_readers_current,
+)
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
+)
+from branespace.data_layer.postgresql.governance.identity.local_identity import (
+    PostgreSQLLocalIdentityStore,
 )
 from branespace.data_layer.postgresql.governance.identity.resource_ownership import (
     PostgreSQLResourceOwnershipStore,
@@ -20,6 +27,7 @@ from branespace.data_layer.postgresql.runtime.history import (
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnValidationError,
@@ -323,6 +331,14 @@ class PostgreSQLConversationMetadataStore:
     def get_private_session(
         self, conversation_id: str, principal_scope: PrincipalScope
     ) -> AgentSessionRecord | None:
+        if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
+            return self._get_private_session(conversation_id, principal_scope)
+        return read_observed_record(
+            self, participant="conversations", key=("private_session", conversation_id, principal_scope),
+            read=lambda: self._get_private_session(conversation_id, principal_scope),
+        )
+
+    def _get_private_session(self, conversation_id, principal_scope):
         with history_snapshot(self._connection):
             self._ownership.require_private_scope(principal_scope)
             if conversation_id in excluded_conversation_ids(self._connection, self._transactions):
@@ -421,3 +437,8 @@ _CANONICAL_UNARCHIVED = """
    AND e.payload_json::jsonb->>'session_id' COLLATE "C" = b.id
    ORDER BY e.sequence DESC LIMIT 1), FALSE) = FALSE
 """
+
+
+_PRIVATE_SESSION_READERS = private_session_reader_implementations(
+    PostgreSQLConversationMetadataStore, PostgreSQLResourceOwnershipStore, PostgreSQLLocalIdentityStore,
+)

@@ -10,6 +10,7 @@ import os
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.runtime.agent_worker.diagnostic_capture import failure_diagnostic_extra
 from branespace.kernel.ports.substrate.storage import storage_error_identity
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +37,19 @@ _EXCEPTION_TYPES = (
     BaseException,
 )
 _EXCEPTION_NAMES = frozenset(item.__name__ for item in _EXCEPTION_TYPES)
+
+
+def capture_host_exception_families(error):
+    """Retain only fixed exception ancestry, without user-defined class names."""
+    families, seen = [], set()
+    current = error
+    for _ in range(8):
+        if not isinstance(current, BaseException) or id(current) in seen:
+            break
+        seen.add(id(current))
+        families.append(next(kind.__name__ for kind in _EXCEPTION_TYPES if isinstance(current, kind)))
+        current = current.__cause__ or current.__context__
+    return ",".join(families) or "unavailable"
 
 
 def capture_host_failure(error):
@@ -96,6 +110,10 @@ def report_host_failure(*, run_id, error, worker_operation=None):
             sites,
             database_errors,
             operation,
+            extra=failure_diagnostic_extra(
+                "worker_host", run_id=run_id, host_sites=sites, database_errors=database_errors,
+                worker_operation=operation, exception_families=capture_host_exception_families(error),
+            ),
         )
 
 
@@ -171,4 +189,9 @@ def report_worker_failure(*, identity, affinity, reason, diagnostics):
             reason,
             ",".join(exceptions),
             ",".join(locations) or "unavailable",
+            extra=failure_diagnostic_extra(
+                "worker", run_id=affinity.run_id, reason=reason,
+                exception_families=",".join(exceptions),
+                worker_sites=",".join(locations) or "unavailable",
+            ),
         )

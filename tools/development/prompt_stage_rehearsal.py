@@ -12,7 +12,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("seed", "short", "run", "child", "matrix"))
+    parser.add_argument("action", choices=("seed", "short", "run", "child", "matrix", "oracle-reference"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--scale", choices=("small", "large", "short"), default="small")
@@ -28,11 +28,12 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.samples <= 4:
         parser.error("Use one to four samples.")
-    if args.action == "matrix":
-        from tests.support.agents.performance.runner import measure_matrix
+    if args.action in {"matrix", "oracle-reference"}:
+        from tests.support.agents.performance.runner import measure_matrix, measure_oracle_reference
         if args.output is None:
             parser.error("Matrix verification requires an output directory.")
-        result = measure_matrix(args.root, args.output)
+        run_matrix = measure_oracle_reference if args.action == "oracle-reference" else measure_matrix
+        result = run_matrix(args.root, args.output)
         print(json.dumps(result, indent=2, sort_keys=True))
         raise SystemExit(1 if result["failures"] else 0)
     if args.action in {"seed", "short"}:

@@ -10,8 +10,8 @@ ten-second, host-only and model-request-claim limits are replaced by ADR-175's p
 Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with
 complete local dependency and current database change evidence. Irreversible exits read direct grant,
 consent, binding, turn-state and cancellation rows fresh; writers check their changed rows. Human waits,
-rollback and prompt completion discard observations. Native checks, custody paths, public plugin edges
-and semantic catalog/credential deadlines remain unchanged. No message text or permission crosses prompts.
+rollback and prompt completion discard observations. The owner-approved 2026-11-18 amendment applies ADR-175's native visit rule;
+custody paths, public plugin edges and semantic deadlines stay binding. No message text or permission crosses prompts.
 
 Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
 The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.

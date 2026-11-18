@@ -3,6 +3,7 @@
 from threading import get_ident
 
 from branespace.data_layer.agent_custody.currentness.invocation_graph import (
+    InvocationGraphAdapter,
     acquire_private_invocation,
 )
 from branespace.data_layer.agent_custody.currentness.parents import acquire_invocation_parents
@@ -33,7 +34,10 @@ def read_invocation_currentness(session, request, *, scope, dialect, graph_adapt
         raise TransactionScopeError("Invocation facts require the original selected phase.")
     revision.__post_init__()
     initial, admission = _admitted_original_phase(session, scope, phase, history, revision)
-    original = transactions.phase_checkpoint(scope) if checkpoint is None else checkpoint
+    fixed = (phase is not None and type(graph_adapter) is InvocationGraphAdapter
+             and graph_adapter.fixed_readers(session))
+    original = ((phase.read_checkpoint(scope) if fixed else transactions.phase_checkpoint(scope))
+                if checkpoint is None else checkpoint)
     if phase is not None and original != initial:
         raise TransactionScopeError("Invocation facts require their unchanged initial admission.")
     if checkpoint is not None:
@@ -71,7 +75,12 @@ def read_invocation_currentness(session, request, *, scope, dialect, graph_adapt
             or phase is not None and (phase._initial is not initial or phase.observation is not admission)):
         raise TransactionScopeError("Invocation facts changed their original owner.")
     _admitted_original_phase(session, scope, phase, history, revision)
-    transactions.require_phase_unchanged(scope, original)
+    if fixed:
+        if not graph_adapter.fixed_readers(session):
+            raise TransactionScopeError("Invocation facts changed their fixed native readers.")
+        phase.require_read_unchanged(scope, original)
+    else:
+        transactions.require_phase_unchanged(scope, original)
     result = detached(FunctionToolInvocationCurrentnessFacts(
         request, history, revision, job, run, delegation, identity, ownership, turn, private,
     ))

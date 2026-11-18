@@ -1,11 +1,11 @@
-"""Prompt-owned historical provenance omits SQL without retaining current authority."""
+"""Prompt-owned canonical configuration omits SQL without retaining authority."""
 
 import json
 import os
 import subprocess
 import sys
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from importlib import import_module
 from unittest.mock import patch
@@ -13,9 +13,11 @@ from uuid import uuid4
 
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
+from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.authorization.registration_storage.fixture import runtime, storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     REVIEW,
@@ -98,7 +100,13 @@ class SelectionProvenanceContract(SelectionFixture):
     def assert_cold(self, acquisition):
         self.assertGreater(acquisition[2], 0)
         if self.dialect == "sqlite":
-            self.assertGreaterEqual(len(acquisition[1]), 6)
+            # Both exact publications, their canonical graphs and the parent
+            # set must run; a separate redundant native proof query need not.
+            self.assertGreaterEqual(len(acquisition[1]), 5)
+            self.assertEqual(sum('WHERE oauth_registration_id = ?' in sql
+                                 for sql in acquisition[1]), 1)
+            self.assertEqual(sum('WHERE oauth_selection_id = ?' in sql
+                                 for sql in acquisition[1]), 1)
             self.assertEqual(sum("b.brane_type AS b_brane_type" in sql
                                  for sql in acquisition[1]), 2)
 
@@ -121,7 +129,7 @@ class SelectionProvenanceContract(SelectionFixture):
             if self.dialect == "sqlite":
                 self.assertLessEqual(len(cold[1]), 6)
                 self.assertEqual(sum('current_slot_head_keys' in sql for sql in current[1]), 2)
-                self.assertEqual(len(current[1]), 4)  # Two heads and two current change proofs.
+                self.assertEqual(len(current[1]), 2)  # Both fresh heads share the native phase proof.
             object.__setattr__(returned[0], 'payload', {'reader_mutation': True})
             object.__setattr__(returned[1], 'payload', {'reader_mutation': True})
             self.assertEqual(self.acquire(owner)[0], expected)
@@ -210,17 +218,167 @@ with sqlite3.connect(path) as db:
                   self.assertRaises(RegistrationSelectionUnavailable)):
                 store.get_current(slot)
 
-    def test_current_pair_reuses_provenance_but_keeps_one_fresh_head_set(self):
+    def test_current_pair_reuses_checked_heads_only_under_complete_prompt_proof(self):
         with self.owner() as owner:
             expected = self.acquire(owner)[0]
-            for _ in range(2):
+            for index in range(2):
                 actual = self.acquire(owner, paired=True)
                 self.assertEqual(actual[0], expected)
                 if self.dialect == "sqlite":
                     statements = actual[1]
-                    self.assertEqual(sum('current_pair_heads' in sql for sql in statements), 1)
+                    self.assertTrue(actual[3], "The fixture must exercise protected prompt reuse")
+                    self.assertEqual(sum('current_pair_heads' in sql for sql in statements), 1 - index)
                     self.assertLessEqual(len(statements), 3)
                     self.assertFalse(any('current_slot_head_keys' in sql for sql in statements))
+            returned = actual[0]
+            object.__setattr__(returned[0], 'payload', {'reader_mutation': True})
+            object.__setattr__(returned[1], 'payload', {'reader_mutation': True})
+            self.assertEqual(self.acquire(owner, paired=True)[0], expected)
+            owner.discard_prompt_facts()
+            self.assert_cold(self.acquire(owner, paired=True))
+        with self.owner() as next_prompt:
+            self.assert_cold(self.acquire(next_prompt, paired=True))
+
+    def test_current_pair_replacement_and_rollback_discard_retained_configuration(self):
+        with self.owner() as owner:
+            self.acquire(owner, paired=True)
+            self.acquire(owner, paired=True)
+            self.advance_parent()
+            expected = self.registration, self.selected
+            self.assertEqual(self.acquire(owner, paired=True)[0], expected)
+            with (self.provider.session() as writer, self.assertRaisesRegex(RuntimeError, 'rollback'),
+                  writer.transaction()):
+                self.corrupt_selection(writer)
+                raise RuntimeError('rollback')
+            actual = self.acquire(owner, paired=True)
+            self.assertEqual(actual[0], expected)
+            self.assert_cold(actual)
+
+    def test_current_pair_writer_reads_slots_each_time_and_sees_its_own_change(self):
+        with self.owner() as owner:
+            expected = self.acquire(owner, paired=True)[0]
+            self.acquire(owner, paired=True)
+            with (self.provider.session() as writer, writer.transaction(), owner.bind_session(writer)):
+                store = writer.registration_selection_store(require_choice_current=self.deny_admission)
+                arguments = dict(registration_slot_digest=self.registration.payload['slot_digest'],
+                                 selection_slot_digest=self.selected.payload['slot_digest'])
+                self.assertEqual(store.get_current_with_registration(**arguments), expected)
+                self.corrupt_selection(writer)
+                with self.assertRaises(RegistrationSelectionUnavailable):
+                    store.get_current_with_registration(**arguments)
+
+    @contextmanager
+    def pair_writer_phase(self, owner):
+        with self.provider.phase_session(
+            readonly=False, expected_history=self.provider.expected_history,
+        ) as lease, lease.admitted_readback_transaction() as (session, scope, _), owner.bind_session(session):
+            yield session, scope
+
+    def measured_writer_pair(self, session):
+        store = session.registration_selection_store(require_choice_current=self.deny_admission)
+        code, reads, previous = type(store)._read_current_pair.__code__, [], sys.getprofile()
+
+        def profile(frame, event, argument):
+            if event == 'call' and frame.f_code is code:
+                reads.append(True)
+            if previous is not None:
+                previous(frame, event, argument)
+
+        sys.setprofile(profile)
+        try:
+            result = store.get_current_with_registration(
+                registration_slot_digest=self.registration.payload['slot_digest'],
+                selection_slot_digest=self.selected.payload['slot_digest'])
+        finally:
+            sys.setprofile(previous)
+        return result, len(reads)
+
+    def test_current_pair_admitted_writer_reuses_only_its_pristine_excluded_phase(self):
+        with self.owner() as owner:
+            expected = self.acquire(owner, paired=True)[0]
+            for _ in range(2):
+                with self.pair_writer_phase(owner) as (session, _):
+                    eligible = (fixed_writer_reads_excluded(session)
+                                and session.transactions._observation_witness() is not None)
+                    first, cold = self.measured_writer_pair(session)
+                    second, warm = self.measured_writer_pair(session)
+                    self.assertEqual((first, second), (expected, expected))
+                    self.assertEqual(cold, 1)  # No prompt or previous writer can supply the first read.
+                    self.assertEqual(warm, 0 if eligible else 1)
+                    if self.dialect == 'sqlite':
+                        self.assertTrue(eligible)
+
+    def test_current_pair_writer_rechecks_after_savepoint_rollback_and_releases_nothing(self):
+        released = []
+        with self.owner() as owner:
+            expected = self.acquire(owner, paired=True)[0]
+            with self.assertRaises(TransactionScopeError):
+                with self.pair_writer_phase(owner) as (session, scope):
+                    self.assertEqual(self.measured_writer_pair(session)[0], expected)
+                    phase = session.transactions._storage_phase
+                    checkpoint = phase.checkpoint(scope)
+                    begin = ('SAVE TRANSACTION config_probe' if self.dialect == 'sqlserver'
+                             else 'SAVEPOINT config_probe')
+                    rollback = ('ROLLBACK TRANSACTION config_probe' if self.dialect == 'sqlserver'
+                                else 'ROLLBACK TO SAVEPOINT config_probe')
+                    write_graph_fixture(session, begin, ())
+                    self.corrupt_selection(session)
+                    with self.assertRaises(RegistrationSelectionUnavailable):
+                        self.measured_writer_pair(session)
+                    write_graph_fixture(session, rollback, ())
+                    if self.dialect not in ('oracle', 'sqlserver'):
+                        write_graph_fixture(session, 'RELEASE SAVEPOINT config_probe', ())
+                    result, reads = self.measured_writer_pair(session)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(reads, 1)  # Restored bytes do not restore the native proof.
+                    phase.require_unchanged(scope, checkpoint)
+                released.append(True)
+            self.assertEqual(released, [])
+            with self.pair_writer_phase(owner) as (session, _):
+                result, reads = self.measured_writer_pair(session)
+                self.assertEqual((result, reads), (expected, 1))
+
+    def test_current_pair_next_writer_rejects_foreign_change_without_local_notification(self):
+        with self.owner() as owner:
+            with self.pair_writer_phase(owner) as (session, _):
+                self.measured_writer_pair(session)
+                self.measured_writer_pair(session)
+            generation = self.provider.local_changes.prompt_generation
+            table = '[__core__].branes' if self.dialect == 'sqlserver' else 'branes'
+            sql = f"UPDATE {table} SET brane_type='fixture.invalid.selection' WHERE id=?"
+            identity = self.selected.payload['selection_id']
+            if self.dialect == 'sqlite':
+                script = "import json,sqlite3,sys; p,s,k=json.loads(sys.stdin.read()); " \
+                         "c=sqlite3.connect(p); c.execute(s,(k,)); c.commit(); c.close()"
+                subprocess.run([sys.executable, '-c', script],
+                    input=json.dumps([str(self.path), sql, identity]), text=True,
+                    capture_output=True, check=True, timeout=10)
+            else:
+                marker = ':record' if self.dialect == 'oracle' else '%(record)s'
+                mutate_native_from_process(self, self.provider, dialect=self.dialect,
+                    statement=sql.replace('?', marker), parameters={'record': identity})
+            self.assertEqual(self.provider.local_changes.prompt_generation, generation)
+            with (self.assertRaises(RegistrationSelectionUnavailable),
+                  self.pair_writer_phase(owner) as (session, _)):
+                self.measured_writer_pair(session)
+
+    def test_current_pair_warm_writer_does_not_hide_substituted_validator(self):
+        with self.owner() as owner, self.pair_writer_phase(owner) as (session, _):
+            self.measured_writer_pair(session)
+            with (patch.object(self.selection_module(), 'read_registration_graph',
+                               side_effect=RegistrationSelectionUnavailable) as changed,
+                  self.assertRaises(RegistrationSelectionUnavailable)):
+                self.measured_writer_pair(session)
+            changed.assert_called_once()
+
+    def test_current_pair_replaced_validator_cannot_hide_behind_a_prompt_hit(self):
+        with self.owner() as owner:
+            self.acquire(owner, paired=True)
+            self.acquire(owner, paired=True)
+            with (patch.object(self.selection_module(), 'read_registration_graph',
+                               side_effect=RegistrationSelectionUnavailable),
+                  self.assertRaises(RegistrationSelectionUnavailable)):
+                self.acquire(owner, paired=True)
 
     def test_current_pair_rejects_local_and_foreign_projection_mutation(self):
         table = ("[__core__].external_authorization_registration_selection_slots"
@@ -230,6 +388,11 @@ with sqlite3.connect(path) as db:
         for foreign in (False, True):
             with self.subTest(foreign=foreign), self.owner() as owner:
                 self.acquire(owner, paired=True)
+                warm = self.acquire(owner, paired=True)
+                if self.dialect == 'sqlite':
+                    self.assertTrue(warm[3])
+                    self.assertFalse(any('current_pair_heads' in sql for sql in warm[1]))
+                generation = self.provider.local_changes.prompt_generation
                 if foreign and self.dialect == "sqlite":
                     script = "import json,sqlite3,sys; p,s,k=json.loads(sys.stdin.read()); " \
                              "c=sqlite3.connect(p); c.execute(s,(k,)); c.commit(); c.close()"
@@ -243,6 +406,8 @@ with sqlite3.connect(path) as db:
                 else:
                     with self.provider.session() as writer, writer.transaction():
                         write_graph_fixture(writer, sql, (slot,))
+                if foreign:
+                    self.assertEqual(self.provider.local_changes.prompt_generation, generation)
                 with self.assertRaises(RegistrationSelectionUnavailable):
                     self.acquire(owner, paired=True)
             with self.provider.session() as writer, writer.transaction():

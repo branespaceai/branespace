@@ -418,8 +418,7 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
         record, prepared = self.prepared_operation()
         service = self.composition.maintenance_runtime.service
         read = materialization._read_message_content
-        provider = service._storage.provider
-        reader_factory = type(provider).preparation_reader
+        authorize = service._require_authorization
         materialized, revoked = False, False
 
         def read_content(storage, source, **options):
@@ -428,28 +427,17 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
             materialized = True
             return result
 
-        def confirmation_reader(instance, **options):
-            reader = reader_factory(instance, **options)
-            if instance is not provider:
-                return reader
-
-            class Confirmation:
-                def observe_current(inner, *, cursor):
-                    nonlocal revoked
-                    if materialized and not revoked:
-                        with ThreadPoolExecutor(max_workers=1) as writers:
-                            writers.submit(self.revoke, prepared).result()
-                        revoked = True
-                    return reader.observe_current(cursor=cursor)
-
-                def close(inner):
-                    reader.close()
-
-            return Confirmation()
+        def authorize_release(authority, *, storage=None):
+            nonlocal revoked
+            if storage is None and materialized and not revoked:
+                with ThreadPoolExecutor(max_workers=1) as writers:
+                    writers.submit(self.revoke, prepared).result()
+                revoked = True
+            return authorize(authority, storage=storage)
 
         with (
             patch.object(materialization, "_read_message_content", read_content),
-            patch.object(type(provider), "preparation_reader", confirmation_reader),
+            patch.object(service, "_require_authorization", authorize_release),
             self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
         ):
             service._build_batch(record=record, prepared=prepared)
@@ -461,15 +449,24 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
 
         service, authorization = self.start()
         original = materialization._read_batch_changes
-        seen = []
+        authorize = service._require_authorization
+        seen, released = [], []
 
         def capture(owner, record, prepared, storage):
             storage.source.session.require_coherent_read()
             seen.append(storage)
             return original(owner, record, prepared, storage)
 
+        def authorize_release(authority, *, storage=None):
+            if storage is None and seen:
+                with self.assertRaises(TransactionScopeError):
+                    seen[-1].source.session.require_coherent_read()
+                released.append(seen[-1])
+            return authorize(authority, storage=storage)
+
         with (
             patch.object(materialization, "_read_batch_changes", capture),
+            patch.object(service, "_require_authorization", authorize_release),
             patch.object(
                 service, "_build_batch", side_effect=AssertionError("separate batch phase")
             ),
@@ -477,7 +474,7 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
             result = service.run_once()
         self.assertEqual(str(result.state), "applied", result)
         self.assertEqual(len(seen), 1)
-        self.assertTrue(seen[0].read_completed_unchanged())
+        self.assertIn(seen[0], released)
         self.finish(service, authorization)
 
     def _change_before_batch_release(self, *, revoke):
@@ -796,90 +793,11 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
         self.assertEqual(str(service.run_once().state), "invalidated")
 
     def test_model_dispatch_does_not_hold_a_core_writer(self):
-        from branespace.app.services.models.embedding import bound_invocations, bound_storage
+        from tests.integration.relevance.commands.projection_contract import (
+            assert_model_dispatch_releases_core_writer,
+        )
 
-        service, authorization = self.start()
-        invoke = worker_protocol._invoke_presealed_model_embedding
-        observed, shared_reads, closed_parent_reads = [], [], []
-        read_grant = bound_storage.read_exact_embedding_grant
-        operation_read = type(self.storage).projection_operation_session
-
-        @contextmanager
-        def observe_parent(provider, request, **options):
-            with operation_read(provider, request, **options) as result:
-                self.assertEqual(result[2].request, request)
-                closed_parent_reads.append((result[0], result[2]))
-                yield result
-
-        def observe_grant(**values):
-            if (session := values.get("_session")) is not None:
-                session.require_coherent_read()
-                self.assertTrue(
-                    any(session is current for current, _ in closed_parent_reads),
-                    "The child must borrow the exact closed parent operation observation.",
-                )
-                shared_reads.append(session)
-            return read_grant(**values)
-
-        def independent_writer(**values):
-            with self.storage.session() as session, session.transaction() as scope:
-                session.require_participants(scope)
-                event = session.events.append(
-                    event_type="synthetic.worker.independent_writer",
-                    actor_id="synthetic.operator",
-                    source="synthetic.test",
-                    payload={"schema_version": 1},
-                )
-            observed.append(event.id)
-            with patch.object(type(self.storage), "projection_operation_session", observe_parent):
-                return invoke(**values)
-
-        with (
-            patch.object(
-                bound_invocations,
-                "_resolve_profile_scoped_model_embedding_operation_binding",
-                wraps=bound_invocations._resolve_profile_scoped_model_embedding_operation_binding,
-            ) as resolve,
-            patch.object(
-                worker_protocol, "_invoke_presealed_model_embedding", side_effect=independent_writer
-            ),
-            patch.object(bound_storage, "read_exact_embedding_grant", side_effect=observe_grant),
-        ):
-            self.finish(service, authorization)
-        self.assertEqual(len(observed), 1)
-        self.assertGreaterEqual(len(shared_reads), 2)
-        self.assertGreaterEqual(len(closed_parent_reads), 4)
-        for session, _current in closed_parent_reads:
-            with self.assertRaises(TransactionScopeError):
-                session.require_coherent_read()
-        self.assertEqual(resolve.call_count, 1, "One child invocation resolves its model once.")
-        self.message(self.focus, text="Synthetic later message after the first embedding")
-        self.assertEqual(service.reconcile().created, 1)
-        revalidate = bound_invocations.revalidate_owned_embedding_inputs
-
-        def revoke_child(**values):
-            child = values["child"]
-            with self.storage.session() as session, session.transaction() as scope:
-                ScopedPermissionGrantService(
-                    grants=session.scoped_permissions, events=session.events, transactions=session
-                ).revoke_in_current_transaction(
-                    scope=scope,
-                    caller_plugin_id=child.binding.caller_plugin_id,
-                    capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                    risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
-                    authority_scope_schema_id=child.authority_scope.schema_id,
-                    authority_scope_digest=child.authority_scope.digest,
-                    actor_id=None,
-                )
-            return revalidate(**values)
-
-        with patch.object(bound_invocations, "revalidate_owned_embedding_inputs", revoke_child):
-            for _ in range(3):
-                if str(service.run_once().state) == "retry":
-                    break
-            else:
-                self.fail("Revoked child authority was not withheld.")
-        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        assert_model_dispatch_releases_core_writer(self)
 
 
 class SQLiteSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
@@ -891,6 +809,9 @@ class SQLiteSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
         self.storage = selected.conversation_storage()
 
     def test_contended_operation_admission_defers_without_provider_dispatch(self):
+        import sqlite3
+        from contextlib import closing
+
         service, authorization = self.start()
         write = service._write_projection
         phase_session = type(self.storage).phase_session
@@ -900,14 +821,15 @@ class SQLiteSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
 
         @contextmanager
         def contended_writer(authority_scope=None):
-            with self.storage.session() as holder:
-                # An independent SQLite writer need not join our local queue.
-                holder._connection.execute("BEGIN IMMEDIATE")
+            with closing(sqlite3.connect(self.storage.path)) as holder:
+                # A truly independent writer does not borrow Core's guarded
+                # transaction handle or join its local admission queue.
+                holder.execute("BEGIN IMMEDIATE")
                 try:
                     with write(authority_scope) as store:
                         yield store
                 finally:
-                    holder._connection.rollback()
+                    holder.rollback()
 
         with (
             patch.object(service, "_write_projection", contended_writer),

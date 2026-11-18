@@ -50,6 +50,16 @@ class PostgreSQLUnitOfWork:
         self.observations = TransactionObservations(self._observation_witness)
         self._scope: _PostgreSQLTransactionScope | None = None
 
+    def _require_structure_revision(self, revision):
+        from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+        connection = self._connection
+        if type(connection) is LeaseConnection:
+            owner = getattr(connection._lease._owner, "_physical_profile_owner", None)
+            if type(owner) is PostgreSQLConnectionOwner:
+                owner.require_structure_revision(connection, revision)
+
     def _observation_witness(self):
         if self._observation_retired:
             raise TransactionScopeError("The PostgreSQL observation participant has been retired.")

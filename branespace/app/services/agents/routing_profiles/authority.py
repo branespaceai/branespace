@@ -1,8 +1,8 @@
 """Shared exact grant derivation for Profile review and routing dispatch."""
 
-from dataclasses import asdict
 from types import SimpleNamespace
 
+from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
 from branespace.kernel.domain.agents.routing.disclosure import (
     ROUTING_DISCLOSURE_CALLER,
     RoutingProfileDisclosureScope,
@@ -76,13 +76,12 @@ def routing_profile_grant_requests(*, record, binding):
 
 
 def routing_grant_states(store, requests):
-    result = []
-    for _, request, _, _ in requests:
-        record, revision = store.get_current_with_event_revision(**asdict(request.grant))
+    requests = tuple(requests)
+    result = read_current_grant_set(store, tuple(request.grant for _, request, _, _ in requests))
+    for (_, request, _, _), (record, _) in zip(requests, result, strict=True):
         if record is not None and record.authority_scope != request.authority_scope:
             raise RoutingProfileUnavailable("routing_permission_evidence_unavailable")
-        result.append((record, revision))
-    return tuple(result)
+    return result
 
 
 def require_routing_profile_authority(store, *, record, binding):

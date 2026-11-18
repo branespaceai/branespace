@@ -6,6 +6,10 @@ from contextlib import contextmanager
 
 from psycopg import Connection
 
+from branespace.data_layer.authorization_journal.source.provenance import (
+    activation_dependencies,
+    read_activation_configuration,
+)
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
@@ -114,6 +118,10 @@ class PostgreSQLPluginLifecycleStore:
             (state.value, plugin_id),
         ).fetchone()
         return _required_record(row, plugin_id)
+
+    def observed_activation_facts(self, *, storage_session, plugin_ids):
+        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS, dialect="postgresql")
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)
@@ -319,3 +327,6 @@ def _activation_write(connection, transactions):
                 "plugin_activation_install_rollback_unknown"
             ) from None
         raise
+
+
+_ACTIVATION_READERS = activation_dependencies(PostgreSQLPluginLifecycleStore)

@@ -30,6 +30,33 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         for number in ("159", "160", "175"):
             self.assertIn("2026-11-16", records[number])
 
+    def test_native_visit_checks_preserve_authority_and_change_boundaries(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        for number in ("159", "160", "175"):
+            self.assertIn("2026-11-18", records[number])
+        for clause in (
+            "Old rule: repeated native witnesses and structural audits",
+            "visit start and end, after each indivisible adapter-owned write command or fragment",
+            "before and after callbacks outside the adapter",
+            "No arbitrary callback interleaves a fixed write",
+            "An unchanged read segment within a visit contains only fixed adapter-owned reads",
+            "other connection access end the segment, not the visit",
+            "At most one protected change-counter read serves an unchanged read segment",
+            "otherwise fresh counter reads remain required",
+            "audited at startup, physical connection open and owned maintenance, not per prompt",
+            "invalidate pooled connections and audited profiles, change, reopen and re-audit before ready",
+            "schema-current revision detects another Core's maintenance and retires the stale transport",
+            "Privileged out-of-band schema, trigger or grant changes require close/restart",
+            "Ordinary foreign data writes remain detected",
+            "Unexpected or unknown native state invalidates the visit",
+            "native rollback-sensitive witnesses, cleanup and direct release authority remain mandatory",
+            "At every irreversible exit, read fresh the rows directly authorizing it",
+        ):
+            self.assertIn(clause, records["175"])
+        self.assertIn("2026-11-18 native visit amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_memory_coordination_is_not_an_independent_database(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

@@ -1,5 +1,6 @@
 """Worker failure locations survive clean IPC closure without copying error content."""
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker import diagnostics
+from branespace.app.runtime.agent_worker.diagnostic_capture import AgentFailureCapture
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerHandlerFailedError,
@@ -120,8 +122,18 @@ class WorkerFailureDiagnosticsTests(unittest.TestCase):
                 self.assertLogs(diagnostics._LOGGER, level="WARNING") as logs,
                 self.assertRaises(AgentRunSequentialWorkerHandlerFailedError),
             ):
-                session.execute(semantic_input=_semantic_input(), host_callbacks=object())
+                capture = AgentFailureCapture(Path(temporary) / "worker-failure.jsonl")
+                try:
+                    session.execute(semantic_input=_semantic_input(), host_callbacks=object())
+                finally:
+                    capture.close()
             self.assertIsNotNone(session.clean_termination_evidence)
+            retained = json.loads((Path(temporary) / "worker-failure.jsonl").read_text())
+            self.assertEqual(retained["event"], "worker")
+            self.assertEqual(retained["reason"], "worker_failed")
+            self.assertEqual(retained["run_id"], _semantic_input().run_id)
+            self.assertEqual(retained["exception_families"], "RuntimeError,ValueError")
+            self.assertNotIn("CANARY", json.dumps(retained))
         text = "\n".join(logs.output)
         self.assertIn("reason=worker_failed", text)
         self.assertIn("exception_families=RuntimeError,ValueError", text)

@@ -135,7 +135,7 @@ class OracleObservedReadTests(unittest.TestCase):
             checkpoint = phase.checkpoint(None)
             phase.require_unchanged(None, checkpoint)
             self.assertEqual(self.witness.call_count, 2)
-        self.assertEqual(self.witness.call_count, 4)
+        self.assertEqual(self.witness.call_count, 3)  # Immediate snapshot exit consumes the final phase check.
 
     def test_changed_native_transaction_is_withheld_at_the_phase_boundary(self):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -669,6 +669,7 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         with (
             # This ownership-only fake has no native cursor. Intercept the
             # selected-owner preparation path as well as _prepare_connection.
+            patch.object(self.owner, "_audit_transport"),
             patch.object(self.owner, "_prepare_owned", return_value=None),
             patch.object(conversations, "OracleConversationSession", side_effect=session),
             patch.object(conversations, "require_current_session_admission", return_value=pins["expected_history"]),

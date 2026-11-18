@@ -4,6 +4,10 @@ import sqlite3
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
+from branespace.data_layer.authorization_journal.source.provenance import (
+    activation_dependencies,
+    read_activation_configuration,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
@@ -169,6 +173,10 @@ class SQLitePluginLifecycleStore:
             (normalized_state.value, normalized_plugin_id),
         )
         return self._record_by_plugin_id(normalized_plugin_id)
+
+    def observed_activation_facts(self, *, storage_session, plugin_ids):
+        return read_activation_configuration(self, storage_session, plugin_ids=plugin_ids,
+            dependencies=_ACTIVATION_READERS, dialect="sqlite")
 
     def current_activation_facts(self, *, plugin_ids=None):
         query, parameters = activation_facts_query(plugin_ids=plugin_ids)
@@ -391,3 +399,6 @@ def _activation_write(connection):
                 "plugin_activation_install_rollback_unknown"
             ) from None
         raise
+
+
+_ACTIVATION_READERS = activation_dependencies(SQLitePluginLifecycleStore)
