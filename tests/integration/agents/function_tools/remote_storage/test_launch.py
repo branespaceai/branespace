@@ -4,7 +4,10 @@ Only human confirmation, synthetic model replies and the gateway's localhost
 socket destination are fixture seams. The selected host composition is real.
 """
 
+import json
 import os
+import subprocess
+import sys
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -13,9 +16,11 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
+from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
+    _InvokeContext,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -29,6 +34,7 @@ from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
 )
+from tests.support.agents.performance.timer import StageTimer
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 _CONFIRM = "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review"
@@ -468,6 +474,97 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
+
+    def _static_revocation_during_vault_read(self, *, foreign=False):
+        revoked = []
+
+        def arm(_review):
+            read = self.vault.read_secret
+            selected = self.profile.agent.generation._publication_metadata.storage_provider
+            authority = self.profile.remote_tools[0].authority_scope
+            fields = dict(caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                capability_name="mcp.tool.invoke", risk_class=RiskClass.CRITICAL.value,
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest, actor_id="fixture.operator")
+
+            def revoke(reference):
+                self.assertEqual(selected.connection_owner.state().active, 0)
+                self.assertEqual(self.provider.connection_owner.state().active, 0)
+                value = read(reference)
+                if foreign:
+                    script = """import json,sys
+from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+home,fields=json.loads(sys.stdin.read())
+with sqlite_storage_provider(Path(home)).session() as writer:
+ result=ScopedPermissionGrantService(grants=writer.scoped_permissions,
+  events=writer.events,transactions=writer).revoke(**fields)
+ assert result.grant_found and not result.already_revoked
+"""
+                    generation = selected.local_changes.prompt_generation
+                    subprocess.run([sys.executable, "-c", script], input=json.dumps(
+                        [str(self.home), fields]), text=True, check=True, capture_output=True, timeout=10)
+                    self.assertEqual(selected.local_changes.prompt_generation, generation)
+                else:
+                    generation = selected.local_changes.prompt_generation
+                    with selected.session() as writer:
+                        result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
+                            events=writer.events, transactions=writer).revoke(**fields)
+                    self.assertTrue(result.grant_found)
+                    self.assertFalse(result.already_revoked)
+                    self.assertGreater(selected.local_changes.prompt_generation, generation)
+                revoked.append(True)
+                return value
+
+            self.enterContext(patch.object(self.vault, "read_secret", revoke))
+
+        timer = StageTimer()
+        timer.watch(_InvokeContext.require_secret, kind="stage", label="static_credential_request")
+        timer.watch(FunctionToolInvocationJournal._acquire_bearer_inputs,
+                    kind="count", label="composed_bearer")
+        with timer:
+            result, seen = self.launch_remote(static=True, on_review=arm)
+        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
+            if row["stage"] == "static_credential_request" and row["boundary"] == "composed_bearer"), 1)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(self.vault.read_refs, [fixture.REFERENCE] * 2)
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertIsNone(result.response)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertNotIn(fixture.TOKEN, repr(self.source.requests()))
+
+        def durable():
+            with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+                run = reader.runtime.get_run(result.run_id)
+                records = reader.tool_invocations.list_for_run(result.run_id)
+                moves = reader.runtime.list_moves_for_run(result.run_id)
+                events = reader.events.list_events()
+            return run, records, moves, events
+
+        before = durable()
+        run, (record,), moves, events = before
+        self.assertIs(run.state, RunState.RUNNING)
+        self.assertEqual([move.state for move in moves], [MoveState.COMPLETED, MoveState.RUNNING])
+        self.assertIsNotNone(record.dispatch)
+        self.assertIsNone(record.settlement)
+        self.assertNotIn(fixture.TOKEN, repr(events))
+        with (patch.object(self.http, "_open_connection",
+                           side_effect=AssertionError("retry transport forbidden")) as transport,
+              self.assertRaises(RuntimeError)):
+            execute_function_tool_cli_launch(self.launch_custody)
+        transport.assert_not_called()
+        self.assertEqual(durable(), before)
+        self.assertEqual(self.vault.read_refs, [fixture.REFERENCE] * 2)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(self.source.requests()), 1)
+
+    def test_static_vault_callback_revocation_blocks_composed_bearer_release(self):
+        self._static_revocation_during_vault_read()
+
+    def test_foreign_static_vault_callback_revocation_blocks_composed_bearer_release(self):
+        self._static_revocation_during_vault_read(foreign=True)
 
     def test_pending_review_owns_complete_raw_inputs_and_keeps_both_writer_probes(self):
         import sqlite3
