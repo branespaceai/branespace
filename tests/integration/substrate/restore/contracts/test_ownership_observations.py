@@ -117,6 +117,27 @@ class OwnershipObservationContract:
             # One unchanged exclusion query and one complete ownership graph.
             self.assertEqual(report["windows"]["scalar_owner"]["product"]["execute"], 2)
 
+    def test_owned_set_shares_visit_check_but_custom_validator_keeps_native_brackets(self):
+        turn = self.create()
+        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            phase = session.transactions._storage_phase
+            with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
+                expected = session.ownership.get_owned_many((turn.conversation_id,), self.principal)
+                self.assertEqual(len(expected), 1)
+                checked.assert_not_called()
+                with patch.object(session.ownership, "_require_ownership_facts",
+                                  wraps=session.ownership._require_ownership_facts):
+                    self.assertEqual(
+                        session.ownership.get_owned_many((turn.conversation_id,), self.principal), expected)
+                self.assertEqual(checked.call_count, 2)
+                if self.dialect in ("oracle", "mysql", "sqlserver"):
+                    native = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
+                    checked.reset_mock()
+                    with patch.object(native, "rows", wraps=native.rows):
+                        self.assertEqual(session.ownership.get_owned_many(
+                            (turn.conversation_id,), self.principal), expected)
+                    self.assertEqual(checked.call_count, 2)
+
     def test_private_session_reuses_only_its_unchanged_visit(self):
         turn = self.create()
         with self.storage.session(readonly=True) as session, session.read_snapshot():

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
-from oracledb import DB_TYPE_CLOB, Connection, Error
+from oracledb import Connection, Error
 
 from branespace.data_layer.oracle.database.records import insert
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -211,20 +211,17 @@ class OracleNotificationRepository:
                         "source_kind": notification.source_kind,
                         "source_id": notification.source_id,
                         "source_key": notification.source_key,
-                        "source_scope": self._connection.createlob(
-                            DB_TYPE_CLOB, notification.source_scope
-                        ),
-                        "release_id": self._connection.createlob(
-                            DB_TYPE_CLOB, notification.release_id
-                        ),
+                        "source_scope": notification.source_scope,
+                        "release_id": notification.release_id,
                         "title": notification.title,
-                        "body": self._connection.createlob(DB_TYPE_CLOB, notification.body),
+                        "body": notification.body,
                         "severity": notification.severity,
                         "evidence_json": json.dumps(
                             notification.payload()["evidence"], sort_keys=True
                         ),
                         "published_event_sequence": notification.published_sequence,
                     },
+                    clob_parameters=("source_scope", "release_id", "body"),
                 )
                 native_execute(
                     self._connection,

@@ -369,3 +369,30 @@ class OracleStagedAdmissionTests(unittest.TestCase):
             self.acquire(read)
         self.assertIs(refused.exception, failure)
         self.assertEqual(len(calls), 1)
+
+
+class NativeOwnershipReadProgramTests(unittest.TestCase):
+    def test_dynamic_statement_reader_replacement_ends_fixed_ownership_eligibility(self):
+        from importlib import import_module
+
+        from branespace.data_layer.agent_custody.turns.private_owner import (
+            private_session_readers_current,
+        )
+
+        for dialect, driver in (("oracle", "oracledb"), ("mysql", "pymysql"), ("sqlserver", "pyodbc")):
+            with self.subTest(dialect=dialect):
+                if importlib.util.find_spec(driver) is None:
+                    continue
+                native = import_module(f"branespace.data_layer.{dialect}.agents.conversations.metadata")
+                statements = import_module(f"branespace.data_layer.{dialect}.database.statements")
+                configuration = native._PRIVATE_SESSION_READERS
+                metadata_class, ownership_class = (item[0] for item in configuration[0][:2])
+                connection, transactions = object(), object()
+                ownership = object.__new__(ownership_class)
+                ownership._connection, ownership._transactions = connection, transactions
+                ownership._local_identity = None
+                metadata = metadata_class(connection, transactions, ownership)
+                self.assertTrue(private_session_readers_current(metadata, configuration))
+                with patch.object(statements, "rows", wraps=statements.rows):
+                    self.assertFalse(private_session_readers_current(metadata, configuration))
+                self.assertTrue(private_session_readers_current(metadata, configuration))

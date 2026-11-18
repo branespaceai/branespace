@@ -638,6 +638,59 @@ class MySQLPromptDomainTests(PromptDomainContract, MySQLRestoreFixture):
 class OraclePromptDomainTests(PromptDomainContract, OracleRestoreFixture):
     engine, fixture_type = "oracle", OracleRestoreFixture
 
+    def test_exact_sealed_interval_finish_needs_no_additional_native_probe(self):
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+        from branespace.data_layer.transactions.canonical_commands import (
+            finish_prompt_write_interval,
+        )
+        from tests.support.agents.performance.timer import StageTimer
+
+        self.read()
+        timer = StageTimer()
+        timer.watch(finish_prompt_write_interval, kind="stage", label="sealed_interval_finish")
+        timer.watch(OracleUnitOfWork._native_witness, kind="count", label="native_witness")
+        with timer, self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _):
+            session.runtime_commands.create_job_in_current_transaction(
+                scope=scope, job_type="fixture.prompt.sealed-exit", payload={}, actor_id=None,
+            )
+        calls = timer.snapshot()["calls"]
+        self.assertEqual(sum(row["calls"] for row in calls if row["boundary"] == "sealed_interval_finish"), 1)
+        self.assertEqual(sum(row["calls"] for row in calls if row["stage"] == "sealed_interval_finish"
+                             and row["boundary"] == "native_witness"), 0)
+        self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
+    def test_substituted_finish_cannot_write_or_commit_after_the_seal(self):
+        from branespace.data_layer.transactions.observations import _PromptWriteInterval
+        from branespace.kernel.ports.substrate.transactions import TransactionError
+
+        original = _PromptWriteInterval.finish
+        for mutation in ("write", "savepoint_rollback", "commit"):
+            with self.subTest(mutation=mutation):
+                self.read()
+                called = []
+                def supplied(interval, *, mutation=mutation, called=called):
+                    result = original(interval)
+                    called.append(True)
+                    if mutation == "commit":
+                        interval.session._connection.commit()
+                    elif mutation == "savepoint_rollback":
+                        with (self.assertRaisesRegex(RuntimeError, "fixture savepoint"),
+                              interval.transactions.savepoint()):
+                            self.raw_change(interval.session, 0)
+                            raise RuntimeError("fixture savepoint")
+                    else:
+                        self.raw_change(interval.session, 0)
+                    return result
+                with (patch.object(_PromptWriteInterval, "finish", supplied), self.assertRaises(TransactionError),
+                      self.provider.phase_session() as owner, owner.admitted_transaction() as (session, scope, _)):
+                    session.runtime_commands.create_job_in_current_transaction(
+                        scope=scope, job_type="fixture.prompt.sealed-exit", payload={}, actor_id=None,
+                    )
+                self.assertEqual(called, [True])
+                self.assertFalse(self.observed._prompt_answers)
+                self.assertEqual(scope.outcome, "unknown" if mutation == "commit" else "rolled_back")
+                self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
+
 
 class SQLServerPromptDomainTests(PromptDomainContract, SQLServerRestoreFixture):
     engine, fixture_type = "sqlserver", SQLServerRestoreFixture

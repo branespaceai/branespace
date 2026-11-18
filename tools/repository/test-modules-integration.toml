@@ -761,6 +761,7 @@
 "tests.integration.substrate.restore.oracle.test_authorization_contracts" = "integration"
 "tests.integration.substrate.restore.oracle.test_core_storage" = "integration"
 "tests.integration.substrate.restore.oracle.test_data_pump_feasibility" = "integration"
+"tests.integration.substrate.restore.oracle.test_graph_rowsets" = "integration"
 "tests.integration.substrate.restore.oracle.test_native_data_pump" = "integration"
 "tests.integration.substrate.restore.oracle.test_personal_backup" = "integration"
 "tests.integration.substrate.restore.oracle.test_read_reuse" = "integration"

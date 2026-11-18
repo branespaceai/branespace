@@ -7,6 +7,8 @@ still replayed by their native stores; this predicate only finds conflicts.
 
 import json
 
+from .rowsets import oracle_json_parameter
+
 
 def _rows(dialect, source):
     """Return ordinal, exact ASCII digest and strict inventory-member shape."""
@@ -105,20 +107,13 @@ def selected_currentness_query(query, parameters, *, selected_definitions, diale
     parameters = dict(parameters) if isinstance(parameters, dict) else {
         str(index): value for index, value in enumerate(parameters, 1)
     }
-    parameters["sc_selected"] = json.dumps(
-        sorted({digest for _, digest in selected_definitions}), separators=(",", ":"),
-    )
-    bind = ":sc_selected" if dialect in {"sqlite", "oracle"} else "%(sc_selected)s"
-    if dialect == "oracle" and len(parameters["sc_selected"]) > 4000:
-        # The finite 128-hash set can exceed an ordinary SQL VARCHAR2 bind.
-        # Compose it from short value binds without opening temporary LOBs.
-        encoded = parameters.pop("sc_selected")
-        names = []
-        for offset in range(0, len(encoded), 4000):
-            name = f"sc_selected_{len(names)}"
-            parameters[name] = encoded[offset:offset + 4000]
-            names.append(":" + name)
-        bind = "TO_CLOB(" + names[0] + ")" + "".join("||" + name for name in names[1:])
+    selected = sorted({digest for _, digest in selected_definitions})
+    if dialect == "oracle":
+        bind, selected_parameters = oracle_json_parameter("sc_selected", selected)
+        parameters.update(selected_parameters)
+    else:
+        parameters["sc_selected"] = json.dumps(selected, separators=(",", ":"))
+        bind = ":sc_selected" if dialect == "sqlite" else "%(sc_selected)s"
     source, array, count_type, count = _inventory(dialect)
     expected = _rows(dialect, bind + ("::jsonb" if dialect == "postgresql" else ""))
     actual = _rows(dialect, source)

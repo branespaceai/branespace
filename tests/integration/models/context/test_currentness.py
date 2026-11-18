@@ -256,6 +256,8 @@ class ContextFactsContract(SelectedWorkerFixture):
         report = meter.report()
         self.assertTrue(report["valid"])
         self.assertEqual(report["windows"]["context_graph"]["product"]["execute"], 1)
+        from .test_preparation import fixed_join_checks_substituted_readers_and_keeps_outer_boundary
+        fixed_join_checks_substituted_readers_and_keeps_outer_boundary(self)
 
     def _optional_context_history_provider(self, owner):
         provider = getattr(owner.storage_provider, "native", owner.storage_provider)

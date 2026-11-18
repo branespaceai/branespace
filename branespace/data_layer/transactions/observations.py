@@ -282,6 +282,7 @@ def _currentness_cut(owner, components, *, reuse):
     from branespace.data_layer.transactions.fact_readers import (
         _clock_witness,
         _current_clock,
+        _FixedReadEntry,
     )
     from branespace.data_layer.transactions.fact_retention import FactNamespace
     from branespace.data_layer.transactions.phase import fixed_read_boundary
@@ -301,11 +302,14 @@ def _currentness_cut(owner, components, *, reuse):
     ):
         native = import_module(f"branespace.data_layer.{dialect}.transactions.fixed_reads")
         with native.currentness_snapshot(session, components) as (observation, clock, witness):
+            initial = None
+            if type(witness) is _FixedReadEntry:
+                witness, initial = witness.for_phase(transactions, components, callback=reuse)
             value = retained(observation, clock)
             if value is not None:
                 yield observation.history, clock, value
             else:
-                with _currentness_fact_phase(owner, observation, witness=witness):
+                with _currentness_fact_phase(owner, observation, witness=witness, initial=initial):
                     yield observation.history, clock, None
         return
 
@@ -827,21 +831,14 @@ class _PromptWriteInterval:
             return self.last
         return None
 
-    def finish(self):
-        from branespace.data_layer.transactions.query_parts import statement
-        preserved = self.unchanged()
-        if self.safe and self._counter_value is not None:
-            return self.before, _prompt_clock(self._counter_value, self.dialect), preserved
-        initial = self._witness()
-        sql, parameters = statement((self.components.clock.parts(),), dialect=self.dialect, maximum_rows=1)
-        clock = self.components.clock.decode(self.components.read(self.session._connection, sql, parameters))
-        if self._witness() != initial:
-            preserved = frozenset()
-        return self.before, _prompt_clock(clock, self.dialect), preserved
+    def finish(self, *, _sealed=None):
+        from .canonical_commands import finish_prompt_write_interval
+
+        return finish_prompt_write_interval(self, sealed=_sealed)
 
 
 _PROMPT_INTERVAL_HANDOFF_METHODS = tuple((name, getattr(_PromptWriteInterval, name))
-    for name in ("enter", "leave", "unchanged", "_witness", "command_domains"))
+    for name in ("enter", "leave", "unchanged", "_witness", "command_domains", "finish"))
 
 
 def prompt_history_command(store, *, preserved, prompt_unchanged=()):

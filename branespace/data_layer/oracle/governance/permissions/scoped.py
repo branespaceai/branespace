@@ -3,7 +3,6 @@
 from dataclasses import asdict
 
 import oracledb
-from oracledb import DB_TYPE_CLOB
 
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot, decode, encode
 from branespace.data_layer.oracle.database.statements import ordered_text_keys
@@ -66,9 +65,7 @@ class OracleScopedPermissionGrantStore:
                 }
                 if authority_scope_schema_id is not None:
                     query += " AND DBMS_LOB.COMPARE(authority_scope_schema_id, :schema_id)=0"
-                    parameters["schema_id"] = self._connection.createlob(
-                        DB_TYPE_CLOB, authority_scope_schema_id
-                    )
+                    parameters["schema_id"] = authority_scope_schema_id
 
                 def order(stored):
                     self._rows.validate(stored)
@@ -81,7 +78,8 @@ class OracleScopedPermissionGrantStore:
                     return (stored["authority_scope_schema_id"], stored["authority_scope_digest"])
 
                 selected = ordered_text_keys(
-                    self._connection, query, parameters, key=order, limit=limit
+                    self._connection, query, parameters, key=order, limit=limit,
+                    clob_parameters=() if authority_scope_schema_id is None else ("schema_id",),
                 )
                 records = tuple(_record_from_row(stored) for stored in selected)
                 for record in records:

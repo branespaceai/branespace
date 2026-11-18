@@ -925,6 +925,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     SQLiteFunctionToolTurnStore,
     relation_class=SQLiteRelationStore,
     profile_class=SQLiteSequentialAgentRunCompositionPresetStore,
+    model_preset_class=SQLiteAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

@@ -312,12 +312,12 @@ class MemoryParticipantFactsContract:
             self.assertEqual(result, expected)
             self.assertTrue(meter.report()["valid"])
             if self.dialect in {"sqlite", "postgresql"}:
-                expected_guards = 2 if self.dialect == "postgresql" else 0
+                expected_guards = 0
                 self.assertEqual(
                     meter.report()["windows"]["joined"]["product"]["execute"], 1 + expected_guards,
                 )
-                # PostgreSQL's original admitted phase verifies native
-                # transaction identity/mode before and after the one payload.
+                # The enclosing admitted visit owns native entry/exit checks;
+                # this exact payload program does not create another boundary.
                 self.assertEqual(sum(
                     call["method"] == "execute" and not call["driver_internal"]
                     and any(site.endswith(":readonly_observation") for site in call["sites"])
@@ -347,6 +347,39 @@ class MemoryParticipantFactsContract:
                 session.memory_participant_facts(self.request).authority.scoped_grants[0].record.status.value,
                 "revoked",
             )
+
+    def test_joined_memory_fixed_reader_shares_checkpoint_but_substitution_is_bracketed(self):
+        self.prepare_facts()
+        with self.selected.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            phase = session.transactions._storage_phase
+            with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
+                expected = session.memory_participant_facts(self.request)
+                checked.assert_not_called()
+                original = FactComponents.read
+                with patch.object(FactComponents, "read",
+                                  lambda self, *args, **kwargs: original(self, *args, **kwargs)):
+                    self.assertEqual(session.memory_participant_facts(self.request), expected)
+                self.assertEqual(checked.call_count, 2)
+
+    def test_fixed_join_rollback_is_refused_before_the_outer_visit_releases(self):
+        self.prepare_facts()
+        returned = released = False
+        with self.assertRaises((TransactionError, CoreStorageUnavailable)):
+            with self.selected.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                phase = session.transactions._storage_phase
+                with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
+                    self.assertFalse(session.memory_participant_facts(self.request).needs_full_read)
+                    checked.assert_not_called()
+                returned = True
+                if self.dialect == "sqlserver":
+                    with session._connection.cursor() as cursor:
+                        cursor.execute("ROLLBACK TRANSACTION")
+                else:
+                    session._connection.rollback()
+            released = True
+        self.assertTrue(returned)
+        self.assertFalse(released)
+        self.assertFalse(self.selected.memory_participant_facts(self.request).needs_full_read)
 
     def test_joined_memory_facts_refuse_foreign_participants_and_replaced_native_snapshot(self):
         self.prepare_facts()

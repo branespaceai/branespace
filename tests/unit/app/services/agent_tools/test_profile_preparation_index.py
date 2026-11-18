@@ -824,3 +824,60 @@ class PreparationObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "observation_discarded"):
                 self.owner.read_in_session(session, "outer", nested, dependency="catalog")
         self.assertEqual(self.owner._prompt_answers, {})
+
+    def test_unavailable_identity_sentinels_need_no_retention_callback(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.agents.tools.preparation.observations import _KEEP_ALL_RESULTS
+
+        with self.provider.admitted_read() as (session, _):
+            read = Mock(return_value=_KEEP_ALL_RESULTS)
+            for _ in range(2):
+                self.assertIs(self.owner.read_in_session(session, "default", read), _KEEP_ALL_RESULTS)
+            read.assert_called_once()
+        for unavailable in (None, NotImplemented):
+            with self.subTest(unavailable=unavailable), self.provider.admitted_read() as (session, _):
+                checkpoint = object()
+                session.transactions = SimpleNamespace(
+                    _scope=None, phase_checkpoint=Mock(return_value=checkpoint),
+                    require_phase_unchanged=Mock(),
+                )
+                read = Mock(return_value=unavailable)
+                for _ in range(2):
+                    self.assertIs(self.owner.read_in_session(session, "unavailable", read,
+                        dependency="catalog", skip_result=unavailable), unavailable)
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(session.transactions.phase_checkpoint.call_count, 2)
+                self.assertEqual(session.transactions.require_phase_unchanged.call_count, 2)
+                result = object()
+                read.return_value = result
+                self.assertIs(self.owner.read_in_session(session, "unavailable", read,
+                    dependency="catalog", skip_result=unavailable), result)
+                self.assertIs(self.owner.read_in_session(session, "unavailable", read,
+                    dependency="catalog", skip_result=unavailable), result)
+                self.assertEqual(read.call_count, 3)
+                self.owner.discard_prompt_facts()
+
+    def test_arbitrary_retention_callback_remains_guarded_and_identity_only(self):
+        from types import SimpleNamespace
+
+        class Result:
+            def __eq__(self, _other):
+                raise AssertionError("Retention must not invoke result equality")
+
+        with self.provider.admitted_read() as (session, _):
+            order = []
+            class Retained:
+                def __bool__(self):
+                    order.append("retain_truth")
+                    return True
+            session.transactions = SimpleNamespace(_scope=None,
+                phase_checkpoint=lambda _: order.append("checkpoint") or "witness",
+                require_phase_unchanged=lambda *_: order.append("checked"))
+            result = Result()
+            self.assertIs(self.owner.read_in_session(session, "identity",
+                lambda: order.append("read") or result, skip_result=None,
+                retain=lambda _: order.append("retain") or Retained()), result)
+            self.assertEqual(order, ["checkpoint", "read", "checked", "retain", "checked", "retain_truth"])
+            with self.assertRaisesRegex(ValueError, "invalid_skip_result"):
+                self.owner.read_in_session(session, "invalid", lambda: None, skip_result=Result())

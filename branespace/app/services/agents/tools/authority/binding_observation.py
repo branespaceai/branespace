@@ -374,7 +374,9 @@ def borrowed_source_inputs(observations, catalog):
     transfer = observations.transfer
     if transfer is None:
         raise TransactionScopeError("MCP source inputs outlived their publication fence.")
-    transfer.require_native()
+    # This private lookup releases no authority or provider data. The enclosing
+    # transfer and actual source callback still own their native checks.
+    transfer.require_current()
     tools = tuple(tool for tool in transfer.tools if tool._catalog is catalog)
     if not tools:
         raise TransactionScopeError("MCP source inputs belong to another catalog.")
@@ -386,7 +388,7 @@ def borrowed_prompt_observations(observations):
     if type(observations) is not _BindingObservationValues:
         return None
     transfer = observations.transfer
-    transfer.require_native()
+    transfer.require_current()
     # Only a live invocation lends this owner. Review/approval waits never keep
     # a catalog derivation, including fresh observations made while waiting.
     return transfer.owner._prompt_observations

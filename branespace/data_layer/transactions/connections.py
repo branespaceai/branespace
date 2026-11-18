@@ -324,7 +324,9 @@ def publishes_storage_changes(transaction):
                 yield scope
                 tracked = manager._prompt_write_interval
                 if tracked is not None:
-                    interval = tracked.finish()
+                    from .canonical_commands import settle_prompt_write_interval
+
+                    interval = settle_prompt_write_interval(tracked)
         finally:
             outcome = ("unknown" if scope is None else
                        getattr(scope, "outcome", getattr(scope, "_outcome", "unknown")))

@@ -1,6 +1,7 @@
 """Acquire one context owner's complete raw facts, with no host callback."""
 
 
+from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
 from branespace.data_layer.agent_custody.context_currentness.retention import (
     current_facts,
     discard,
@@ -8,7 +9,11 @@ from branespace.data_layer.agent_custody.context_currentness.retention import (
     remember,
 )
 from branespace.data_layer.transactions.admission import read_history_pin
-from branespace.data_layer.transactions.fact_readers import acquire_runtime_authority
+from branespace.data_layer.transactions.fact_readers import (
+    acquire_runtime_authority,
+    fixed_fact_program,
+    installed_fact_components,
+)
 from branespace.data_layer.transactions.observations import (
     detached,
     retained_currentness_acquisition,
@@ -104,10 +109,21 @@ def read_context_writer_facts(session, request, *, scope, dialect, graph_adapter
         phase.require_scope(None)
         session.require_coherent_read()
         session.require_observed_history(request.history)
+        components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
+        fixed = (type(graph_adapter) is ContextGraphAdapter
+                 and graph_adapter.current_context_program(session, request)
+                 and fixed_fact_program(components)
+                 and all(globals().get(name) is value for name, value in _READ_PROGRAM))
+        checkpoint = phase.read_checkpoint(None) if fixed else phase.checkpoint(None)
         result = read_context_currentness(
             session, request, dialect=dialect, graph_adapter=graph_adapter,
         )
-        phase.finish()
+        if (fixed and graph_adapter.current_context_program(session, request)
+                and fixed_fact_program(components)
+                and all(globals().get(name) is value for name, value in _READ_PROGRAM)):
+            phase.require_read_unchanged(None, checkpoint)
+        else:
+            phase.require_unchanged(None, checkpoint)
         return detached(result)
     if (scope is None or transactions._scope is not scope
             or session._expected_history not in (None, request.history)):
@@ -155,3 +171,6 @@ def acquire_context_currentness(provider, request, *, dialect, graph_adapter):
     if cleanup is not None and cleanup.confirmed is not True:
         raise TransactionScopeError("Context facts cleanup is unconfirmed.")
     return result
+
+
+_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))

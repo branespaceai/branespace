@@ -1,8 +1,6 @@
 """Native, transaction-bound custody for exact projection operation evidence."""
 
-from oracledb import DB_TYPE_CLOB
-
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.database.statements import dml_parameters, execute, row, rows
 from branespace.data_layer.relevance.vectors.commands import projection_write
 from branespace.data_layer.relevance.vectors.journal_records import (
     COLUMNS,
@@ -115,10 +113,7 @@ class OracleRelevanceProjectionJournalStore:
 
     def _execute(self, statement, values=None, *, response_index=None):
         if response_index is not None and values[response_index] is not None:
-            values = list(values)
-            values[response_index] = self._connection.createlob(
-                DB_TYPE_CLOB, values[response_index]
-            )
+            values = dml_parameters(self._connection, values, (str(response_index + 1),))
         return execute(self._connection, statement, values)
 
     def _atomic(self):

@@ -1,12 +1,16 @@
 """The diagnostic timer must preserve function identity and record no content."""
 
 import json
+import sys
+import threading
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from threading import Thread
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
+from tests.support.agents.performance import timer as current
 from tests.support.agents.performance.timer import StageTimer, _duration
 
 
@@ -687,3 +691,187 @@ class CompleteMatrixBudgetTests(unittest.TestCase):
             dict(fixed_basic=1000, routed_plain=1500, fixed_tools=2000, routed_mcp=2500))
         self.assertEqual(SHORT_SEND_MS,
             dict(fixed_basic=600, routed_plain=900, fixed_tools=1500, routed_mcp=2000))
+
+
+def _boundary_visit():
+    yield None
+
+
+def _boundary_operation():
+    return 7
+
+
+class PromptStageTimerBoundaryTests(unittest.TestCase):
+    def start(self, module=current):
+        timer = module.StageTimer()
+        timer.watch(_boundary_visit, kind='storage_visit', label='native_read_visit')
+        timer.watch(_boundary_operation, kind='decode', label='decode')
+        timer.__enter__()
+        self.addCleanup(self.cleanup, timer)
+        return timer
+
+    @staticmethod
+    def cleanup(timer):
+        if timer._tool is not None:
+            with suppress(RuntimeError):
+                timer.__exit__(None, None, None)
+
+
+    def test_finish_waits_for_storage_only_visit_and_counts_it_once(self):
+        timer = self.start()
+        pending = _boundary_visit()
+        next(pending)
+        self.assertFalse(timer._active)
+        def finish(_delay):
+            with self.assertRaises(StopIteration):
+                next(pending)
+        with patch.object(current, 'sleep', side_effect=finish) as sleeping:
+            timer.finish_when_idle()
+        timer.__exit__(None, None, None)
+        self.assertEqual(sleeping.call_args.args, (0.005,))
+        self.assertEqual(sleeping.call_count, 1)
+        self.assertEqual(len(timer._storage_visit_receipts), 1)
+        self.assertFalse(timer._storage_visits)
+        self.assertTrue(timer.snapshot()['timer_scope_complete'])
+
+    def test_post_cut_operation_before_monitor_release_is_not_half_recorded(self):
+        timer = self.start()
+        _boundary_operation()
+        original_free = sys.monitoring.free_tool_id
+        called, failures = [], []
+        def free(slot):
+            def execute():
+                try:
+                    called.append(_boundary_operation())
+                except BaseException as error:
+                    failures.append(error)
+            thread = threading.Thread(target=execute)
+            thread.start()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+            original_free(slot)
+        with patch.object(sys.monitoring, 'free_tool_id', free):
+            timer.finish_when_idle()
+        self.assertEqual(called, [7])
+        self.assertFalse(failures)
+        self.assertEqual(sum(timer._calls.values()), 1)
+        self.assertEqual(len(timer._intervals), 1)
+        self.assertFalse(timer._active)
+        with self.assertRaisesRegex(RuntimeError, 'closed timer'):
+            timer.mark('final_answer')
+
+    def test_admitted_callback_finishes_transition_before_close_cut(self):
+        timer = self.start()
+        admitted, release, closed = threading.Event(), threading.Event(), threading.Event()
+        failures = []
+        original_enter = timer._enter_locked
+        def enter(code, frame):
+            if code is _boundary_operation.__code__:
+                admitted.set()
+                if not release.wait(2):
+                    raise AssertionError('missing callback release')
+            original_enter(code, frame)
+        def invoke():
+            try:
+                _boundary_operation()
+            except BaseException as error:
+                failures.append(error)
+        def close():
+            try:
+                timer.finish_when_idle()
+                closed.set()
+            except BaseException as error:
+                failures.append(error)
+        with patch.object(timer, '_enter_locked', enter):
+            worker = threading.Thread(target=invoke)
+            closer = threading.Thread(target=close)
+            worker.start()
+            try:
+                self.assertTrue(admitted.wait(2))
+                closer.start()
+                self.assertFalse(closed.wait(0.01))
+            finally:
+                release.set()
+                worker.join(2)
+                closer.join(2)
+        self.assertFalse(worker.is_alive() or closer.is_alive())
+        self.assertFalse(failures)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(sum(timer._calls.values()), 1)
+        self.assertEqual(len(timer._intervals), 1)
+
+    def test_same_five_second_bound_rejects_genuine_leak_without_clipping(self):
+        timer = self.start()
+        pending = _boundary_visit()
+        next(pending)
+        with (patch.object(current, 'monotonic', side_effect=(0, 5)),
+              patch.object(current, 'sleep') as sleep,
+              self.assertRaisesRegex(RuntimeError, 'outlived the timing scope')):
+            timer.finish_when_idle()
+        sleep.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, 'outlived the timing scope'):
+            timer.__exit__(None, None, None)
+        snapshot = timer.snapshot()
+        self.assertFalse(snapshot['timer_scope_complete'])
+        self.assertEqual(snapshot['unfinished']['storage_visit_count'], 1)
+        self.assertEqual(snapshot['unfinished']['storage_visits'][0]['label'], 'native_read_visit')
+        self.assertTrue(snapshot['unfinished']['storage_visits'][0]['yielded'])
+        self.assertFalse(timer._storage_visit_receipts)
+        self.assertEqual(len(timer._storage_visits), 1)
+        pending.close()
+        self.assertEqual(timer.snapshot(), snapshot)
+        self.assertIsNone(timer._tool)
+
+    def test_existing_monitor_is_untouched_and_local_flags_are_cleared(self):
+        slot = next(n for n in (2, 3, 4) if sys.monitoring.get_tool(n) is None)
+        sys.monitoring.use_tool_id(slot, 'unrelated-boundary-test')
+        self.addCleanup(sys.monitoring.free_tool_id, slot)
+        timer = self.start()
+        owned = timer._tool
+        timer.finish_when_idle()
+        self.assertEqual(sys.monitoring.get_tool(slot), 'unrelated-boundary-test')
+        self.assertIsNone(sys.monitoring.get_tool(owned))
+        self.assertEqual(sys.monitoring.get_local_events(owned, _boundary_operation.__code__), 0)
+        self.assertEqual(sys.monitoring.get_local_events(owned, _boundary_visit.__code__), 0)
+
+    def test_failed_registration_clears_previously_installed_local_flags(self):
+        timer = current.StageTimer()
+        timer.watch(_boundary_operation, kind='decode', label='decode')
+        timer.watch(_boundary_visit, kind='storage_visit', label='native_read_visit')
+        original_local = sys.monitoring.set_local_events
+        enabled = []
+        def install(slot, code, events):
+            if events:
+                enabled.append((slot, code))
+                if len(enabled) == 2:
+                    raise RuntimeError('injected registration failure')
+            return original_local(slot, code, events)
+        with (patch.object(sys.monitoring, 'set_local_events', install),
+              self.assertRaisesRegex(RuntimeError, 'injected registration failure')):
+            timer.__enter__()
+        self.assertEqual(len(enabled), 2)
+        self.assertIsNone(timer._tool)
+        for slot, code in enabled:
+            self.assertIsNone(sys.monitoring.get_tool(slot))
+            self.assertEqual(sys.monitoring.get_local_events(slot, code), 0)
+
+    def test_failed_monitor_cleanup_retains_owned_inert_slot_until_explicit_close(self):
+        timer = self.start()
+        slot, original_local = timer._tool, sys.monitoring.set_local_events
+        refused = []
+        def clear(owned, code, events):
+            if events == 0 and not refused:
+                refused.append(code)
+                raise RuntimeError('inert cleanup failure')
+            return original_local(owned, code, events)
+        with (patch.object(sys.monitoring, 'set_local_events', clear),
+              self.assertRaisesRegex(RuntimeError, 'inert cleanup failure')):
+            timer.finish_when_idle()
+        self.assertEqual(timer._tool, slot)
+        self.assertFalse(timer._accepting_events)
+        self.assertEqual(sys.monitoring.get_tool(slot), 'branespace-fixed-home-stage-timer')
+        _boundary_operation()
+        self.assertFalse(timer._calls)
+        timer.__exit__(None, None, None)
+        self.assertIsNone(timer._tool)
+        self.assertEqual(sys.monitoring.get_local_events(slot, _boundary_operation.__code__), 0)

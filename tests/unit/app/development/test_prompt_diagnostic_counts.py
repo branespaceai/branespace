@@ -1,9 +1,11 @@
 """Cheap rejection guards distinguish actual SQL callers without timing claims."""
 
+import ast
 import json
 import sqlite3
 import unittest
 from copy import deepcopy
+from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
@@ -106,6 +108,28 @@ class ScopedPlanScanTests(unittest.TestCase):
 
 
 class OracleFirstBudgetTests(unittest.TestCase):
+    @staticmethod
+    def busy_failure():
+        return dict(stage="input_claim", error_type="TransactionAdmissionBusy", source_sites=[
+            f"{site}:{index + 1}" for index, site in enumerate(budgets._QUEUE_CLAIM_BUSY_ORIGIN)
+        ])
+
+    def completed_busy_pairs(self, scenario="routed_mcp"):
+        oracle, sqlite = self.pairs(scenario), self.pairs(scenario, oracle=False)
+        for values in (oracle, sqlite):
+            for sample in values:
+                for prompt in (sample, sample["second_prompt"]):
+                    methods = (["tools/list"] if prompt["catalog_state"] == "restored" else []) + (
+                        ["tools/call"] if scenario == "routed_mcp" else []
+                    )
+                    prompt.update(model_requests=dict(
+                        fixed_basic=1, fixed_tools=1, routed_plain=2, routed_mcp=3
+                    )[scenario], mcp_requests=len(methods), mcp_methods=methods)
+        for sample in oracle:
+            for prompt in (sample, sample["second_prompt"]):
+                prompt["timer"]["failures"] = [self.busy_failure()]
+        return oracle, sqlite
+
     @staticmethod
     def prompt(scenario, *, oracle, ordinal):
         executions = [(point, "unattributed", f"sql-{point}") for point in range(1, 51 if oracle else 41)]
@@ -244,6 +268,159 @@ class OracleFirstBudgetTests(unittest.TestCase):
         oracle[0]["database_restore"]["instance_after"]["startup_time"] = "restarted"
         with self.assertRaisesRegex(AssertionError, "without instance restart"):
             budgets.require_oracle_first_budget(oracle, self.pairs(oracle=False), "routed_mcp")
+
+    def test_registered_unstarted_claim_busy_keeps_raw_failures_and_counts(self):
+        for scenario in budgets.SCENARIOS:
+            oracle, sqlite = self.completed_busy_pairs(scenario)
+            original = deepcopy((oracle, sqlite))
+            result, failures = budgets.require_oracle_first_budget(oracle, sqlite, scenario)
+            self.assertEqual(failures, [])
+            self.assertEqual((oracle, sqlite), original)
+            for phase in ("cold", "warm"):
+                values = result[phase]["oracle"]
+                self.assertEqual(values["executions"], 50)
+                self.assertEqual(values["network_round_trips_upper_bound"], 87)
+                self.assertEqual(values["timer_failure_dispositions"], [dict(
+                    raw_count=1, handled_unstarted_claim_busy=[0], fatal_count=0
+                )] * 3)
+
+    def test_registered_origin_is_the_confirmed_prebody_busy_raise(self):
+        import branespace
+
+        root = Path(branespace.__file__).parent
+        source = ast.parse((root / "data_layer/oracle/transactions/unit_of_work.py").read_text())
+        self.assertTrue(any(isinstance(node, ast.ImportFrom)
+                            and node.module == "branespace.kernel.ports.substrate.transactions"
+                            and any(item.name == "TransactionAdmissionBusy" and item.asname is None
+                                    for item in node.names) for node in source.body))
+        self.assertFalse(any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+                             and node.id == "TransactionAdmissionBusy" for node in ast.walk(source)))
+        transaction = next(node for node in ast.walk(source) if isinstance(node, ast.FunctionDef)
+                           and node.name == "transaction")
+        raises = [node for node in ast.walk(transaction) if isinstance(node, ast.Raise)
+                  and isinstance(node.exc, ast.Call) and isinstance(node.exc.func, ast.Name)
+                  and node.exc.func.id == "TransactionAdmissionBusy"]
+        self.assertEqual(len(raises), 1)
+        parent = next(node for node in ast.walk(source) if isinstance(node, ast.If)
+                      and raises[0] in node.body)
+        self.assertEqual(ast.unparse(parent.test),
+            "defer_unstarted and (not entered) and isinstance(primary, DatabaseError) "
+            "and (primary.args[0].code in (54, 30006))")
+        self.assertEqual(ast.unparse(parent.body[0].exc),
+                         "TransactionAdmissionBusy('Core write admission is busy.')")
+        handler = next(node for node in ast.walk(source) if isinstance(node, ast.ExceptHandler)
+                       and parent in node.body)
+        position = handler.body.index(parent)
+        self.assertEqual(ast.unparse(handler.body[position - 1]), "scope.outcome = 'rolled_back'")
+        self.assertIsInstance(handler.body[position - 2], ast.Try)
+        self.assertEqual(ast.unparse(handler.body[position - 2].body[0]),
+                         "self._rollback(require_active=entered)")
+        rollback_failure = handler.body[position - 2].handlers[0]
+        self.assertTrue(any(isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+                            and isinstance(node.exc.func, ast.Name)
+                            and node.exc.func.id == "TransactionRollbackOutcomeUnknownError"
+                            for node in ast.walk(rollback_failure)))
+        self.assertEqual(ast.unparse(handler.body[position + 1].test),
+                         "entered and isinstance(primary, TransactionAdmissionBusy)")
+        self.assertEqual(ast.unparse(handler.body[position + 1].body[0].exc),
+                         "TransactionError('Transaction body failed after admission.')")
+        instrumentation = ast.parse((root.parent / "tests/support/agents/performance/instrumentation.py")
+                                    .read_text())
+        stages = next(node.value for node in instrumentation.body if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "_STAGES"
+                              for target in node.targets))
+        self.assertIn(("branespace.app.server.features.agents.agent_sessions.pending_inputs",
+                       "AppPendingInputEndpoint._claim_inventory", "input_claim"), ast.literal_eval(stages))
+
+    def test_body_unknown_foreign_stage_type_or_origin_remains_fatal(self):
+        replacements = (
+            dict(error_type="TransactionError"),
+            dict(error_type="TransactionRollbackOutcomeUnknownError"),
+            dict(error_type="TransactionCommitOutcomeUnknownError"),
+            dict(error_type="ForeignTransactionAdmissionBusy"),
+            dict(stage="input_dispatch"),
+            dict(source_sites=self.busy_failure()["source_sites"][:-1] + [
+                "branespace.data_layer.oracle.transactions.unit_of_work:transaction_body:356"]),
+            dict(source_sites=["foreign.claim:claim:1"] + self.busy_failure()["source_sites"]),
+            dict(source_sites=self.busy_failure()["source_sites"][-1:]),
+            dict(source_sites=self.busy_failure()["source_sites"][:-1] + [
+                "foreign.unit_of_work:transaction:354"]),
+            dict(source_sites=self.busy_failure()["source_sites"][:-1] + [
+                "branespace.data_layer.oracle.transactions.unit_of_work:transaction:0"]),
+            dict(source_sites=self.busy_failure()["source_sites"][:-1] + [
+                "branespace.data_layer.oracle.transactions.unit_of_work:transaction:unknown"]),
+            dict(source_sites=None),
+            dict(unknown_extra_proof=True),
+        )
+        for replacement in replacements:
+            with self.subTest(replacement=replacement):
+                oracle, sqlite = self.completed_busy_pairs()
+                oracle[0]["timer"]["failures"][0].update(replacement)
+                _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+                self.assertIn("oracle cold: timer recorded a failure", failures)
+
+    def test_missing_sequence_proof_or_unknown_outcome_does_not_exempt_busy(self):
+        for field, value in (("model_requests", 4), ("model_requests", True),
+                             ("mcp_requests", 3), ("mcp_methods", ["tools/call", "tools/list"]),
+                             ("mcp_methods", None)):
+            with self.subTest(field=field):
+                oracle, sqlite = self.completed_busy_pairs()
+                oracle[0][field] = value
+                _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+                self.assertIn("oracle cold: timer recorded a failure", failures)
+        oracle, sqlite = self.completed_busy_pairs()
+        oracle[0]["state"] = "outcome_unknown"
+        with self.assertRaisesRegex(AssertionError, "incomplete"):
+            budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+
+    def test_unrelated_core_change_and_valid_line_shift_preserve_contract(self):
+        oracle, sqlite = self.completed_busy_pairs()
+        for sample in oracle + sqlite:
+            sample["source_artifact"] = "another-matching-verified-core"
+        for sample in oracle:
+            for prompt in (sample, sample["second_prompt"]):
+                failure = prompt["timer"]["failures"][0]
+                failure["source_sites"] = [f"{site.rpartition(':')[0]}:999"
+                                           for site in failure["source_sites"]]
+        original = deepcopy((oracle, sqlite))
+        _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertEqual(failures, [])
+        self.assertEqual((oracle, sqlite), original)
+
+    def test_other_engine_mixed_failure_and_saturation_cannot_be_hidden(self):
+        oracle, sqlite = self.completed_busy_pairs()
+        sqlite[0]["timer"]["failures"] = [self.busy_failure()]
+        _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertIn("sqlite cold: timer recorded a failure", failures)
+        oracle, sqlite = self.completed_busy_pairs()
+        oracle[0]["timer"]["failures"].append(dict(
+            stage="input_claim", error_type="ValueError", source_sites=[]))
+        result, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertIn("oracle cold: timer recorded a failure", failures)
+        self.assertEqual(result["cold"]["oracle"]["timer_failure_dispositions"][0], dict(
+            raw_count=2, handled_unstarted_claim_busy=[0], fatal_count=1))
+        oracle, sqlite = self.completed_busy_pairs()
+        oracle[0]["timer"]["failures"] = [self.busy_failure()] * 64
+        _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertIn("oracle cold: timer recorded a failure", failures)
+
+    def test_handled_busy_never_removes_sql_or_inflates_visit_denominator(self):
+        oracle, sqlite = self.completed_busy_pairs()
+        for sample in oracle:
+            warm = sample["second_prompt"]["timer"]["timeline"]
+            warm["executions_ns"] += [(51, "input_claim", "busy-sql")] * 20
+            warm["storage_check_executions_ns"] += [
+                (51, "input_claim", "busy-sql", ("native_witness", "native_structure"), ("entry",))]
+            warm["storage_visits_ns"].append((30, 40, 2, "native_write_visit", True))
+        original = deepcopy(oracle)
+        result, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertEqual(oracle, original)
+        self.assertEqual(len(failures), 7)
+        self.assertEqual(result["warm"]["sql_execution_ratio"], 1.75)
+        self.assertTrue(any("structural check SQL 11 > 10" in item for item in failures))
+        self.assertTrue(any("SQL/outer visit 4.500 > 4" in item for item in failures))
+        self.assertEqual(result["warm"]["oracle"]["native_samples"][0]["failed_outer_visits"], 1)
+        self.assertEqual(result["warm"]["oracle"]["native_samples"][0]["completed_outer_visits"], 2)
 
 
 class StatementAcquisitionTests(unittest.TestCase):

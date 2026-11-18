@@ -76,6 +76,23 @@ def _read_parameters(connection, parameters, clob_parameters):
     return result
 
 
+def dml_parameters(connection, parameters, clob_parameters):
+    """SQL INSERT/UPDATE bind long text directly; preserve empty CLOBs."""
+    if not clob_parameters:
+        return parameters
+    result = dict(parameters) if isinstance(parameters, Mapping) else list(parameters)
+    for name in clob_parameters:
+        key = name if isinstance(result, dict) else int(name) - 1
+        value = result[key]
+        # Unlike SQL expressions and PL/SQL inputs, DML value binds do not
+        # require an explicit locator for long text. Empty VARCHAR2 is NULL,
+        # so retain the existing locator/discard path for an empty CLOB.
+        if value is None or type(value) is str and value:
+            continue
+        result[key] = connection.createlob(DB_TYPE_CLOB, value)
+    return result
+
+
 def execute(
     connection: Connection,
     statement: str,
@@ -130,11 +147,13 @@ def ordered_text_keys(
     *,
     key: Callable[[dict[str, Any]], str],
     limit: int | None,
+    clob_parameters: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], ...]:
     # Oracle cannot ORDER BY an unbounded CLOB. Scan only the exact inventory's
     # keys, retain at most `limit` candidates, then let the owner fetch payloads.
     # Never substitute a truncated prefix or impose an extra interface length cap.
-    with closing(iter_rows(connection, statement, parameters)) as records:
+    with closing(iter_rows(connection, statement, parameters,
+                           clob_parameters=clob_parameters)) as records:
         selected = (
             sorted(records, key=key) if limit is None else heapq.nsmallest(limit, records, key=key)
         )

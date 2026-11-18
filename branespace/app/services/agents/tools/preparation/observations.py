@@ -22,6 +22,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
+_KEEP_ALL_RESULTS = object()
+
 
 @dataclass(frozen=True, slots=True)
 class _Answer:
@@ -131,11 +133,14 @@ class PreparationObservations:
         finally:
             session._prompt_observations = previous
 
-    def read_in_session(self, session, key, read, *, dependency=None, retain=None):
+    def read_in_session(self, session, key, read, *, dependency=None, retain=None,
+                        skip_result=_KEEP_ALL_RESULTS):
         with self.bind_session(session):
-            return self._read_in_session(session, key, read, dependency=dependency, retain=retain)
+            return self._read_in_session(session, key, read, dependency=dependency,
+                                         retain=retain, skip_result=skip_result)
 
-    def _read_in_session(self, session, key, read, *, dependency=None, retain=None):
+    def _read_in_session(self, session, key, read, *, dependency=None, retain=None,
+                         skip_result=_KEEP_ALL_RESULTS):
         """Borrow a private derivation only under freshly acquired change proof.
 
         The calling exit separately reads its direct authorization and checks
@@ -143,6 +148,8 @@ class PreparationObservations:
         Missing adapter proof takes the same ordinary reader, without a TTL.
         """
         self.require_open()
+        if skip_result is not _KEEP_ALL_RESULTS and skip_result is not None and skip_result is not NotImplemented:
+            raise ValueError("prompt_observation_invalid_skip_result")
         discard_revision = self._discard_revision
         observe = getattr(session, "observe_prompt_reads", None)
         before = None if observe is None else observe(dependency=dependency)
@@ -186,7 +193,10 @@ class PreparationObservations:
             raise
         if discard_revision != self._discard_revision:
             raise ValueError("host_preparation_observation_discarded")
-        if (before is not None and before == after and retained
+        # Known unavailable sentinels need no callback or native recheck.
+        # Identity comparison cannot execute a result object's equality.
+        if (before is not None and before == after
+                and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result) and retained
                 and discard_revision == self._discard_revision):
             if len(self._prompt_answers) >= 32:
                 self.discard_prompt_facts()

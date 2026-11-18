@@ -910,6 +910,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     OracleFunctionToolTurnStore,
     relation_class=OracleRelationStore,
     profile_class=OracleSequentialAgentRunCompositionPresetStore,
+    model_preset_class=OracleAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

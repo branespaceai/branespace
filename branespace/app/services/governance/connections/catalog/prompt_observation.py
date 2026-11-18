@@ -77,7 +77,7 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
     return observations.read_in_session(storage, (
         "catalog.facts", revision, snapshot_id,
         readiness_revision, selected_definitions, reader_key,
-    ), read, dependency="catalog", retain=lambda value: value is not None)
+    ), read, dependency="catalog", skip_result=None)
 
 
 def checked_selection(owner, read, *, expected, generation, storage, observations, published_inputs):

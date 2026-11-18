@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from threading import RLock, get_ident
-from time import perf_counter_ns, process_time_ns, thread_time_ns
+from time import monotonic, perf_counter_ns, process_time_ns, sleep, thread_time_ns
 from types import ModuleType
 
 
@@ -84,6 +84,8 @@ class StageTimer:
         self._wait_wakes = []
         self._fact_acquisitions = Counter()
         self._tool = None
+        self._accepting_events = False
+        self._unfinished = None
         self._start = self._stop = None
         self._overflow = False
         self._model_ports = frozenset()
@@ -149,24 +151,30 @@ class StageTimer:
                         "approval_submitted", "final_answer"}:
             raise ValueError("Unknown timing marker.")
         with self._lock:
+            if self._stop is not None:
+                raise RuntimeError("A closed timer cannot record a marker.")
             self._marks.setdefault(name, self._clock())
             self._cpu_marks.setdefault(name, self._process_clock())
             if name in {"approval_requested", "approval_received", "approval_submitted", "final_answer"}:
                 self._event_marks.append((self._clock(), get_ident(), name))
 
     def _enter(self, code, offset):
+        frame = sys._getframe(1)
+        with self._lock:
+            if self._accepting_events:
+                self._enter_locked(code, frame)
+
+    def _enter_locked(self, code, frame):
         watch = self._watches.get(code)
         if watch is None:
             return
-        frame = sys._getframe(1)
         if frame.f_code is not code:
             raise RuntimeError("Monitoring did not expose the observed frame.")
         kind, label, statement = watch.kind, watch.label, None
         if kind == "storage_visit":
             # Contextmanager generators resume once for cleanup. Preserve one
             # visit across the yield instead of counting enter and exit twice.
-            with self._lock:
-                self._storage_visits.setdefault(id(frame), (self._clock(), get_ident(), label, False))
+            self._storage_visits.setdefault(id(frame), (self._clock(), get_ident(), label, False))
             return
         if kind == "storage_check":
             reasons, caller = set(), frame.f_back
@@ -264,153 +272,158 @@ class StageTimer:
             if getattr(connection, "_buffer", ())[:1] == [b"POST /route HTTP/1.1"]:
                 label = "classifier_request"
         thread, identity, now = get_ident(), id(frame), self._clock()
-        with self._lock:
-            stack = self._stacks[thread]
-            parents = tuple(dict.fromkeys(self._active[item][2] for item in stack
-                                          if self._active[item][1] == "stage"))
-            if kind == "stage":
-                parents = (*parents, label)
-            parents = tuple(dict.fromkeys(parents)) or ("unattributed",)
-            stage = parents[-1]
-            acquisition_sites = None
-            if (self._capture_statement_callsites and statement is not None
-                    and label in {"execute", "executemany"}):
-                # Opt-in focused diagnostics only. Ordinary acceptance timing
-                # keeps its original cost and aggregate statement inventory.
-                sites, caller = [], frame.f_back
-                while caller is not None:
-                    module = caller.f_globals.get("__name__", "")
-                    if module.startswith("branespace."):
-                        if len(sites) == self._maximum_statement_callsite_frames:
-                            self._overflow = True
-                            break
-                        sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
-                    caller = caller.f_back
-                acquisition_sites = tuple(sites)
-            if statement is not None and (stage, statement) not in self._statement_sites:
-                sites, caller = [], frame.f_back
-                while caller is not None and len(sites) < 8:
-                    module = caller.f_globals.get("__name__", "")
-                    if module.startswith("branespace."):
-                        sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
-                    caller = caller.f_back
-                self._statement_sites[(stage, statement)] = sites
-            self._active[identity] = (now, kind, label, stage, statement, thread, parents,
-                                      self._thread_clock(), acquisition_sites)
-            stack.append(identity)
-            self._calls[(stage, kind, label)] += 1
+        stack = self._stacks[thread]
+        parents = tuple(dict.fromkeys(self._active[item][2] for item in stack
+                                      if self._active[item][1] == "stage"))
+        if kind == "stage":
+            parents = (*parents, label)
+        parents = tuple(dict.fromkeys(parents)) or ("unattributed",)
+        stage = parents[-1]
+        acquisition_sites = None
+        if (self._capture_statement_callsites and statement is not None
+                and label in {"execute", "executemany"}):
+            # Opt-in focused diagnostics only. Ordinary acceptance timing
+            # keeps its original cost and aggregate statement inventory.
+            sites, caller = [], frame.f_back
+            while caller is not None:
+                module = caller.f_globals.get("__name__", "")
+                if module.startswith("branespace."):
+                    if len(sites) == self._maximum_statement_callsite_frames:
+                        self._overflow = True
+                        break
+                    sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
+                caller = caller.f_back
+            acquisition_sites = tuple(sites)
+        if statement is not None and (stage, statement) not in self._statement_sites:
+            sites, caller = [], frame.f_back
+            while caller is not None and len(sites) < 8:
+                module = caller.f_globals.get("__name__", "")
+                if module.startswith("branespace."):
+                    sites.append(f"{module}:{caller.f_code.co_name}:{caller.f_lineno}")
+                caller = caller.f_back
+            self._statement_sites[(stage, statement)] = sites
+        self._active[identity] = (now, kind, label, stage, statement, thread, parents,
+                                  self._thread_clock(), acquisition_sites)
+        stack.append(identity)
+        self._calls[(stage, kind, label)] += 1
 
     def _leave(self, code, offset, result=None):
-        if code not in self._watches:
-            return
-        if self._watches[code].kind == "storage_visit":
-            self._finish_storage_visit(id(sys._getframe(1)), failed=False)
-            return
-        self._finish(id(sys._getframe(1)), result, failed=False)
+        identity = id(sys._getframe(1))
+        with self._lock:
+            if not self._accepting_events or code not in self._watches:
+                return
+            if self._watches[code].kind == "storage_visit":
+                self._finish_storage_visit(identity, failed=False)
+                return
+            self._finish(identity, result, failed=False)
 
     def _yield(self, code, offset, result=None):
-        if code not in self._watches:
-            return
         identity = id(sys._getframe(1))
-        if self._watches[code].kind == "storage_visit":
-            with self._lock:
+        with self._lock:
+            if not self._accepting_events or code not in self._watches:
+                return
+            if self._watches[code].kind == "storage_visit":
                 if identity in self._storage_visits:
                     start, thread, label, _ = self._storage_visits[identity]
                     self._storage_visits[identity] = start, thread, label, True
-            return
-        self._finish(identity, result, failed=False)
+                return
+            self._finish(identity, result, failed=False)
 
     def _finish_storage_visit(self, identity, *, failed):
-        with self._lock:
-            visit = self._storage_visits.pop(identity, None)
-            if visit is not None:
-                if len(self._storage_visit_receipts) >= self._limit:
-                    self._overflow = True
-                else:
-                    start, thread, label, _ = visit
-                    self._storage_visit_receipts.append((start, self._clock(), thread, label, failed))
+        visit = self._storage_visits.pop(identity, None)
+        if visit is not None:
+            if len(self._storage_visit_receipts) >= self._limit:
+                self._overflow = True
+            else:
+                start, thread, label, _ = visit
+                self._storage_visit_receipts.append((start, self._clock(), thread, label, failed))
 
     def _unwind(self, code, offset, error):
-        if code in self._watches:
-            watch = self._watches[code]
-            if watch.kind == "storage_visit":
-                self._finish_storage_visit(id(sys._getframe(1)), failed=True)
+        if code not in self._watches:
+            return
+        identity = id(sys._getframe(1))
+        with self._lock:
+            if not self._accepting_events:
                 return
-            if watch.kind == "stage" and len(self._failures) < 64:
-                frames, current = [], error.__traceback__
-                while current is not None:
-                    frame = current.tb_frame
-                    module = frame.f_globals.get("__name__", "")
-                    if module.startswith("branespace."):
-                        frames.append(f"{module}:{frame.f_code.co_name}:{current.tb_lineno}")
-                    current = current.tb_next
-                self._failures.append(dict(stage=watch.label,
-                    error_type=type(error).__name__, source_sites=frames[-12:]))
-            self._finish(id(sys._getframe(1)), None, failed=True)
+            if code in self._watches:
+                watch = self._watches[code]
+                if watch.kind == "storage_visit":
+                    self._finish_storage_visit(identity, failed=True)
+                    return
+                if watch.kind == "stage" and len(self._failures) < 64:
+                    frames, current = [], error.__traceback__
+                    while current is not None:
+                        frame = current.tb_frame
+                        module = frame.f_globals.get("__name__", "")
+                        if module.startswith("branespace."):
+                            frames.append(f"{module}:{frame.f_code.co_name}:{current.tb_lineno}")
+                        current = current.tb_next
+                    self._failures.append(dict(stage=watch.label,
+                        error_type=type(error).__name__, source_sites=frames[-12:]))
+                self._finish(identity, None, failed=True)
 
     def _finish(self, identity, result, *, failed):
         now = self._clock()
-        with self._lock:
-            current = self._active.pop(identity, None)
-            if current is None:
-                return
-            start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = current
-            self._storage_reasons.pop(identity, None)
-            cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
-            self._stacks[thread].remove(identity)
-            if len(self._intervals) >= self._limit:
-                self._overflow = True
-            else:
-                self._intervals.append((start, now, stage, kind, parents))
-                self._cpu_intervals.append((thread, cpu_start, cpu_stop, stage, kind, parents, start, now))
-                self._cpu_samples.append((now, process_cpu))
-            if statement is not None:
-                if not self._overflow:
-                    self._statement_intervals.append((start, now, stage, statement))
-                    self._thread_statements.append((start, now, thread, stage, statement, label))
-                self._statement_time[(stage, statement)] += now - start
-                self._statements[(stage, statement)] += int(label in {"execute", "executemany"})
-                if acquisition_sites is not None:
-                    self._statement_callsites[(stage, statement, acquisition_sites)] += 1
-                if label in {"execute", "executemany"} and not self._overflow:
-                    self._execution_receipts.append((start, stage, statement))
-                    self._thread_executions.append((start, thread, stage, statement))
-                    checks = tuple(sorted(self._statement_checks.pop(identity, frozenset()) | {
-                        self._active[item][2] for item in self._stacks[thread]
-                        if self._active[item][1] == "storage_check"}))
-                    if checks:
-                        reasons = tuple(sorted({self._storage_reasons.get(item, "internal")
-                                                for item in self._stacks[thread]
-                                                if self._active[item][1] == "storage_check"}))
-                        self._storage_check_executions.append((start, stage, statement, checks, reasons))
-                if not failed and label == "execute" and result is not None:
-                    self._cursor_statements[id(result)] = statement
-            if not failed:
-                if kind == "wait":
-                    causes = result if type(result) is tuple else ("signal" if result else "timeout",)
-                    for cause in causes:
-                        self._wait_wakes.append((now, thread, label, cause))
-                count = 0
-                if kind == "cursor_next" or kind == "statement" and label == "fetchone":
-                    count = int(result is not None)
-                    for parent in parents:
-                        self._rows[parent] += count
-                elif kind == "statement" and label in {"fetchmany", "fetchall"}:
-                    count = len(result)
-                    for parent in parents:
-                        self._rows[parent] += count
-                if count:
-                    self._row_receipts.append((now, count))
-                    if statement is not None:
-                        self._statement_rows[(stage, statement)] += count
-                if kind == "send":
-                    marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
-                    self._marks.setdefault(marker, now)
-                    self._cpu_marks.setdefault(marker, process_cpu)
-                    self._event_marks.append((now, thread, marker))
-                if kind == "stage" and label == "turn_completion":
-                    self._marks.setdefault("turn_completed", now)
-                    self._cpu_marks.setdefault("turn_completed", process_cpu)
+        current = self._active.pop(identity, None)
+        if current is None:
+            return
+        start, kind, label, stage, statement, thread, parents, cpu_start, acquisition_sites = current
+        self._storage_reasons.pop(identity, None)
+        cpu_stop, process_cpu = self._thread_clock(), self._process_clock()
+        self._stacks[thread].remove(identity)
+        if len(self._intervals) >= self._limit:
+            self._overflow = True
+        else:
+            self._intervals.append((start, now, stage, kind, parents))
+            self._cpu_intervals.append((thread, cpu_start, cpu_stop, stage, kind, parents, start, now))
+            self._cpu_samples.append((now, process_cpu))
+        if statement is not None:
+            if not self._overflow:
+                self._statement_intervals.append((start, now, stage, statement))
+                self._thread_statements.append((start, now, thread, stage, statement, label))
+            self._statement_time[(stage, statement)] += now - start
+            self._statements[(stage, statement)] += int(label in {"execute", "executemany"})
+            if acquisition_sites is not None:
+                self._statement_callsites[(stage, statement, acquisition_sites)] += 1
+            if label in {"execute", "executemany"} and not self._overflow:
+                self._execution_receipts.append((start, stage, statement))
+                self._thread_executions.append((start, thread, stage, statement))
+                checks = tuple(sorted(self._statement_checks.pop(identity, frozenset()) | {
+                    self._active[item][2] for item in self._stacks[thread]
+                    if self._active[item][1] == "storage_check"}))
+                if checks:
+                    reasons = tuple(sorted({self._storage_reasons.get(item, "internal")
+                                            for item in self._stacks[thread]
+                                            if self._active[item][1] == "storage_check"}))
+                    self._storage_check_executions.append((start, stage, statement, checks, reasons))
+            if not failed and label == "execute" and result is not None:
+                self._cursor_statements[id(result)] = statement
+        if not failed:
+            if kind == "wait":
+                causes = result if type(result) is tuple else ("signal" if result else "timeout",)
+                for cause in causes:
+                    self._wait_wakes.append((now, thread, label, cause))
+            count = 0
+            if kind == "cursor_next" or kind == "statement" and label == "fetchone":
+                count = int(result is not None)
+                for parent in parents:
+                    self._rows[parent] += count
+            elif kind == "statement" and label in {"fetchmany", "fetchall"}:
+                count = len(result)
+                for parent in parents:
+                    self._rows[parent] += count
+            if count:
+                self._row_receipts.append((now, count))
+                if statement is not None:
+                    self._statement_rows[(stage, statement)] += count
+            if kind == "send":
+                marker = "classifier_request_sent" if label == "classifier_request" else "provider_request_sent"
+                self._marks.setdefault(marker, now)
+                self._cpu_marks.setdefault(marker, process_cpu)
+                self._event_marks.append((now, thread, marker))
+            if kind == "stage" and label == "turn_completion":
+                self._marks.setdefault("turn_completed", now)
+                self._cpu_marks.setdefault("turn_completed", process_cpu)
 
     def __enter__(self):
         if self._start is not None:
@@ -424,6 +437,7 @@ class StageTimer:
         self._cpu_start = self._process_clock()
         self._cpu_samples.append((self._start, self._cpu_start))
         self._wall_start = datetime.now(UTC)
+        self._accepting_events = True
         try:
             for event in (events.PY_START, events.PY_RESUME):
                 monitor.register_callback(tool, event, self._enter)
@@ -435,17 +449,76 @@ class StageTimer:
                 monitor.set_local_events(tool, code,
                     events.PY_START | events.PY_RESUME | events.PY_RETURN | events.PY_YIELD)
         except BaseException:
-            monitor.free_tool_id(tool)
-            self._tool = None
+            with self._lock:
+                self._freeze_locked()
+            self._release_monitoring(tool)
             raise
         return self
 
-    def __exit__(self, *error):
-        sys.monitoring.free_tool_id(self._tool)
-        self._tool, self._stop = None, self._clock()
+    def _freeze_locked(self):
+        # Callback admission and the stop cut share this lock. A callback already
+        # admitted must finish its state transition before this point; a callback
+        # waiting for the lock belongs after the cut and records nothing.
+        self._accepting_events = False
+        tool = self._tool
+        self._stop = self._clock()
         self._cpu_stop = self._process_clock()
         self._cpu_samples.append((self._stop, self._cpu_stop))
-        if self._active or self._storage_visits:
+        return tool
+
+    def _release_monitoring(self, tool):
+        if tool is None:
+            return
+        monitor = sys.monitoring
+        if monitor.get_tool(tool) != "branespace-fixed-home-stage-timer":
+            raise RuntimeError("Timer monitoring ownership changed.")
+        # free_tool_id clears callbacks but retains local-event flags. Disable
+        # this timer's own code flags before releasing its slot for another tool.
+        for code in self._watches:
+            monitor.set_local_events(tool, code, 0)
+        monitor.set_events(tool, 0)
+        monitor.free_tool_id(tool)
+        self._tool = None
+
+    def _stop_if_idle(self):
+        with self._lock:
+            if self._unfinished is not None:
+                raise RuntimeError("A watched operation outlived the timing scope.")
+            if self._stop is None:
+                if self._active or self._storage_visits:
+                    return False
+                self._freeze_locked()
+            tool = self._tool
+        self._release_monitoring(tool)
+        return True
+
+    def finish_when_idle(self):
+        """Close at one quiet boundary, retaining the existing five-second bound."""
+        deadline = monotonic() + 5
+        while not self._stop_if_idle():
+            if monotonic() >= deadline:
+                raise RuntimeError("A watched operation outlived the timing scope.")
+            sleep(0.005)
+
+    def __exit__(self, *error):
+        with self._lock:
+            if self._stop is not None:
+                tool, unfinished = self._tool, self._unfinished is not None
+            else:
+                unfinished = bool(self._active or self._storage_visits)
+                tool = self._freeze_locked()
+            if unfinished and self._unfinished is None:
+                self._unfinished = dict(
+                    operation_count=len(self._active), storage_visit_count=len(self._storage_visits),
+                    operations=[dict(kind=kind, label=label, stage=stage, thread=thread,
+                        age_ms=round((self._stop-start)/1e6, 3))
+                        for start, kind, label, stage, _, thread, *_ in list(self._active.values())[:32]],
+                    storage_visits=[dict(label=label, thread=thread, yielded=yielded,
+                        age_ms=round((self._stop-start)/1e6, 3))
+                        for start, thread, label, yielded in list(self._storage_visits.values())[:32]],
+                )
+        self._release_monitoring(tool)
+        if unfinished:
             raise RuntimeError("A watched operation outlived the timing scope.")
 
     def snapshot(self, *, include_timeline=False):
@@ -483,7 +556,8 @@ class StageTimer:
                 remainder_computing_ms=round(remainder_cpu / 1e6, 3),
                 remainder_waiting_ms=round(max(0, thread_wall - component_wall - remainder_cpu) / 1e6, 3),
                 remainder_ms=round(max(0, wall_ns - accounted) / 1e6, 3), rows_fetched=self._rows[stage]))
-        result = dict(schema_version=1, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
+        result = dict(schema_version=1, unfinished=self._unfinished,
+            timer_scope_complete=self._unfinished is None, elapsed_ms=round((self._stop - self._start) / 1e6, 3),
             wall_started_at=self._wall_start.isoformat(), failures=list(self._failures),
             event_markers=[dict(at_ms=round((point-self._start)/1e6, 3), thread=thread, event=name)
                            for point, thread, name in self._event_marks],

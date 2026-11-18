@@ -19,6 +19,7 @@ from branespace.app.runtime.agent_worker.session import (
 )
 from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
     SelectedFunctionToolCurrentness,
+    _InvocationParentRows,
     invocation_parent_rows,
     uses_original_invocation_currentness,
 )
@@ -48,6 +49,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 )
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _capture_currentness_implementations,
+    _original_dispatch,
     original_profile_configuration,
 )
 from branespace.app.services.agents.tools.authority.execution_facts import (
@@ -309,6 +311,7 @@ class FunctionToolRunCurrentness:
                 evidence = self._read_composition(
                     delegation, selected, phase=phase, result_release=result_release,
                     _remote_observations=_remote_observations,
+                    _parent_rows=row_read,
                 )
             self._require_live_worker()
             self._rows(phase=phase, allow_cancellation=allow_cancellation, row_read=row_read)
@@ -328,6 +331,7 @@ class FunctionToolRunCurrentness:
         persistence=None,
         _remote_observations=None,
         resolve_computer=False,
+        _parent_rows=None,
     ):
         self._require_composition_binding()
         owner = self._selected if persistence is None else persistence
@@ -337,12 +341,27 @@ class FunctionToolRunCurrentness:
                 and original_profile_configuration(self._profile)):
             with owner.observe_profile_configuration(self, cancellation=cancellation, phase=phase):
                 transactions = phase.session.transactions
-                checkpoint = transactions.phase_checkpoint(phase.scope)
+                parent = _parent_rows
+                joined = (
+                    _original_dispatch(parent, _InvocationParentRows, _PARENT_ROW_DISPATCH)
+                    and parent.live is self and parent.phase is phase
+                    and parent.session is phase.session and parent.scope is phase.scope
+                    and parent.transactions is transactions and not parent.reading
+                )
+                if joined:
+                    parent.require_current()
+                checkpoint = parent.checkpoint if joined else transactions.phase_checkpoint(phase.scope)
                 result = owner.composition(
                     self, delegation, selected, phase=phase, connection=connection,
                     cancellation=cancellation, result_release=result_release, persistence=persistence,
                     _remote_observations=_remote_observations, resolve_computer=resolve_computer,
                 )
+                # The original parent interval already owns entry. Check its
+                # composition immediately, before any later owner can act.
+                if joined:
+                    if not _original_dispatch(parent, _InvocationParentRows, _PARENT_ROW_DISPATCH):
+                        raise FunctionToolSessionUnavailable("function_tool_parent_observation_changed")
+                    parent.require_current()
                 transactions.require_phase_unchanged(phase.scope, checkpoint)
             return result
         self._require_profile_configuration(
@@ -948,3 +967,6 @@ _TERMINAL_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, nam
 
 _MODEL_CLAIM_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunCurrentness).items()
                               if type(value) in (FunctionType, staticmethod, classmethod, property))
+
+_PARENT_ROW_DISPATCH = tuple((name, value) for name, value in vars(_InvocationParentRows).items()
+                            if type(value) is FunctionType)

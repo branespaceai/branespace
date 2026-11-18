@@ -453,6 +453,100 @@ class ObservedBraneCommands:
             raise
 
 
+def _sealed_prompt_writer_exit(interval):
+    """Borrow, never consume, the exact closed phase's immediate exit receipt."""
+    from threading import get_ident
+
+    from .phase import _ClosedWriterExit, _ConfirmedWriterExit
+
+    if interval.dialect != "oracle":
+        return None
+    scope, manager = interval.scope, interval.transactions
+    receipt = getattr(scope, "_closed_writer_exit", None)
+    if receipt is None:
+        return None
+    if type(receipt) is not _ConfirmedWriterExit or type(receipt.issuer) is not _ClosedWriterExit:
+        raise TransactionScopeError("Prompt writer exit evidence is invalid.")
+    issuer = receipt.issuer
+    if (issuer._receipt is not receipt or not issuer._closed or issuer._suspended
+            or issuer.transactions is not manager or issuer.scope is not scope
+            or issuer.connection is not manager._connection or issuer.thread != get_ident()
+            or receipt.transactions is not manager or receipt.scope is not scope
+            or receipt.connection is not manager._connection or receipt.thread != get_ident()
+            or receipt.native_witness is None or manager._storage_phase is not None
+            or manager._scope is not scope or scope.manager is not manager
+            or scope.connection is not manager._connection or scope.thread_id != get_ident()
+            or scope.outcome != "active" or manager._uncertain
+            or getattr(manager, "_observation_retired", False)
+            or manager._connection.autocommit or not manager._connection.transaction_in_progress
+            or interval.session.transactions is not manager
+            or interval.session._connection is not manager._connection):
+        raise TransactionScopeError("Prompt writer exit evidence lost its checked owner.")
+    return receipt
+
+
+def _fixed_prompt_finish(interval):
+    if interval.dialect != "oracle":
+        return False
+    from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+
+    from .fact_readers import clock_components, fixed_fact_program
+    from .observations import _PROMPT_INTERVAL_HANDOFF_METHODS, _PromptWriteInterval
+
+    return (type(interval) is _PromptWriteInterval and interval.dialect == "oracle"
+            and type(interval.transactions) is OracleUnitOfWork
+            and interval.transactions._prompt_write_interval is interval
+            and not interval.depth and interval.safe
+            and all(getattr(getattr(interval, name), "__self__", None) is interval
+                    and getattr(getattr(interval, name), "__func__", None) is original
+                    for name, original in _PROMPT_INTERVAL_HANDOFF_METHODS)
+            and command_implementations_current(_COMMAND_IMPLEMENTATIONS)
+            and fixed_fact_program(interval.components)
+            and interval.components.clock == clock_components("oracle"))
+
+
+def settle_prompt_write_interval(interval):
+    """Only this callback-free native-wrapper handoff lends the sealed witness."""
+    receipt = _sealed_prompt_writer_exit(interval)
+    if receipt is not None and _fixed_prompt_finish(interval):
+        return interval.finish(_sealed=receipt)
+    result = interval.finish()
+    # A substituted finish is an outside callback, including work AFTER it
+    # invokes the original implementation. It cannot renew the prior seal.
+    if receipt is not None and interval._witness() != receipt.native_witness:
+        raise TransactionScopeError("A callback changed the sealed prompt writer.")
+    return result
+
+
+def finish_prompt_write_interval(interval, *, sealed=None):
+    """Finalize the protected counter under its existing fixed writer custody."""
+    from .query_parts import statement
+
+    receipt = _sealed_prompt_writer_exit(interval)
+    borrowed = sealed is not None
+    if borrowed and sealed is not receipt:
+        raise TransactionScopeError("Prompt writer cannot borrow this sealed exit.")
+    initial = receipt.native_witness if borrowed else None
+    preserved = interval.unchanged(_checked=initial)
+    if not borrowed and (receipt is not None or not (interval.safe and interval._counter_value is not None)):
+        initial = interval._witness()
+    if receipt is not None and initial != receipt.native_witness:
+        raise TransactionScopeError("The prompt writer changed after its sealed exit.")
+    if interval.safe and interval._counter_value is not None:
+        clock = interval._counter_value
+    else:
+        sql, parameters = statement((interval.components.clock.parts(),),
+                                    dialect=interval.dialect, maximum_rows=1)
+        records = interval.components.read(interval.session._connection, sql, parameters)
+        clock = interval.components.clock.decode(records)
+        final = initial if borrowed else interval._witness()
+        if receipt is not None and final != initial:
+            raise TransactionScopeError("A clock reader changed the sealed prompt writer.")
+        if final != initial:
+            preserved = frozenset()
+    return interval.before, clock[:2] if interval.dialect == "oracle" else clock, preserved
+
+
 def _create_relation_set(owner, drafts, actor_id):
     writer = RelationProjectionWriter(owner._transactions._connection, owner._transactions, owner._dialect)
     targets = tuple(

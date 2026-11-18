@@ -1,5 +1,6 @@
 """The native personal-turn ownership predicate, independent of SQL acquisition."""
 
+from importlib import import_module
 from sys import modules
 from types import FunctionType
 
@@ -9,6 +10,7 @@ from branespace.data_layer.transactions.observations import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.governance.identity import ResourceOwnership
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def require_turn_ownership(record, owner, ownership):
@@ -36,9 +38,13 @@ def private_session_reader_implementations(metadata_type, ownership_type, identi
             seen.add(key)
             bindings.append((namespace, name, value))
 
+    dialect = metadata_type.__module__.split(".")[2]
+    statements = (() if dialect in ("sqlite", "postgresql") else
+                  (import_module(f"branespace.data_layer.{dialect}.database.statements"),))
     for module in (modules[__name__], modules[metadata_type.__module__],
                    modules[ownership_type.__module__], modules[identity_type.__module__],
-                   session_turns, identity, identity_facts):
+                   import_module(f"branespace.data_layer.{dialect}.runtime.exclusions"),
+                   *statements, session_turns, identity, identity_facts):
         namespace = vars(module)
         for name, value in tuple(namespace.items()):
             if callable(value) or name in (
@@ -67,3 +73,105 @@ def private_session_readers_current(store, configuration):
         or local_identity is not None and local_identity._transactions is not store._transactions
         or any(namespace.get(name) is not value for namespace, name, value in bindings)
     )
+
+
+def read_owned_records(store, resource_ids, principal, *, dialect):
+    """Exact ownership set in its original caller-owned native observation."""
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.kernel.domain.governance.identity import (
+        PrincipalScope,
+        ResourceAuthorityError,
+        ResourceOwnership,
+    )
+
+    if (type(resource_ids) is not tuple or len(resource_ids) > 100
+            or any(type(value) is not str or not value for value in resource_ids)
+            or len(set(resource_ids)) != len(resource_ids) or type(principal) is not PrincipalScope):
+        raise ResourceAuthorityError("Private ownership set selectors are invalid.")
+    principal.__post_init__()
+    if not resource_ids:
+        return ()
+    connection, transactions = store._connection, store._transactions
+    if transactions._connection is not connection:
+        raise TransactionScopeError("Private ownership set belongs to another native connection.")
+    scope = transactions._scope
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is not None and type(phase) is not StorageObservationPhase:
+        raise TransactionScopeError("Private ownership set has a foreign observation owner.")
+    if phase is not None:
+        registered = phase.session.ownership
+        if (phase.session.transactions is not transactions or phase.session._connection is not connection
+                or type(registered) is not type(store) or registered._transactions is not transactions
+                or registered._connection is not connection):
+            raise TransactionScopeError("Private ownership set belongs to another participant.")
+    if phase is None and scope is None and dialect == "sqlite" and transactions._phase_guard is None:
+        if transactions._read_token is None or not connection.in_transaction:
+            raise TransactionScopeError("Private ownership set requires an active read owner.")
+        # Generic SQLite reads deliberately have no native transaction identity.
+        # Preserve the original fresh scalar path; never retain or invent a proof.
+        return tuple(store.get_owned(identity, principal) for identity in resource_ids)
+    metadata = None if phase is None else getattr(phase.session, "conversations", None)
+    configuration = None if metadata is None else getattr(
+        modules[type(metadata).__module__], "_PRIVATE_SESSION_READERS", None)
+    fixed = (phase is not None and scope is None and configuration is not None
+             and getattr(metadata, "_ownership", None) is store
+             and all(globals().get(name) is value for name, value in _OWNERSHIP_READ_PROGRAM)
+             and private_session_readers_current(metadata, configuration))
+    witness = ((phase.read_checkpoint(scope) if fixed else phase.checkpoint(scope)) if phase is not None else
+               transactions._observation_witness() if scope is None else
+               transactions.phase_checkpoint(scope))
+    if witness is None:
+        raise TransactionScopeError("Private ownership set requires its original native owner.")
+    coordinates = principal.principal_id, principal.private_space_id
+    exclusions = import_module(f"branespace.data_layer.{dialect}.runtime.exclusions")
+    excluded = set(exclusions.excluded_conversation_ids(connection, transactions))
+    selected = tuple(value for value in resource_ids if value not in excluded)
+    found = {}
+    if selected:
+        bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
+            lambda name: "%(" + name + ")s"
+        )
+        values = {"owned_" + str(index): value for index, value in enumerate(selected)}
+        wanted = ",".join(bind(name) for name in values)
+        values.update(principal=coordinates[0], space=coordinates[1])
+        table = "[__core__].resource_ownerships" if dialect == "sqlserver" else "resource_ownerships"
+        sql = (f"SELECT * FROM {table} WHERE resource_id IN ({wanted}) "
+               f"AND principal_id={bind('principal')} AND private_space_id={bind('space')}")
+        if dialect in ("sqlite", "postgresql"):
+            cursor = connection.execute(sql, values)
+            try:
+                records = tuple(dict(row) for row in cursor)
+            finally:
+                cursor.close()
+        else:
+            records = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
+                connection, sql, values
+            )
+        for row in records:
+            fact = ResourceOwnership(**row)
+            if (fact.resource_id not in selected or fact.resource_id in found
+                    or (fact.principal_id, fact.private_space_id) != coordinates):
+                raise ResourceAuthorityError("Private ownership set is contradictory.")
+            found[fact.resource_id] = fact
+        if found:
+            store._require_ownership_facts(tuple(found.values()))
+    if (store._connection is not connection or store._transactions is not transactions
+            or transactions._connection is not connection
+            or (principal.principal_id, principal.private_space_id) != coordinates
+            or getattr(transactions, "_storage_phase", None) is not phase):
+        raise TransactionScopeError("Private ownership set replaced its original owner.")
+    if phase is not None:
+        if (fixed and all(globals().get(name) is value for name, value in _OWNERSHIP_READ_PROGRAM)
+                and private_session_readers_current(metadata, configuration)):
+            phase.require_read_unchanged(scope, witness)
+        else:
+            phase.require_unchanged(scope, witness)
+    elif scope is None:
+        if transactions._observation_witness() != witness:
+            raise TransactionScopeError("Private ownership set changed its original observation.")
+    else:
+        transactions.require_phase_unchanged(scope, witness)
+    return tuple(found.get(identity) for identity in resource_ids)
+
+
+_OWNERSHIP_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))

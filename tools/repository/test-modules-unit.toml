@@ -435,6 +435,7 @@
 "tests.unit.substrate.storage.native.test_mysql_iteration" = "unit"
 "tests.unit.substrate.storage.native.test_oracle_profile" = "unit"
 "tests.unit.substrate.storage.native.test_oracle_read_reuse" = "unit"
+"tests.unit.substrate.storage.native.test_oracle_rowsets" = "unit"
 "tests.unit.substrate.storage.native.test_ordinary_admission" = "unit"
 "tests.unit.substrate.storage.native.test_routing_current" = "unit"
 "tests.unit.substrate.storage.native.test_routing_profiles" = "unit"

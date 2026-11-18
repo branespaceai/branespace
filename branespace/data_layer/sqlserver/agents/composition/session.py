@@ -904,6 +904,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     SQLServerFunctionToolTurnStore,
     relation_class=SQLServerRelationStore,
     profile_class=SQLServerSequentialAgentRunCompositionPresetStore,
+    model_preset_class=SQLServerAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

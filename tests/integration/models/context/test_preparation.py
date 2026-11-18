@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from dataclasses import replace
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.models.context.journal import _journal_transaction
@@ -51,6 +52,34 @@ def _catalog_probe(case, provider):
                 lambda: int(session._connection.execute("SELECT display_name FROM connections").fetchone()[0]),
                 dependency=kind) for kind in ("catalog", "authorization"))
     return read
+
+
+def fixed_join_checks_substituted_readers_and_keeps_outer_boundary(case):
+    owner, request = case.context_request()
+    with (owner.storage_provider.phase_session(readonly=True, expected_history=request.history) as native,
+          native.admitted_read() as (session, _)):
+        phase = session.transactions._storage_phase
+        adapter = import_module(type(session).__module__)._CONTEXT_GRAPH
+        case.assertTrue(adapter.current_context_program(session, request))
+        with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
+            expected = session.context_currentness_facts(request, scope=None)
+            checked.assert_not_called()
+            with patch.object(session.presets, "get", wraps=session.presets.get):
+                case.assertEqual(session.context_currentness_facts(request, scope=None), expected)
+            case.assertEqual(checked.call_count, 2)
+            checked.reset_mock()
+            replacement = Mock(wraps=session.transactions)
+            with patch.object(session.presets, "_transactions", replacement, create=True):
+                case.assertFalse(adapter.current_context_program(session, request))
+                case.assertEqual(session.context_currentness_facts(request, scope=None), expected)
+                if hasattr(session.presets, "_snapshot"):
+                    replacement.coherent_read.assert_called_once_with()
+            case.assertEqual(checked.call_count, 2)
+            case.assertTrue(adapter.current_context_program(session, request))
+        # A native boundary still runs before the original owner releases any
+        # result. Its mutation refusal is not replaced by the nested read check.
+        with patch.object(phase, "_observe", return_value=object()), case.assertRaises(TransactionScopeError):
+            phase.finish()
 
 
 class MeasurementFixture:

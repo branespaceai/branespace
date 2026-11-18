@@ -6,6 +6,9 @@ from functools import lru_cache, partial
 from importlib import import_module
 from threading import get_ident
 
+from branespace.data_layer.agent_custody.turns.private_owner import (
+    read_owned_records as read_owned_records,
+)
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS, FactNamespace
 from branespace.data_layer.transactions.query_parts import cursor_records, statement
 from branespace.data_layer.transactions.schema_current import installed_schema
@@ -27,92 +30,20 @@ class FactRowsExceeded(ValueError):
     """A complete bounded acquisition cannot represent all returned evidence."""
 
 
-def read_owned_records(store, resource_ids, principal, *, dialect):
-    """Exact ownership set in its original caller-owned native observation."""
-    from branespace.data_layer.transactions.phase import StorageObservationPhase
-    from branespace.kernel.domain.governance.identity import (
-        PrincipalScope,
-        ResourceAuthorityError,
-        ResourceOwnership,
-    )
+@dataclass(frozen=True, slots=True)
+class _FixedReadEntry:
+    """One native entry already checked by a private callback-free read owner."""
+    transactions: object
+    components: object
+    witness: object
+    initial: object
 
-    if (type(resource_ids) is not tuple or len(resource_ids) > 100
-            or any(type(value) is not str or not value for value in resource_ids)
-            or len(set(resource_ids)) != len(resource_ids) or type(principal) is not PrincipalScope):
-        raise ResourceAuthorityError("Private ownership set selectors are invalid.")
-    principal.__post_init__()
-    if not resource_ids:
-        return ()
-    connection, transactions = store._connection, store._transactions
-    if transactions._connection is not connection:
-        raise TransactionScopeError("Private ownership set belongs to another native connection.")
-    scope = transactions._scope
-    phase = getattr(transactions, "_storage_phase", None)
-    if phase is not None and type(phase) is not StorageObservationPhase:
-        raise TransactionScopeError("Private ownership set has a foreign observation owner.")
-    if phase is not None:
-        registered = phase.session.ownership
-        if (phase.session.transactions is not transactions or phase.session._connection is not connection
-                or type(registered) is not type(store) or registered._transactions is not transactions
-                or registered._connection is not connection):
-            raise TransactionScopeError("Private ownership set belongs to another participant.")
-    if phase is None and scope is None and dialect == "sqlite" and transactions._phase_guard is None:
-        if transactions._read_token is None or not connection.in_transaction:
-            raise TransactionScopeError("Private ownership set requires an active read owner.")
-        # Generic SQLite reads deliberately have no native transaction identity.
-        # Preserve the original fresh scalar path; never retain or invent a proof.
-        return tuple(store.get_owned(identity, principal) for identity in resource_ids)
-    witness = (phase.checkpoint(scope) if phase is not None else
-               transactions._observation_witness() if scope is None else
-               transactions.phase_checkpoint(scope))
-    if witness is None:
-        raise TransactionScopeError("Private ownership set requires its original native owner.")
-    coordinates = principal.principal_id, principal.private_space_id
-    exclusions = import_module(f"branespace.data_layer.{dialect}.runtime.exclusions")
-    excluded = set(exclusions.excluded_conversation_ids(connection, transactions))
-    selected = tuple(value for value in resource_ids if value not in excluded)
-    found = {}
-    if selected:
-        bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-            lambda name: "%(" + name + ")s"
-        )
-        values = {"owned_" + str(index): value for index, value in enumerate(selected)}
-        wanted = ",".join(bind(name) for name in values)
-        values.update(principal=coordinates[0], space=coordinates[1])
-        table = "[__core__].resource_ownerships" if dialect == "sqlserver" else "resource_ownerships"
-        sql = (f"SELECT * FROM {table} WHERE resource_id IN ({wanted}) "
-               f"AND principal_id={bind('principal')} AND private_space_id={bind('space')}")
-        if dialect in ("sqlite", "postgresql"):
-            cursor = connection.execute(sql, values)
-            try:
-                records = tuple(dict(row) for row in cursor)
-            finally:
-                cursor.close()
-        else:
-            records = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
-                connection, sql, values
-            )
-        for row in records:
-            fact = ResourceOwnership(**row)
-            if (fact.resource_id not in selected or fact.resource_id in found
-                    or (fact.principal_id, fact.private_space_id) != coordinates):
-                raise ResourceAuthorityError("Private ownership set is contradictory.")
-            found[fact.resource_id] = fact
-        if found:
-            store._require_ownership_facts(tuple(found.values()))
-    if (store._connection is not connection or store._transactions is not transactions
-            or transactions._connection is not connection
-            or (principal.principal_id, principal.private_space_id) != coordinates
-            or getattr(transactions, "_storage_phase", None) is not phase):
-        raise TransactionScopeError("Private ownership set replaced its original owner.")
-    if phase is not None:
-        phase.require_unchanged(scope, witness)
-    elif scope is None:
-        if transactions._observation_witness() != witness:
-            raise TransactionScopeError("Private ownership set changed its original observation.")
-    else:
-        transactions.require_phase_unchanged(scope, witness)
-    return tuple(found.get(identity) for identity in resource_ids)
+    def for_phase(self, transactions, components, *, callback):
+        if self.transactions is not transactions or self.components is not components:
+            raise TransactionScopeError("Fixed read entry belongs to another native owner.")
+        # A supplied reuse function remains a callback boundary; only the
+        # adjacent fixed miss path may borrow the entry native check.
+        return self.witness, self.initial if callback is None else None
 
 
 class FactComponents:
@@ -179,6 +110,23 @@ class FactComponents:
         self.clock = clock_components(dialect)
         self._clock_program = (self.clock, self.read.__func__,
             None if statements is None else statements.rows, statement, cursor_records)
+        from branespace.data_layer.transactions.canonical_commands import (
+            capture_command_implementations,
+        )
+
+        root = f"branespace.data_layer.{dialect}."
+        native = tuple(import_module(root + suffix) for suffix in (
+            "extensions.plugins.store" if dialect == "sqlite" else "extensions.plugins",
+            "extensions.plugin_settings.store" if dialect == "sqlite" else "extensions.settings",
+            "substrate.events.profile_preparation_changes" if dialect == "sqlite" else "extensions.preparation_changes",
+        ))
+        shared = tuple(import_module("branespace.data_layer." + suffix) for suffix in (
+            "transactions.query_parts", "transactions.admission", "authorization_journal.resource.permissions",
+        ))
+        self._reader_bindings = tuple(binding for module in (
+            history, identity, heads, grants, *native, *shared, *((statements,) if statements else ()),
+        ) for binding in capture_command_implementations(vars(module)))
+        self._reader_fields = tuple(vars(self).items())
 
     def read(self, connection, sql, parameters):
         if self.statements is not None:
@@ -211,6 +159,21 @@ def installed_fact_components(dialect):
     and migration coordinates share the loaded process's immutable lifetime.
     """
     return FactComponents(dialect)
+
+
+def fixed_fact_program(components):
+    """Recognize the original compiled read program, never a permission result."""
+    from branespace.data_layer.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+
+    return (type(components) is FactComponents
+            and all(vars(FactComponents).get(name) is value for name, value in _FACT_COMPONENT_PROGRAM)
+            and getattr(components.read, "__self__", None) is components
+            and getattr(components.read, "__func__", None) is components._clock_program[1]
+            and all(getattr(components, name, None) is value for name, value in components._reader_fields)
+            and all(globals().get(name) is value for name, value in _FACT_READER_PROGRAM)
+            and command_implementations_current(components._reader_bindings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -991,3 +954,7 @@ def read_retained_settings(store, plugin_id, *, read_head, read):
     # A failed snapshot close must not leave even a private publish candidate.
     scope.remember(key, head, value)
     return value
+
+
+_FACT_READER_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))
+_FACT_COMPONENT_PROGRAM = tuple((name, value) for name, value in vars(FactComponents).items() if callable(value))

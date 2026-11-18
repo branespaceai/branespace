@@ -6,7 +6,7 @@ import sys
 from contextlib import ExitStack, closing
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic, sleep
+from time import sleep
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from tests.support.agents.performance.fixture import model_server
@@ -182,9 +182,7 @@ def _measure_turn(homes, metadata, fixture, server, mcp_calls, mcp_http, stack, 
             # Let already-running owners finish their callbacks, without closing
             # the mounted runtime between the cold and warm prompt. The user-
             # visible final_answer marker precedes this diagnostic quiet point.
-            deadline = monotonic() + 5
-            while timer._active and monotonic() < deadline:
-                sleep(0.005)
+            timer.finish_when_idle()
     except BaseException:
         diagnostic = homes.root / "last-failed-timer.json"
         diagnostic.write_text(json.dumps(timer.snapshot(), indent=2))

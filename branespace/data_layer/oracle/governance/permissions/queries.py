@@ -6,6 +6,7 @@ from branespace.data_layer.oracle.governance.permissions.projection import (
     SCOPED_KEYS,
     coordinate_key,
 )
+from branespace.kernel.domain.governance.permissions import RiskClass
 
 
 def _field(name, alias=""):
@@ -34,6 +35,10 @@ def _event_coordinate_match(fields, *, prefix=""):
 
 
 def _latest_fact_statement(fields, types, before_sequence):
+    # Domain keys retain the validated enum. Bind its exact text value so a
+    # short risk label does not acquire an escaping temporary CLOB locator.
+    if type(fields.get("risk_class")) is RiskClass:
+        fields = fields | {"risk_class": fields["risk_class"].value}
     binds = {f"type{i}": value for i, value in enumerate(types)}
     predicates = [f"event_type IN ({', '.join(':' + name for name in binds)})"]
     predicates.append(_event_coordinate_match(fields))

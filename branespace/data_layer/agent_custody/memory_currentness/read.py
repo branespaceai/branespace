@@ -11,6 +11,7 @@ from branespace.data_layer.transactions.fact_readers import (
     closed_read_boundary,
     closed_read_phase,
     decode_runtime_authority_records,
+    fixed_fact_program,
     installed_fact_components,
     runtime_authority_payload_parts,
 )
@@ -125,11 +126,19 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
     transactions, phase = session.transactions, session.transactions._storage_phase
     if session._expected_history != request.history or transactions._scope is not scope:
         raise TransactionScopeError("Memory facts require their original admitted owner.")
+    components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
+    if type(components) is not FactComponents or components.dialect != dialect:
+        raise TransactionScopeError("Memory facts belong to another native adapter.")
+    fixed = (scope is None and fixed_fact_program(components)
+             and all(globals().get(name) is value for name, value in _READ_PROGRAM))
     if scope is None:
         if type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None:
             raise TransactionScopeError("Memory facts require an admitted read phase.")
         original = phase._initial
-        phase.require_unchanged(None, original)
+        if fixed:
+            phase.require_read_unchanged(None, original)
+        else:
+            phase.require_unchanged(None, original)
         session.require_coherent_read()
         observation = phase.observation
         require_observation(observation, identity=request.history.identity,
@@ -138,13 +147,11 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
         session.require_participants(scope)
         original = transactions.phase_checkpoint(scope)
         observation = None
-    components = getattr(session, "_fact_components", None)
-    if components is None:
-        components = installed_fact_components(dialect)
-    if type(components) is not FactComponents or components.dialect != dialect:
-        raise TransactionScopeError("Memory facts belong to another native adapter.")
     result = _acquire(session, request, components, expected_observation=observation)
     if result.needs_full_read:
+        if fixed:
+            phase.require_unchanged(None, original)
+            fixed = False  # The public change-reader fallback retains native callback brackets.
         # Changed namespaces need actual keys, not another session. All reads
         # retain this owner's original snapshot and its mutation witness.
         changes = tuple(session.preparation_changes.read(cursor=cursor, runtime_only=True, scope=scope)
@@ -163,7 +170,11 @@ def read_memory_participant_facts(session, request, *, dialect, scope=None):
         raise TransactionScopeError("Memory facts lost their original owner.")
     if scope is None:
         session.require_coherent_read()
-        phase.require_unchanged(None, original)
+        if (fixed and fixed_fact_program(components)
+                and all(globals().get(name) is value for name, value in _READ_PROGRAM)):
+            phase.require_read_unchanged(None, original)
+        else:
+            phase.require_unchanged(None, original)
     else:
         transactions.require_phase_unchanged(scope, original)
     return detached(result)
@@ -234,3 +245,6 @@ def _acquire(session, request, components, *, expected_observation=None):
         ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
     )
     return MemoryParticipantFacts(request, authority, activations, metadata, False)
+
+
+_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))

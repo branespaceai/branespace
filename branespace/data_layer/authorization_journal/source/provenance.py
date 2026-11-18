@@ -83,7 +83,7 @@ def read_provenance(store, key, read, *, implementations, dependencies, addition
     if observation is None:
         return acquire()
     result = observation.read_in_session(session, ('oauth_provenance', type(store), key), acquire,
-        dependency='authorization', retain=lambda value: value is not None)
+        dependency='authorization', skip_result=None)
     # Neither caller mutations nor a later factory instance may change the
     # private record retained by the prompt owner.
     return detached(result)

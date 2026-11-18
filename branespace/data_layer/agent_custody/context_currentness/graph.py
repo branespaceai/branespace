@@ -68,7 +68,7 @@ class ContextGraphAdapter:
     The enclosing read or writer owns the native entry and exit checkpoints.
     """
 
-    def __init__(self, dialect, *classes, relation_class=None, profile_class=None):
+    def __init__(self, dialect, *classes, relation_class=None, profile_class=None, model_preset_class=None):
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
         self.source_readers = () if relation_class is None else graph_reader_implementations(
@@ -95,6 +95,10 @@ class ContextGraphAdapter:
         )
         self.profile_functions = tuple(binding for module in profile_modules
             for binding in capture_command_implementations(vars(module)))
+        self.model_readers = (() if model_preset_class is None else
+                              graph_reader_implementations(model_preset_class))
+        self.model_functions = (() if model_preset_class is None else
+            capture_command_implementations(vars(loaded_modules[model_preset_class.__module__])))
 
     def current_profile_program(self, session):
         """Reuse a composed profile row only under its original native reader."""
@@ -104,6 +108,27 @@ class ContextGraphAdapter:
                 and native_readers_match((session.agent_profile_presets,), self.profile_readers, session._connection)
                 and command_implementations_current(self.profile_functions,
                                                      participants=(session.agent_profile_presets,)))
+
+    def current_context_program(self, session, request):
+        """Only the original conversation reader borrows its enclosing read cut."""
+        owners = (session.personal_turns, session.turns, session.local_identity, session.history,
+                  session.ownership, session.branes, session.events, session.function_tool_turns)
+        return (type(request.owner) is ConversationContextSelector
+                and not request.owner.claimed.attachments
+                and request.owner.claimed.command_origin != "remote.channel"
+                and request.history.transition_event_id is None
+                and self.current_profile_program(session) and bool(self.model_readers)
+                and native_readers_match(owners, self.readers, session._connection)
+                and all(getattr(owner, "_transactions", session.transactions) is session.transactions
+                        for owner in owners)
+                and all(getattr(session.personal_turns, name) is participant for name, participant in (
+                    ("_turns", session.turns), ("_identities", session.local_identity),
+                    ("_ownership", session.ownership), ("_history", session.history)))
+                and all(getattr(module, name) is function for module, name, function in self.functions)
+                and native_readers_match((session.presets,), self.model_readers, session._connection)
+                and getattr(session.presets, "_transactions", session.transactions) is session.transactions
+                and command_implementations_current(self.model_functions, participants=(session.presets,))
+                and command_implementations_current(_GRAPH_PROGRAM, participants=(self,)))
 
     def acquire(self, session, request, *, identity):
         scope = session.transactions._scope
@@ -252,3 +277,6 @@ class ContextGraphAdapter:
         ):
             raise AgentSessionTurnValidationError("Turn belongs to another store or history.")
         return session.personal_turns._require_selected(record, (request.owner.claimed.execution_profile,))
+
+
+_GRAPH_PROGRAM = capture_command_implementations(globals())

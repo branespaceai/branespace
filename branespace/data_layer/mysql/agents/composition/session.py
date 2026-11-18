@@ -887,6 +887,7 @@ _CONTEXT_GRAPH = ContextGraphAdapter(
     MySQLFunctionToolTurnStore,
     relation_class=MySQLRelationStore,
     profile_class=MySQLSequentialAgentRunCompositionPresetStore,
+    model_preset_class=MySQLAgentRunCompositionPresetStore,
 )
 
 _PERSONAL_READS = PersonalTurnReadAdapter(

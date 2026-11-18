@@ -339,6 +339,24 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             owner, live, profile, (tool,), phase, phase.scope, ("tool",)
         )
 
+    def test_private_binding_getters_keep_the_enclosing_native_exit(self):
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            borrowed_prompt_observations,
+            borrowed_source_inputs,
+        )
+
+        self.arrange_runtime()
+        with self.assertRaises(TransactionScopeError), self.run_storage.write("fixture_getters") as phase:
+            transfer = self.make_transfer(phase)
+            self.addCleanup(transfer.close)
+            transfer.owner._prompt_observations = object()
+            with patch.object(transfer, "require_native", side_effect=AssertionError("lookup probed")):
+                self.assertIs(borrowed_prompt_observations(transfer.acquired), transfer.owner._prompt_observations)
+                self.assertIsNone(borrowed_source_inputs(transfer.acquired, transfer.tools[0]._catalog))
+            phase.session.events.append(event_type="fixture.lookup_mutation",
+                                        source="fixture", actor_id=None, payload={})
+            transfer.require_native()
+
     def test_equal_proof_reuses_raw_facts_and_expires(self):
         self.arrange_runtime()
         for boundary in (
@@ -678,12 +696,44 @@ class InvocationParentObservationTests(
                         connection.execute("ROLLBACK TO configuration_callback")
                         connection.execute("RELEASE configuration_callback")
 
-                with patch.object(selected_currentness, "_require_typed_authorizations", mutate):
-                    self.outer._read_composition(self.claim.delegation, (), phase=phase)
+                with (patch.object(selected_currentness, "_require_typed_authorizations", mutate),
+                      invocation_parent_rows(self.outer, phase) as rows):
+                    self.outer._rows(phase=phase, row_read=rows)
+                    self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.events.list_events_by_type(
                 event_types=("fixture.configuration_callback",),
             ), ())
+
+    def test_composition_borrows_only_its_exact_parent_entry(self):
+        import sys
+
+        from branespace.app.services.agents.tools.execution import model_claim_inputs
+
+        self.arrange()
+        with self.storage.write("fixture_parent_entry") as phase, invocation_parent_rows(self.outer, phase) as rows:
+            self.outer._rows(phase=phase, row_read=rows)
+            transactions = phase.session.transactions
+            original, callers = transactions.phase_checkpoint, []
+            def checkpoint(scope):
+                callers.append(sys._getframe(1).f_code)
+                return original(scope)
+            code = self.outer._read_composition.__func__.__code__
+            with patch.object(transactions, "phase_checkpoint", checkpoint):
+                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
+                self.assertNotIn(code, callers)
+                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=object())
+                self.assertEqual(callers.count(code), 1)
+            native, exits = transactions.require_phase_unchanged, []
+            def unchanged(*args):
+                exits.append(sys._getframe(1).f_code)
+                return native(*args)
+            with (patch.object(model_claim_inputs, "current_claim_inputs", return_value=SimpleNamespace(rows=rows)),
+                  patch.object(transactions, "require_phase_unchanged", unchanged)):
+                rows.require_native()  # The existing claim path deliberately omits its own probe.
+                self.assertEqual(exits, [])
+                self.outer._read_composition(self.claim.delegation, (), phase=phase, _parent_rows=rows)
+                self.assertIn(code, exits)  # Composition must still close its native callback boundary.
 
     def request(self):
         turn = self.outer._turn

@@ -1,8 +1,6 @@
 """Native projection writes inside an already serialized Oracle transaction."""
 
-from oracledb import DB_TYPE_CLOB
-
-from branespace.data_layer.oracle.database.statements import execute
+from branespace.data_layer.oracle.database.statements import dml_parameters, execute
 
 
 def _column(value):
@@ -10,30 +8,38 @@ def _column(value):
     return '"' + value.upper() + '"'
 
 
-def insert(connection, table, values):
+def _parameters(connection, values, clob_parameters, *, keys=()):
+    # EMPTY_CLOB is a SQL value, not a client-owned temporary locator. Keep
+    # nullable values as NULL and leave unusual key bindings on their old path.
+    empty = frozenset(key for key in clob_parameters if key not in keys
+                      and type(values[key]) is str and values[key] == "")
+    values = dml_parameters(connection, values, tuple(key for key in clob_parameters if key not in empty))
+    parameters = {"field_" + key: value for key, value in values.items() if key not in empty}
+    return values, parameters, empty
+
+
+def _value(key, empty):
+    return "EMPTY_CLOB()" if key in empty else ":field_" + key
+
+
+def insert(connection, table, values, *, clob_parameters=()):
     # Table and column names are closed adapter constants. Values stay bound.
+    values, parameters, empty = _parameters(connection, values, clob_parameters)
     return execute(
         connection,
         f"INSERT INTO {table} ({', '.join(_column(key) for key in values)}) "
-        f"VALUES ({', '.join(':field_' + key for key in values)})",
-        {"field_" + key: value for key, value in values.items()},
+        f"VALUES ({', '.join(_value(key, empty) for key in values)})",
+        parameters,
     )
 
 
 def project(connection, transactions, table, values, *, keys, clob_parameters=()):
     transactions.require_writable(connection)
-    # An empty CLOB is distinct from NULL. A plain empty Python string bound as
-    # VARCHAR2 would erase that distinction even when the destination is CLOB.
-    values = values | {
-        key: connection.createlob(DB_TYPE_CLOB, values[key])
-        for key in clob_parameters
-        if values[key] is not None
-    }
+    values, parameters, empty = _parameters(connection, values, clob_parameters, keys=keys)
     # Bind names also have native reserved words; never reuse a column name as
     # an unprefixed bind (for example :mode).
-    assignments = ", ".join(f"{_column(key)}=:field_{key}" for key in values if key not in keys)
+    assignments = ", ".join(f"{_column(key)}={_value(key, empty)}" for key in values if key not in keys)
     predicate = " AND ".join(f"{_column(key)}=:field_{key}" for key in keys)
-    parameters = {"field_" + key: value for key, value in values.items()}
     # UPDATE then INSERT uses the existing database writer exclusion. Keeping
     # large payloads in DML binds avoids Oracle SELECT/MERGE scalar bind limits.
     with transactions.savepoint():
@@ -41,6 +47,6 @@ def project(connection, transactions, table, values, *, keys, clob_parameters=()
             connection, f"UPDATE {table} SET {assignments} WHERE {predicate}", parameters
         )
         if changed == 0:
-            insert(connection, table, values)
+            insert(connection, table, values, clob_parameters=tuple(empty))
         elif changed != 1:
             raise ValueError("Oracle projection identity is ambiguous.")

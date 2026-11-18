@@ -65,7 +65,11 @@ def read_boundary(session, *, namespace):
 @contextmanager
 def currentness_snapshot(session, components):
     """Keep maintenance exclusion around one callback-free native read program."""
-    from branespace.data_layer.transactions.fact_readers import _current_clock
+    from branespace.data_layer.transactions.fact_readers import (
+        _current_clock,
+        _FixedReadEntry,
+        fixed_fact_program,
+    )
     from branespace.data_layer.transactions.observations import retained_clock_profile
 
     transactions, connection = session.transactions, session._connection
@@ -73,15 +77,25 @@ def currentness_snapshot(session, components):
     try:
         with read_boundary(session, namespace=namespace):
             owner = transactions._structural_profile_owner
+            initial = None
+            fixed = (fixed_fact_program(components)
+                and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
+                and getattr(transactions._native_witness, "__self__", None) is transactions
+                and getattr(transactions._native_witness, "__func__", None) is _NATIVE_WITNESS)
             if getattr(owner, "_lifecycle_profile", False):
-                if transactions._native_witness() is None:
+                initial = transactions._native_witness()
+                if initial is None:
                     raise TransactionScopeError("Fixed Oracle profile lost its native context.")
                 eligible = owner._physical_profile(connection) is True
             else:
                 head, context = _profile_observation(connection)
                 eligible = retained_clock_profile(transactions, components, head, context)
             observation, clock = _current_clock(session, components, eligible=eligible)
-            yield observation, clock, transactions._native_witness
+            witness = transactions._native_witness
+            if (fixed and initial is not None and fixed_fact_program(components)
+                    and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)):
+                witness = _FixedReadEntry(transactions, components, witness, initial)
+            yield observation, clock, witness
     except BaseException:
         transactions._structural_profile_candidate = None
         transactions._retire_observation()
@@ -169,3 +183,7 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
             raise ProfilePreparationChangesUnavailable(
                 "profile_preparation_changes_unavailable"
             ) from None
+
+
+_NATIVE_WITNESS = OracleUnitOfWork._native_witness
+_FIXED_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))

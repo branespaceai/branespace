@@ -282,6 +282,78 @@ def native_storage_counts(sample):
     )
 
 
+# The native contract raises this only before admission, after confirmed
+# rollback; a source-structure regression verifies that rule. Match the complete
+# stable origin chain, not arbitrary busy errors or line numbers that may move.
+_QUEUE_CLAIM_BUSY_ORIGIN = (
+    "branespace.app.server.features.agents.agent_sessions.pending_inputs:_claim_inventory",
+    "branespace.app.services.agents.sessions.inputs.service:content_transaction",
+    "branespace.app.services.agents.sessions.personal.storage:personal_turn_session",
+    "branespace.data_layer.transactions.phase:admitted_transaction",
+    "branespace.data_layer.transactions.phase:_admitted_phase",
+    "branespace.data_layer.transactions.phase:observation_phase",
+    "branespace.data_layer.transactions.phase:native_observation_phase",
+    "branespace.data_layer.transactions.connections:observed",
+    "branespace.data_layer.oracle.transactions.unit_of_work:transaction",
+)
+
+
+def _queued_claim_busy_origin(sites):
+    if type(sites) is not list or len(sites) != len(_QUEUE_CLAIM_BUSY_ORIGIN):
+        return False
+    for site, expected in zip(sites, _QUEUE_CLAIM_BUSY_ORIGIN, strict=True):
+        if type(site) is not str:
+            return False
+        origin, separator, line = site.rpartition(":")
+        if (not separator or origin != expected or not line.isascii()
+                or not line.isdecimal() or int(line) <= 0):
+            return False
+    return True
+
+
+def _timer_failure_disposition(prompt, *, engine):
+    """Classify one proven scheduling refusal without altering the raw timer.
+
+    Completed runner results follow its exact provider/MCP sequence check. A
+    stable source contract is checked separately; unknown origins stay fatal.
+    The exception's SQL, time and failed visit remain in every budget.
+    """
+    failures = prompt["timer"].get("failures", [])
+    if type(failures) is not list:
+        return dict(raw_count=None, handled_unstarted_claim_busy=[], fatal_count=1)
+    scenario = prompt.get("scenario")
+    ordinal = prompt.get("prompt_ordinal")
+    expected_catalog = (
+        "restored" if ordinal == 0 and scenario in {"fixed_tools", "routed_mcp"} else "fresh"
+    )
+    expected_mcp = (["tools/list"] if expected_catalog == "restored" else []) + (
+        ["tools/call"] if scenario == "routed_mcp" else []
+    )
+    expected_models = dict(fixed_basic=1, fixed_tools=1, routed_plain=2, routed_mcp=3).get(scenario)
+    eligible = (
+        engine == "oracle" and len(failures) < 64
+        and prompt.get("state") == "completed" and type(ordinal) is int and ordinal in (0, 1)
+        and prompt.get("entrypoint") == "asgi_queued_submission"
+        and prompt.get("send_preparation") == "shell_http_no_recent_ui_hint"
+        and prompt.get("role_set") == prompt.get("timer_mode") == "full"
+        and prompt.get("catalog_state") == expected_catalog and expected_models is not None
+        and type(prompt.get("model_requests")) is int
+        and prompt["model_requests"] == expected_models
+        and type(prompt.get("mcp_requests")) is int
+        and prompt["mcp_requests"] == len(expected_mcp)
+        and type(prompt.get("mcp_methods")) is list and prompt["mcp_methods"] == expected_mcp
+    )
+    handled = [index for index, failure in enumerate(failures) if (
+        eligible and type(failure) is dict
+        and set(failure) == {"stage", "error_type", "source_sites"}
+        and failure["stage"] == "input_claim"
+        and failure["error_type"] == "TransactionAdmissionBusy"
+        and _queued_claim_busy_origin(failure["source_sites"])
+    )]
+    return dict(raw_count=len(failures), handled_unstarted_claim_busy=handled,
+                fatal_count=len(failures) - len(handled))
+
+
 def require_oracle_first_budget(oracle, sqlite, scenario):
     """Same-build small-home paired gates; times and RPC counts stay distinct.
 
@@ -329,13 +401,15 @@ def require_oracle_first_budget(oracle, sqlite, scenario):
                    or prompt.get("prompt_ordinal") != ordinal
                    or prompt.get("catalog_state") != expected_catalog for prompt in prompts):
                 raise AssertionError(f"{engine} {phase}: incomplete or mismatched fixed prompt recipe.")
-            if any(prompt["timer"].get("failures") for prompt in prompts):
+            dispositions = [_timer_failure_disposition(prompt, engine=engine) for prompt in prompts]
+            if any(disposition["fatal_count"] for disposition in dispositions):
                 failures.append(f"{engine} {phase}: timer recorded a failure")
             if any(prompt.get("measurement_recipe_sha256") not in recipes for prompt in prompts):
                 raise AssertionError("Both cold and warm prompts must use the pinned measurement recipe.")
             counts = [sample_counts(prompt) for prompt in prompts]
             groups[engine] = dict(
                 catalog_state=expected_catalog,
+                timer_failure_dispositions=dispositions,
                 **{metric: median(row[metric] for row in counts) for metric in (
                     "executions", "before_send_executions", "local_send_ms", "local_final_ms")},
             )

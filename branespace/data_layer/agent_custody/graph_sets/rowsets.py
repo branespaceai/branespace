@@ -11,9 +11,25 @@ from importlib import import_module
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 
 
+def oracle_json_parameter(name, value):
+    """Compose JSON from bounded value binds without a temporary LOB handle."""
+    # ASCII JSON preserves Unicode values while making each chunk's byte and
+    # character bounds identical. Concatenate before JSON parsing, so a chunk
+    # boundary inside an escape or surrogate pair cannot change the value.
+    encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    if len(encoded) <= 4000:
+        return ":" + name, {name: encoded}
+    parameters = {f"{name}_{index}": encoded[offset:offset + 4000]
+                  for index, offset in enumerate(range(0, len(encoded), 4000))}
+    binds = tuple(":" + key for key in parameters)
+    return "TO_CLOB(" + binds[0] + ")" + "".join("||" + bind for bind in binds[1:]), parameters
+
+
 def selector_table(name, rows, fields, *, dialect):
     parameter = "rel_set_" + name + "_json"
-    parameters = {parameter: json.dumps(rows, ensure_ascii=False, separators=(",", ":"))}
+    parameters = {} if dialect == "oracle" else {
+        parameter: json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    }
     numeric = {"selector_index", "maximum_rows", "match_count", "position"}
     if dialect == "sqlite":
         materialized = "MATERIALIZED " if name == "expected" else ""
@@ -26,7 +42,10 @@ def selector_table(name, rows, fields, *, dialect):
             for i, field in enumerate(fields)
         ) + f" FROM jsonb_array_elements(%({parameter})s::jsonb))"
     elif dialect in ("oracle", "mysql"):
-        bind = ":" + parameter if dialect == "oracle" else f"%({parameter})s"
+        if dialect == "oracle":
+            bind, parameters = oracle_json_parameter(parameter, rows)
+        else:
+            bind = f"%({parameter})s"
         number, text = ("NUMBER", "VARCHAR2(4000)") if dialect == "oracle" else ("BIGINT", "VARCHAR(4096)")
         columns = ",".join(f"{field} {number if field in numeric else text} PATH '$[{i}]' ERROR ON ERROR"
                            for i, field in enumerate(fields))
