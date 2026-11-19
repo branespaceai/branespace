@@ -876,25 +876,17 @@ class OracleMetadataTests(MetadataContract, unittest.TestCase):
             self.assertEqual(reader.conversations.list_private_sessions(self.first, limit=1), ())
 
     def test_private_read_keeps_one_snapshot_across_concurrent_archive(self):
-        from branespace.data_layer.oracle.agents.conversations import metadata
-
-        original = metadata.rows
         with self.provider.session(readonly=True) as reader:
-            changed = False
+            read_scope = reader.conversations._private_values
 
-            def intervene(connection, statement, parameters=None, **options):
-                nonlocal changed
-                result = original(connection, statement, parameters, **options)
-                if connection is reader._connection and statement.startswith(
-                    metadata.SELECT_SESSION
-                ):
-                    changed = True
-                    self.mutate("archive")
-                return result
+            def archive_after_scope_read(principal):
+                values = read_scope(principal)
+                self.mutate("archive")
+                return values
 
-            with patch.object(metadata, "rows", side_effect=intervene):
+            with patch.object(reader.conversations, "_private_values", side_effect=archive_after_scope_read) as scope:
                 records = reader.conversations.list_private_sessions(self.first, limit=1)
-            self.assertTrue(changed)
+            scope.assert_called_once_with(self.first)
             self.assertEqual(records, (self.record,))
             self.assertEqual(reader.conversations.list_private_sessions(self.first, limit=1), ())
 
