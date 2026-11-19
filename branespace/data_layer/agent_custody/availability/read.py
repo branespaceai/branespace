@@ -10,7 +10,10 @@ from contextlib import closing
 from dataclasses import replace
 from importlib import import_module
 
-from branespace.data_layer.transactions.admission import require_current_confirmation
+from branespace.data_layer.transactions.admission import (
+    require_current_confirmation,
+    require_physical_schema,
+)
 from branespace.data_layer.transactions.observations import fixed_storage_acquisition
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.data_layer.transactions.schema_current import installed_schema
@@ -122,6 +125,7 @@ def _acquire(provider, *, dialect, expressions, parameters, include_clock=False)
             records = native.read(session._connection, sql, bindings)
         values = tuple(row for row in records if row["record_role"] == "worker_availability")
         observed = history.decode_current_admission_records(records, **pins, **decoder_options)
+        require_physical_schema(session._connection, observed)
         require_current_confirmation(observed,
             expected_store_id=pins["expected_identity"].store_id,
             **pins)

@@ -34,6 +34,7 @@ from branespace.data_layer.authorization_journal.source.inputs import (
     InputRoots,
     decode_current_input_records,
 )
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.phase import require_observation
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.substrate.events import Event
@@ -476,6 +477,7 @@ class RefreshPhaseReader:
             expected_history=self._pins[2],
             cursor=runtime_cursor,
         )
+        require_physical_schema(connection, observation)
         require_observation(
             observation, identity=self._pins[0], revision=self._pins[1], history=self._pins[2]
         )

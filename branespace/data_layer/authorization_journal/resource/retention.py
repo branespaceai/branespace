@@ -4,6 +4,7 @@ Resource permission, lease and invocation authority is always reacquired.
 """
 
 from branespace.data_layer.authorization_journal.phase import queries
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.phase import require_observation
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -29,6 +30,7 @@ def admission(reader, storage, runtime_cursor, *, committed_change=False):
         expected_history=pins[2],
         cursor=runtime_cursor,
     )
+    require_physical_schema(storage._connection, observed)
     require_observation(observed, identity=pins[0], revision=pins[1], history=pins[2])
     if committed_change:
         return observed, components.mutation_decode(grouped["committed"])

@@ -11,6 +11,7 @@ from importlib import import_module
 from branespace.data_layer.transactions.admission import (
     read_history_pin,
     require_current_confirmation,
+    require_physical_schema,
 )
 from branespace.data_layer.transactions.fact_readers import MAX_FACT_ROWS, installed_fact_components
 from branespace.data_layer.transactions.observations import fixed_storage_acquisition
@@ -52,6 +53,7 @@ def read_catalog(provider, *, dialect, expected_history=None):
         pins = dict(expected_identity=identity, expected_revision=revision,
             expected_history=history, cursor=None)
         observed = components.storage_decode(records, **pins)
+        require_physical_schema(session._connection, observed)
         store_id = identity.store_id if identity is not None else provider.expected_store_id
         require_current_confirmation(observed, expected_store_id=store_id, **pins)
         sql, values = lifecycle.activation_facts_query()

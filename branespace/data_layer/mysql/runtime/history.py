@@ -8,6 +8,7 @@ from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.admission_rows import decode_current_admission_rows
 from branespace.data_layer.transactions.phase import observed_current_history
 from branespace.data_layer.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
@@ -738,7 +739,7 @@ def _read_current_admission(
         + " FROM storage_keys k\n"
         + "\n".join(joins)
     )
-    return decode_current_admission_records(
+    observation = decode_current_admission_records(
         rows(connection, statement, parameters),
         expected_store_id=expected_store_id,
         expected_identity=expected_identity,
@@ -749,3 +750,5 @@ def _read_current_admission(
         admission_migration_digest=admission_migration_digest,
         schema_manifest=schema_manifest,
     )
+    require_physical_schema(connection, observation)
+    return observation

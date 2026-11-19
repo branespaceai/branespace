@@ -2,6 +2,7 @@
 
 from threading import get_ident
 
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.phase import require_observation
 from branespace.data_layer.transactions.query_parts import admitted_records
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError, NamespaceStamp
@@ -62,6 +63,7 @@ class ManagedNamespaceAcquisition:
         core = tuple(row for row in records if row["record_role"] != "managed_namespace")
         observation = facts.storage_decode(core, expected_identity=history.identity,
             expected_revision=session._expected_revision, expected_history=history, cursor=None)
+        require_physical_schema(session._connection, observation)
         require_observation(observation, identity=history.identity,
             revision=session._expected_revision, history=history)
         if len(namespace) != 1:

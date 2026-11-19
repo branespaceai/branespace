@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from threading import get_ident
 from uuid import UUID, uuid5
 
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
@@ -170,6 +171,15 @@ class CurrentStorageObservation:
     revision: CoreStorageRevision | None
     cursor: ProfilePreparationChangeCursor
     schema_revision: int | None = None
+
+
+def require_physical_schema(connection, observation):
+    """Compare an already validated schema revision with this exact pooled transport."""
+    if isinstance(connection, LeaseConnection):
+        connection._require_live()
+        owner = getattr(connection._lease._owner, "_physical_profile_owner", None)
+        if owner is not None:
+            owner.require_structure_revision(connection, observation.schema_revision)
 
 
 def current_confirmation_inputs(owner, *, cursor):
@@ -420,13 +430,15 @@ def _current_revision(event, expected, identity):
 
 
 def validate_current_admission(
-    facts, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None
+    facts, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None,
+    schema_revision=None,
 ):
     """Check supplied current facts only; neither SQL nor mutable authority is retained."""
     try:
         if (
             type(facts) is not CurrentAdmissionEvidence
             or type(facts.identity) is not CoreStoreIdentity
+            or schema_revision is not None and (type(schema_revision) is not int or not 1 <= schema_revision < 2**63)
         ):
             raise ValueError
         identity = facts.identity
@@ -488,6 +500,7 @@ def validate_current_admission(
             history,
             expected_revision,
             ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head),
+            schema_revision,
         )
     except ValueError, TypeError, KeyError, AttributeError:
         raise CoreStorageUnavailable(

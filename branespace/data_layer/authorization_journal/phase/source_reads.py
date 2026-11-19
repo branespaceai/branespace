@@ -142,6 +142,7 @@ def _read_source_facts(session, reader, *, operation_id, plugin_ids, runtime_cur
         )
         grouped = queries.split_records(records)
         _, facts = reader._decode(
+            session._connection,
             tuple(row for name, values in grouped.items() if name != "ceremony" for row in values),
             roots, plugin_ids, runtime_cursor,
         )

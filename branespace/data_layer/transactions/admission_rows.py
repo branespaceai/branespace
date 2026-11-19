@@ -1,12 +1,12 @@
 """Bounded canonical admission rows and fixed dependency acquisitions."""
 
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import lru_cache
 
 from branespace.data_layer.transactions.admission import (
     CurrentAdmissionEvidence,
     StorageReceiptEvidence,
+    require_physical_schema,
     validate_current_admission,
 )
 from branespace.data_layer.transactions.schema_current import (
@@ -467,6 +467,7 @@ def _acquire_current_preparation_frontier(
     supplied = frontier_inputs(reader, cursor, runtime_only, decode)
     if supplied is not NotImplemented:
         observation, evidence = supplied
+        require_physical_schema(connection, observation)
     elif observation is not None:
         # This exact immutable cut or unchanged protected writer admitted it.
         if observation.cursor == cursor:
@@ -477,6 +478,7 @@ def _acquire_current_preparation_frontier(
         rows = admitted_records(components, history=expected_history, parts=(frontier,),
             read=lambda sql, values: components.read(connection, sql, values), maximum_rows=MAX_FACT_ROWS)
         observation = components.storage_decode(rows, **decode)
+        require_physical_schema(connection, observation)
         evidence = tuple(
             row for row in rows if row["record_role"].startswith("confirmed_preparation_")
         )
@@ -641,13 +643,14 @@ def decode_current_admission_rows(
             event("cursor"),
             bool(one("runtime_changed")["scalar_value"]),
         )
-        return replace(validate_current_admission(
+        return validate_current_admission(
             facts,
             expected_identity=expected_identity,
             expected_revision=expected_revision,
             expected_history=expected_history,
             cursor=cursor,
-        ), schema_revision=schema["revision"])
+            schema_revision=schema["revision"],
+        )
     except ValueError, TypeError, KeyError, AttributeError:
         raise CoreStorageUnavailable("Current storage evidence is unavailable.") from None
 

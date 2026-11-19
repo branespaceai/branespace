@@ -12,6 +12,7 @@ from branespace.data_layer.oracle.runtime.identity import (
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.admission_rows import decode_current_admission_rows
 from branespace.data_layer.transactions.phase import observed_current_history
 from branespace.data_layer.transactions.query_parts import owner_branches
@@ -771,7 +772,7 @@ def _read_current_admission(
         migrations, schema_manifest = installed_schema("oracle")
     else:
         schema_manifest = compiled_manifest(migrations)
-    return decode_current_admission_records(
+    observation = decode_current_admission_records(
         acquire_current_admission_records(
             read=lambda sql, parameters: rows(connection, sql, parameters),
             expected_history=expected_history,
@@ -786,6 +787,8 @@ def _read_current_admission(
         admission_migration_digest=admission_migration_digest,
         schema_manifest=schema_manifest,
     )
+    require_physical_schema(connection, observation)
+    return observation
 
 
 _CURRENT_ADMISSION_READER = read_current_admission

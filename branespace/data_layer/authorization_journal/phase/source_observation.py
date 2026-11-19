@@ -23,6 +23,7 @@ from branespace.data_layer.authorization_journal.source.inputs import (
     InputRecordDecoder,
     InputRoots,
 )
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.phase import require_observation
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -85,7 +86,7 @@ class SourcePhaseReader:
 
     def _read(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None):
         records = self._records(connection, roots, plugin_ids, runtime_cursor, cursor=cursor)
-        return self._decode(records, roots, plugin_ids, runtime_cursor, cursor=cursor)
+        return self._decode(connection, records, roots, plugin_ids, runtime_cursor, cursor=cursor)
 
     def _records(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None, extra_parts=()):
         require_components(self._components)
@@ -103,7 +104,7 @@ class SourcePhaseReader:
             raise AuthorizationCeremonyUnavailable
         return records
 
-    def _decode(self, records, roots, plugin_ids, runtime_cursor, *, cursor=None):
+    def _decode(self, connection, records, roots, plugin_ids, runtime_cursor, *, cursor=None):
         if cursor is not None and cursor != runtime_cursor:
             _require_cursor(records, cursor, runtime_cursor)
         grouped = queries.split_records(
@@ -118,6 +119,7 @@ class SourcePhaseReader:
             expected_history=self._pins[2],
             cursor=runtime_cursor,
         )
+        require_physical_schema(connection, observation)
         require_observation(
             observation, identity=self._pins[0], revision=self._pins[1], history=self._pins[2]
         )

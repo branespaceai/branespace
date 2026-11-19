@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager, nullcontext
 from threading import get_ident
 
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.fact_readers import decode_heads, identity_value
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS
 from branespace.data_layer.transactions.phase import require_observation
@@ -71,6 +72,7 @@ class _CurrentFactsReader:
             groups["storage"], expected_identity=identity, expected_revision=revision,
             expected_history=history, cursor=cursor,
         )
+        require_physical_schema(connection, observation)
         require_observation(observation, identity=identity, revision=revision, history=history)
         if retention is None:
             identity_fact = components.identity_decode(groups["identity"])

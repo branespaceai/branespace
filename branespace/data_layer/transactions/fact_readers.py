@@ -9,6 +9,7 @@ from threading import get_ident
 from branespace.data_layer.agent_custody.turns.private_owner import (
     read_owned_records as read_owned_records,
 )
+from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS, FactNamespace
 from branespace.data_layer.transactions.query_parts import (
     admitted_records,
@@ -616,6 +617,7 @@ def runtime_authority_inputs(session, request, components, parts):
                                     parts=batch, maximum_rows=MAX_FACT_ROWS)
             observation = components.storage_decode(rows, expected_identity=request.history.identity,
                 expected_revision=session._expected_revision, expected_history=request.history, cursor=cursors[0])
+            require_physical_schema(session._connection, observation)
         else:
             sql, values = statement(batch, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
             rows = read(sql, values)

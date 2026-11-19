@@ -4,7 +4,10 @@ from contextlib import contextmanager
 from importlib import import_module
 from threading import get_ident
 
-from branespace.data_layer.transactions.admission import read_history_pin
+from branespace.data_layer.transactions.admission import (
+    read_history_pin,
+    require_physical_schema,
+)
 from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
     closed_read_boundary,
@@ -164,6 +167,7 @@ def _read_admitted_parts(session, history, components, parts):
         admission, expected_identity=history.identity,
         expected_revision=session._expected_revision, expected_history=history, cursor=None,
     )
+    require_physical_schema(session._connection, observation)
     require_observation(observation, identity=history.identity,
         revision=session._expected_revision, history=history)
     return observation, records

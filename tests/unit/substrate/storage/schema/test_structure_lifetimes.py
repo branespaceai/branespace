@@ -131,10 +131,10 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         connection = SimpleNamespace(_require_live=lambda: None,
                                      _lease=SimpleNamespace(connection=native, discard=Mock()))
         owner._physical_revisions = {id(native): (native, 0, 7)}
-        owner._require_structure_revision(connection, 7)
+        owner.require_structure_revision(connection, 7)
         connection._lease.discard.assert_not_called()
         with self.assertRaises(TransactionScopeError):
-            owner._require_structure_revision(connection, 8)
+            owner.require_structure_revision(connection, 8)
         connection._lease.discard.assert_called_once()
         self.assertEqual(owner.changes.structure_generation, 1)
 
@@ -150,7 +150,7 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
                 connection = SimpleNamespace(_require_live=lambda: None,
                                              _lease=SimpleNamespace(connection=native, discard=Mock()))
                 with self.assertRaises(TransactionScopeError):
-                    owner._require_structure_revision(connection, 7)
+                    owner.require_structure_revision(connection, 7)
                 connection._lease.discard.assert_called_once()
 
     @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
@@ -167,6 +167,20 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
             owner._require_structure_revision(native, 8)
         self.assertIsNone(owner._physical_profile(native))
         self.assertEqual(owner.changes.structure_generation, 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
+    def test_oracle_ordinary_schema_check_keeps_clock_eligibility_independent(self):
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+
+        owner = object.__new__(OracleConnectionOwner)
+        owner.changes = LocalStorageChanges()
+        native = object()
+        owner._physical_profiles = {id(native): (native, 0, False, 7)}
+        owner.require_structure_revision(native, 7)
+        self.assertIs(owner._physical_profile(native), False)
+        with self.assertRaises(TransactionScopeError):
+            owner.require_structure_revision(native, 8)
+        self.assertIsNone(owner._physical_profile(native))
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")

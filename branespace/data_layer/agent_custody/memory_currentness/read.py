@@ -3,7 +3,10 @@
 from dataclasses import replace
 from threading import get_ident
 
-from branespace.data_layer.transactions.admission import read_history_pin
+from branespace.data_layer.transactions.admission import (
+    read_history_pin,
+    require_physical_schema,
+)
 from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
     FactComponents,
@@ -198,6 +201,7 @@ def _acquire(session, request, components, *, expected_observation=None):
         admission, expected_identity=history.identity,
         expected_revision=session._expected_revision, expected_history=history, cursor=None,
     )
+    require_physical_schema(session._connection, observation)
     require_observation(observation, identity=history.identity,
         revision=session._expected_revision, history=history)
     if expected_observation is not None and (

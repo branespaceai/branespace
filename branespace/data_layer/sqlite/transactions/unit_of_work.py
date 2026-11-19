@@ -92,7 +92,7 @@ class SQLiteUnitOfWork:
         if type(self._connection) is _SQLiteRuntimeLease:
             owner = getattr(self._connection._lease._owner, "_physical_profile_owner", None)
             if type(owner) is SQLiteConnectionOwner:
-                owner._require_structure_revision(self._connection, revision)
+                owner.require_structure_revision(self._connection, revision)
 
     def _install_phase_guard(self):
         """Restrict a freshly leased, fully configured provider-owned connection.

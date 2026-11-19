@@ -23,6 +23,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
 from branespace.data_layer.transactions.admission import (
     CurrentAdmissionEvidence,
     StorageReceiptEvidence,
+    require_physical_schema,
     validate_current_admission,
 )
 from branespace.data_layer.transactions.phase import observed_current_history
@@ -343,7 +344,7 @@ def _read_current_admission(
         + " FROM storage_keys k\n"
         + "\n".join(joins)
     )
-    return decode_current_admission_records(
+    observation = decode_current_admission_records(
         connection.execute(statement, parameters).fetchall(),
         expected_store_id=expected_store_id,
         expected_identity=expected_identity,
@@ -354,6 +355,8 @@ def _read_current_admission(
         admission_migration_digest=admission_migration_digest,
         schema_manifest=schema_manifest,
     )
+    require_physical_schema(connection, observation)
+    return observation
 
 
 def _current_admission_from_observation(
@@ -423,6 +426,7 @@ def _current_admission_from_observation(
         expected_revision=expected_revision,
         expected_history=expected_history,
         cursor=cursor,
+        schema_revision=observed["schema_current"]["revision"],
     )
 
 

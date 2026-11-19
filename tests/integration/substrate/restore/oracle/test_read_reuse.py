@@ -391,13 +391,16 @@ class OracleReadReuseTests(OracleRestoreFixture):
                         read()
                 with self.assertRaises(TransactionScopeError):
                     retained_execute("SELECT 1 FROM dual")
-            self.assertEqual(opened.call_count, 2, "one root and one independent confirmation")
-            with (
-                self.reader.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
-                self.assertEqual(session.events.get_event(event.id), event)
-            self.assertEqual(opened.call_count, 2, "later phases must reuse both idle transports")
+            self.assertEqual(opened.call_count, 1, "ordinary reads reuse the root")
+            for _ in range(2):
+                with (
+                    self.reader.phase_session(readonly=True) as owner,
+                    owner.admitted_read_with_completion() as (session, _, completion),
+                ):
+                    self.assertEqual(session.events.get_event(event.id), event)
+                    self.assertFalse(completion.unchanged())
+                self.assertTrue(completion.unchanged())
+                self.assertEqual(opened.call_count, 2, "explicit completion reuses its independent transport")
         self.assertEqual(self.connection_owner.state().active, 0)
         self.assertEqual(self.connection_owner.state().idle, 2)
 
@@ -775,67 +778,68 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
 
         return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
 
+    def fresh_provider(self, selected, *, initial_history=False):
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+
+        history = None if initial_history else selected.expected_history
+        owner = OracleConnectionOwner(
+            self.runtime, expected_revision=selected.expected_revision, expected_history=history
+        )
+        self.addCleanup(owner.close)
+        return replace(selected, destination=self.runtime, expected_history=history, connection_owner=owner)
+
     def test_initial_history_uses_owned_preparation_but_enrollment_invalidates_it(self):
         from branespace.data_layer.oracle.database import connection as native
 
-        selected = self.selected()
-        owner = native.OracleConnectionOwner(self.runtime, expected_revision=selected.expected_revision)
-        self.addCleanup(owner.close)
-        provider = replace(selected, destination=self.runtime, expected_history=None, connection_owner=owner)
-        original, catalogs = native.rows, []
-        def observe(connection, statement, *args, **kwargs):
-            if "FROM all_tables" in statement:
-                catalogs.append(statement)
-            return original(connection, statement, *args, **kwargs)
-        with (patch.object(native, "rows", observe), patch.object(native, "_prepare_connection",
-                side_effect=AssertionError("Selected initial history used unowned preparation"))):
+        provider = self.fresh_provider(self.selected(), initial_history=True)
+        owner = provider.connection_owner
+        with (
+            patch.object(owner, "_audit_transport", wraps=owner._audit_transport) as audit,
+            patch.object(native, "_prepare_connection",
+                         side_effect=AssertionError("Selected initial history used unowned preparation")),
+        ):
+            identities = []
             for _ in range(3):
                 with provider.session(readonly=True) as session:
-                    self.assertEqual(session.admitted_history.anchor_id, None)
-                self.assertIsNotNone(owner._prepared_tables)
-            self.assertEqual(len(catalogs), 1)
+                    identities.append(session_identity(session._connection))
+                    self.assertIsNone(session.admitted_history.anchor_id)
+            self.assertEqual(len(set(identities)), 1)
+            audit.assert_called_once()
         self.enroll()
         with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
             self.fail("Initial-history cache admitted newly enrolled storage")
-        self.assertIsNone(owner._prepared_tables)
+        self.assertEqual(owner.state().owned, 0)
 
     def test_owned_preparation_reuses_only_validated_tables_and_preserves_read_result(self):
-        from dataclasses import replace
-
         from branespace.data_layer.oracle.database import connection as native
         from branespace.data_layer.oracle.database.statements import row
 
-        provider = self.selected()
-        owner = provider.connection_owner
-        def read():
-            with provider.session(readonly=True) as session, session.transactions.fixed_read_snapshot():
-                selected = row(session._connection,
+        selected = self.selected()
+        def read(provider):
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                schema = row(session._connection,
                     "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name FROM dual")
-                self.assertEqual(selected["name"], self.runtime.namespace)
-                head = session.events.head_sequence()
+                self.assertEqual(schema["name"], self.runtime.namespace)
+                result = session.events.head_sequence()
             self.assertTrue(session._fact_cleanup_receipt.confirmed)
-            return head
-        with patch.object(owner, "_prepare_owned", return_value=None):
-            expected = read()
-        owner._prepared_tables = None
-        original = native.rows
-        catalogs = []
-        def observe(connection, statement, *args, **kwargs):
-            if "FROM all_tables" in statement:
-                catalogs.append(statement)
-            return original(connection, statement, *args, **kwargs)
-        with patch.object(native, "rows", observe):
+            return result
+
+        expected = read(replace(selected, connection_owner=None))
+        provider = self.fresh_provider(selected)
+        owner = provider.connection_owner
+        with patch.object(owner, "_audit_transport", wraps=owner._audit_transport) as audit:
             for _ in range(3):
-                self.assertEqual(read(), expected)
-                self.assertIsNotNone(owner._prepared_tables)
+                self.assertEqual(read(provider), expected)
+                self.assertEqual(owner.state().idle, 1)
                 self.assertEqual(owner._preparation, {})
-        self.assertEqual(len(catalogs), 1)
-        # A caller that was never selected keeps complete ordinary preparation.
+            audit.assert_called_once()
+
         fresh_owner = native.OracleConnectionOwner(self.runtime)
         self.addCleanup(fresh_owner.close)
-        unselected_provider = replace(provider, connection_owner=fresh_owner, expected_history=None)
-        with unselected_provider.session(readonly=True) as unselected:
-            self.assertEqual(unselected.events.head_sequence(), expected)
+        unselected = replace(selected, connection_owner=fresh_owner, expected_history=None)
+        with patch.object(native, "_prepare_connection", wraps=native._prepare_connection) as prepare:
+            self.assertEqual(read(unselected), expected)
+            prepare.assert_called_once()
 
     def test_changed_and_malformed_heads_are_revalidated_before_entry(self):
         from branespace.data_layer.oracle.database import connection as native
@@ -844,9 +848,8 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
 
         provider = self.selected()
         owner = provider.connection_owner
-        with provider.session(readonly=True):
-            pass
-        previous = owner._prepared_tables
+        with provider.session(readonly=True) as session:
+            previous = session_identity(session._connection)
         with provider.session() as session, session.transaction():
             unrelated = session.events.append(
                 event_type="test.schema_head_marker", actor_id=None, source="test", payload={}
@@ -861,9 +864,13 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
                             {"value": value})
                     operator.commit()
             change("complete", 1)
-            with provider.session(readonly=True):
-                pass
-            self.assertNotEqual(owner._prepared_tables, previous)
+            with self.assertRaises(TransactionScopeError), provider.session(readonly=True):
+                self.fail("A changed schema revision reached a consumer on the old transport")
+            self.assertEqual(owner.state().owned, 0)
+            with patch.object(owner, "_audit_transport", wraps=owner._audit_transport) as audit:
+                with provider.session(readonly=True) as session:
+                    self.assertNotEqual(session_identity(session._connection), previous)
+                audit.assert_called_once()
             for field, value in (("migration_digest", "f" * 64), ("source_event_id", unrelated.id),
                                  ("terminal_version", "absent"), ("migration_count", 1), ("complete", 0)):
                 with self.subTest(field=field):
@@ -871,12 +878,12 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
                     try:
                         with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
                             self.fail("Malformed canonical schema head reached its consumer")
-                        self.assertIsNone(owner._prepared_tables)
+                        self.assertEqual(owner.state().owned, 0)
                     finally:
                         change(field, original[field])
-                    with provider.session(readonly=True):
-                        pass
-                    self.assertIsNotNone(owner._prepared_tables)
+                    with provider.session(readonly=True) as session:
+                        self.assertEqual(session.admitted_history, provider.expected_history)
+                    self.assertEqual(owner.state().idle, 1)
 
     def test_writer_commit_retains_original_exclusion_and_exact_join_lifetime(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -939,23 +946,24 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
         from branespace.data_layer.oracle.database import locks
         from branespace.data_layer.oracle.database.statements import execute
 
-        provider = self.selected()
+        selected = self.selected()
+        selected.close()
+        provider = self.fresh_provider(selected)
         owner = provider.connection_owner
-        owner._prepared_tables = None
         with native.open_connection(self.operator) as operator:
             with locks.session_lock(operator, self.runtime.namespace, "initialization"):
                 execute(operator, "ALTER TABLE notification_projection_state RENAME TO rd_missing_notification_state")
             try:
                 with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
                     self.fail("Missing table reached a consumer")
-                self.assertIsNone(owner._prepared_tables)
+                self.assertEqual(owner.state().owned, 0)
             finally:
                 with locks.session_lock(operator, self.runtime.namespace, "initialization"):
                     execute(operator,
                         "ALTER TABLE rd_missing_notification_state RENAME TO notification_projection_state")
         with provider.session(readonly=True):
             pass
-        self.assertIsNotNone(owner._prepared_tables)
+        self.assertEqual(owner.state().idle, 1)
         release = native._release_preparation
         def unconfirmed(connection, keys):
             release(connection, keys)
@@ -965,7 +973,7 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
             self.assertRaises(TransactionScopeError), provider.session(readonly=True),
         ):
             pass
-        self.assertIsNone(owner._prepared_tables)
+        self.assertFalse(owner._physical_profiles)
         self.assertEqual(owner._preparation, {})
         self.assertEqual(owner.state().cleanup_failures, 1)
         self.assertEqual(owner.state().owned, 0)
@@ -976,9 +984,10 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
         from branespace.data_layer.oracle.transactions.fixed_reads import read_boundary
 
         namespace = self.runtime.namespace
+        selected = self.selected()
         for purpose in ("initialization", "managed:barrier"):
             with self.subTest(purpose=purpose):
-                provider = self.selected()
+                provider = self.fresh_provider(selected)
                 owner = provider.connection_owner
                 with self.assertRaises(TransactionScopeError), provider.session(readonly=True) as session:
                     key = locks._lock_id(namespace, purpose)
@@ -991,7 +1000,7 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
                         read = read_boundary(session, namespace=namespace)
                     with self.assertRaises(error), read:
                         self.fail("Lost maintenance custody was reacquired")
-                self.assertIsNone(owner._prepared_tables)
+                self.assertFalse(owner._physical_profiles)
                 self.assertEqual(owner._preparation, {})
                 self.assertEqual(owner.state().cleanup_failures, 1)
                 self._expect_latched_close(owner)

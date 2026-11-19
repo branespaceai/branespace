@@ -436,12 +436,13 @@ class OracleConnectionOwner:
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes
         self._structural_profile = None
-        self._prepared_tables = None
         self._preparation = {}
         self._physical_profiles = {}
         self._lifecycle_profile = (expected_revision is not None and not destination.proxy_user
                                    and destination.user != destination.namespace)
         self._owner._structural_profile_owner = self
+        if self._lifecycle_profile:
+            self._owner._physical_profile_owner = self
 
     def require_selection(self, destination, revision, history):
         if (
@@ -512,7 +513,11 @@ class OracleConnectionOwner:
             return None
         return profile[2]
 
-    def _require_structure_revision(self, connection, revision):
+    def require_structure_revision(self, connection, revision):
+        # Ordinary admission also serves audited transports without change tracking.
+        self._require_structure_revision(connection, revision, require_clock=False)
+
+    def _require_structure_revision(self, connection, revision, *, require_clock=True):
         """A supported foreign maintenance commit retires this audited transport."""
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -521,7 +526,8 @@ class OracleConnectionOwner:
         native = connection._lease.connection if type(connection) is LeaseConnection else connection
         profile = self._physical_profiles.get(id(native))
         if (profile is None or profile[0] is not native
-                or profile[1] != self.changes.structure_generation or not profile[2] or profile[3] != revision):
+                or profile[1] != self.changes.structure_generation or (require_clock and not profile[2])
+                or type(revision) is not int or profile[3] != revision):
             if type(connection) is LeaseConnection:
                 connection._lease.discard()
             self.changes.invalidate_structure()
@@ -529,7 +535,6 @@ class OracleConnectionOwner:
 
     @contextmanager
     def lease(self, *, readonly, confirmation=False, nonblocking=False):
-        candidate = state = None
         try:
             with self._owner.lease(
                 self._profile, readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
@@ -537,10 +542,8 @@ class OracleConnectionOwner:
                 state = self._prepare_owned(lease)
                 if state is None:
                     _prepare_connection(lease.connection, self.destination, required_tables=_SUBSTRATE_TABLES)
-                completed = False
                 try:
                     yield lease
-                    completed = True
                 finally:
                     if state is not None:
                         state["active"] = False
@@ -551,23 +554,17 @@ class OracleConnectionOwner:
                                 _release_preparation(state["native"], state["keys"])
                             if state["joined"]:
                                 raise ConversationStorageError("Oracle preparation join escaped its owner.")
-                            if completed and not closed and lease._reusable and not lease.discarded:
-                                candidate = state["cache_key"]
                         except BaseException:
                             # Preserve any acknowledged writer result. The existing
                             # provider cleanup receipt withholds successful release.
                             self._structural_profile = None
                             lease.cleanup_failed()
-            # Native return has completed. Failed return or explicit disposal cannot
-            # publish table-presence evidence for a later checkout.
-            if state is not None:
-                self._prepared_tables = candidate if not self.state().cleanup_failures else None
         except oracledb.Error as error:
-            self._prepared_tables = self._structural_profile = None
+            self._structural_profile = None
             _log_driver_code(error)
             raise ConversationStorageError("Oracle storage is unavailable.") from None
         except BaseException:
-            self._prepared_tables = self._structural_profile = None
+            self._structural_profile = None
             raise
 
     def finish(self, lease, transactions):
@@ -631,7 +628,6 @@ class OracleConnectionOwner:
         return self._owner.state()
 
     def close(self):
-        self._prepared_tables = None
         self._structural_profile = None
         self._owner.close()
 
@@ -656,11 +652,10 @@ class OracleConnectionOwner:
             _acquire_preparation(connection, destination, keys)
             held = keys
             state = dict(lease=lease, native=connection, thread=get_ident(), keys=keys,
-                         active=True, joined=set(), cache_key=(self._revision, self._history))
+                         active=True, joined=set())
             self._preparation[lease] = state
             return state
         except BaseException:
-            self._prepared_tables = None
             try:
                 _release_preparation(connection, held)
             except BaseException:

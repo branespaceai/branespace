@@ -159,7 +159,7 @@ class SQLiteConnectionOwner:
             self._physical_revisions.pop(id(connection), None)
             connection.close()
 
-    def _require_structure_revision(self, connection, revision):
+    def require_structure_revision(self, connection, revision):
         if self._pins[1] is None:
             return
         connection._require_live()
