@@ -423,7 +423,6 @@ class OracleRecordArchiveTests(OracleNativeRecordFieldFixture):
         second = self.publish(empty)
         disposable_profile(self)
         history = self.enroll()
-        self.storage.close()
         self.storage = self.provider(history)
         namespace = self.bound_namespace(history)
         departed = namespace.drain()

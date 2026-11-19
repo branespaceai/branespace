@@ -275,6 +275,7 @@ class PostgreSQLInvocationReadbackTests(InvocationReadbackContract, unittest.Tes
     parameter = "%s"
 
     def arrange_retained_runtime(self):
+        PostgreSQLBindingObservationTests.setUp(self)
         PostgreSQLBindingObservationTests.selected_arrange(self)
 
 
@@ -919,7 +920,23 @@ class InvocationParentObservationTests(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLBindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.TestCase):
-    setUp = journal_fixture.PostgreSQLJournalTests.setUp
+    def setUp(self):
+        import tempfile
+
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        if getattr(PostgreSQLRestoreFixture, "__unittest_skip__", False):
+            self.skipTest(PostgreSQLRestoreFixture.__unittest_skip_why__)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.binding_native = PostgreSQLRestoreFixture()
+        self.addCleanup(self.binding_native.doCleanups)
+        self.binding_native.setUp()
+        self.destination = self.binding_native.runtime
+        self.store_id = self.binding_native.identity.store_id
+        self.provider = self.reopen()
+
     reopen = journal_fixture.PostgreSQLJournalTests.reopen
 
     make_transfer = BindingObservationTests.make_transfer

@@ -367,7 +367,9 @@ class ContextFactsContract(SelectedWorkerFixture):
         store_class = getattr(module, prefix + "HistoryStore")
         # Enrollment has its own persistence owner; a conversation writer
         # requires its prior admission to stay current through commit.
-        with provider.session() as session, session.transactions.transaction() as scope:
+        fixture = getattr(self, "native_facts", getattr(self, "profile_native", None))
+        writer = provider if fixture is None else fixture.provider(operator=True)
+        with writer.session() as session, session.transactions.transaction() as scope:
             history = store_class(session._connection, session.transactions).enroll_anchor(
                 CoreAnchorEnrollment(request.history.identity, str(uuid4()), "a" * 64), scope=scope,
             )

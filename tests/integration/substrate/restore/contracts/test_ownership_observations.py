@@ -119,7 +119,10 @@ class OwnershipObservationContract:
 
     def test_owned_set_shares_visit_check_but_custom_validator_keeps_native_brackets(self):
         turn = self.create()
-        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        with (self.storage.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
             phase = session.transactions._storage_phase
             with patch.object(phase, "checkpoint", wraps=phase.checkpoint) as checked:
                 expected = session.ownership.get_owned_many((turn.conversation_id,), self.principal)
