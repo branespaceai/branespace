@@ -111,6 +111,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 app_home=profile.home,
                 plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
             )
+            self.addCleanup(sessions.close)
             created = sessions.create_session(
                 command_origin="local.cli",
                 authority_scope=f"app_home:{profile.home}",

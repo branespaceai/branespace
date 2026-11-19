@@ -82,6 +82,7 @@ class FunctionToolTurnContextTests(unittest.TestCase):
             app_home=self.f.prepared.profile.home,
             plugin_source_roots=self.f.prepared.profile.source_roots,
         )
+        self.addCleanup(self.sessions.close)
 
     def test_current_function_profile_can_attest_bounded_empty_history(self):
         captured = self.f.owner.states(self.f.owner.grants.inspect())

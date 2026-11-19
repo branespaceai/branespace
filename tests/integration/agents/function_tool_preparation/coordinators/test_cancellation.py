@@ -36,9 +36,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.home = self.f.f.prepared.profile.home
 
     def cancel(self):
-        return AgentSessionService(
+        service = AgentSessionService(
             app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        ).cancel_turn(
+        )
+        self.addCleanup(service.close)
+        return service.cancel_turn(
             session_id=self.turn.conversation_id,
             turn_id=self.turn.turn_id,
             command_origin="local.cli",

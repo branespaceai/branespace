@@ -69,6 +69,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         service = AgentSessionService(
             app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
         )
+        self.addCleanup(service.close)
         service._require_source_contract()
         gates = ComputerExecutionProcessGates()
         self.addCleanup(gates.finish_shutdown, timeout_seconds=1)
@@ -148,6 +149,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         service = AgentSessionService(
             app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
         )
+        self.addCleanup(service.close)
         service._require_source_contract()
         invoke = native_tool_callback.bound_invocations.invoke_bound_web_search
         effects = []

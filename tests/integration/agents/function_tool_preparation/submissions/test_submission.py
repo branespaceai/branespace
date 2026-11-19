@@ -945,6 +945,7 @@ class FunctionToolPublicRunTests(unittest.TestCase):
             app_home=run.f.prepared.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(service.close)
         self.assertEqual(
             service._turn_view(terminal).output_text_blocks,
             (run_fixture.worker_fixture.FINAL["assistant_text"],),

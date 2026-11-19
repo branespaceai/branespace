@@ -175,6 +175,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         service = AgentSessionService(
             app_home=self.h.home, plugin_source_roots=self.f.prepared.profile.source_roots
         )
+        self.addCleanup(service.close)
         self.assertEqual(
             service._turn_view(terminal).output_text_blocks,
             (worker_fixture.FINAL["assistant_text"],),
@@ -478,6 +479,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             app_home=self.f.prepared.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(service.close)
         return service.complete_sequential_turn(
             claimed=turn,
             generation_id=turn.claimed_generation_id,
@@ -494,6 +496,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             app_home=self.f.prepared.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(service.close)
         self.assertEqual(
             service._turn_view(completed).output_text_blocks,
             (worker_fixture.FINAL["assistant_text"],),
@@ -515,6 +518,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             app_home=self.f.prepared.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(service.close)
         service.cancel_turn(
             session_id=turn.conversation_id,
             turn_id=turn.turn_id,

@@ -319,6 +319,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             app_home=fixture.f.prepared.profile.home,
             plugin_source_roots=fixture.f.prepared.profile.source_roots,
         )
+        self.addCleanup(service.close)
         reopened = service.get_turn(session_id=terminal.conversation_id, turn_id=terminal.turn_id)
         self.assertIsNone(reopened.output_artifacts_error)
         self.assertEqual(len(reopened.output_artifacts), 1)
