@@ -196,6 +196,10 @@ def replace_settings(test, activation):
 
 
 class ProfileFixture:
+    def content_store_type(self, provider=None):
+        with (self.provider if provider is None else provider).session(readonly=True) as session:
+            return type(session.structured_content)
+
     def mount(self):
         self.generation = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=(self.root,), storage_provider=self.provider

@@ -12,6 +12,9 @@ from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceConflict,
     CustomRemoteSourceOutcomeUnknown,
 )
+from branespace.data_layer.sqlite.governance.connections.remote_sources import (
+    SQLiteRemoteSourceStore,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_EVENTS
 from tests.integration.extensions.mcp_gateway.clients import test_custom_sources as fixture
@@ -114,7 +117,7 @@ class RemoteSourceCommandTests(unittest.TestCase):
             with (
                 patch.object(
                     self.commands,
-                    "_completed",
+                    "_receipt",
                     side_effect=AssertionError("untrusted command read"),
                 ),
                 self.assertRaises(CustomRemoteSourceCommandError),
@@ -132,10 +135,8 @@ class RemoteSourceCommandTests(unittest.TestCase):
         def lost(*args):
             result = read(*args)
             calls.append(result)
-            if len(calls) == 2:
-                self.assertIsNotNone(result)
-                raise RuntimeError("fixture_private_acknowledgement")
-            return result
+            self.assertIsNotNone(result)
+            raise RuntimeError("fixture_private_acknowledgement")
 
         before = last_event_sequence(self.f.home)
         with (
@@ -144,6 +145,7 @@ class RemoteSourceCommandTests(unittest.TestCase):
         ):
             self.commands.create(**self.body)
         self.assertEqual(last_event_sequence(self.f.home), before + 1)
+        self.assertEqual(len(calls), 1)
         result = self.commands.create(**self.body)
         self.assertTrue(result.duplicate)
         self.assertEqual(result.source, calls[-1])
@@ -174,18 +176,24 @@ class RemoteSourceCommandTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.f.home), before + 1)
 
     def test_unconfirmed_transaction_boundary_keeps_the_key_unknown_without_recreating_source(self):
-        append = SQLiteEventStore.append
+        create = SQLiteRemoteSourceStore.create
 
-        def lost(store, **values):
-            result = append(store, **values)
-            if values["event_type"] == REMOTE_SOURCE_EVENTS[0]:
-                store._connection.commit()
-                raise RuntimeError("fixture_private_early_commit")
-            return result
+        def lose_after_append(store, **command):
+            append = store._events.append
+
+            def lost(**values):
+                result = append(**values)
+                if values["event_type"] == REMOTE_SOURCE_EVENTS[0]:
+                    store._transactions._execute_owned_transaction("COMMIT")
+                    raise RuntimeError("fixture_private_early_commit")
+                return result
+
+            with patch.object(store._events, "append", lost):
+                return create(store, **command)
 
         before = last_event_sequence(self.f.home)
         with (
-            patch.object(SQLiteEventStore, "append", lost),
+            patch.object(SQLiteRemoteSourceStore, "create", lose_after_append),
             self.assertRaises(CustomRemoteSourceOutcomeUnknown),
         ):
             self.commands.create(**self.body)

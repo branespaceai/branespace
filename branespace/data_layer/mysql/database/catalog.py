@@ -210,6 +210,7 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
                         "correlation_input_id",
                         "correlation_attempt_id",
                         "correlation_generation_id",
+                        "correlation_request_key_digest",
                         "permission_coordinate",
                         "scoped_permission_coordinate",
                         "ownership_resource_candidate",

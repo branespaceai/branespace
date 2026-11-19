@@ -249,9 +249,9 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
             with acquire(owner, *args, **values) as context:
                 yield context
 
+        content_store = self.content_store_type()
         with (patch.object(ConnectionOwner, "lease", intervene),
-              patch.object(intake, "prepare_text_blocks_content",
-                           wraps=intake.prepare_text_blocks_content) as content,
+              patch.object(content_store, "publish", side_effect=AssertionError("private content")) as content,
               self.assertRaises(AgentSessionError)):
             self.submit()
         self.assertEqual(arrived, [True])
@@ -265,9 +265,9 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
     def test_archived_conversation_before_acquisition_refuses(self):
         self.before_acquisition_refusal(change_back=False, archive=True)
         committed = self.events()
+        content_store = self.content_store_type()
         with (patch.object(intake, "prepare_submission_owner", return_value=None),
-              patch.object(intake, "prepare_text_blocks_content",
-                           wraps=intake.prepare_text_blocks_content) as content,
+              patch.object(content_store, "publish", side_effect=AssertionError("private content")) as content,
               self.assertRaises(AgentSessionConflict)):
             self.submit()
         content.assert_not_called()

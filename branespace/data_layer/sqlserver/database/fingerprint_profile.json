@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "sqlserver_major": 17,
-  "migration_digest": "6f8f3ced8a78841826db1cd5c4a2fe6fefbbe0de7e8c1372355056be903b271a",
-  "catalog_digest": "95b4d2d6c64039d787b81e9c482e7d7404a342b7a8c776f5e67a798bc646c8ee",
+  "migration_digest": "818da821ce10873e679dba668c978d9c4a2e24a1072e94b2db90fe0d23aaba98",
+  "catalog_digest": "1011d60c5069795f47f50f064b6c533258051a72654d525772bcaea9c3a5753c",
   "tables": [
     "agent_job_invocations",
     "agent_relation_targets",

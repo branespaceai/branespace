@@ -15,6 +15,7 @@ from tests.integration.agents.pending_inputs.test_scheduled_tasks import (
     Calendar,
     SelectedSchedulingContract,
 )
+from tests.integration.substrate.restore.contracts.intake_recovery import remove_intake_projection
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
@@ -140,6 +141,12 @@ class NativeScheduleHistoryContract:
             )
             with self.assertRaises(PendingInputConflict):
                 session.intake.require_scheduled_submission_available(old, scope=scope)
+        with self.storage.session() as session, session.transaction():
+            remove_intake_projection(
+                session, table="scheduled_occurrences", key="occurrence_id", identity=old.occurrence_id
+            )
+        with self.assertRaises(ScheduleConflict), self.storage.session() as session, session.transaction() as scope:
+            session.intake.require_direct_submission_available(old.session_id, "fresh-after-recovery", scope=scope)
 
 
 class PostgreSQLScheduleHistoryTests(NativeScheduleHistoryContract, PostgreSQLRestoreFixture):

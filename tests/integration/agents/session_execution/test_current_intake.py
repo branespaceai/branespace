@@ -149,16 +149,13 @@ class SQLiteCurrentIntakeTests(unittest.TestCase):
         conversation = self.conversation()
         with self.provider.session() as session, session.transaction() as scope:
             route = seed_route(session, scope, conversation, terminal=False)
-            from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
-
-            session._connection.set_authorizer(runtime_authorizer)
+            # The selected writer installed its production runtime and transaction authorizer.
             for sql in (
                 "DELETE FROM conversation_intake_heads",
                 "UPDATE conversation_intake_heads SET candidate=0",
             ):
                 with self.assertRaises(sqlite3.DatabaseError):
                     session._connection.execute(sql)
-            session._connection.set_authorizer(None)
         with closing(sqlite3.connect(self.path)) as operator, operator:
             operator.execute(
                 "DELETE FROM conversation_intake_heads WHERE record_id=?", (route.attempt_id,)

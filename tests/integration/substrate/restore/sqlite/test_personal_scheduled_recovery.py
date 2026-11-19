@@ -11,6 +11,7 @@ from branespace.app.services.agents.sessions.personal.storage import PersonalExe
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from tests.integration.agents.pending_inputs import test_scheduled_tasks as scheduled
+from tests.integration.substrate.restore.contracts.intake_recovery import remove_intake_projection
 from tests.integration.substrate.restore.sqlite import test_personal_restore as restore
 
 
@@ -30,7 +31,7 @@ class PersonalScheduledRecoveryTests(unittest.TestCase):
     def restore(self):
         self.capture()
         self.apply(self.prepare())
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.service = ScheduledTasks(
             self.home,
             scheduled.Calendar(),
@@ -95,6 +96,12 @@ class PersonalScheduledRecoveryTests(unittest.TestCase):
             )
             with self.assertRaises(PendingInputConflict):
                 session.intake.require_scheduled_submission_available(claim, scope=scope)
+        with self.provider.session() as session, session.transaction():
+            remove_intake_projection(
+                session, table="scheduled_occurrences", key="occurrence_id", identity=claim.occurrence_id
+            )
+        with self.assertRaises(ScheduleConflict), self.provider.session() as session, session.transaction() as scope:
+            session.intake.require_direct_submission_available(claim.session_id, "fresh-after-restore", scope=scope)
 
     def test_historical_claims_do_not_consume_the_current_inventory_limit(self):
         for _ in range(3):

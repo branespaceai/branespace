@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from heapq import nsmallest
@@ -332,10 +332,12 @@ class CustomRemoteSourceCommands:
                 profile_namespace="agent_tools.remote_sources",
             )
             digest = command_idempotency_request_digest(scope=command_scope, payload=payload)
-            previous = self._completed(command_scope, key, digest)
-            if previous is not None:
-                return CustomRemoteSourceMutation(previous, True)
             if payload.get("authentication_class") == "oauth_bearer":
+                # A completed OAuth command can be inspected even after the
+                # authorizing runtime is withdrawn.
+                previous = self._completed(command_scope, key, digest)
+                if previous is not None:
+                    return CustomRemoteSourceMutation(previous, True)
                 if type(self._mounted) is not MountedPluginRuntime:
                     raise CustomRemoteSourceOAuthUnavailable(
                         "remote_source_oauth_runtime_unavailable"
@@ -350,25 +352,43 @@ class CustomRemoteSourceCommands:
 
     def _completed(self, command_scope, key, digest):
         with self._provider.session(readonly=True) as storage, storage.read_snapshot():
-            entry = storage.idempotency.get(scope=command_scope, idempotency_key=key)
-            if entry is None:
-                return None
-            if entry.request_digest != digest:
-                raise CustomRemoteSourceConflict("remote_source_idempotency_conflict")
-            if entry.state is not CommandIdempotencyRecordState.COMPLETED:
-                raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
-            source = storage.remote_sources.get(entry.invocation_id)
-            if source is None:
-                raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
-            return source
+            return self._receipt(storage, command_scope, key, digest)
+
+    @staticmethod
+    def _receipt(storage, command_scope, key, digest):
+        entry = storage.idempotency.get(scope=command_scope, idempotency_key=key)
+        if entry is None:
+            return None
+        if entry.request_digest != digest:
+            raise CustomRemoteSourceConflict("remote_source_idempotency_conflict")
+        if entry.state is not CommandIdempotencyRecordState.COMPLETED:
+            raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
+        source = storage.remote_sources.get(entry.invocation_id)
+        if source is None:
+            raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
+        return source
 
     def _mutate(self, action, payload, command_scope, key, digest, *, oauth=False):
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         identity = payload["source_brane_id"] or str(uuid.uuid4())
         duplicate = False
-        with _source_writer(self._provider) as (storage, scope):
+        with ExitStack() as owner:
+            try:
+                storage, scope = owner.enter_context(_source_writer(self._provider))
+            except Exception:
+                # No command body ran. A read-only installation can still
+                # report a previously completed command.
+                if not oauth:
+                    previous = self._completed(command_scope, key, digest)
+                    if previous is not None:
+                        return CustomRemoteSourceMutation(previous, True)
+                raise
             store, commands = storage.remote_sources, storage.idempotency
+            if not oauth:
+                previous = self._receipt(storage, command_scope, key, digest)
+                if previous is not None:
+                    return CustomRemoteSourceMutation(previous, True)
             # This prerequisite is checked before reserving the command or
             # writing a source. Its refusal is not an uncertain effect.
             try:

@@ -349,6 +349,7 @@ def _correlation(field: str) -> str:
         "input_id",
         "attempt_id",
         "generation_id",
+        "request_key_digest",
     ):
         return f"correlation_{field}=UNHEX(SHA2(%({field})s,256)) AND " + exact
     return exact

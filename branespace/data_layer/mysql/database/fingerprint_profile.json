@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "mysql_series": "8.4",
-  "migration_digest": "62d1bcef77d02cf3752667293f8a2e2b219304d9432c26522ed0847be6732100",
-  "catalog_digest": "0f783c6c07aee882ee922132301810734daf2c23b6dfc91b1e33b0c4d7c53397",
+  "migration_digest": "cdc0294dc5f0db1d1df730e91f0b41deac6817a8c59e924f28ce5e03bd4f52a3",
+  "catalog_digest": "f0dc571512b8f51260730d10368c1790ae8d41e4e3762c66cf2b6b5583150f51",
   "tables": [
     "agent_job_invocations",
     "agent_relation_targets",

@@ -425,7 +425,8 @@ class IntakeContract(fixture.ProfileFixture):
         with tempfile.TemporaryDirectory() as directory:
             foreign_home = ensure_home(Path(directory)).resolve()
             initialize_selected_core(foreign_home)
-            foreign_provider = select_core_storage(foreign_home).conversation_storage()
+            foreign_storage = self.enterContext(select_core_storage(foreign_home))
+            foreign_provider = foreign_storage.conversation_storage()
             foreign = AgentSessionService(
                 app_home=self.home,
                 plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
@@ -435,8 +436,8 @@ class IntakeContract(fixture.ProfileFixture):
                 before_foreign = session.events.list_events()
             before = self.events()
             with patch.object(
-                intake_owner,
-                "prepare_text_blocks_content",
+                self.content_store_type(foreign_provider),
+                "publish",
                 side_effect=AssertionError("private content"),
             ) as write:
                 with self.assertRaises(AgentSessionUnavailable):
@@ -456,8 +457,8 @@ class IntakeContract(fixture.ProfileFixture):
             )
         before = self.events()
         with patch.object(
-            intake_owner,
-            "prepare_text_blocks_content",
+            self.content_store_type(),
+            "publish",
             side_effect=AssertionError("private content"),
         ) as write:
             with self.assertRaises(AgentSessionError):
@@ -484,7 +485,7 @@ class IntakeContract(fixture.ProfileFixture):
     def test_invalid_attachment_inputs_are_rejected_before_content_write(self):
         self.arrange_intake()
         before = self.events()
-        with patch.object(intake_owner, "prepare_text_blocks_content") as store:
+        with patch.object(self.content_store_type(), "publish") as store:
             for attachments, confirmed in ((None, False), ((), 0), ((), True), ((object(),), True)):
                 with (
                     self.subTest(attachments=attachments, confirmed=confirmed),
@@ -518,7 +519,7 @@ class IntakeContract(fixture.ProfileFixture):
 
         with (
             patch.object(intake_owner, "personal_turn_session", change_profile),
-            patch.object(intake_owner, "prepare_text_blocks_content") as store,
+            patch.object(self.content_store_type(), "publish") as store,
             self.assertRaises(AgentSessionConflict),
         ):
             submit_function_tool_cli_turn(**self.intake)
@@ -642,10 +643,8 @@ class IntakeContract(fixture.ProfileFixture):
 
     def test_web_presenter_loss_inside_writer_rolls_back_acceptance(self):
         self.arrange_intake()
-        store, claim = (
-            intake_owner.prepare_text_blocks_content,
-            submission.claim_turn_in_current_transaction,
-        )
+        content_store = self.content_store_type()
+        store, claim = content_store.publish, submission.claim_turn_in_current_transaction
         for stage in ("content", "claim"):
             with self.subTest(stage=stage):
                 roles, registry = self.web_roles()
@@ -668,7 +667,7 @@ class IntakeContract(fixture.ProfileFixture):
 
                 before = self.events()
                 with (
-                    patch.object(intake_owner, "prepare_text_blocks_content", lose_after_content),
+                    patch.object(content_store, "publish", lose_after_content),
                     patch.object(submission, "claim_turn_in_current_transaction", lose_after_claim),
                     self.assertRaises(AgentSessionError),
                 ):

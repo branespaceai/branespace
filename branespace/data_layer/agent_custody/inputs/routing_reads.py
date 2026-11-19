@@ -64,12 +64,16 @@ class RoutingReadAdapter:
         cte, params = selector_table("requests", tuple(enumerate(unique)),
                                     ("selector_index", "digest"), dialect=self.dialect)
         params["kind"] = ROUTING_ATTEMPT_EVENT
+        # Drive the canonical branch from the bounded request list. SQLite
+        # otherwise walks every routing event before checking that list.
+        event_join = "CROSS JOIN" if self.dialect == "sqlite" else "JOIN"
+        digest = "+q.digest" if self.dialect == "sqlite" else "q.digest"
         query = (
             f"WITH {cte}, candidates AS (SELECT q.selector_index, p.attempt_id "
             f"FROM rel_set_requests q JOIN {native.table('conversation_routing_attempts')} p "
             f"ON p.request_key_digest=q.digest UNION SELECT q.selector_index, {native.identity('attempt_id')} "
-            f"AS attempt_id FROM rel_set_requests q JOIN {native.table('events')} e "
-            f"ON e.event_type={native.bind('kind')} AND ({native.match('request_key_digest', value='q.digest')})) "
+            f"AS attempt_id FROM rel_set_requests q {event_join} {native.table('events')} e "
+            f"ON e.event_type={native.bind('kind')} AND ({native.match('request_key_digest', value=digest)})) "
             "SELECT selector_index, attempt_id FROM candidates"
         )
         rows = _read(store._connection, query, params, dialect=self.dialect, bound=2 * len(unique))

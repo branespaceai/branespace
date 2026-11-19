@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "postgres_major": 17,
-  "migration_digest": "17074fa92ee49efe5ccd3112c3403777e50419f7dab11886236c689a9cf97fca",
-  "catalog_digest": "125d7eb72a0f7d11ad0f6814f3b715753a0e0580bd1319f3f192da5ec2d84f5f",
+  "migration_digest": "37e558154a82335b261681c4bec0e345806040dba62248a9f40cf81b06d1a3ce",
+  "catalog_digest": "d01cbf7ac8e8e200dce3077a4a63349b9de7c59c78f1d2ddc2bfe592a2861a7e",
   "tables": [
     "agent_job_invocations",
     "agent_relation_targets",
@@ -213,8 +213,8 @@
   "personal": {
     "schema_version": 1,
     "postgres_major": 17,
-    "migration_digest": "17074fa92ee49efe5ccd3112c3403777e50419f7dab11886236c689a9cf97fca",
-    "catalog_digest": "869e35ed97f4bef4f4455d631dd8b811eddd5ab3d18247774eabc19525ee9b56",
+    "migration_digest": "37e558154a82335b261681c4bec0e345806040dba62248a9f40cf81b06d1a3ce",
+    "catalog_digest": "8ee70f1b228d2ffee19b95f94de76cb2fbc128aa62d2ad2ecbcbf8f1ccb6e25f",
     "tables": [
       "agent_job_invocations",
       "agent_relation_targets",

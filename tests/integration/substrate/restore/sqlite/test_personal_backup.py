@@ -24,7 +24,7 @@ class SQLitePersonalBackupTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "home"
         initialize_selected_core(self.home)
-        self.selected = select_core_storage(self.home)
+        self.selected = self.enterContext(select_core_storage(self.home))
         self.message = create_text_message(
             home=self.home,
             storage_provider=self.selected.conversation_storage(),

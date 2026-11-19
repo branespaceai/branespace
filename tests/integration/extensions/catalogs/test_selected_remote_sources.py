@@ -177,16 +177,38 @@ class SelectedRemoteSourceContract:
     def test_public_lifecycle_reopen_and_duplicate_keep_one_canonical_source(self):
         self.prepare()
         before = self.events()
-        first = self.commands.create(**self.body)
+        provider, visits = self.reopen(), []
+
+        class ObservedProvider:
+            readonly_only = False
+
+            @contextmanager
+            def session(self, *, readonly=False):
+                visits.append(readonly)
+                if self.readonly_only and not readonly:
+                    raise RuntimeError("fixture writer unavailable before entry")
+                with provider.session(readonly=readonly) as session:
+                    yield session
+
+        observed = ObservedProvider()
+        commands = self.command_service(storage_provider=observed)
+        first = commands.create(**self.body)
+        self.assertEqual(visits, [False, True])
         self.assertFalse(first.duplicate)
         self.assertEqual(self.read(first.source), first.source)
         second = self.commands.update(**(self.body | self.transition(first.source))).source
         disabled = self.commands.disable(**self.transition(second)).source
         deleted = self.commands.delete(**self.transition(disabled)).source
         self.assertEqual((deleted.revision, deleted.state), (4, "deleted"))
-        repeated = self.command_service().create(**self.body)
+        visits.clear()
+        repeated = commands.create(**self.body)
+        self.assertEqual(visits, [False])
         self.assertTrue(repeated.duplicate)
         self.assertEqual(repeated.source, deleted)
+        visits.clear()
+        observed.readonly_only = True
+        self.assertEqual(commands.create(**self.body), repeated)
+        self.assertEqual(visits, [False, True])
         events = self.events()[len(before) :]
         self.assertEqual(tuple(e.event_type for e in events), REMOTE_SOURCE_EVENTS)
         self.assertNotIn("private-endpoint", repr(tuple(e.payload for e in events)))

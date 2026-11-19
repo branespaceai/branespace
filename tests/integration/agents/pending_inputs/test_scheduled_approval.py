@@ -492,7 +492,8 @@ class _NormalScheduledWorkflow:
             )
             roots = (*roots, router_root)
         now = [datetime(2026, 10, 11, 9, tzinfo=UTC)]
-        identity = select_core_storage(self.home).binding.identity
+        with select_core_storage(self.home) as storage:
+            identity = storage.binding.identity
         expected_state = "failed" if revoked else "completed"
         expected_calls = 0 if revoked else 2 if routed else 1
         with _scheduled_model() as (model, model_url):
@@ -516,7 +517,12 @@ class _NormalScheduledWorkflow:
                     "expected_model_provider_plugin_id": preset["model_provider_plugin_id"],
                     "model_id": preset["model_id"],
                     "execution_profile": AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+                    "preset_id": preset["preset_id"],
+                    "expected_preset_revision": preset["revision"],
                 }
+                review = self.request(client, "GET", "/api/v1/agent-runs/model-authority", params=authority)
+                compaction = next(g for g in review["required_grants"] if g["kind"] == "context_compaction")
+                authority["expected_compaction_scope_digest"] = compaction["authority_scope_digest"]
                 grant = self.request(
                     client, "PUT", "/api/v1/agent-runs/model-authority", json=authority
                 )
@@ -556,9 +562,11 @@ class _NormalScheduledWorkflow:
                 self.request(client, "POST", "/api/v1/scheduled-tasks", json=command, status=409)
                 self.assertEqual(model.inference_calls, 0)
                 if revoked:
-                    self.request(
-                        client, "DELETE", "/api/v1/agent-runs/model-authority", json=authority
+                    revoked_grant = self.request(
+                        client, "DELETE", "/api/v1/agent-runs/model-authority",
+                        json=authority | {"grant_kind": "conversation_history"},
                     )
+                    self.assertFalse(revoked_grant["conjunction_active"])
                 if update_pause:
                     hold = scheduler.pause_for_update()
                     self.wait_for_update_pause(scheduler, hold)
@@ -610,7 +618,8 @@ class _NormalScheduledWorkflow:
                     self.assertEqual(task["state"], "paused")
 
             with self.client(roots, now) as (client, scheduler):
-                self.assertEqual(select_core_storage(self.home).binding.identity, identity)
+                with select_core_storage(self.home) as storage:
+                    self.assertEqual(storage.binding.identity, identity)
                 snapshot = self.request(client, "GET", "/api/v1/scheduled-tasks")
                 self.assertEqual(snapshot["tasks"][0]["occurrences"], [occurrence])
                 if revoked:

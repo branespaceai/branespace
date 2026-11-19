@@ -58,6 +58,7 @@ _SOURCES = (
     "agents/0042_input_inventory_changes",
     "agents/0043_recovery_owner_lookup",
     "context/0044_generation_evidence_lookup",
+    "agents/0045_routing_request_lookup",
 )
 
 

@@ -27,10 +27,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.ports.agents.personal_pending_inputs import (
-    PersonalQueueControl,
-    PersonalQueueSnapshotFacts,
-)
+from branespace.kernel.ports.agents.personal_pending_inputs import PersonalQueueControl
 
 STEER_PROFILES = frozenset(
     {
@@ -378,25 +375,6 @@ class PendingInputs:
             return records, changes, control
         return records, changes, None
 
-    def _reconcile(self, store, session):
-        # Existing writer callers already acquired this session in their current
-        # transaction. Preserve their focused reads rather than load the display
-        # snapshot, including its active/latest-turn validation, a second time.
-        records = store.list(session.conversation_id)
-        targets = dict.fromkeys(
-            item.turn_id if item.mode == "queue" else item.target_turn_id for item in records
-        )
-        turns = tuple((target, store.get_turn(target)) for target in targets if target is not None)
-        facts = PersonalQueueSnapshotFacts(
-            session=session,
-            inputs=records,
-            control=PersonalQueueControl(**store.control(session.conversation_id)),
-            route_since_control=store.routing_since_control(session.conversation_id),
-            turns=turns,
-        )
-        changed, _ = self._apply_reconciliation(store, facts)
-        return store.list(session.conversation_id) if changed else records
-
     def _reconcile_facts(self, store, facts):
         _, changes, pause = self._reconciliation(facts)
         if not changes and pause is None:
@@ -409,16 +387,6 @@ class PendingInputs:
         # inside this writer; each returned replacement is its canonical receipt.
         return replace(facts, inputs=tuple(item for item in inputs if item.state in ACTIVE_INPUT_STATES),
                        control=control)
-
-    def _apply_reconciliation(self, store, facts):
-        _, changes, pause = self._reconciliation(facts)
-        for item, change in changes:
-            store.advance(item, **change)
-        if pause is not None:
-            store.set_control(
-                facts.session.conversation_id, expected_revision=pause["revision"], paused=True
-            )
-        return bool(changes), pause is not None
 
     def routing_receipts(self, store, items, *, content):
         pending = tuple(item for item in items if item.state == "dispatching")

@@ -40,7 +40,7 @@ EXECUTION_LOOKUPS = {
     for field in ("job_id", "run_id", "move_id", "invocation_id", "operation_id",
                   "parent_operation_id", "capability_name", "agent_run_invocation_id",
                   "child_model_invocation_id", "turn_id", "conversation_id", "source_id", "failure_id",
-                  "session_id", "input_id", "attempt_id", "generation_id")
+                  "session_id", "input_id", "attempt_id", "generation_id", "request_key_digest")
 }
 
 

@@ -66,6 +66,7 @@ class _Native:
             "job_id", "run_id", "move_id", "invocation_id", "operation_id",
             "parent_operation_id", "agent_run_invocation_id", "child_model_invocation_id", "turn_id",
             "conversation_id", "brane_id", "relation_id", "source_id", "generation_id",
+            "input_id", "attempt_id", "request_key_digest",
         }:
             events = import_module(f"branespace.data_layer.{self.dialect}.substrate.events")
             predicate = events._correlation(field).replace(self.bind(field), self.bind("tg_identity"))

@@ -729,7 +729,9 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         self.assertFalse(self.f.harness.computer_calls.exists())
 
     def test_web_presenter_loss_before_acceptance_or_after_claim_rolls_back_the_turn(self):
-        original_store = selected_submission.prepare_text_blocks_content
+        with self.sessions._execution.provider.session(readonly=True) as session:
+            content_store = type(session.structured_content)
+        original_store = content_store.publish
         original_claim = SQLiteAgentSessionTurnStore.mark_running
         for stage in ("input", "claim"):
             with self.subTest(stage=stage):
@@ -749,7 +751,7 @@ class FunctionToolSubmissionTests(unittest.TestCase):
 
                 before = self.f.harness.events.list_events()
                 with (
-                    patch.object(selected_submission, "prepare_text_blocks_content", store),
+                    patch.object(content_store, "publish", store),
                     patch.object(SQLiteAgentSessionTurnStore, "mark_running", claim),
                     self.assertRaises(AgentSessionError),
                 ):

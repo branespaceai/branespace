@@ -67,6 +67,7 @@ _SOURCES = (
     "agents/0051_input_inventory_changes",
     "agents/0052_recovery_owner_lookup",
     "context/0053_generation_evidence_lookup",
+    "agents/0054_routing_request_lookup",
 )
 
 # INSTEAD OF validation guards retain their existing savepoint behavior. An

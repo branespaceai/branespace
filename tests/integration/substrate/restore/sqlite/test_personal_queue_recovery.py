@@ -39,7 +39,7 @@ class PersonalQueueRecoveryTests(unittest.TestCase):
         self.queue = self.reopen()
 
     def reopen(self):
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         return PendingInputs(self.home, execution=PersonalExecutionStorage(self.storage))
 
     def enqueue(self, text="Synthetic queued request"):

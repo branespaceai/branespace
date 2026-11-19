@@ -1,6 +1,6 @@
 {
-  "catalog_digest": "101357714e8b9b3d1d1a44472ac6879a70fb4894ff75be17a032a10e9e1f762f",
-  "migration_digest": "824465f8f446ec2c499007670e2471a7864eb45166a73caf54a1a5ee66678414",
+  "catalog_digest": "9c6b5cd9de579ed3f56248080e787412c3d6d9e29a60823edea3aa9c8a63890c",
+  "migration_digest": "477267c3d74122f150a15c10f65ace509a9814eb9c1a73b52a0a3ab17548b2a8",
   "oracle_major": 23,
   "schema_version": 1,
   "tables": [

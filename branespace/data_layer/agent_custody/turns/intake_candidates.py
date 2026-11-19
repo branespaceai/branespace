@@ -6,6 +6,7 @@ history is inspected by explicit owner queries, not by every new submission.
 
 from functools import lru_cache
 
+from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 
 _FAMILIES = (
@@ -41,7 +42,7 @@ def _parameter(dialect, name):
 
 
 @lru_cache(maxsize=30)
-def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *, check_historical_routes):
+def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *, restored):
     """Compile only fixed dialect/family shapes. All conversation and claim data bind at use."""
     conversation, boundary, claim = (_parameter(dialect, name) for name in ("conversation", "boundary", "claim"))
     projection_scope = (
@@ -84,17 +85,31 @@ def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *,
         WHERE p.{key}={claim}""",
     )
 
-    if check_historical_routes:
-        # Personal recovery retires old reservations from competition. An old
-        # unresolved canonical head with no matching projection is corruption.
-        # Seek by this conversation and candidate status; completed routes and
-        # other conversations never participate in this check.
+    if restored:
+        # Intact prior reservations no longer compete. Return only evidence of
+        # an inconsistent projection, a change across restoration, or an
+        # orphaned managed origin, to the ordinary validating owner.
+        invalid = [
+            f"NOT EXISTS (SELECT 1 FROM {table} p WHERE p.{key}=h.record_id"
+            " AND p.latest_event_id=h.latest_event_id)",
+            "EXISTS (SELECT 1 FROM events t WHERE t.event_type='kernel.storage.history_transitioned.v1'"
+            " AND t.sequence>h.first_sequence AND t.sequence<=h.event_sequence)",
+        ]
+        if kind == "pending":
+            capture_id = _Native(dialect).match(
+                "input_id", value="+h.record_id" if dialect == "sqlite" else "h.record_id"
+            )
+            invalid.append(
+                "(NOT EXISTS (SELECT 1 FROM managed_pending_input_origins m WHERE m.input_id=h.record_id)"
+                " AND EXISTS (SELECT 1 FROM events e WHERE e.event_type='kernel.conversation_inputs.origin.captured'"
+                f" AND {capture_id}))"
+            )
         for column, index in (("session_id", session_index), ("origin_session_id", origin_index)):
             branches += (f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
                 FROM conversation_intake_heads h{index}
-                WHERE h.kind='routing' AND h.candidate=1 AND h.{column}={conversation}
+                WHERE h.kind='{kind}' AND h.candidate=1 AND h.{column}={conversation}
                     AND h.first_sequence<{boundary}
-                    AND NOT EXISTS (SELECT 1 FROM {table} p WHERE p.{key}=h.record_id)""",)
+                    AND ({" OR ".join(invalid)})""",)
 
     def limited(sql, maximum=bound + 1):
         if dialect == "sqlserver":
@@ -136,7 +151,7 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None):
             "claim": claims.get(kind),
         }
         query = _candidate_query(dialect, kind, table, key, session_key, terminal, bound,
-                                 check_historical_routes=bool(current) and kind == "routing")
+                                 restored=bool(current))
         candidates = read(query, parameters)
         if len(candidates) > bound:
             raise PendingInputConflict("Current intake candidates exceed their bound.")

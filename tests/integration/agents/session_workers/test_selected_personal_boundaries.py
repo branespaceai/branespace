@@ -17,14 +17,13 @@ from branespace.app.services.agents.sessions import (
     AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agents.sessions.lifecycle import submission as legacy_submission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_CANCELLATION_PROFILE_NAMESPACE,
     AGENT_SESSION_TURN_CANCEL_COMMAND,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
     AGENT_SESSION_TURN_SUBMIT_COMMAND,
 )
-from branespace.app.services.agents.sessions.personal import storage, submission
+from branespace.app.services.agents.sessions.personal import storage
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_DELETED_EVENT_TYPE,
@@ -155,18 +154,9 @@ class SelectedPersonalBoundaryContract:
             ({"key": "scheduled-synthetic"}, AgentSessionUnavailable),
             ({"_routing_attempt_id": str(uuid4())}, AgentSessionBusy),
         )
-        with (
-            patch.object(
-                submission,
-                "prepare_text_blocks_content",
-                side_effect=AssertionError("object write"),
-            ),
-            patch.object(
-                legacy_submission,
-                "prepare_text_blocks_content",
-                side_effect=AssertionError("legacy object write"),
-            ),
-        ):
+        with self.provider.session(readonly=True) as session:
+            content_store = type(session.structured_content)
+        with patch.object(content_store, "publish", side_effect=AssertionError("private content")):
             for case, error in cases:
                 with self.subTest(case=tuple(case)), self.assertRaises(error):
                     self.submit(service, session_id, **case)
