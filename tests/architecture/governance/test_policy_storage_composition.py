@@ -627,7 +627,7 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
                 self.assertIn(clause, self.storage)
         relevance = " ".join(self.records["161"].split())
         self.assertIn("no database handle, DDL callback or credential", relevance)
-        self.assertIn("Query-time validation is read-only", relevance)
+        self.assertIn("Query validation stays read-only", relevance)
         register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
         self.assertIn("owner-approved 2026-10-17 amendment to ADR-175", register)
         for number in ("161", "175"):
