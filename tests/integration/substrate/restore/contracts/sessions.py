@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.integration.substrate.restore.contracts.intake_recovery import RecoveredIntakeContract
+from tests.integration.substrate.restore.intake_recovery import RecoveredIntakeContract
 
 
 class HistorySessionContract(RecoveredIntakeContract):
