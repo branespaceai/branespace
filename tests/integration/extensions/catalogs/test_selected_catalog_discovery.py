@@ -1,6 +1,7 @@
 """Actual staged catalog gateway, selected journal and one-use network custody."""
 
 import os
+import socket
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -41,6 +42,30 @@ class SelectedCatalogDiscoveryContract:
     new_authority = grants.SelectedCatalogGrantContract.new_authority
     command = grants.SelectedCatalogGrantContract.command
     proof = grants.SelectedCatalogGrantContract.proof
+
+    @contextmanager
+    def no_catalog_network(self):
+        # Losing a receipt reader can retire its transport. Permit an independent
+        # connection to the exact local fixture while still prohibiting MCP DNS
+        # and direct transport, including a replay whose error was swallowed.
+        native = socket.getaddrinfo
+        unexpected = []
+
+        def resolve(host, port, *args, **kwargs):
+            if (host, port) == getattr(self, "database_endpoint", None):
+                return native(host, port, *args, **kwargs)
+            unexpected.append((host, port))
+            raise AssertionError("Catalog operation performed outbound resolution")
+
+        with (
+            patch.object(socket, "getaddrinfo", resolve),
+            patch.object(
+                self.http, "_open_connection", side_effect=AssertionError("Catalog operation opened MCP transport")
+            ) as connect,
+        ):
+            yield
+        self.assertEqual(unexpected, [])
+        connect.assert_not_called()
 
     def prepare(self, *, static=False):
         grants.SelectedCatalogGrantContract.prepare(self, static=static)
@@ -89,7 +114,7 @@ class SelectedCatalogDiscoveryContract:
         self.assertEqual(self.discovery.observation(operation_id=result.operation_id), result)
         fresh = RemoteCatalogDiscovery(authority=self.authority)
         self.addCleanup(fresh.close)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("duplicate rediscovered")):
+        with self.no_catalog_network():
             repeated = fresh.discover_command(**self.body)
             latest = fresh.inspect_latest(**self.query)
         self.assertTrue(repeated.duplicate)
@@ -184,7 +209,7 @@ class SelectedCatalogDiscoveryContract:
         self.assertEqual(self.consent().payload["state"], "invalidated")
         self.assertEqual(self.discovery._read(result.operation_id).state, "rejected")
         before = self.events()
-        with patch("socket.getaddrinfo", side_effect=AssertionError("reflection retried")):
+        with self.no_catalog_network():
             repeated = self.discovery.discover_command(**self.body)
         self.assertTrue(repeated.duplicate)
         self.assertEqual(self.events(), before)
@@ -244,9 +269,7 @@ class SelectedCatalogDiscoveryContract:
         self.assertIsNone(result.response)
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
             self.discovery.observation(operation_id=result.operation_id)
-        with patch(
-            "socket.getaddrinfo", side_effect=AssertionError("unacknowledged result retried")
-        ):
+        with self.no_catalog_network():
             duplicate = self.discovery.discover_command(**self.body)
         self.assertEqual(duplicate.status, "observed")
         self.assertTrue(duplicate.duplicate)
@@ -273,7 +296,7 @@ class SelectedCatalogDiscoveryContract:
         ):
             self.discovery.discover_command(**self.body)
         self.assertEqual(len(seen), 1)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("receipt replayed")):
+        with self.no_catalog_network():
             duplicate = self.discovery.discover_command(**self.body)
         self.assertEqual(lost, [duplicate.operation_id])
         self.assertEqual(duplicate.status, "observed")
@@ -312,9 +335,7 @@ class SelectedCatalogDiscoveryContract:
         snapshot = item.requirement.saved_selection.payload["remote_client_options_snapshot_id"]
         fresh = RemoteCatalogDiscovery(authority=self.authority)
         self.addCleanup(fresh.close)
-        with patch(
-            "socket.getaddrinfo", side_effect=AssertionError("saved readiness rediscovered")
-        ):
+        with self.no_catalog_network():
             saved = fresh._saved_binding_observation_at(revision, snapshot)
             self.assertEqual(saved.journal, item.journal)
             self.assertEqual(saved.readiness_revision, revision)
@@ -369,7 +390,7 @@ class SelectedCatalogDiscoveryContract:
         self.assertEqual(len(seen), 1)
         operation = response.json()
         self.assertEqual(operation["status"], "observed")
-        with patch("socket.getaddrinfo", side_effect=AssertionError("HTTP replayed discovery")):
+        with self.no_catalog_network():
             duplicate = client.post(base + "/catalog-operations", json=body)
             latest = client.get(base + "/catalog-operations", params=query)
         self.assertEqual(duplicate.status_code, 200, duplicate.text)
@@ -390,6 +411,7 @@ class OracleCatalogDiscoveryTests(SelectedCatalogDiscoveryContract, OracleRestor
         from tests.integration.relevance.storage.fixture import select_initialized_native_provider
 
         _NativeClientSelectionReads.setUp(self)
+        self.database_endpoint = self.fixture.runtime.host, self.fixture.runtime.port
         self.provider = select_initialized_native_provider(
             self, self.provider, engine="oracle", identity=self.fixture.identity)
 

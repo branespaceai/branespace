@@ -33,9 +33,17 @@ def _counts_query(dialect):
     member_fields = ("role", "target_type", "target_id")
     exact = [_equal(f"p{index}.{field}", f"s.p{index}_{field}", dialect)
              for index in (1, 2) for field in member_fields]
+    size_query = f"SELECT COUNT(*) FROM {members} all_p WHERE all_p.relation_id=r.id"
+    size_join = ""
+    size_predicate = f"({size_query})=2"
+    if dialect == "sqlserver":
+        # SQL Server disallows a subquery inside the aggregated CASE. Keep the
+        # same indexed per-relation count as a column of the input row instead.
+        size_join = f" CROSS APPLY ({size_query}) member_size(n)"
+        size_predicate = "member_size.n=2"
     exact.extend((_normal_text("r.id", dialect), _normal_text("r.source_event_id", dialect),
                   _normal_text("r.created_at", dialect), "r.weight=1", "r.schema_version=1",
-                  f"(SELECT COUNT(*) FROM {members} all_p WHERE all_p.relation_id=r.id)=2"))
+                  size_predicate))
     if dialect == "sqlite":
         exact.extend(("typeof(r.schema_version)='integer'", "typeof(r.weight) IN ('real','integer')"))
     hint = "/*+ LEADING(s a r) USE_NL(a r p1 p2) */ " if dialect == "oracle" else ""
@@ -47,7 +55,8 @@ def _counts_query(dialect):
         + _equal("a.target_id", "s.target_id", dialect) + " " + join + " " + relations
         + " r ON r.id=a.relation_id AND " + _equal("r.relation_type", "s.relation_type", dialect)
         + f" LEFT JOIN {members} p1 ON p1.relation_id=r.id AND p1.position=1"
-        + f" LEFT JOIN {members} p2 ON p2.relation_id=r.id AND p2.position=2 GROUP BY s.selector_index)"
+        + f" LEFT JOIN {members} p2 ON p2.relation_id=r.id AND p2.position=2"
+        + size_join + " GROUP BY s.selector_index)"
         " SELECT (SELECT COUNT(*) FROM rel_set_history_branes s " + join + " " + branes + " b ON "
         + _equal("b.id", "s.identity_id", dialect) + " WHERE " + _equal("b.brane_type", "s.brane_kind", dialect)
         + " AND " + _normal_text("b.source_event_id", dialect) + " AND " + _normal_text("b.created_at", dialect)
