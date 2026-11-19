@@ -448,13 +448,21 @@ class IntakeContract(fixture.ProfileFixture):
                 self.assertEqual(session.events.list_events(), before_foreign)
 
     def test_missing_private_ownership_blocks_acceptance_before_object_write(self):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+        from tests.support.agents.inputs.recovery import remove_intake_projection
+
         self.arrange_intake()
+        session_id = self.intake["session_id"]
         with self.provider.session() as session, session.transaction():
-            marker = "?" if self.engine == "sqlite" else "%s"
-            session._connection.execute(
-                "DELETE FROM resource_ownerships WHERE resource_id = " + marker,
-                (self.intake["session_id"],),
+            principal = require_personal_scope(session)
+            self.assertIsNotNone(session.ownership.get_owned(session_id, principal))
+            remove_intake_projection(
+                session, table="resource_ownerships", key="resource_id", identity=session_id
             )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.ownership.get_owned(session_id, principal))
         before = self.events()
         with patch.object(
             self.content_store_type(),
