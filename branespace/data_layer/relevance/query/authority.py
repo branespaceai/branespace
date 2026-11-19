@@ -20,7 +20,7 @@ from branespace.data_layer.transactions.phase import (
     DeferredStorageSession,
     require_observation,
 )
-from branespace.data_layer.transactions.query_parts import statement
+from branespace.data_layer.transactions.query_parts import admitted_records
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryAuthorityFacts,
@@ -156,19 +156,10 @@ def _acquire(session, request, components):
 
 def _read_admitted_parts(session, history, components, parts):
     """Compose existing native admission with the concrete reader's raw parts."""
-    if components.storage_acquire is None:
-        parts = (components.storage_parts(expected_history=history, cursor=None), *parts)
-        admission = None
-    else:
-        admission = components.storage_acquire(
-            read=lambda sql, values: components.read(session._connection, sql, values),
-            expected_history=history, cursor=None,
-        )
-    sql, values = statement(parts, dialect=components.dialect, maximum_rows=MAX_FACT_ROWS)
-    records = components.read(session._connection, sql, values)
-    if admission is None:
-        admission = tuple(row for row in records if row["record_role"].startswith("storage_"))
-        records = tuple(row for row in records if not row["record_role"].startswith("storage_"))
+    rows = admitted_records(components, history=history, parts=parts, maximum_rows=MAX_FACT_ROWS,
+        read=lambda sql, values: components.read(session._connection, sql, values))
+    admission = tuple(row for row in rows if row["record_role"].startswith("storage_"))
+    records = tuple(row for row in rows if not row["record_role"].startswith("storage_"))
     observation = components.storage_decode(
         admission, expected_identity=history.identity,
         expected_revision=session._expected_revision, expected_history=history, cursor=None,

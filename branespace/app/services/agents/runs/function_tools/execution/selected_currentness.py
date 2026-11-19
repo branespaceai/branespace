@@ -27,6 +27,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_private_turn_in_session,
 )
 from branespace.app.services.agents.sessions.personal.artifacts import (
+    require_attachment_facts,
     require_private_attachments,
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
@@ -34,12 +35,6 @@ from branespace.app.services.agents.tools.preparation.profile import _require_ty
 from branespace.app.services.agents.tools.preparation.services import (
     original_profile_services,
     require_profile_tool_services,
-)
-from branespace.app.services.artifacts.publication import (
-    CORE_ARTIFACT_BRANE_TYPE,
-    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
-    CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
-    CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
@@ -50,15 +45,11 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MAX_PENDING_INPUTS,
     PendingInput,
 )
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.json_values import detached_value
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -68,17 +59,12 @@ from branespace.kernel.ports.governance.authority_storage import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import (
-    FunctionToolAttachmentFacts,
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
     FunctionToolInvocationCurrentnessFacts,
     FunctionToolInvocationCurrentnessRequest,
     FunctionToolMoveCurrentnessRequest,
     PublicCatalogCompositionUnsupported,
-)
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
 )
 
 from .persistence import RunStorage
@@ -273,8 +259,12 @@ class SelectedFunctionToolCurrentness:
             live._binding.payload["model_provider_plugin_id"],
         }
         joined = original_profile_services(profile, self.storage.provider)
+        from branespace.app.services.agents.tools.execution.provider_entry import TypedProviderRead
+
+        typed = _remote_observations
         _require_typed_authorizations(profile, selected=selected, **({} if not joined else {
             "storage_session": phase.session, "transaction_scope": phase.scope,
+            **({"provider_read": typed} if type(typed) is TypedProviderRead and typed.profile is profile else {}),
         }))
         if joined and not original_profile_services(profile, self.storage.provider):
             raise FunctionToolSessionUnavailable("function_tool_service_source_changed")
@@ -300,7 +290,12 @@ class SelectedFunctionToolCurrentness:
                         _storage_session=phase.session, _transaction_scope=phase.scope,
                     )
                 active_plugins.add(remote.binding.payload["provider_plugin_id"])
-        live._require_model_grants(phase=phase, connection=connection, persistence=persistence)
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            enclosing_model_grant_check,
+        )
+
+        if not enclosing_model_grant_check(_remote_observations, live, phase):
+            live._require_model_grants(phase=phase, connection=connection, persistence=persistence)
         manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
         if {item.plugin_id for item in manifests} != active_plugins:
             raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
@@ -450,7 +445,7 @@ class SelectedFunctionToolCurrentness:
             raise ValueError("function_tool_currentness_prefix_invalid")
         objects = LocalObjectStore(root=self._home / "objects")
         for attachment in facts.attachments:
-            _require_attachment_facts(attachment, request)
+            require_attachment_facts(attachment, request)
             metadata = objects.inspect_metadata(ObjectId(attachment.attachment.content_object_id))
             if metadata.size_bytes != attachment.attachment.size_bytes:
                 raise ValueError("function_tool_currentness_attachment_invalid")
@@ -776,61 +771,6 @@ class SelectedFunctionToolCurrentness:
         if remote is not None:
             with self.storage.read("model_remote_authority_after") as phase:
                 remote.require_in_session(phase.session)
-
-
-def _require_attachment_facts(facts, request):
-    if type(facts) is not FunctionToolAttachmentFacts:
-        raise ValueError("function_tool_currentness_attachment_invalid")
-    item, principal = facts.attachment, request.expected_principal
-    if facts.ownership is None or (
-        facts.ownership.resource_id, facts.ownership.principal_id, facts.ownership.private_space_id
-    ) != (item.artifact_id, principal.principal_id, principal.private_space_id):
-        raise ValueError("function_tool_currentness_attachment_invalid")
-    creations = {event.id: event for event in facts.creation_events}
-    relations = {relation.relation_type: relation for relation in facts.relations}
-    events = {event.id: event for event in facts.relation_events}
-    if (
-        len(facts.creation_events) != 2 or len(creations) != 2
-        or len(facts.relations) != 3 or len(relations) != 3
-        or len(facts.relation_events) != 3 or len(events) != 3
-    ):
-        raise ValueError("function_tool_currentness_attachment_invalid")
-    sequences = []
-    for brane, identifier, kind in (
-        (facts.artifact, item.artifact_id, CORE_ARTIFACT_BRANE_TYPE),
-        (facts.version, item.artifact_version_id, CORE_ARTIFACT_VERSION_BRANE_TYPE),
-    ):
-        if brane is None or brane.id != identifier:
-            raise ValueError("function_tool_currentness_attachment_invalid")
-        event = creations.get(brane.source_event_id)
-        require_brane_fact(brane, event, brane_type=kind)
-        sequences.append(event.sequence)
-    selected = []
-    for kind, participants in (
-        (CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE, (
-            RelationParticipant("artifact", RelationTargetType.BRANE, item.artifact_id, 1),
-            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 2),
-        )),
-        (CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE, (
-            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 1),
-            RelationParticipant("content", RelationTargetType.OBJECT, item.content_object_id, 2),
-        )),
-        (CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
-            RelationParticipant("turn", RelationTargetType.BRANE, request.expected_turn.turn_id, 1),
-            RelationParticipant("artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2),
-        )),
-    ):
-        relation = relations.get(kind)
-        event = None if relation is None else events.get(relation.source_event_id)
-        require_relation_fact(relation, event, relation_type=kind, participants=participants)
-        selected.append(event.sequence)
-    version, content, accepted = selected
-    if (
-        max(sequences) >= version or sequences[1] >= content
-        or max(version, content) >= accepted
-        or accepted >= request.expected_turn.accepted_event_sequence
-    ):
-        raise ValueError("function_tool_currentness_attachment_invalid")
 
 
 _ORIGINAL_COMPOSITION_READERS = tuple(

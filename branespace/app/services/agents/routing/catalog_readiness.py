@@ -96,10 +96,13 @@ def _ready_in_stage(catalog, bindings, read_stage):
             return False
         sources = {(item.journal.record.payload["authority_scope"]["remote_source_id"],
                     item.journal.record.payload["connection_id"]) for item in observations}
-        for source, connection in sources:
-            latest = storage.catalog_operations.latest_for_source(
-                source_id=source, connection_id=connection,
-            )
+        selectors = tuple(sorted(sources))
+        store = storage.catalog_operations
+        acquire = getattr(store, "latest_for_sources", None)
+        latest_records = (acquire(selectors) if callable(acquire) else
+                          tuple(store.latest_for_source(source_id=source, connection_id=connection)
+                                for source, connection in selectors))
+        for _, latest in zip(selectors, latest_records, strict=True):
             if latest is None or latest.state not in {"observed", "rejected"}:
                 return False
             if latest.terminal_fact.get("diagnostic_code") == "credential_reflection_blocked":

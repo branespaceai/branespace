@@ -15,7 +15,8 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 from branespace.app.services.agents.sessions.personal.projections import candidate
 
 
-def routing_context(*, home, execution, record, profile, binding, generation_id, _storage_context=None):
+def routing_context(*, home, execution, record, profile, binding, generation_id,
+                    _storage_context=None, prompt_observations=None):
     from branespace.app.services.agents.routing_profiles.authority import (
         require_routing_profile_authority,
     )
@@ -41,7 +42,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 record.attempt_id,
                 profile,
                 binding,
-                generation_id,
+                generation_id, prompt_observations=prompt_observations,
             )
             owner.require_in_session(session, scope=context.scope)
             candidates = tuple(
@@ -58,7 +59,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 objects=session.structured_content,
                 conversation_id=record.session_id,
                 candidates=candidates,
-                defer_bodies=True,
+                defer_bodies=True, storage=session, observations=prompt_observations,
             )
             source = replace(source, context_owner=owner)
         previous = attempts.previous_submission(record.session_id)

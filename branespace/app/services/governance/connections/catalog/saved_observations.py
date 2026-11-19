@@ -48,6 +48,7 @@ class _SavedBindingObservation:
     cutoff_ns: int
     expires_at_epoch_ms: int
     observed_at_epoch_ms: int
+    credential_window: tuple[int, int] | None = None
 
 
 def saved_binding_observation(
@@ -318,6 +319,8 @@ def saved_binding_observation(
                     cutoff,
                     fact["expires_at_epoch_ms"],
                     fact["observed_at_epoch_ms"],
+                    (resource.metadata.payload["issued_at_epoch_ms"], resource.metadata.payload["expires_at_epoch_ms"])
+                    if oauth and not maintenance else None,
                 ), fact["observed_at_epoch_ms"]
 
             observation, observed_at = scope._run_while_active(lambda: read(storage_session))

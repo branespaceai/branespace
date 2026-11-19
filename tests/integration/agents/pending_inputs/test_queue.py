@@ -41,6 +41,7 @@ from tests.support.agents.runs.session_service import (
 )
 
 from .test_selected_queue import (
+    assert_checked_command_batch,
     assert_idle_pending_work_observation,
     assert_pending_work_observation_rejects_corruption,
 )
@@ -493,6 +494,7 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
+    test_checked_commands_preserve_order_across_batches_and_reject_stale_custody = assert_checked_command_batch
     test_idle_pending_work_observation_avoids_writer_and_sees_new_work = assert_idle_pending_work_observation
     test_pending_work_observation_cannot_hide_malformed_inventory = assert_pending_work_observation_rejects_corruption
 
@@ -506,8 +508,7 @@ class PersonalPendingContract:
 
     def conversation(self):
         return turn_fixture.create_session(
-            app_home=self.home,
-            clock=lambda: datetime(2026, 10, 6, tzinfo=UTC),
+            app_home=self.home, clock=lambda: datetime(2026, 10, 6, tzinfo=UTC),
             storage_provider=self.storage,
             authority_scope="personal-native-proof",
             idempotency_key=str(uuid4()),

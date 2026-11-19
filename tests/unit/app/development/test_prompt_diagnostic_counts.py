@@ -297,17 +297,22 @@ class OracleFirstBudgetTests(unittest.TestCase):
                              and node.id == "TransactionAdmissionBusy" for node in ast.walk(source)))
         transaction = next(node for node in ast.walk(source) if isinstance(node, ast.FunctionDef)
                            and node.name == "transaction")
-        raises = [node for node in ast.walk(transaction) if isinstance(node, ast.Raise)
-                  and isinstance(node.exc, ast.Call) and isinstance(node.exc.func, ast.Name)
-                  and node.exc.func.id == "TransactionAdmissionBusy"]
-        self.assertEqual(len(raises), 1)
-        parent = next(node for node in ast.walk(source) if isinstance(node, ast.If)
-                      and raises[0] in node.body)
-        self.assertEqual(ast.unparse(parent.test),
-            "defer_unstarted and (not entered) and isinstance(primary, DatabaseError) "
-            "and (primary.args[0].code in (54, 30006))")
-        self.assertEqual(ast.unparse(parent.body[0].exc),
-                         "TransactionAdmissionBusy('Core write admission is busy.')")
+        assignments = [node for node in ast.walk(transaction) if isinstance(node, ast.Assign)
+                       and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                       and node.value.func.id == "TransactionAdmissionBusy"]
+        self.assertEqual(len(assignments), 1)
+        parent = next(node for node in ast.walk(transaction) if isinstance(node, ast.If)
+                      and assignments[0] in node.body)
+        self.assertEqual(ast.unparse(parent.test), "defer_unstarted and (not entered) and native_busy")
+        self.assertEqual(ast.unparse(assignments[0]),
+                         "refusal = TransactionAdmissionBusy('Core write admission is busy.')")
+        self.assertEqual(ast.unparse(parent.body[1]), "self._unstarted_refusal = refusal")
+        self.assertEqual(ast.unparse(parent.body[2]), "raise refusal from None")
+        busy = [ast.unparse(node.value) for node in ast.walk(transaction) if isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "native_busy" for t in node.targets)]
+        self.assertEqual(set(busy), {"False", "admit_core_write is _MAINTENANCE_ADMISSION",
+            "row is _SERIALIZATION_ROW and admit_core_write is _MAINTENANCE_ADMISSION and bool(error.args) "
+            "and (getattr(error.args[0], 'code', None) in (54, 30006))"})
         handler = next(node for node in ast.walk(source) if isinstance(node, ast.ExceptHandler)
                        and parent in node.body)
         position = handler.body.index(parent)
@@ -386,6 +391,21 @@ class OracleFirstBudgetTests(unittest.TestCase):
         _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
         self.assertEqual(failures, [])
         self.assertEqual((oracle, sqlite), original)
+
+    def test_sqlite_busy_requires_its_own_prebody_origin_and_preserves_all_costs(self):
+        oracle, sqlite = self.completed_busy_pairs()
+        sites = [origin + ":17" for origin in budgets._SQLITE_CLAIM_BUSY_ORIGIN]
+        sqlite[0]["timer"]["failures"] = [self.busy_failure() | {"source_sites": sites}]
+        raw = deepcopy(sqlite)
+        result, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+        self.assertEqual(failures, [])
+        self.assertEqual(result["cold"]["sqlite"]["timer_failure_dispositions"][0],
+                         dict(raw_count=1, handled_unstarted_claim_busy=[0], fatal_count=0))
+        self.assertEqual(sqlite, raw)
+        for source in (sites[:-1], [*sites[:-1], "fake:_admitted_writer:17"]):
+            sqlite[0]["timer"]["failures"][0]["source_sites"] = source
+            _, failures = budgets.require_oracle_first_budget(oracle, sqlite, "routed_mcp")
+            self.assertIn("sqlite cold: timer recorded a failure", failures)
 
     def test_other_engine_mixed_failure_and_saturation_cannot_be_hidden(self):
         oracle, sqlite = self.completed_busy_pairs()

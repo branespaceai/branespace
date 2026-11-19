@@ -68,10 +68,11 @@ def read_exact_branes(connection, identities, *, dialect, decode):
     return tuple(found.get(identity) for identity in identities)
 
 
-def relation_selection_parts(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
+def relation_selection_parts(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False,
+                             compact=None):
     """Original ordered point/window selection, without materializing its rows."""
     if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
-        return _set_selection_parts(selectors, dialect)
+        return _set_selection_parts(selectors, dialect, compact=compact)
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: "%(" + name + ")s"
     )
@@ -130,7 +131,7 @@ def relation_selection_parts(selectors, dialect, *, after=None, participant_coun
     return ctes, parameters
 
 
-def _set_selection_parts(selectors, dialect):
+def _set_selection_parts(selectors, dialect, *, compact=None):
     """Drive one graph join from a bounded selector table.
 
     A separate graph and sort for every selector inflated statement planning to
@@ -161,6 +162,8 @@ def _set_selection_parts(selectors, dialect):
         for kind in kinds:
             requested_rows.append((index, limit, count, kind, target_type, target_id))
     ctes = []
+    if compact is None:
+        compact = _compact_selectors(selectors)
     for name, rows, fields in (
         ("requested", requested_rows, ("selector_index", "maximum_rows", "match_count",
                                       "relation_type", "target_type", "target_id")),
@@ -168,7 +171,7 @@ def _set_selection_parts(selectors, dialect):
     ):
         if not rows and name != "requested":
             continue
-        if _compact_selectors(selectors):
+        if compact:
             table, bindings = selector_table(name, rows, fields, dialect=dialect)
             ctes.append(table)
             parameters.update(bindings)
@@ -233,10 +236,10 @@ def _set_selection_parts(selectors, dialect):
     return ctes, parameters
 
 
-def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False):
+def _query(selectors, dialect, *, after=None, participant_count=None, unfiltered_types=False, compact=None):
     ctes, parameters = relation_selection_parts(
         selectors, dialect, after=after, participant_count=participant_count,
-        unfiltered_types=unfiltered_types,
+        unfiltered_types=unfiltered_types, compact=compact,
     )
     if len(selectors) > 1 and after is None and participant_count is None and not unfiltered_types:
         participants = packed_rows(tuple((name, "p." + name) for name in _PARTICIPANTS),
@@ -292,7 +295,7 @@ def _compact_selectors(selectors):
 
 def _batches(selectors, dialect):
     if len(selectors) > 1 and _compact_selectors(selectors):
-        yield selectors, False
+        yield selectors, False, True
         return
     batch, count = [], 0
     text_bindings = 2 if dialect == "sqlserver" else 1
@@ -311,15 +314,15 @@ def _batches(selectors, dialect):
         # single selector; splitting ordinary sets by that count wastes reads.
         if batch and (len(batch) == _CHUNK_SIZE or required > _BIND_LIMIT or
                       dialect != "sqlite" and count + required > _BIND_LIMIT):
-            yield tuple(batch), False
+            yield tuple(batch), False, None
             batch, count = [], 0
         if required > _BIND_LIMIT:
-            yield (selector,), True
+            yield (selector,), True, None
         else:
             batch.append(selector)
             count += required
     if batch:
-        yield tuple(batch), False
+        yield tuple(batch), False, None
 
 
 def _group(rows, count):
@@ -422,11 +425,11 @@ def read_relation_matches(connection, selectors, *, dialect, decode):
     selected = tuple((index, selector) for index, selector in enumerate(selectors)
         if type(selector) is RelationMatch or selector.relation_types)
     acquired = []
-    for batch, oversized in _batches(tuple(selector for _, selector in selected), dialect):
+    for batch, oversized, compact in _batches(tuple(selector for _, selector in selected), dialect):
         if oversized:
             acquired.append(_oversized(connection, batch[0], dialect, decode))
             continue
-        sql, parameters = _query(batch, dialect)
+        sql, parameters = _query(batch, dialect, compact=compact)
         rows = _rows(connection, sql, parameters, dialect)
         if len(batch) > 1:
             acquired.extend(_packed_groups(rows, len(batch), decode))

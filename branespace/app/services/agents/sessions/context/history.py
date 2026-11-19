@@ -83,6 +83,55 @@ def _read_history_content(reader, object_id):
     return content
 
 
+def observed_history_bodies(session, observations, conversation_id, selectors, *, refresh=False):
+    """Borrow message bytes only from the original protected content store in this prompt."""
+    from sys import modules
+
+    from branespace.data_layer.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+
+    if (observations is None or observations._closed or not selectors or len(selectors) > 512
+            or _read_history_content is not _ORIGINAL_HISTORY_READ
+            or MessageContentReader.get_bounded is not _ORIGINAL_READER):
+        return None
+    store = session.structured_content
+    cls = type(store)
+    if cls.__module__ not in _CONTENT_MODULES:
+        return None
+    module = modules[cls.__module__]
+    if (getattr(module, _CONTENT_MODULES[cls.__module__], None) is not cls
+            or getattr(store, "_connection", None) is not session._connection
+            or not command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(store,))):
+        return None
+
+    def read():
+        decoded = MessageContentDecode()
+        values = {}
+        total = 0
+        unique = tuple(dict.fromkeys(selectors))
+        with message_content_batch(store, unique) as content_store:
+            for identity, revision in unique:
+                raw = _read_history_content(MessageContentReader(content_store, identity), ObjectId(revision))
+                total += len(raw)
+                if total > 8 * 1024 * 1024:
+                    return None
+                values[identity, revision] = (len(raw), *decoded.summary(raw))
+        return values
+
+    return observations.history_bodies(session, conversation_id, selectors, read, refresh=refresh)
+
+
+_ORIGINAL_HISTORY_READ = _read_history_content
+_ORIGINAL_READER = MessageContentReader.get_bounded
+_CONTENT_MODULES = {
+    "branespace.data_layer." + engine + ".substrate.content" + (".store" if engine == "sqlite" else ""):
+        name + "StructuredContentStore"
+    for engine, name in (("sqlite", "SQLite"), ("postgresql", "PostgreSQL"), ("mysql", "MySQL"),
+                         ("sqlserver", "SQLServer"), ("oracle", "Oracle"))
+}
+
+
 def iter_history_before(read_page, *, conversation_id, before_sequence, **scope):
     """Read every eligible earlier turn in bounded, strictly advancing pages."""
     cursor = before_sequence
@@ -110,6 +159,7 @@ def _materialize_bounded_conversation_history(
     conversation_id: str,
     candidates: Sequence[ConversationHistoryTurnCandidate],
     defer_bodies: bool = False,
+    storage=None, observations=None,
 ) -> tuple[AgentRunConversationHistorySource, list[Mapping[str, Any]]]:
     selected: list[
         tuple[
@@ -135,6 +185,8 @@ def _materialize_bounded_conversation_history(
         )
         if message is not None
     )
+    verified = (None if storage is None or storage.structured_content is not objects else
+                observed_history_bodies(storage, observations, conversation_id, selectors))
     with message_content_batch(objects, selectors) as content_store:
         decoded = MessageContentDecode()
         for candidate in candidates:
@@ -157,9 +209,13 @@ def _materialize_bounded_conversation_history(
                 for index, (reader, object_id) in enumerate(
                     zip(readers, selected_objects, strict=True)
                 ):
-                    content = _read_history_content(reader, object_id)
-                    turn_object_bytes += len(content)
-                    blocks, text_metadata, characters = decoded.summary(content)
+                    if verified is None:
+                        content = _read_history_content(reader, object_id)
+                        size, (blocks, text_metadata, characters) = len(content), decoded.summary(content)
+                        del content
+                    else:
+                        size, blocks, text_metadata, characters = verified[message_ids[index], str(object_id)]
+                    turn_object_bytes += size
                     turn_text_characters += characters
                     messages.append(
                         AgentRunConversationHistorySourceMessage(
@@ -171,7 +227,7 @@ def _materialize_bounded_conversation_history(
                         )
                     )
                     # The next source may be large; do not retain its predecessor.
-                    del content, blocks, text_metadata
+                    del blocks, text_metadata
             except AgentSessionError:
                 raise
             except (
@@ -440,7 +496,7 @@ def _participant(role: str, target_id: str, position: int) -> RelationParticipan
     )
 
 
-def materialize_turn_history(storage, turn, principal, *, defer_bodies=False):
+def materialize_turn_history(storage, turn, principal, *, defer_bodies=False, observations=None):
     records = iter_history_before(
         storage.personal_turns.history_before,
         conversation_id=turn.conversation_id,
@@ -467,5 +523,5 @@ def materialize_turn_history(storage, turn, principal, *, defer_bodies=False):
         objects=storage.structured_content,
         conversation_id=turn.conversation_id,
         candidates=candidates,
-        defer_bodies=defer_bodies,
+        defer_bodies=defer_bodies, storage=storage, observations=observations,
     )

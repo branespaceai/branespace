@@ -730,6 +730,33 @@ class PostgreSQLSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
     reopen = worker_fixture.native.PostgreSQLConversationStorageTests.reopen
 
 
+def assert_checked_command_batch(case):
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+    from branespace.kernel.domain.substrate.objects import ObjectId
+
+    first = case.record()
+    expected, records = [], []
+    for index in range(5):
+        command = json.loads(case.input_content)
+        command["submission"]["goal"][0]["text"] += f" {index}"
+        raw = canonical_json_bytes(command)
+        item = replace(first, position=index + 1, input_id=str(uuid4()),
+                       command_object_id=ObjectId.from_bytes(raw).value)
+        with case.transaction() as (_, store, __):
+            store.put(item, content=raw)
+        expected.append(command)
+        records.append(item)
+    with (case.storage.session(readonly=True) as session, session.read_snapshot(),
+          session.personal_inputs.reader(case.principal) as reader):
+        ordered = tuple(reversed(records))
+        case.assertEqual(reader.checked_commands(ordered), tuple(reversed(expected)))
+        case.assertEqual(reader.checked_commands((records[1], records[0], records[1])),
+                         (expected[1], expected[0], expected[1]))
+        with case.assertRaises(PendingInputConflict):
+            reader.checked_commands((records[0], replace(records[1], revision=2)))
+        case.assertEqual(reader.checked_commands(()), ())
+
+
 def assert_idle_pending_work_observation(case):
     inputs = PendingInputs(
         case.home, execution=PersonalExecutionStorage(case.storage, _legacy_allowed=True)

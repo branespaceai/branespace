@@ -421,24 +421,6 @@ class RefreshPhaseReader:
         # Keep the original published runtime generation fence at every gate.
         # The independent exit also checks its newer entry coordinate exactly.
         runtime_cursor = options["runtime_cursor"] or cursor
-        storage_records = ()
-        if self._components.storage_acquire is None:
-            storage_parts = (
-                self._components.storage_parts(
-                    expected_history=self._pins[2], cursor=runtime_cursor
-                ),
-            )
-        else:
-            storage_parts = ()
-            storage_records = tuple(
-                self._components.storage_acquire(
-                    read=lambda sql, parameters: access.read(
-                        sql, parameters, queries.MAX_PHASE_ROWS
-                    ),
-                    expected_history=self._pins[2],
-                    cursor=runtime_cursor,
-                )
-            )
         checkpoint = ()
         if cursor is not None and cursor != runtime_cursor:
             checkpoint = (_cursor_parts(cursor, access),)
@@ -467,15 +449,10 @@ class RefreshPhaseReader:
             first_part = roots(
                 ceremony_records, access.bind, dialect=self._components.dialect
             )
-        records = storage_records + tuple(
-            queries.acquire(
-                (*storage_parts, first_part, *extra_parts, *checkpoint),
-                read=lambda sql, parameters, maximum: access.read(
-                    sql, parameters, maximum, clob_parameters=clob_parameters
-                ),
-                dialect=self._components.dialect,
-            )
-        )
+        records = queries.acquire_admitted(self._components, history=self._pins[2], cursor=runtime_cursor,
+            parts=(first_part, *extra_parts, *checkpoint),
+            read=lambda sql, parameters, maximum: access.read(sql, parameters, maximum,
+                                                               clob_parameters=clob_parameters))
         if len(records) > queries.MAX_PHASE_ROWS:
             raise AuthorizationCeremonyUnavailable
         if checkpoint:

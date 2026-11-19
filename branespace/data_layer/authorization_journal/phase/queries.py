@@ -34,6 +34,13 @@ def acquire(parts, *, read, dialect):
     return read(sql, parameters, MAX_PHASE_ROWS)
 
 
+def acquire_admitted(components, *, history, cursor, parts, read):
+    from branespace.data_layer.transactions.query_parts import admitted_records
+
+    return admitted_records(components, history=history, cursor=cursor, parts=parts,
+        maximum_rows=MAX_PHASE_ROWS, read=lambda sql, values: read(sql, values, MAX_PHASE_ROWS))
+
+
 def split_records(records):
     """Route rows to their pure owner decoders without interpreting authority."""
     grouped = {

@@ -316,10 +316,11 @@ def _read_message_content(store, source, *, decoded=None):
 
 
 _MESSAGE_BODY_READER = _read_message_body
+_MESSAGE_CONTENT_READER = _read_message_content
 
 
 def _validate_message_source_graphs(
-    owner, session, sources, messages, *, materialize=False, graph_facts=None
+    owner, session, sources, messages, *, materialize=False, graph_facts=None, refresh=False
 ):
     """Acquire source-specific raw graph facts within the original pure loop.
 
@@ -419,6 +420,19 @@ def _validate_message_source_graphs(
                 texts.append(text)
     else:
         selectors = tuple((source.source_id, source.source_revision) for source in sources)
+        from branespace.app.services.agents.sessions.context.history import observed_history_bodies
+
+        observed = getattr(owner, "prompt_observations", None)
+        verified = (observed_history_bodies(session, observed, owner.conversation_id, selectors, refresh=refresh)
+                    if _read_message_content is _MESSAGE_CONTENT_READER else None)
+        if verified is not None:
+            for source in sources:
+                _, blocks, metadata, _ = verified[source.source_id, source.source_revision]
+                if source.end > metadata[0]:
+                    raise ContextBudgetError("context source coverage changed")
+                if materialize:
+                    texts.append("\n\n".join(blocks)[source.start:source.end])
+            return tuple(texts)
         with message_content_batch(session.structured_content, selectors) as store:
             decoded = MessageContentDecode()
             for source in sources:
@@ -484,7 +498,7 @@ def _history_owner_key(owner):
     return selection, tuple(id(getattr(owner, item.name)) for item in fields(owner))
 
 
-def history_texts(units):
+def history_texts(units, *, refresh=True):
     """Materialize one host render; no text or permission survives for reuse.
 
     Every source graph is proved. Their common owner facts belong to one
@@ -496,7 +510,7 @@ def history_texts(units):
     references = tuple(unit.text for unit in units if type(unit.text) is ContextTextReference)
     if (
         _ConversationTextReader.__call__ is not _CONVERSATION_TEXT_READ
-        or len(references) < 2
+        or not references
         or any(type(reference.reader) is not _ConversationTextReader for reference in references)
     ):
         return tuple(unit.materialized_text for unit in units)
@@ -519,7 +533,7 @@ def history_texts(units):
             for message in messages
         ):
             texts = _validate_message_source_graphs(
-                owner, session, sources, messages, materialize=True, graph_facts=graph_facts
+                owner, session, sources, messages, materialize=True, graph_facts=graph_facts, refresh=refresh
             )
         session.transactions.require_phase_unchanged(None, checkpoint)
         if _history_owner_key(owner) != key:

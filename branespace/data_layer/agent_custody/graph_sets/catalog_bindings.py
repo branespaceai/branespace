@@ -1,5 +1,6 @@
 """Fresh direct binding rows beside prompt-retained canonical catalog graphs."""
 
+from functools import lru_cache
 from importlib import import_module
 from sys import modules
 
@@ -110,24 +111,7 @@ def _read_binding_rows(store, original, *, context, dialect):
         disabled=connection_module.CONNECTION_DISABLED_EVENT_TYPE,
         deleted=connection_module.CONNECTION_DELETED_EVENT_TYPE,
     )
-    connection_head = connection_module._LATEST_EVENT
-    if dialect in ("sqlite", "postgresql"):
-        marker = "?" if dialect == "sqlite" else "%s"
-        for name in ("source", "created", "updated", "disabled", "deleted", "connection_id"):
-            connection_head = connection_head.replace(marker, _bind(dialect, name), 1)
-    selection_head = _latest("selection_id", "selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
-    source_head = _latest("source_brane_id", "source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
-    columns = tuple("connection_" + name for name in _CONNECTION_FIELDS) + tuple(
-        alias + "_" + name for alias in ("c", "s", "r") for name in _EVENT
-    )
-    query = ("WITH binding_connection AS (" + connection_head + "),binding_selection AS ("
-             + selection_head + "),binding_source AS (" + source_head + ") SELECT "
-             + ",".join("p." + name + " AS connection_" + name for name in _CONNECTION_FIELDS)
-             + "," + ",".join(alias + "." + name + " AS " + alias + "_" + name
-                                 for alias in ("c", "s", "r") for name in _EVENT)
-             + " FROM " + _table(dialect, "connections") + " p "
-             "LEFT JOIN binding_connection c ON 1=1 LEFT JOIN binding_selection s ON 1=1 "
-             "LEFT JOIN binding_source r ON 1=1 WHERE p.connection_id=" + _bind(dialect, "connection_id"))
+    query, columns = _binding_statement(dialect, connection_module._LATEST_EVENT)
     with store._read_snapshot():
         if dialect in ("sqlite", "postgresql"):
             cursor = connection.execute(query, parameters)
@@ -147,3 +131,27 @@ def _read_binding_rows(store, original, *, context, dialect):
             None if row["c_sequence"] is None else {name: row["c_" + name] for name in _EVENT},
         )
         return CatalogBindingRows(current, revision, tuple(row[name] for name in columns))
+
+
+@lru_cache(maxsize=8)
+def _binding_statement(dialect, connection_head):
+    from .catalogs import _CONNECTION_FIELDS, _EVENT
+
+    if dialect in ("sqlite", "postgresql"):
+        marker = "?" if dialect == "sqlite" else "%s"
+        for name in ("source", "created", "updated", "disabled", "deleted", "connection_id"):
+            connection_head = connection_head.replace(marker, _bind(dialect, name), 1)
+    selection_head = _latest("selection_id", "selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
+    source_head = _latest("source_brane_id", "source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
+    columns = tuple("connection_" + name for name in _CONNECTION_FIELDS) + tuple(
+        alias + "_" + name for alias in ("c", "s", "r") for name in _EVENT
+    )
+    query = ("WITH binding_connection AS (" + connection_head + "),binding_selection AS ("
+             + selection_head + "),binding_source AS (" + source_head + ") SELECT "
+             + ",".join("p." + name + " AS connection_" + name for name in _CONNECTION_FIELDS)
+             + "," + ",".join(alias + "." + name + " AS " + alias + "_" + name
+                                 for alias in ("c", "s", "r") for name in _EVENT)
+             + " FROM " + _table(dialect, "connections") + " p "
+             "LEFT JOIN binding_connection c ON 1=1 LEFT JOIN binding_selection s ON 1=1 "
+             "LEFT JOIN binding_source r ON 1=1 WHERE p.connection_id=" + _bind(dialect, "connection_id"))
+    return query, columns

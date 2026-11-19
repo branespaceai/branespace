@@ -1,8 +1,6 @@
 """Selected direct personal admission with the existing canonical turn contract."""
 
-from branespace.app.services.agents.conversations.messages.message_graph import (
-    prepare_text_blocks_content,
-)
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.routing.storage import (
     require_routing_admission,
     require_routing_replay,
@@ -20,6 +18,7 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
+from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -107,7 +106,8 @@ def submit_turn(
         if attachments
         else AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
     )
-    content_id = ObjectId.from_bytes(message_content_bytes_from_text_blocks(text_blocks))
+    raw_input = message_content_bytes_from_text_blocks(text_blocks)
+    content_id = ObjectId.from_bytes(raw_input)
     now = service._clock()
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
@@ -243,7 +243,7 @@ def submit_turn(
         if session.turns.active_for_conversation(session_id) is not None:
             raise AgentSessionBusy("this session already has a queued or running turn.")
         require_attachments(service, context, attachments)
-        stored_input = prepare_text_blocks_content(text_blocks)
+        stored_input = PreparedMessageContent(raw_input)
         record = record_queued_turn(
             content_store=session.structured_content,
             registry=context.registry,
@@ -276,9 +276,10 @@ def submit_turn(
             session.routing_attempts.advance(
                 route, state="submitted", turn_id=record.turn_id, scope=transaction_scope
             )
+        linked = None
         if queue_store is not None:
-            queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
+            linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
         result = AgentSessionTurnSubmissionResult(
             turn=turn_view(service, context, record), duplicate=False
         )
-    return result, None
+    return accepted_submission(result, queue_record, linked), None

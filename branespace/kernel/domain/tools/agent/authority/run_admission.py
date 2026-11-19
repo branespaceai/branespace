@@ -146,17 +146,22 @@ class ToolLeafConsumerRequirement:
         worker_generation: str,
         agent_release: Mapping[str, Any],
     ) -> ToolLeafConsumerRequirement:
-        if (
-            type(bindings) is not SavedToolBindingSet
-            or not isinstance(agent_release, Mapping)
-            or set(agent_release) != _AGENT_FIELDS
-        ):
+        return cls.for_bound_run(
+            bindings=bindings, binding_ids=(binding_id,), execution_profile=execution_profile,
+            job_id=job_id, run_id=run_id, worker_generation=worker_generation, agent_release=agent_release,
+        )[0]
+
+    @classmethod
+    def for_bound_run(cls, *, bindings, binding_ids, execution_profile, job_id, run_id,
+                      worker_generation, agent_release):
+        if (type(bindings) is not SavedToolBindingSet or not isinstance(agent_release, Mapping)
+                or set(agent_release) != _AGENT_FIELDS or type(binding_ids) is not tuple):
             _invalid()
-        matches = [item for item in bindings.bindings if item.payload["binding_id"] == binding_id]
-        if len(matches) != 1:
+        by_id = {item.payload["binding_id"]: item for item in bindings.bindings}
+        if len(by_id) != len(bindings.bindings) or any(key not in by_id for key in binding_ids):
             _invalid()
-        binding = matches[0]
-        return cls(
+        set_digest = bindings.digest
+        return tuple(cls(
             {
                 "schema_id": LEAF_CONSUMER_REQUIREMENT_SCHEMA_ID,
                 "schema_version": 1,
@@ -165,7 +170,7 @@ class ToolLeafConsumerRequirement:
                 "run_id": run_id,
                 "worker_generation": worker_generation,
                 **agent_release,
-                "saved_profile_tool_binding_set_digest": bindings.digest,
+                "saved_profile_tool_binding_set_digest": set_digest,
                 "saved_profile_tool_binding_digest": binding.digest,
                 **{
                     key: binding.payload[key]
@@ -178,7 +183,8 @@ class ToolLeafConsumerRequirement:
                     )
                 },
             }
-        )
+        ) for binding in (by_id[key] for key in binding_ids))
+
 
     @property
     def digest(self) -> str:

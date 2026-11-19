@@ -247,15 +247,19 @@ def _require_submitted_input(
         or len(facts.relations) != 3 or len(facts.relation_events) != 2
     ):
         raise ValueError
-    for index, (identity, kind) in enumerate((
+    selectors = (
         (turn.conversation_id, CORE_CONVERSATION_BRANE_TYPE),
         (turn.submitted_message_id, CORE_MESSAGE_BRANE_TYPE),
-    )):
-        if facts is None:
-            brane = branes.get_brane(identity)
-            event = None if brane is None else events.get_event(brane.source_event_id)
-        else:
-            brane, event = facts.branes[index], facts.brane_events[index]
+    )
+    if facts is None:
+        selected_branes = branes.get_branes(tuple(identity for identity, _ in selectors))
+        origins = tuple(item.source_event_id for item in selected_branes if item is not None)
+        selected_events = dict(zip(origins, events.get_events(origins), strict=True))
+        brane_events = tuple(None if item is None else selected_events[item.source_event_id]
+                             for item in selected_branes)
+    else:
+        selected_branes, brane_events = facts.branes, facts.brane_events
+    for (identity, kind), brane, event in zip(selectors, selected_branes, brane_events, strict=True):
         if (
             brane is None
             or brane.brane_type != kind
@@ -268,45 +272,27 @@ def _require_submitted_input(
             and event.actor_id != actor
         ):
             raise ValueError
-    contents = relations.list_relations_for_target_by_types(
-        target_type=RelationTargetType.BRANE.value,
-        target_id=turn.submitted_message_id,
-        relation_types=(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
-        limit=2,
-    ) if facts is None else facts.relations[0]
-    if len(contents) != 1:
+    from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+
+    matches = (
+        RelationMatch(CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE, (
+            RelationParticipant("conversation", RelationTargetType.BRANE, turn.conversation_id, 1),
+            RelationParticipant("message", RelationTargetType.BRANE, turn.submitted_message_id, 2))),
+        RelationMatch(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE, (
+            RelationParticipant("message", RelationTargetType.BRANE, turn.submitted_message_id, 1),
+            RelationParticipant("content", RelationTargetType.OBJECT, turn.submitted_content_object_id, 2))),
+    )
+    rows = facts.relations if facts is not None else relations.read_matches((
+        RelationTargetWindow("brane", turn.submitted_message_id, (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,), 2),
+        *matches,
+    ))
+    if len(rows) != 3 or any(len(group) != 1 for group in rows):
         raise ValueError
-    for index, (kind, members) in enumerate((
-        (
-            CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-            (
-                ("conversation", RelationTargetType.BRANE, turn.conversation_id),
-                ("message", RelationTargetType.BRANE, turn.submitted_message_id),
-            ),
-        ),
-        (
-            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-            (
-                ("message", RelationTargetType.BRANE, turn.submitted_message_id),
-                ("content", RelationTargetType.OBJECT, turn.submitted_content_object_id),
-            ),
-        ),
-    )):
-        participants = tuple(
-            RelationParticipant(role=role, target_type=target, target_id=identity, position=index)
-            for index, (role, target, identity) in enumerate(members, 1)
-        )
-        if facts is None:
-            relation = relations.find_relation_by_type_and_participants(
-                relation_type=kind, participants=participants
-            )
-            event = None if relation is None else events.get_event(relation.source_event_id)
-        else:
-            found = facts.relations[index + 1]
-            if len(found) > 1:
-                raise ValueError
-            relation = found[0] if found else None
-            event = facts.relation_events[index]
+    selected = tuple(group[0] for group in rows[1:])
+    origins = (facts.relation_events if facts is not None else
+               events.get_events(tuple(item.source_event_id for item in selected)))
+    for selector, relation, event in zip(matches, selected, origins, strict=True):
+        kind, participants = selector.relation_type, selector.participants
         if (
             relation is None
             or relation.weight != 1
@@ -326,6 +312,16 @@ def _require_submitted_input(
             }
         ):
             raise ValueError
+    if text_blocks is None:
+        from branespace.app.services.agents.sessions.projections.queries import _read_text_blocks
+
+        blocks, error = _read_text_blocks(storage, turn.submitted_message_id, turn.submitted_content_object_id)
+        if error is not None or not blocks:
+            raise ValueError
+        expected = message_content_bytes_from_text_blocks(blocks)
+        if ObjectId.from_bytes(expected).value != turn.submitted_content_object_id:
+            raise ValueError
+        return blocks
     expected = message_content_bytes_from_text_blocks(text_blocks)
     content = MessageContentReader(
         storage.structured_content, turn.submitted_message_id

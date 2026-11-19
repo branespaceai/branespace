@@ -501,7 +501,7 @@ class AgentSessionService:
         generation_id: str,
         authority_revalidator: AgentRunConversationHistoryAuthorityRevalidator,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
-        context_activity_sink=None,
+        context_activity_sink=None, _prompt_lifetime=None,
     ) -> AgentRunConversationHistorySource:
         from branespace.app.services.agents.sessions.personal.history import (
             read_bounded_conversation_history,
@@ -513,7 +513,7 @@ class AgentSessionService:
             generation_id=generation_id,
             authority_revalidator=authority_revalidator,
             actor_id=actor_id,
-            context_activity_sink=context_activity_sink,
+            context_activity_sink=context_activity_sink, _prompt_lifetime=_prompt_lifetime,
         )
 
     def settle_requested_cancellation(
@@ -559,10 +559,11 @@ class AgentSessionService:
             publish_agent_turn_completion(result.turn_id, storage_provider=self._execution.provider)
         return result
 
-    def claim_next_turn(self, *, generation_id: str) -> AgentSessionTurnRecord | None:
+    def claim_next_turn(self, *, generation_id: str, _work_observed=False) -> AgentSessionTurnRecord | None:
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
 
-        return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id))
+        return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id),
+                               work_observed=_work_observed)
 
     def prepare_worker_inventory(self) -> None:
         """Audit the initial closure prefix before the worker accepts prompts."""

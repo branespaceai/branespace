@@ -16,6 +16,9 @@ from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
     selected_currentness_query,
 )
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+    catalog_projection_write,
+    catalog_projection_writers,
+    latest_catalogs,
     read_catalog_batch,
     read_historical_catalog,
     read_public_saved_binding_facts,
@@ -61,7 +64,6 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
-    validate_connection_id,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -97,6 +99,14 @@ _catalog_get_memo = _DependencyMemo(
     maximum_entry_bytes=16 * 1024 * 1024,
     maximum_total_bytes=64 * 1024 * 1024,
     maximum_entries=128,
+)
+
+
+_LATEST_RESERVATION = (
+    """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
+                   AND json_extract(payload_json, '$.record.authority_scope.remote_source_id') = ?
+                   AND json_extract(payload_json, '$.record.connection_id') = ?
+                   ORDER BY sequence DESC LIMIT 1"""
 )
 
 
@@ -448,28 +458,10 @@ class SQLiteCatalogOperationStore:
             return current
 
     def latest_for_source(self, *, source_id: str, connection_id: str):
-        """Read the latest canonical reservation, including an interrupted prefix."""
-        validate_connection_id(connection_id)
-        if type(source_id) is not str or not 1 <= len(source_id) <= 255:
-            raise ValueError
-        with self._read_snapshot():
-            row = self._connection.execute(
-                """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
-                   AND json_extract(payload_json, '$.record.authority_scope.remote_source_id') = ?
-                   AND json_extract(payload_json, '$.record.connection_id') = ?
-                   ORDER BY sequence DESC LIMIT 1""",
-                (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[0], source_id, connection_id),
-            ).fetchone()
-            if row is None:
-                return None
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
-            result = self.get(fact["operation_id"])
-            if result is None or (
-                result.record.payload["authority_scope"]["remote_source_id"],
-                result.record.payload["connection_id"],
-            ) != (source_id, connection_id):
-                raise ValueError
-            return result
+        return self.latest_for_sources(((source_id, connection_id),))[0]
+
+    def latest_for_sources(self, selectors):
+        return latest_catalogs(self, selectors, dialect="sqlite", head_query=_LATEST_RESERVATION)
 
     def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
@@ -639,9 +631,10 @@ class SQLiteCatalogOperationStore:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
             event = self._append(CATALOG_EVENTS[0], fact)
-            self._branes.create_brane(
-                brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
-            )
+            with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
+                self._branes.create_brane(
+                    brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
+                )
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
 
@@ -700,11 +693,12 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             brane = self._branes.get_brane(operation_id)
             if brane is None:
-                self._branes.create_brane(
-                    brane_id=operation_id,
-                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
-                    source_event_id=first.id,
-                )
+                with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
+                    self._branes.create_brane(
+                        brane_id=operation_id,
+                        brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                        source_event_id=first.id,
+                    )
             else:
                 self._require_brane(brane, first)
             self._write_relation(current.record, first, participants)
@@ -867,21 +861,24 @@ class SQLiteCatalogOperationStore:
         existing = self._relations.get_relation(identity)
         if existing is not None and existing.relation_type != CATALOG_OPERATION_RELATION:
             raise ValueError
-        self._connection.execute("DELETE FROM relations WHERE id = ?", (identity,))
-        self._relations.create_relation(
-            relation_id=identity,
-            relation_type=CATALOG_OPERATION_RELATION,
-            participants=participants,
-            source_event_id=first.id,
-        )
+        with catalog_projection_write(self, self._relations, _PROJECTION_WRITERS):
+            if existing is not None:
+                self._connection.execute("DELETE FROM relations WHERE id = ?", (identity,))
+            self._relations.create_relation(
+                relation_id=identity,
+                relation_type=CATALOG_OPERATION_RELATION,
+                participants=participants,
+                source_event_id=first.id,
+            )
 
     def _append(self, event_type, fact):
-        return self._events.append(
-            event_type=event_type,
-            source=CATALOG_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload=fact,
-        )
+        with catalog_projection_write(self, self._events, _PROJECTION_WRITERS):
+            return self._events.append(
+                event_type=event_type,
+                source=CATALOG_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=fact,
+            )
 
     def _readback(self, expected):
         read = self._get_uncached if self._memo_eligible() else self.get
@@ -993,6 +990,8 @@ def _currentness_parts(expected, *, selected_definitions=None):
 _GRAPH_READERS = graph_reader_implementations(
     SQLiteCatalogOperationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
 )
+
+_PROJECTION_WRITERS = catalog_projection_writers(_GRAPH_READERS)
 
 _SAVED_READERS = saved_binding_implementations(
     SQLiteCatalogOperationStore, SQLiteRemoteClientSelectionStore, SQLiteConnectionStore,

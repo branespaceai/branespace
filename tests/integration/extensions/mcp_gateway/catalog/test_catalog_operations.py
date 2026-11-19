@@ -146,6 +146,20 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             "mark_dispatch_started", expected=expected, dispatched_at_epoch_ms=1_000_001
         )
 
+    def test_latest_catalog_set_aligns_holes_duplicates_and_chunk_crossings(self):
+        reserved = self.reserve()
+        selector = (self.record.payload["authority_scope"]["remote_source_id"], self.record.payload["connection_id"])
+        missing = tuple((f"missing-source-{index}", selector[1]) for index in range(9))
+        selectors = (*missing, selector, missing[1], selector)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            statements = []
+            database.set_trace_callback(statements.append)
+            self.assertEqual(store.latest_for_sources(()), ())
+            result = store.latest_for_sources(selectors)
+        self.assertEqual(result, (None,) * 9 + (reserved, None, reserved))
+        self.assertEqual(sum(" AS head_0" in sql for sql in statements), 2)
+
     def test_reserve_dispatch_complete_observation_and_reopen_exact_causal_history(self):
         before = last_event_sequence(self.home)
         with patch("socket.getaddrinfo", side_effect=AssertionError("journal did DNS")):

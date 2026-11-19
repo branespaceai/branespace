@@ -472,7 +472,7 @@ class FunctionToolInvocationJournal:
             context._seal, bearer=True, bearer_context=context,
         ))
 
-    def _revalidate(self, seal, *, settlement=False, bearer=False, bearer_context=None):
+    def _revalidate(self, seal, *, settlement=False, bearer=False, bearer_context=None, provider_entry=None):
         expected = self.inspect(seal)
         self._busy = True
         try:
@@ -484,7 +484,9 @@ class FunctionToolInvocationJournal:
             with boundary as phase:
                 scope = phase.scope
                 require = self._require_settlement_current if settlement else self._require_current
-                if require(scope, expected.reservation.approval, phase=phase) is not None:
+                if require(scope, expected.reservation.approval, phase=phase, **(
+                    {} if provider_entry is None else {"_provider_binding": provider_entry}
+                )) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 if (
                     self._read_record(expected.reservation.payload["invocation_id"], phase=phase)
@@ -505,6 +507,9 @@ class FunctionToolInvocationJournal:
                     )
 
                     return _read_bearer_inputs(bearer_context, phase)
+                if provider_entry is not None:
+                    return provider_entry.finish(phase)
+
         finally:
             self._busy = False
 

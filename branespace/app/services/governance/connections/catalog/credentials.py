@@ -121,7 +121,7 @@ def require_catalog_bearer_current(context):
     context._owner._require_current(context)
     with _catalog_read_session(context._owner) as storage:
         store = storage.catalog_operations
-        current = store.get(context._record.payload["operation_id"])
+        current = context._prefix
         if current is None or current.record != context._record:
             raise ValueError("catalog_bearer_unavailable")
         store.require_dispatch_current(current)
@@ -157,7 +157,7 @@ def _require_oauth_bearer_current(context):
                 ) as source_inputs,
                 _catalog_read_session(owner) as storage,
             ):
-                current = storage.catalog_operations.get(context._record.payload["operation_id"])
+                current = context._prefix
                 if current is None or current.record != context._record:
                     raise ValueError("catalog_bearer_unavailable")
                 current, oauth = _resolve_catalog_dispatch_snapshot(
@@ -233,7 +233,7 @@ def _coherent_oauth_bearer_current(context):
                 _source_inputs=observed.source_inputs,
                 _prompt_observations=context._observations,
             )
-            current = storage.catalog_operations.get(context._record.payload["operation_id"])
+            current = context._prefix
             if current is None or current.record != context._record:
                 raise ValueError("catalog_bearer_unavailable")
             current, oauth = _resolve_catalog_dispatch_snapshot(

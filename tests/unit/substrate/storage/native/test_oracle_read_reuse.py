@@ -3,7 +3,7 @@
 import importlib.util
 import unittest
 from contextlib import contextmanager
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
@@ -285,6 +285,40 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         self.assertEqual(self.prepare.call_count, 2)
         self.owner.close()
         first.close.assert_called_once()
+
+    def test_only_confirmed_native_prebody_busy_returns_the_physical_connection(self):
+        from types import SimpleNamespace
+
+        from oracledb import DatabaseError
+
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        first = self.clean_call()
+        first.rollback = Mock()
+        first.cursor = MagicMock()
+        def native_execute(sql, *_args, **_options):
+            if "core_write_serialization" in sql:
+                raise DatabaseError(SimpleNamespace(code=54))
+
+        cursor = first.cursor.return_value
+        cursor.__enter__.return_value = cursor
+        cursor.execute.side_effect = native_execute
+        self.cleanup = self.adapter.OracleCleanupReceipt()
+        with self.assertRaises(TransactionAdmissionBusy), self.borrow(readonly=False) as connection:
+            unit = self.cleanup.transactions = self.unit(connection)
+            with unit.transaction(defer_unstarted=True):
+                self.fail("Busy writer entered its body")
+        first.rollback.assert_called_once()
+        self.assertTrue(self.cleanup.confirmed)
+        self.assertIs(self.clean_call(), first)
+        self.assertEqual(self.connect.call_count, 1)
+        with self.assertRaises(TransactionAdmissionBusy), self.borrow(readonly=False) as connection:
+            self.cleanup.transactions = self.unit(connection)
+            raise TransactionAdmissionBusy("unattested")
+        first.close.assert_called_once()
+        self.assertIsNot(self.clean_call(), first)
+        self.assertEqual(self.connect.call_count, 2)
+        self.owner.close()
 
     def test_unattested_or_escaping_failure_discards(self):
         self.cleanup = self.adapter.OracleCleanupReceipt()

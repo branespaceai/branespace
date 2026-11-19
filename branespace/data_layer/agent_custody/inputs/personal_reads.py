@@ -76,6 +76,66 @@ def _rows(connection, query, parameters, dialect):
             yield iter(rows)
 
 
+class PersonalInputReceiptReads:
+    """Read detached handoff facts in the existing native operation on each backend."""
+
+    @native_operation
+    def checked_command(self, record):
+        if not self._input_reads.eligible(self) and self.get(record.input_id) != record:
+            raise PendingInputConflict("Pending input changed before content access.")
+        return self.steering_command(record).payload() if record.mode == "steer" else self.command(record)
+
+    @native_operation
+    def claim_command(self, record):
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        current = self.require_claim(record)
+        if not self._input_reads.eligible(self):
+            return current, self.command(current)
+        return current, self._commands.read(brane_id=current.input_id, object_id=ObjectId(current.command_object_id))
+
+    @native_operation
+    def checked_commands(self, records):
+        from branespace.data_layer.agent_custody.inputs.ordinary_command import read_steering_set
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        if not records:
+            return ()
+        reader = self._input_reads
+        if not (reader.eligible(self) and self._capture_domains(self)):
+            return tuple(self.checked_command(record) for record in records)
+        ids = tuple(record.input_id for record in records)
+        values = reader.read(self, ids)
+        if values is NotImplemented or len(ids) != len(set(ids)):
+            return tuple(self.checked_command(record) for record in records)
+        if tuple(value[0] for value in values) != tuple(records):
+            raise PendingInputConflict("Pending input changed before content access.")
+        groups = {mode: tuple((record.input_id, ObjectId(record.command_object_id)) for record in records
+                              if record.mode == mode) for mode in ("queue", "steer")}
+        commands = self._commands._read_command_batch(groups["queue"]) if groups["queue"] else ()
+        if commands is NotImplemented:
+            return tuple(self.checked_command(record) for record in records)
+        steering = read_steering_set(self, groups["steer"], dialect=reader.dialect) if groups["steer"] else ()
+        found = {brane: value for group, batch in ((groups["queue"], commands), (groups["steer"], steering))
+                 for (brane, _), value in zip(group, batch, strict=True)}
+        return tuple(found[identity] for identity in ids)
+
+    @native_operation
+    def turns_for_receipts(self, session_id, identities):
+        if not self._input_reads.eligible(self):
+            return tuple(self.get_turn(identity) for identity in identities)
+        return self._personal_turns.get_many(identities, conversation_id=session_id, **self._turn_args())
+
+    @native_operation
+    def routes_by_requests(self, digests):
+        if not self._input_reads.eligible(self):
+            return tuple(self.route_by_request(digest) for digest in digests)
+        try:
+            return self._input_reads.routing.by_requests(self, digests, queue=True)
+        except RoutingAttemptConflict as error:
+            raise PendingInputConflict("Personal route receipt differs.") from error
+
+
 class PersonalInputReadAdapter:
     def __init__(self, cls, dialect, decode):
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)

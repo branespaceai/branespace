@@ -429,6 +429,7 @@ def _acquire_current_preparation_frontier(
         installed_fact_components,
     )
     from branespace.data_layer.transactions.query_parts import (
+        admitted_records,
         preparation_frontier_part,
         statement,
         unchanged_preparation_frontiers,
@@ -472,28 +473,9 @@ def _acquire_current_preparation_frontier(
             return observation, ProfilePreparationChanges(cursor, frozenset(), False, None)
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)
-    elif components.storage_acquire is not None:
-        # Oracle retains its native bounded locator/payload plan and snapshot.
-        # Equal complete heads need no further suffix query on that engine.
-        rows = components.storage_acquire(
-            read=lambda sql, values: components.read(connection, sql, values),
-            expected_history=expected_history,
-            cursor=None,
-        )
-        observation = components.storage_decode(rows, **decode)
-        if observation.cursor == cursor:
-            return observation, ProfilePreparationChanges(
-                observation.cursor, frozenset(), False, None
-            )
-        sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
-        evidence = components.read(connection, sql, values)
     else:
-        sql, values = statement(
-            (components.storage_parts(expected_history=expected_history, cursor=None), frontier),
-            dialect=dialect,
-            maximum_rows=MAX_FACT_ROWS,
-        )
-        rows = components.read(connection, sql, values)
+        rows = admitted_records(components, history=expected_history, parts=(frontier,),
+            read=lambda sql, values: components.read(connection, sql, values), maximum_rows=MAX_FACT_ROWS)
         observation = components.storage_decode(rows, **decode)
         evidence = tuple(
             row for row in rows if row["record_role"].startswith("confirmed_preparation_")

@@ -4,10 +4,12 @@ This packs inert rows, including missing referenced rows. The command reader
 still validates every profile, binding, child order and complete content digest.
 """
 
+import re
 from functools import lru_cache
 
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows
+from branespace.data_layer.agent_custody.inputs.ordinary_command import command_sources
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -74,7 +76,7 @@ def _candidate_rows(native):
 
 
 @lru_cache(maxsize=5)
-def command_row_query(dialect):
+def _command_row_parts(dialect):
     """Compile fixed adapter SQL only; no command data is retained."""
     native = _Native(dialect)
     table, bind = native.table, native.bind
@@ -101,7 +103,7 @@ def command_row_query(dialect):
                     + " AND EXISTS (SELECT 1 FROM command_kind WHERE command_kind='" + expected + "'))")
     children = (
         ("texts", "personal_command_text_blocks", "position,"
-         + _text("block_text", 16384, dialect) + " AS block_text", "position", 33),
+         + _text("block_text", 16384, dialect) + " AS block_text", "position", 65),
         ("requests", "personal_execution_read_requests", "position,maximum_call_count", "position", 33),
         ("arguments", "personal_execution_read_arguments", "request_position,position,"
          + _text("arguments_json", 131072, dialect) + " AS arguments_json", "request_position,position", 33),
@@ -109,14 +111,14 @@ def command_row_query(dialect):
     )
     for name, source, columns, order, maximum in children:
         query = "SELECT " + columns + " FROM " + table(source) + " WHERE object_id=" + identity
-        query += " AND " + controlled + " ORDER BY " + order
+        query += ("" if name == "texts" else " AND " + controlled) + " ORDER BY " + order
         ctes.append("command_" + name + " AS (" + _limit(query, maximum, dialect) + ")")
     attachments = (
         "SELECT a.position,v.artifact_id,a.artifact_version_id,v.content_object_id,"
         "a.display_name,a.media_type,o.size_bytes FROM " + table("personal_command_attachments")
         + " a LEFT JOIN " + table("captured_artifact_versions") + " v ON v.artifact_version_id=a.artifact_version_id"
         " LEFT JOIN " + table("captured_file_objects") + " o ON o.object_id=v.content_object_id"
-        " WHERE a.object_id=" + identity + " AND " + controlled + " ORDER BY a.position"
+        " WHERE a.object_id=" + identity + " ORDER BY a.position"
     )
     ctes.append("command_attachments AS (" + _limit(attachments, MAX_CONTEXTUAL_ARTIFACTS + 1, dialect) + ")")
     links = (
@@ -135,11 +137,14 @@ def command_row_query(dialect):
         "SELECT profile_revision FROM command_tool_selection UNION SELECT preset_revision FROM command_candidates"
         " WHERE family=" + bind("command_tool_family") + "))"
     )
+    ordinary = command_sources(native)
+    ctes.extend("command_" + name + " AS (" + sql + ")" for name, sql, _ in ordinary)
     ctes.append(
         "command_events AS (SELECT e.* FROM " + table("events") + " e WHERE e.id IN ("
         "SELECT source_event_id FROM command_tool_selection UNION SELECT source_event_id FROM command_router_selection"
         " UNION SELECT source_event_id FROM command_profile_references"
-        " UNION SELECT source_event_id FROM command_binding_links))"
+        " UNION SELECT source_event_id FROM command_binding_links"
+        " UNION SELECT source_event_id FROM command_model UNION SELECT source_event_id FROM command_agent))"
     )
     sets = (
         ("reference_rows", "reference", ("brane_id", "schema_id", "object_id", "size_bytes")),
@@ -158,10 +163,54 @@ def command_row_query(dialect):
         ("profile_references", "profile_references", ("preset_id", "revision", "source_event_id")),
         ("events", "events", _EVENT),
     )
-    selections = [packed_rows(tuple((field, "v." + field) for field in fields),
-                              "command_" + source + " v", "1=1", dialect=dialect) + " AS " + name
-                  for name, source, fields in sets]
-    return "WITH " + ",".join(ctes) + " SELECT " + ",".join(selections) + (" FROM dual" if dialect == "oracle" else "")
+    sets += tuple((name, name, columns) for name, _, columns in ordinary)
+    return tuple(ctes), tuple((name, packed_rows(tuple((field, "v." + field) for field in fields),
+                               "command_" + source + " v", "1=1", dialect=dialect))
+                              for name, source, fields in sets)
+
+
+@lru_cache(maxsize=20)
+def _batch_query(dialect, count):
+    native = _Native(dialect)
+    parts, columns = _command_row_parts(dialect)
+    ctes, results = [], []
+    for index in range(count):
+        def scoped(fragment, index=index):
+            # Rename CTE references only. command_kind is also a physical column.
+            fragment = re.sub(r"(FROM |JOIN |^)(command_[a-z_]+)(?= AS \(|[ )]|$)",
+                              lambda m: m[1] + f"batch{index}_" + m[2], fragment)
+            for name in ("command_identity", "command_brane"):
+                fragment = fragment.replace(native.bind(name), native.bind(f"{name}_{index}"))
+            return fragment
+        ctes.extend(scoped(part) for part in parts)
+        results.extend(scoped(expression) + f" AS b{index}_{name}" for name, expression in columns)
+    return "WITH " + ",".join(ctes) + " SELECT " + ",".join(results) + (" FROM dual" if dialect == "oracle" else "")
+
+
+@lru_cache(maxsize=5)
+def command_row_query(dialect):
+    parts, columns = _command_row_parts(dialect)
+    return "WITH " + ",".join(parts) + " SELECT " + ",".join(expr + " AS " + name for name, expr in columns) + (
+        " FROM dual" if dialect == "oracle" else "")
+
+
+def acquire_command_batch(connection, selectors, *, dialect):
+    if len(selectors) == 1:
+        brane, obj = selectors[0]
+        return (acquire_command_rows(connection, identity=obj.value, brane_id=brane, dialect=dialect),)
+    _, columns = _command_row_parts(dialect)
+    results = []
+    for start in range(0, len(selectors), 4):
+        group = selectors[start:start + 4]
+        values = {"command_schema": PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                  "command_tool_family": SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY}
+        for index, (brane, obj) in enumerate(group):
+            values.update({f"command_brane_{index}": brane, f"command_identity_{index}": obj.value})
+        rows = _read(connection, _batch_query(dialect, len(group)), values, dialect=dialect, bound=1)
+        if len(rows) != 1:
+            raise ObjectStoreIntegrityError("Captured command rowset is unavailable.")
+        results.extend({name: rows[0][f"b{index}_{name}"] for name, _ in columns} for index in range(len(group)))
+    return tuple(results)
 
 
 def acquire_command_rows(connection, *, identity, brane_id, dialect):

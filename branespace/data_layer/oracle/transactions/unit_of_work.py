@@ -9,7 +9,11 @@ from threading import get_ident
 
 from oracledb import Connection, DatabaseError
 
-from branespace.data_layer.oracle.database.locks import admit_core_write, session_lock
+from branespace.data_layer.oracle.database.locks import (
+    _MaintenanceAdmissionBusy,
+    admit_core_write,
+    session_lock,
+)
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
@@ -26,6 +30,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
     TransactionScopeError,
 )
+
+_SERIALIZATION_ROW = row
+_MAINTENANCE_ADMISSION = admit_core_write
 
 
 class _OracleScope(TransactionScope):
@@ -47,6 +54,7 @@ class OracleUnitOfWork:
         if type(readonly) is not bool or type(wait_for_locks) is not bool:
             raise ValueError("Oracle transaction policy is invalid.")
         self._connection = connection
+        self._unstarted_refusal = None
         self._local_changes = local_changes
         self._storage_phase = None
         self._read_token = None
@@ -199,6 +207,7 @@ class OracleUnitOfWork:
         )
 
     def _require_idle(self) -> None:
+        self._unstarted_refusal = None
         if self._observation_retired:
             raise TransactionScopeError("The Oracle observation participant has been retired.")
         if self._uncertain:
@@ -297,23 +306,32 @@ class OracleUnitOfWork:
         self.observations.clear()
         entered = False
         body_started = False
+        native_busy = False
         try:
             execute(self._connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             # Database exclusion precedes all authoritative reads, including
             # sequence allocation. An independent process uses the same lock.
-            record = row(
-                self._connection,
-                "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
-                "FROM core_write_serialization WHERE singleton = 1 "
-                + (
-                    "FOR UPDATE NOWAIT"
-                    if defer_unstarted or not self._wait_for_locks
-                    else "FOR UPDATE WAIT 5"
-                ),
-            )
-            if record is None:
-                raise TransactionError("Core write serialization is unavailable.")
-            admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
+            try:
+                record = row(
+                    self._connection,
+                    "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
+                    "FROM core_write_serialization WHERE singleton = 1 "
+                    + (
+                        "FOR UPDATE NOWAIT"
+                        if defer_unstarted or not self._wait_for_locks
+                        else "FOR UPDATE WAIT 5"
+                    ),
+                )
+                if record is None:
+                    raise TransactionError("Core write serialization is unavailable.")
+                admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
+            except DatabaseError as error:
+                native_busy = (row is _SERIALIZATION_ROW and admit_core_write is _MAINTENANCE_ADMISSION
+                               and bool(error.args) and getattr(error.args[0], "code", None) in (54, 30006))
+                raise
+            except _MaintenanceAdmissionBusy:
+                native_busy = admit_core_write is _MAINTENANCE_ADMISSION
+                raise
             entered = True
             self._write_generation += 1
             witness = self._native_witness()
@@ -345,13 +363,10 @@ class OracleUnitOfWork:
                     "Oracle rollback could not be confirmed."
                 ) from None
             scope.outcome = "rolled_back"
-            if (
-                defer_unstarted
-                and not entered
-                and isinstance(primary, DatabaseError)
-                and primary.args[0].code in (54, 30006)
-            ):
-                raise TransactionAdmissionBusy("Core write admission is busy.") from None
+            if defer_unstarted and not entered and native_busy:
+                refusal = TransactionAdmissionBusy("Core write admission is busy.")
+                self._unstarted_refusal = refusal
+                raise refusal from None
             if entered and isinstance(primary, TransactionAdmissionBusy):
                 raise TransactionError("Transaction body failed after admission.") from None
             raise

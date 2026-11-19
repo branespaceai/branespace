@@ -1,6 +1,7 @@
 """Native relational steering content; canonical encoding supplies identity only."""
 
-from branespace.data_layer.oracle.database.statements import execute, row
+from branespace.data_layer.oracle.database.records import insert
+from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sessions.pending_inputs import PERSONAL_INPUT_CONTENT_SCHEMA_ID
 from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
@@ -69,12 +70,11 @@ class OracleSteeringInputContentStore:
         return row(self._connection, statement, values)
 
     def _insert(self, values):
-        execute(
-            self._connection,
-            "INSERT INTO personal_steering_commands(object_id,command_text,surface_present,"
-            "authority_scope,shell_origin,presenter_session_id) VALUES (:1,:2,:3,:4,:5,:6)",
-            values,
-            clob_parameters=("2",),
+        insert(
+            self._connection, "personal_steering_commands",
+            dict(zip(('object_id', 'command_text', 'surface_present', 'authority_scope',
+                      'shell_origin', 'presenter_session_id'), values, strict=True)),
+            clob_parameters=("command_text",),
         )
 
     def _fields(self, identity):

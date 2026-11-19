@@ -42,7 +42,6 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 from branespace.app.services.agents.sessions.personal.artifacts import (
     read_private_attachment_blocks,
 )
-from branespace.app.services.agents.sessions.projections.queries import _read_text_blocks
 from branespace.app.services.agents.tools.authority.execution_facts import (
     function_tool_context_scope,
 )
@@ -376,14 +375,8 @@ def _select_personal_context(
         require_function_tool_context_authority(
             None, profile=profile, binding=binding, memory=memory, storage=storage
         )
-        blocks, error = _read_text_blocks(
-            storage, claimed.submitted_message_id, claimed.submitted_content_object_id
-        )
-        if error is not None or not blocks:
-            raise FunctionToolTurnContextUnavailable()
-        _require_submitted_input(
-            None, home=profile.home, turn=claimed, text_blocks=blocks, actor=actor, storage=storage
-        )
+        blocks = _require_submitted_input(None, home=profile.home, turn=claimed, text_blocks=None,
+                                          actor=actor, storage=storage)
         artifact_inputs = read_private_attachment_blocks(
             home=profile.home,
             storage=storage,
@@ -427,17 +420,16 @@ def require_function_tool_context_authority(connection, *, profile, binding, mem
     """The exact tool-aware model and v5 disclosure grants are conjunctive."""
     model = profile.agent.model
     grants = storage.scoped_permissions
-    for scope in (
-        model.authority_scope,
-        function_tool_context_scope(binding, memory=memory),
-    ):
-        record, _ = grants.get_current_with_event_revision(
-            caller_plugin_id=binding.payload["agent_provider_plugin_id"],
-            capability_name="model.infer",
-            risk_class=model.provider.risk_class,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope_digest=scope.digest,
-        )
+    from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+    from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+    scopes = (model.authority_scope, function_tool_context_scope(binding, memory=memory))
+    selectors = tuple(ScopedPermissionGrant(
+        caller_plugin_id=binding.payload["agent_provider_plugin_id"],
+        capability_name="model.infer", risk_class=model.provider.risk_class,
+        authority_scope_schema_id=scope.schema_id, authority_scope_digest=scope.digest,
+    ) for scope in scopes)
+    for scope, (record, _) in zip(scopes, read_current_grant_set(grants, selectors), strict=True):
         if (
             record is None
             or record.status is not ScopedPermissionGrantStatus.ACTIVE
@@ -579,7 +571,7 @@ def _history(connection, home, turn, *, storage, observations=None):
     principal = require_personal_scope(storage)
 
     def read():
-        return materialize_turn_history(storage, turn, principal, defer_bodies=True)
+        return materialize_turn_history(storage, turn, principal, defer_bodies=True, observations=observations)
 
     # The remote-channel caller closes preparation before its consent owner
     # starts. An optional retired cache cannot retire that independent owner;

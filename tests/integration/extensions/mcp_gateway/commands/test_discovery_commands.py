@@ -220,6 +220,28 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(last_event_sequence(self.f.home), before + 3)
 
+    def test_terminal_writer_rolls_back_both_halves_after_dispatch_without_replay(self):
+        complete = SQLiteCommandIdempotencyRegistry.complete
+        called = []
+
+        def refuse_after_write(store, **options):
+            complete(store, **options)
+            called.append(True)
+            raise RuntimeError("terminal completion interrupted")
+
+        before = last_event_sequence(self.f.home)
+        with (fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as sent,
+              patch.object(SQLiteCommandIdempotencyRegistry, "complete", refuse_after_write),
+              self.assertRaises(RemoteCatalogDiscoveryOutcomeUnknown)):
+            self.discover()
+        self.assertTrue(called)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(last_event_sequence(self.f.home), before + 2)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("replayed unresolved dispatch")):
+            retry = self.discover()
+        self.assertTrue(retry.duplicate)
+        self.assertIsNone(retry.response)
+
     def test_lost_completion_acknowledgement_withholds_contents_and_retry_is_metadata_only(self):
         get = SQLiteCommandIdempotencyRegistry.get
 
@@ -259,7 +281,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
         def missing(command):
             calls.append(command)
-            return None if len(calls) <= 2 else read(command)
+            return None if len(calls) == 1 else read(command)
 
         before = last_event_sequence(self.f.home)
         with (
@@ -267,7 +289,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("losing reservation did DNS")),
         ):
             repeated = self.discover()
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         self.assertTrue(repeated.duplicate)
         self.assertEqual(repeated.operation_id, first.operation_id)
         self.assertIsNone(repeated.response)
@@ -278,7 +300,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             first = self.discover()
         read = self.f.discovery._duplicate
         before = last_event_sequence(self.f.home)
-        for missing_reads in (1, 2):
+        for missing_reads in (0, 1):
             with self.subTest(missing_reads=missing_reads):
                 calls = []
 
@@ -295,7 +317,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
                     patch("socket.getaddrinfo", side_effect=AssertionError("retry performed DNS")),
                 ):
                     repeated = self.discover()
-                self.assertEqual(prepare.call_count, missing_reads - 1)
+                self.assertEqual(prepare.call_count, missing_reads)
                 self.assertTrue(repeated.duplicate)
                 self.assertEqual(repeated.operation_id, first.operation_id)
                 self.assertIsNone(repeated.response)

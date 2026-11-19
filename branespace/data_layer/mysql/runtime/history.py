@@ -176,8 +176,8 @@ class MySQLHistoryStore:
         cutoff = (2**63 - 1) if at_sequence is None else at_sequence
         facts = row(
             self._connection,
-            "SELECT (SELECT COUNT(*) FROM core_storage_history_receipts WHERE kind='anchor') "
-            "AS anchor_count, (SELECT COUNT(*) FROM core_storage_history_receipts) AS has_receipts FROM dual",
+            "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM core_storage_history_receipts WHERE kind='anchor' LIMIT 2) a) "
+            "AS anchor_count, EXISTS(SELECT 1 FROM core_storage_history_receipts) AS has_receipts FROM dual",
         )
         latest = row(
             self._connection,

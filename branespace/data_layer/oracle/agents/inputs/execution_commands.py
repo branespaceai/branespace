@@ -379,14 +379,12 @@ class ExecutionCommandStore:
             raise ObjectStoreIntegrityError("Captured command child order is invalid.")
 
     def _insert_argument(self, identity, request_position, position, text):
-        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.data_layer.oracle.database.records import insert
 
-        execute(
-            self._owner._connection,
-            "INSERT INTO personal_execution_read_arguments(object_id,request_position,position,"
-            "arguments_json) VALUES (:1,:2,:3,:4)",
-            (identity, request_position, position, text),
-            clob_parameters=("4",),
+        insert(
+            self._owner._connection, "personal_execution_read_arguments",
+            {"object_id": identity, "request_position": request_position, "position": position, "arguments_json": text},
+            clob_parameters=("arguments_json",),
         )
 
     def _arguments(self, identity):

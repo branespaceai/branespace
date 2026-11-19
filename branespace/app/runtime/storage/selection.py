@@ -623,7 +623,7 @@ def public_catalog_composition_supported(provider):
         if pin is None or type(provider) is not pin[0]:
             continue
         dialect = path.split(".")[2]
-        if dialect not in ("sqlite", "postgresql", "oracle"):
+        if dialect not in ("sqlite", "postgresql", "oracle", "mysql", "sqlserver"):
             return False
         catalog = sys.modules.get(
             "branespace.data_layer.sqlite.governance.connections.remote_catalog"

@@ -298,10 +298,17 @@ _QUEUE_CLAIM_BUSY_ORIGIN = (
 )
 
 
-def _queued_claim_busy_origin(sites):
-    if type(sites) is not list or len(sites) != len(_QUEUE_CLAIM_BUSY_ORIGIN):
+_SQLITE_CLAIM_BUSY_ORIGIN = (*_QUEUE_CLAIM_BUSY_ORIGIN[:6],
+    "branespace.data_layer.sqlite.transactions.snapshots:sqlite_observation_phase",
+    "branespace.data_layer.sqlite.transactions.snapshots:_admitted_writer",
+)
+
+
+def _queued_claim_busy_origin(sites, *, engine):
+    origins = {"oracle": _QUEUE_CLAIM_BUSY_ORIGIN, "sqlite": _SQLITE_CLAIM_BUSY_ORIGIN}.get(engine)
+    if origins is None or type(sites) is not list or len(sites) != len(origins):
         return False
-    for site, expected in zip(sites, _QUEUE_CLAIM_BUSY_ORIGIN, strict=True):
+    for site, expected in zip(sites, origins, strict=True):
         if type(site) is not str:
             return False
         origin, separator, line = site.rpartition(":")
@@ -331,7 +338,7 @@ def _timer_failure_disposition(prompt, *, engine):
     )
     expected_models = dict(fixed_basic=1, fixed_tools=1, routed_plain=2, routed_mcp=3).get(scenario)
     eligible = (
-        engine == "oracle" and len(failures) < 64
+        engine in ("oracle", "sqlite") and len(failures) < 64
         and prompt.get("state") == "completed" and type(ordinal) is int and ordinal in (0, 1)
         and prompt.get("entrypoint") == "asgi_queued_submission"
         and prompt.get("send_preparation") == "shell_http_no_recent_ui_hint"
@@ -348,7 +355,7 @@ def _timer_failure_disposition(prompt, *, engine):
         and set(failure) == {"stage", "error_type", "source_sites"}
         and failure["stage"] == "input_claim"
         and failure["error_type"] == "TransactionAdmissionBusy"
-        and _queued_claim_busy_origin(failure["source_sites"])
+        and _queued_claim_busy_origin(failure["source_sites"], engine=engine)
     )]
     return dict(raw_count=len(failures), handled_unstarted_claim_busy=handled,
                 fatal_count=len(failures) - len(handled))

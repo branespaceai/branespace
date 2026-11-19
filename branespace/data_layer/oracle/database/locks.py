@@ -17,6 +17,10 @@ def _lock_id(namespace, purpose):
     ) & ((1 << 30) - 1)
 
 
+class _MaintenanceAdmissionBusy(TransactionAdmissionBusy):
+    """The native pre-body maintenance lock refused this writer."""
+
+
 def admit_core_write(connection, namespace, *, defer_unstarted):
     """Exclude native maintenance until this ordinary writer commits or rolls back."""
     if not connection.transaction_in_progress:
@@ -34,7 +38,7 @@ def admit_core_write(connection, namespace, *, defer_unstarted):
     # exclusive session lock must survive its own publication transaction.
     if status in {0, 4}:
         return
-    error = TransactionAdmissionBusy if status == 1 and defer_unstarted else TransactionError
+    error = _MaintenanceAdmissionBusy if status == 1 and defer_unstarted else TransactionError
     raise error("Core schema maintenance excludes writes.")
 
 

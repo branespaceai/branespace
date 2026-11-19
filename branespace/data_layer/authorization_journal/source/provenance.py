@@ -91,9 +91,20 @@ def read_provenance(store, key, read, *, implementations, dependencies, addition
 
 def _writer_configuration_records(phase):
     """Use the existing live writer witness, never a prompt or borrowed memo."""
-    if (type(phase) is not StorageObservationPhase or phase.scope is None
-            or phase._repository_write_depth or getattr(phase, '_fixed_graph_records', None) is not None
-            or not fixed_writer_reads_excluded(phase.session)):
+    if type(phase) is not StorageObservationPhase:
+        # The closed invocation writer lends only its unchanged authorization
+        # domain. Its proof retires around writes, callbacks and rollback.
+        if eligible_fixed_observation(phase.session.transactions) is not phase:
+            return None
+        return phase._prompt_observation_loan.records
+    if phase.scope is None or phase._repository_write_depth:
+        return None
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+
+    fixed = getattr(phase, "_fixed_graph_records", None)
+    if fixed is not None:
+        return phase_record_observations(phase)
+    if not fixed_writer_reads_excluded(phase.session):
         return None
     transactions = phase.session.transactions
     records = transactions.observations

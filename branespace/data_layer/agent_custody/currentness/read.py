@@ -32,6 +32,10 @@ from branespace.data_layer.agent_custody.currentness.turns import (
     acquire_turns,
 )
 from branespace.data_layer.transactions.admission import read_history_pin
+from branespace.data_layer.transactions.fact_readers import (
+    _authority_settings_decode,
+    _authority_settings_parts,
+)
 from branespace.data_layer.transactions.observations import (
     detached,
     retained_currentness_acquisition,
@@ -60,17 +64,20 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
         "branespace.data_layer.sqlite.agents.sequential_presets.current"
         if dialect == "sqlite" else f"branespace.data_layer.{dialect}.agents.profiles.reads"
     )
+    settings_ids = request.settings_plugin_ids
+    selected_settings = settings_ids[:8]
     selected_grants = request.grants[:_GRANTS_PER_STATEMENT]
     frontiers = ((request.profile_cursor, False), (request.runtime_cursor, True))
     metadata_parts = (
         *profile_query_parts((request.expected_profile.preset_id,), dialect=dialect,
                              event_match=native_profiles.PROFILE_EVENT_MATCH),
         *grant_query_parts(selected_grants, dialect=dialect),
+        *(_authority_settings_parts(plugin, i, dialect=dialect) for i, plugin in enumerate(selected_settings)),
         *(preparation_frontier_part(cursor, index, runtime_only=runtime_only,
                                    dialect=dialect, namespace="model_preparation")
           for index, (cursor, runtime_only) in enumerate(frontiers)),
     )
-    metadata_bound = 38 + len(selected_grants)
+    metadata_bound = 38 + len(selected_grants) + len(selected_settings)
     acquired = graph_adapter.acquire_currentness(session, request)
     if acquired is NotImplemented:
         job, run, delegation, moves, prefix = acquire_parents(session, request, dialect=dialect)
@@ -87,6 +94,21 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
     # every graph row increases native preparation and Python materialization.
     sql, parameters = statement(metadata_parts, dialect=dialect, maximum_rows=metadata_bound)
     records = _read(session._connection, sql, parameters, dialect=dialect, bound=metadata_bound)
+    settings = []
+    for offset in range(0, len(settings_ids), 8):
+        plugins = settings_ids[offset:offset + 8]
+        if offset:
+            parts = tuple(_authority_settings_parts(plugin, i, dialect=dialect) for i, plugin in enumerate(plugins))
+            sql, parameters = statement(parts, dialect=dialect, maximum_rows=len(plugins))
+            group = _read(session._connection, sql, parameters, dialect=dialect, bound=len(plugins))
+        else:
+            group = [row for row in records if row["record_role"].startswith("authority_settings_")]
+            records = [row for row in records if not row["record_role"].startswith("authority_settings_")]
+        if len(group) != len(plugins):
+            raise TransactionScopeError("Selected Run settings are incomplete.")
+        settings.extend((plugin, _authority_settings_decode(
+            [row for row in group if row["record_role"] == f"authority_settings_{i}_row"], plugin, i, dialect=dialect,
+        )) for i, plugin in enumerate(plugins))
     attachments = acquire_attachments(session, request)
     steering_inputs = acquire_steering_inputs(session, request)
     profile, grants, profile_changes, runtime_changes = _decode_metadata(
@@ -97,8 +119,7 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
         request, request.history, job, run, delegation, moves, prefix, turn, identity,
         private, ownership, attachments, profile, grants, profile_changes, runtime_changes,
         steering_inputs=steering_inputs,
-        settings=tuple((plugin_id, session.settings.get(plugin_id=plugin_id))
-                       for plugin_id in request.settings_plugin_ids),
+        settings=tuple(settings),
     )
 
 
@@ -208,7 +229,7 @@ def _read_public_catalogs(session, selectors, *, dialect):
     """Use only the admitted adapter's original optional reader, never a callback."""
     if not selectors:
         return ()
-    if dialect not in ("sqlite", "postgresql", "oracle"):
+    if dialect not in ("sqlite", "postgresql", "oracle", "mysql", "sqlserver"):
         return NotImplemented
     module = import_module(
         "branespace.data_layer.sqlite.governance.connections.remote_catalog" if dialect == "sqlite"

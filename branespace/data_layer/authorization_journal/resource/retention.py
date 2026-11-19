@@ -16,26 +16,8 @@ def admission(reader, storage, runtime_cursor, *, committed_change=False):
     """Fresh finite admission and runtime-generation proof, with no OAuth payload."""
     components, pins = reader._components, reader._pins
     access = components.access(storage._connection)
-    if components.storage_acquire is not None:
-        records = components.storage_acquire(
-            read=lambda sql, parameters: access.read(sql, parameters, queries.MAX_PHASE_ROWS),
-            expected_history=pins[2],
-            cursor=runtime_cursor,
-        )
-        if committed_change:
-            # Oracle's existing native admission stages locator and payload.
-            # The fixed snapshot retains their original witness; its complete
-            # clock is an explicit additional statement, never an omitted row.
-            records = (*records, *queries.acquire(
-                (components.mutation_parts(),), read=access.read, dialect=access.dialect,
-            ))
-    else:
-        checkpoint = (components.mutation_parts(),) if committed_change else ()
-        records = queries.acquire(
-            (components.storage_parts(expected_history=pins[2], cursor=runtime_cursor), *checkpoint),
-            read=access.read,
-            dialect=access.dialect,
-        )
+    records = queries.acquire_admitted(components, history=pins[2], cursor=runtime_cursor,
+        parts=(components.mutation_parts(),) if committed_change else (), read=access.read)
     grouped = queries.split_records(tuple(records))
     expected = {"storage", "committed"} if committed_change else {"storage"}
     if any(values for name, values in grouped.items() if name not in expected):

@@ -9,14 +9,14 @@ from branespace.kernel.domain.model_context.native_request import native_request
 from .sources import conversation_units, history_texts
 
 
-def history_text(units):
+def history_text(units, *, refresh=True):
     """Serialize typed data only. The engine supplies instructions and placement."""
     units = tuple(units)
     return native_request_bytes(
         {
             "conversation_history": [
                 {"role": unit.role, "text": text}
-                for unit, text in zip(units, history_texts(units), strict=True)
+                for unit, text in zip(units, history_texts(units, refresh=refresh), strict=True)
             ]
         }
     ).decode("utf-8")
@@ -53,20 +53,16 @@ class AgentContextLayout:
             raise ContextBudgetError("exact conversation history handle must occur once")
         return cls(source.context_owner, (*units, *tool_units), layout, build_request, updates)
 
-    def render(self, units):
+    def render(self, units, *, refresh=True):
         # Raw remaining exchanges retain their native pairing. Derived summaries
         # are labelled context in the engine's explicit history slot.
         history = tuple(unit for unit in units if unit.role != "tool_exchange")
-        exchange = tuple(
-            entry
-            for unit in units
-            if unit.role == "tool_exchange"
-            for entry in json.loads(unit.materialized_text)["tool_exchange"]
-        )
+        exchange_texts = tuple(unit.materialized_text for unit in units if unit.role == "tool_exchange")
+        exchange = tuple(entry for text in exchange_texts for entry in json.loads(text)["tool_exchange"])
         settled = dict(getattr(self.layout, "settled_results", ()))
-        raw = {unit.materialized_text for unit in units if unit.role == "tool_exchange"}
+        raw = set(exchange_texts)
         texts = tuple(
-            history_text(history) if reference.kind == "history" else text
+            history_text(history, refresh=refresh) if reference.kind == "history" else text
             for reference, text in zip(self.layout.references, self.layout.text_inputs, strict=True)
             if not (
                 reference.kind == "transient"

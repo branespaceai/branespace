@@ -30,10 +30,10 @@ class RelationSelectorBatchTests(unittest.TestCase):
                     read, "_query", side_effect=AssertionError("per-selector SQL compilation")
                 ):
                     batches = tuple(read._batches(selectors, dialect))
-                self.assertEqual(tuple(item for batch, _ in batches for item in batch), selectors)
-                for batch, oversized in batches:
+                self.assertEqual(tuple(item for batch, _, _ in batches for item in batch), selectors)
+                for batch, oversized, compact in batches:
                     self.assertFalse(oversized)
-                    sql, _ = read._query(batch, dialect)
+                    sql, _ = read._query(batch, dialect, compact=compact)
                     self.assertLessEqual(read._binding_count(sql, dialect), 900)
 
     def test_wide_window_batches_bound_actual_bindings_and_keep_oversized_order(self):
@@ -49,12 +49,12 @@ class RelationSelectorBatchTests(unittest.TestCase):
         for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
             with self.subTest(dialect=dialect):
                 batches = tuple(read._batches(selectors, dialect))
-                self.assertEqual(tuple(item for batch, _ in batches for item in batch), selectors)
+                self.assertEqual(tuple(item for batch, _, _ in batches for item in batch), selectors)
                 self.assertEqual(len(batches), 1)
                 self.assertFalse(batches[0][1])
-                for batch, oversized in batches:
+                for batch, oversized, compact in batches:
                     if not oversized:
-                        sql, _ = read._query(batch, dialect)
+                        sql, _ = read._query(batch, dialect, compact=compact)
                         self.assertLessEqual(read._binding_count(sql, dialect), 900)
 
 

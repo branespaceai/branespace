@@ -145,6 +145,9 @@ class OracleRoutingAttemptStore:
 
     def by_request(self, digest):
         require_digest(digest)
+        if _ROUTING_READS.eligible(self):
+            with self._snapshot():
+                return _ROUTING_READS.by_requests(self, (digest,))[0]
         record = self._one(
             self._records("request_key_digest = :value", "request_key_digest = :value", (digest,))
         )

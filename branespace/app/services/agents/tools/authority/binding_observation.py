@@ -278,6 +278,7 @@ class _BindingObservationTransfer:
                            tool._catalog._authority._options, tool._catalog._mounted,
                            tool._catalog._provider, tool._catalog._authority._home,
                            tool._catalog._authority._roots) for tool in tools)
+        self.provider_binding = None
         self.source_inputs = {} if source_inputs is None else dict(source_inputs)
         self.acquired, self.fresh = _BindingObservationValues(self), _BindingObservationValues(self)
         self.require_current()
@@ -382,6 +383,33 @@ def borrowed_source_inputs(observations, catalog):
         raise TransactionScopeError("MCP source inputs belong to another catalog.")
     generation = tools[0]._route._runtime_snapshot
     return transfer.source_inputs.get((id(catalog._mounted), id(generation)))
+
+
+def provider_binding_request(observations, tool):
+    """Only the selected provider entry may carry its exact endpoint through prefix readback."""
+    if type(observations) is not _BindingObservationValues or observations.transfer is None:
+        return None
+    transfer = observations.transfer
+    request = transfer.provider_binding
+    if request is None or request.tool is not tool or tool not in transfer.tools:
+        return None
+    transfer.require_current()
+    return request
+
+
+def enclosing_model_grant_check(observations, live, phase):
+    from .grants import original_grant_validators
+
+    if type(observations) is not _BindingObservationValues:
+        return False
+    transfer = observations.transfer
+    if (transfer is None or observations is not transfer.acquired or transfer.closed or transfer.retired
+            or transfer.live is not live or transfer.phase is not phase or not transfer.owner._checking
+            or transfer.owner._execution_facts != live._execution_facts
+            or not original_grant_validators(transfer.owner)):
+        return False
+    transfer.require_native()
+    return True
 
 
 def borrowed_prompt_observations(observations):

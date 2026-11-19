@@ -1,6 +1,5 @@
 """Bounded Core ownership of pending handoffs, independent of browser visibility."""
 
-import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from pathlib import Path
@@ -13,10 +12,11 @@ from branespace.app.services.agents.sessions.inputs.admission import (
 from branespace.app.services.agents.sessions.inputs.service import TERMINAL, PendingInputs
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
 )
+
+from .composition import acknowledge_submission
 
 
 class _HandoffReadback(NamedTuple):
@@ -388,19 +388,17 @@ class AppPendingInputEndpoint:
             # A complete canonical inventory proves that no unacknowledged
             # handoff remains. Running receipts still block a new claim until
             # their exact linked turn finishes; this is only a scheduling hint.
-            for item in items:
-                if item.state not in {"running", "applied"}:
-                    continue
-                turn = store.get_turn(item.turn_id if item.mode == "queue" else item.target_turn_id)
-                if turn is not None and turn.state not in TERMINAL:
-                    return _HandoffReadback(False, True, True)
-            return _HandoffReadback(False, True, False)
-        for item in pending:
-            command = self.service.command(item, store=store, content=context.session.structured_content)
-            if command["family"] != "routing":
-                continue
-            digest = "sha256:" + hashlib.sha256(canonical_json_bytes("pending-input-" + item.input_id)).hexdigest()
-            route = store.route_by_request(digest)
+            ids = tuple(dict.fromkeys(item.turn_id if item.mode == "queue" else item.target_turn_id
+                                      for item in items if item.state in {"running", "applied"}))
+            read = getattr(type(store), "turns_for_receipts", None)
+            turns = (read(store, session_id, ids) if ids and read is not None
+                     else tuple(store.get_turn(identity) for identity in ids))
+            return _HandoffReadback(False, True, any(turn and turn.state not in TERMINAL for turn in turns))
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+
+        for _, route in PendingInputs.routing_receipts(
+            self.service, store, pending, content=context.session.structured_content,
+        ):
             if route is not None and route.state in {"submitted", "failed", "cancelled", "outcome_unknown"}:
                 return _HandoffReadback(True, False, False)
         return _HandoffReadback(False, False, True)
@@ -424,14 +422,14 @@ class AppPendingInputEndpoint:
                                                              _storage_session=storage),
                     ))
                 if result["state"] == "submitted":
-                    self.service.acknowledge(item, result["submission"].turn.turn_id)
+                    acknowledge_submission(self.service, item, result["submission"])
                 elif result["state"] in {"failed", "cancelled", "outcome_unknown"}:
                     self.service.hold(item, self.service.routing_hold_reason(
                         result["state"], result.get("reason_code")
                     ))
             elif command["family"] == "function_tools":
                 result = self.tools.submit(**common, **surface, **body)
-                self.service.acknowledge(item, result.turn.turn_id)
+                acknowledge_submission(self.service, item, result)
             else:
                 body.setdefault("model_id", None)
                 attachments = tuple(
@@ -460,7 +458,7 @@ class AppPendingInputEndpoint:
                         else {}
                     ),
                 )
-                self.service.acknowledge(item, result.turn.turn_id)
+                acknowledge_submission(self.service, item, result)
         except Exception:
             # A turn accepted before a lost response is already linked atomically
             # by the ordinary admission transaction. Never replay an uncertain call.

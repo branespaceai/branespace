@@ -25,6 +25,8 @@ def reusable_context(owner, units, *, target, compactor, profile_revision, inspe
         compactor.require_in_session(session, scope=None)
         if not units or not inspect_cache:
             return units, {}
+        current = canonical_coverage(span for unit in units for span in unit.sources)
+        target_fields = asdict(target)
         while True:
             page = session.conversations.read_context_operation_candidates(
                 conversation_id=owner.conversation_id,
@@ -46,7 +48,7 @@ def reusable_context(owner, units, *, target, compactor, profile_revision, inspe
                     or candidate.source != CONTEXT_EVENT_SOURCE
                     or type(operation) is not str or not operation
                     or start.get("conversation_id") != owner.conversation_id
-                    or start.get("model_target") != asdict(target)
+                    or start.get("model_target") != target_fields
                     or start.get("compaction_provider_id") != compactor.provider_id
                     or "compaction_revision" not in start
                     or start["compaction_revision"] != compactor.configuration_revision
@@ -74,16 +76,20 @@ def reusable_context(owner, units, *, target, compactor, profile_revision, inspe
                     continue
                 _, previous, summaries = cached
                 coverage = canonical_coverage(span for unit in previous for span in unit.sources)
-                current = canonical_coverage(span for unit in units for span in unit.sources)
                 if current[: len(coverage)] != coverage:
                     continue
                 # Fresh consumers provide one whole canonical source per unit.
                 # A prior generation must end at a complete source boundary.
-                position, covered = 0, ()
-                while len(covered) < len(coverage) and position < len(units):
-                    covered = canonical_coverage((*covered, *units[position].sources))
-                    position += 1
-                if covered != coverage:
+                last = coverage[-1] if coverage else None
+                position = 0
+                if last is not None:
+                    end = next((i for i, unit in enumerate(units) if unit.sources and
+                                (unit.sources[-1].source_id, unit.sources[-1].source_revision, unit.sources[-1].end)
+                                == (last.source_id, last.source_revision, last.end)), None)
+                    if end is None:
+                        continue
+                    position = end + 1
+                if canonical_coverage(span for unit in units[:position] for span in unit.sources) != coverage:
                     continue
                 originals = {unit.sources: unit for unit in units[:position]}
                 restored = tuple(

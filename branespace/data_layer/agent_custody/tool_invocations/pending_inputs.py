@@ -23,7 +23,10 @@ from branespace.data_layer.transactions.fact_readers import (
     installed_fact_components,
 )
 from branespace.data_layer.transactions.phase import StorageObservationPhase
-from branespace.data_layer.transactions.query_parts import preparation_frontier_part, statement
+from branespace.data_layer.transactions.query_parts import (
+    admitted_records,
+    preparation_frontier_part,
+)
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -183,19 +186,10 @@ class _PendingReviewInputs:
                     part = _authority_rename(part, "retention_", prefix + "retention_")
                     parts += (_authority_rename(part, "operation_", prefix),)
             bound = len(self.frontiers) + 2 * len(self.grants)
-            if components.storage_acquire is None:
-                parts = (components.storage_parts(expected_history=self.session._expected_history, cursor=None), *parts)
-            else:
-                # Preserve Oracle's established locator/payload plan. No wide
-                # storage plan or native witness rule is changed by this owner.
-                self.admission_rows = components.storage_acquire(
-                    read=lambda sql, values: components.read(self.session._connection, sql, values),
-                    expected_history=self.session._expected_history, cursor=None,
-                )
-            query, values = statement(parts, dialect=self.adapter.dialect, maximum_rows=MAX_FACT_ROWS)
-            records = components.read(self.session._connection, query, values)
-            if self.admission_rows is None:
-                self.admission_rows = tuple(row for row in records if row["record_role"].startswith("storage_"))
+            records = admitted_records(components, history=self.session._expected_history, parts=parts,
+                read=lambda sql, values: components.read(self.session._connection, sql, values),
+                maximum_rows=MAX_FACT_ROWS)
+            self.admission_rows = tuple(row for row in records if row["record_role"].startswith("storage_"))
             self.rows = tuple(row for row in records if not row["record_role"].startswith("storage_"))
             if len(self.rows) > bound:
                 raise ValueError("Pending review metadata exceeds its row bound.")

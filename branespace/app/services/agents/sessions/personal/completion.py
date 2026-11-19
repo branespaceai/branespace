@@ -76,6 +76,7 @@ def complete_turn_in_current_transaction(
     actor_id: str | None,
     artifact_ownership=None,
     artifact_principal_scope=None,
+    _require_current_turn=False,
 ) -> AgentSessionTurnRecord:
     _require_claimed_record(claimed, generation_id=generation_id)
     try:
@@ -103,7 +104,7 @@ def complete_turn_in_current_transaction(
     )
     artifact_drafts = response.artifacts if type(response) is AgentRunArtifactResponse else ()
     timestamp = _timestamp_milliseconds(clock())
-    current = turns.get(claimed.turn_id)
+    current = (turns.require if _require_current_turn else turns.get)(claimed.turn_id)
     if current is not None and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED:
         _require_current_generation(
             current,

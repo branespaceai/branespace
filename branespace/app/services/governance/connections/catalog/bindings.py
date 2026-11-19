@@ -287,6 +287,11 @@ class PreparedRemoteFunctionTool:
             with self._catalog._mounted.open_operation_scope() as scope:
 
                 def check():
+                    from branespace.app.services.agents.tools.authority.binding_observation import (
+                        provider_binding_request,
+                    )
+
+                    request = provider_binding_request(observations, self)
                     value = self.binding.payload
                     key = (
                         self._catalog,
@@ -297,6 +302,8 @@ class PreparedRemoteFunctionTool:
                         result_release,
                         admitted_run,
                     )
+                    if request is not None:
+                        key = (*key, "provider")
                     if key not in observations:
                         from branespace.app.services.agents.tools.authority.binding_observation import (
                             borrowed_prompt_observations,
@@ -305,7 +312,7 @@ class PreparedRemoteFunctionTool:
 
                         sources = borrowed_source_inputs(observations, self._catalog)
                         observations[key] = self._binding_observation(
-                            maintenance=True,
+                            maintenance=request is None,
                             result_release=result_release,
                             admitted_run=admitted_run,
                             _storage_session=_storage_session, _transaction_scope=_transaction_scope,
@@ -316,6 +323,8 @@ class PreparedRemoteFunctionTool:
                         observations[key], result_release=result_release, admitted_run=admitted_run
                     )
                     self._require_route_current()
+                    if request is not None:
+                        request.capture(observations[key], observations.transfer)
 
                 scope._run_while_active(check)
         except Exception:

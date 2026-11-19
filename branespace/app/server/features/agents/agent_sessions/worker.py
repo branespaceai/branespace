@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from typing import Any
 
 from branespace.app.services.agents.sessions import (
@@ -54,6 +54,7 @@ AGENT_SESSION_WORKER_POLL_SECONDS = 1.0
 AGENT_SESSION_WORKER_CONCURRENCY = 4
 
 
+_CLAIM_NEXT_TURN = AgentSessionService.claim_next_turn
 _LOGGER = logging.getLogger("branespace.app.server.features.agents.agent_sessions.composition")
 
 
@@ -288,6 +289,7 @@ class AgentSessionWorker:
     def _poll_next_turn(self, *, notified=False):
         if self._work_poll is None:
             return self._service.poll_next_turn(generation_id=self._generation_id)
+        observed = None
         if not notified and not self._queue_may_have_work:
             observed = self._work_poll.read()
             if observed is not None and not observed.queued_turns:
@@ -295,7 +297,10 @@ class AgentSessionWorker:
         if self._shutdown_started:
             return None
         try:
-            claimed = self._service.claim_next_turn(generation_id=self._generation_id)
+            claim = self._service.claim_next_turn
+            positive = (observed is not None and observed.queued_turns
+                        and getattr(claim, "__func__", None) is _CLAIM_NEXT_TURN)
+            claimed = claim(generation_id=self._generation_id, **({"_work_observed": True} if positive else {}))
         except BaseException:
             # The failed claim did not prove the queue empty. After the bounded
             # idle back-off, retry the current writer without consuming another
@@ -404,26 +409,29 @@ class AgentSessionWorker:
             )
             return
 
+        def invoke():
+            with ExitStack() as lifetime:
+                return self._command.invoke(
+                    authority_scope=self._authority_scope,
+                    idempotency_key=_agent_run_idempotency_key(claimed.turn_id),
+                    agent_provider_id=claimed.selection.agent_provider_id,
+                    model_provider_id=claimed.selection.model_provider_id,
+                    model_id=claimed.selection.model_id,
+                    request_payload=request_payload,
+                    activity_sink=agent_activity_sink,
+                    execution_profile=claimed.execution_profile,
+                    conversation_history_source=lambda authority_revalidator: (
+                        self._service.read_bounded_conversation_history(
+                            claimed=claimed,
+                            generation_id=self._generation_id,
+                            authority_revalidator=authority_revalidator,
+                            context_activity_sink=core_activity_sink, _prompt_lifetime=lifetime,
+                        )
+                    ),
+                )
+
         try:
-            projection = await asyncio.to_thread(
-                self._command.invoke,
-                authority_scope=self._authority_scope,
-                idempotency_key=_agent_run_idempotency_key(claimed.turn_id),
-                agent_provider_id=claimed.selection.agent_provider_id,
-                model_provider_id=claimed.selection.model_provider_id,
-                model_id=claimed.selection.model_id,
-                request_payload=request_payload,
-                activity_sink=agent_activity_sink,
-                execution_profile=claimed.execution_profile,
-                conversation_history_source=lambda authority_revalidator: (
-                    self._service.read_bounded_conversation_history(
-                        claimed=claimed,
-                        generation_id=self._generation_id,
-                        authority_revalidator=authority_revalidator,
-                        context_activity_sink=core_activity_sink,
-                    )
-                ),
-            )
+            projection = await asyncio.to_thread(invoke)
         except Exception:
             core_activity_sink(
                 "status",

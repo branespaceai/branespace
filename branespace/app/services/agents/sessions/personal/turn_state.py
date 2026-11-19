@@ -124,6 +124,7 @@ def settle_requested_cancellation_in_current_transaction(
     run_id: str | None,
     move_id: str | None,
     actor_id: str | None,
+    _require_current_turn=False,
 ) -> AgentSessionTurnRecord | None:
     """Close a requested cancellation after known provider custody settles.
 
@@ -135,7 +136,7 @@ def settle_requested_cancellation_in_current_transaction(
 
     _require_claimed_record(claimed, generation_id=generation_id)
     timestamp = _timestamp_milliseconds(clock())
-    current = turns.get(claimed.turn_id)
+    current = (turns.require if _require_current_turn else turns.get)(claimed.turn_id)
     if current is None:
         raise AgentSessionNotFound("agent session turn was not found.")
     if current.state is AgentSessionTurnState.RUNNING:
@@ -190,6 +191,7 @@ def fail_turn_in_current_transaction(
     model_input_message_ids: Sequence[str],
     agent_run_authority_scope: str | None,
     actor_id: str | None,
+    _require_current_turn=False,
 ) -> AgentSessionTurnRecord:
     _require_claimed_record(claimed, generation_id=generation_id)
     # Failure to publish a successful Run is a turn failure, not a Run failure.
@@ -211,7 +213,7 @@ def fail_turn_in_current_transaction(
         else AGENT_SESSION_TURN_FAILED_EVENT_TYPE
     )
     timestamp = _timestamp_milliseconds(clock())
-    current = turns.get(claimed.turn_id)
+    current = (turns.require if _require_current_turn else turns.get)(claimed.turn_id)
     if current is None:
         raise AgentSessionNotFound("agent session turn was not found.")
     if current.state not in {

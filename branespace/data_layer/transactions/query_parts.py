@@ -94,7 +94,7 @@ def oracle_keyed_hint(expressions):
     ) + " */ "
 
 
-def _owner_statement(ctes, owners, *, dialect, maximum_rows):
+def owner_branches(ctes, owners, *, dialect):
     """Keep bounded owner plans independent; UNION ALL supports native CLOBs.
 
     A single outer join graph across all participants made even EXPLAIN exceed
@@ -139,6 +139,11 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
             + " k "
             + " ".join(joins)
         )
+    return columns, branches
+
+
+def _owner_statement(ctes, owners, *, dialect, maximum_rows):
+    _, branches = owner_branches(ctes, owners, dialect=dialect)
     return (
         "WITH "
         + ", ".join(ctes)
@@ -205,6 +210,16 @@ def _compiled_statement(parts, dialect, maximum_rows):
 
 
 
+def admitted_records(components, *, read, history, cursor=None, parts=(), maximum_rows):
+    """Acquire the admission and disjoint payload owners at one visibility cut."""
+    if components.storage_acquire is not None:
+        return components.storage_acquire(read=read, expected_history=history, cursor=cursor,
+            parts=parts, maximum_rows=maximum_rows)
+    sql, values = statement((components.storage_parts(expected_history=history, cursor=cursor), *parts),
+        dialect=components.dialect, maximum_rows=maximum_rows)
+    return read(sql, values)
+
+
 def _frontier_prefix(namespace, index):
     if (type(namespace) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,47}", namespace) is None
             or type(index) is not int or not 0 <= index < 16):
@@ -212,7 +227,7 @@ def _frontier_prefix(namespace, index):
     return f"{namespace}_{index}_"
 
 
-def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace):
+def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace, full_event=False):
     """Do not fetch event payloads or decide which changed dependency is allowed.
 
     An exact unchanged prefix or empty relevant suffix is the only fast result.
@@ -234,11 +249,14 @@ def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace
     key = "SELECT '" + prefix + "row' AS record_role,'1' AS record_key,"
     key += "CAST(NULL AS bigint)" if dialect == "postgresql" else "NULL"
     key += " AS record_position" + (" FROM dual" if dialect == "oracle" else "")
+    fields = ("sequence", "id", "event_type", "source")
+    if full_event:
+        fields += ("actor_id", "payload_json", "created_at")
     return (
-        [prefix + "cursor AS (SELECT sequence,id,event_type,source FROM events WHERE sequence="
+        [prefix + "cursor AS (SELECT " + ",".join(fields) + " FROM events WHERE sequence="
          + bind(prefix + "sequence") + ")"],
         [key],
-        [f"c{index}.{name} AS {prefix}{name}" for name in ("sequence", "id", "event_type", "source")]
+        [f"c{index}.{name} AS {prefix}{name}" for name in fields]
         + ["CASE WHEN EXISTS (SELECT 1 FROM events WHERE sequence>" + bind(prefix + "sequence")
            + " AND (" + " OR ".join(filters) + ")) THEN 1 ELSE 0 END AS " + prefix + "changed"],
         [f"LEFT JOIN {prefix}cursor c{index} ON k.record_role='{prefix}row'"],

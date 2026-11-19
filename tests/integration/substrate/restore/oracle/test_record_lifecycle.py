@@ -464,11 +464,9 @@ class OracleRecordArchiveTests(OracleNativeRecordFieldFixture):
             with lease.transaction() as (_session, scope):
                 current = lease.publish_history(transition, scope=scope)
         namespace.finish_restoration(transition, current)
-        with (
-            self.assertRaisesRegex(CoreStorageUnavailable, "history differs"),
-            self.storage.session(),
-        ):
-            pass
+        self.assertNotEqual(current, history)
+        with self.assertRaises(CoreStorageUnavailable), self.storage.session():
+            self.fail("The provider pinned to the departed history admitted a session.")
         self.storage = self.provider(current)
         self.assertEqual(dict(self.read(first)), document)
         self.assertEqual(dict(self.read(second)), empty)

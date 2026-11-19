@@ -201,8 +201,13 @@ class _RoutingContext:
         if (type(source_owner) is RoutingContextOwner and publication is not None
                 and source_owner.storage_provider is storage_provider
                 and publication.storage_provider is storage_provider):
-            observed = PreparationObservations(
-                provider=storage_provider, history=publication.history, require_local=self._live)
+            observed = source_owner.prompt_observations
+            if observed is None:
+                observed = PreparationObservations(provider=storage_provider, history=publication.history,
+                                                   require_local=self._live)
+            elif (type(observed) is not PreparationObservations or observed.provider is not storage_provider
+                  or observed.history != publication.history):
+                raise ValueError("Routing history observation belongs to another owner.")
             try:
                 self.context_source = replace(context_source, context_owner=replace(
                     source_owner, prompt_observations=observed))

@@ -139,8 +139,17 @@ class PreparationObservations:
             return self._read_in_session(session, key, read, dependency=dependency,
                                          retain=retain, skip_result=skip_result)
 
+    def history_bodies(self, session, conversation_id, selectors, read, *, refresh=False):
+        selected = frozenset(selectors)
+        key = ("message_bodies", conversation_id, type(session.structured_content), selected)
+        with self.bind_session(session):
+            return self._read_in_session(
+                session, key, read, dependency="history", history_selection=selected, refresh=refresh,
+                skip_result=None,
+            )
+
     def _read_in_session(self, session, key, read, *, dependency=None, retain=None,
-                         skip_result=_KEEP_ALL_RESULTS):
+                         skip_result=_KEEP_ALL_RESULTS, history_selection=None, refresh=False):
         """Borrow a private derivation only under freshly acquired change proof.
 
         The calling exit separately reads its direct authorization and checks
@@ -158,7 +167,14 @@ class PreparationObservations:
             self.close()
             raise ValueError("prompt_observation_invalid")
         previous = self._prompt_answers.get(key)
-        if before is not None and previous is not None and before == previous[0]:
+        if history_selection is not None and before is not None and not refresh and previous is None:
+            # A later measurement often asks for a suffix of the verified transcript.
+            # Both the exact brane/object coordinates and the current history proof must match.
+            previous = next((answer for coordinate, answer in self._prompt_answers.items()
+                             if type(coordinate) is tuple and len(coordinate) == 4
+                             and coordinate[:3] == key[:3] and history_selection <= coordinate[3]
+                             and answer[0] == before), None)
+        if not refresh and before is not None and previous is not None and before == previous[0]:
             return previous[1]
         self._prompt_answers.pop(key, None)
         transactions = getattr(session, "transactions", None)

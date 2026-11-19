@@ -177,9 +177,9 @@ class SQLServerHistoryStore:
         facts = row(
             self._connection,
             (
-                "SELECT (SELECT COUNT(*) FROM core_storage_history_receipts WHERE "
-                "kind='anchor') AS anchor_count, (SELECT COUNT(*) FROM "
-                "core_storage_history_receipts) AS has_receipts "
+                "SELECT (SELECT COUNT(*) FROM (SELECT TOP (2) 1 AS present FROM core_storage_history_receipts WHERE "
+                "kind='anchor') a) AS anchor_count, CASE WHEN EXISTS (SELECT 1 FROM "
+                "core_storage_history_receipts) THEN 1 ELSE 0 END AS has_receipts "
             ),
         )
         latest = row(

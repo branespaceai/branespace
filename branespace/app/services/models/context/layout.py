@@ -60,7 +60,7 @@ class ConversationTextLayout:
             tuple(message.content for message in messages),
         )
 
-    def render(self, units):
+    def render(self, units, *, refresh=True):
         originals = {
             unit.handle: (unit, group, issued)
             for unit, group, issued in zip(self.units, self.groups, self.issued, strict=True)
@@ -70,7 +70,7 @@ class ConversationTextLayout:
             if original is not None and original[0] != unit:
                 raise ContextBudgetError("original context unit changed")
         blocks = []
-        for unit, text in zip(units, history_texts(units), strict=True):
+        for unit, text in zip(units, history_texts(units, refresh=refresh), strict=True):
             original = originals.get(unit.handle)
             if original is not None:
                 if hasattr(unit.text, "read"):

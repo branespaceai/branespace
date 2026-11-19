@@ -30,6 +30,7 @@ class _CatalogContext:
         "_scope",
         "_route",
         "_record",
+        "_prefix",
         "_pin",
         "_cutoff",
         "_thread",
@@ -45,18 +46,18 @@ class _CatalogContext:
     )
 
     def __init__(
-        self, owner, requirement, scope, route, record, pin, cutoff, *, require_parent_current=None
+        self, owner, requirement, scope, route, record, pin, cutoff, *, prefix, observations,
+        require_parent_current=None,
     ):
         self._owner, self._requirement, self._scope = owner, requirement, scope
         self._route, self._record, self._pin = route, record, pin
+        self._prefix = prefix
         self._cutoff, self._thread = cutoff, current_thread()
         self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
         self._bearer, self._raw_admission = None, None
         self._reflection_fence_unconfirmed = False
         self._require_parent_current = require_parent_current
-        from .prompt_observation import catalog_observations
-        self._observations = catalog_observations(owner, generation=requirement.generation,
-                                                 require_local=self._require_live)
+        self._observations = observations
 
     def __repr__(self):
         return "<private catalog operation context>"

@@ -26,8 +26,11 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
     require_function_tool_execution_facts,
 )
 from branespace.app.services.agents.tools.authority.grants import (
+    model_release_grant_selectors,
+    original_grant_validators,
     require_grant_scope_pairs,
     require_grant_set,
+    scope_grant_requirements,
 )
 from branespace.app.services.agents.tools.authority.leaf import typed_read_leaf_scope
 from branespace.app.services.agents.tools.preparation.agent import (
@@ -58,7 +61,6 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
@@ -336,12 +338,13 @@ class FunctionToolRunAdmission:
 
     def require_current(
         self, scope: TransactionScope, approval: ToolOperationApproval, *, phase: RunStoragePhase,
-        _pending_sources=None,
+        _pending_sources=None, _provider_binding=None,
     ) -> None:
         """Journal hook, before reservation and again before the dispatch marker."""
         return self._require_approval_current(
             phase, scope, approval, settlement=False,
             **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
+            **({} if _provider_binding is None else {"_provider_binding": _provider_binding}),
         )
 
     def require_settlement_current(
@@ -350,7 +353,8 @@ class FunctionToolRunAdmission:
         """Post-marker settlement only; this never authorizes another effect."""
         return self._require_approval_current(phase, scope, approval, settlement=True)
 
-    def _require_approval_current(self, phase, scope, approval, *, settlement, _pending_sources=None):
+    def _require_approval_current(self, phase, scope, approval, *, settlement,
+                                  _pending_sources=None, _provider_binding=None):
         self._require_persistence(phase, scope)
         if type(approval) is not ToolOperationApproval or self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
@@ -384,6 +388,7 @@ class FunctionToolRunAdmission:
         requirements = self._check(
             phase=phase, scope=scope, selected=selected, settlement=settlement,
             **({} if _pending_sources is None else {"_pending_sources": _pending_sources}),
+            **({} if _provider_binding is None else {"_provider_binding": _provider_binding}),
         )
         matches = [
             item
@@ -432,40 +437,7 @@ class FunctionToolRunAdmission:
         self._check(phase=phase, scope=scope, selected=source_binding_digests, result_release=True)
 
     def model_release_grant_selectors(self, source_binding_digests):
-        """Exact immutable query coordinates; this performs no current admission."""
-        if (
-            self._closed or self._checking or get_ident() != self._owner_thread
-            or self._requirements is None
-            or type(source_binding_digests) is not tuple
-            or len(source_binding_digests) > len(self._bindings.bindings)
-            or any(type(item) is not str for item in source_binding_digests)
-            or len(set(source_binding_digests)) != len(source_binding_digests)
-            or not set(source_binding_digests) <= {item.digest for item in self._bindings.bindings}
-        ):
-            raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
-        caller = self._execution_facts.caller_plugin_id
-        selectors = [
-            ScopedPermissionGrant(caller, "model.infer", RiskClass.HIGH, scope.schema_id, scope.digest)
-            for scope in (self._execution_facts.model_scope, self._execution_facts.context_scope)
-        ]
-        for binding, use, leaf in zip(
-            self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
-        ):
-            if binding.digest in source_binding_digests:
-                selectors.extend(
-                    (
-                        ScopedPermissionGrant(
-                            caller, "agent.run.tool_use", RiskClass.CRITICAL,
-                            use.schema_id, use.digest,
-                        ),
-                        ScopedPermissionGrant(
-                            caller, binding.payload["capability_name"],
-                            RiskClass(binding.payload["effective_policy"]["risk_floor"]),
-                            leaf.schema_id, leaf.digest,
-                        ),
-                    )
-                )
-        return tuple(dict.fromkeys(selectors))
+        return model_release_grant_selectors(self, source_binding_digests)
 
     def require_rejection_record_current(
         self, *, phase: RunStoragePhase, scope: TransactionScope
@@ -490,7 +462,7 @@ class FunctionToolRunAdmission:
         settlement: bool = False,
         result_release: bool = False,
         initial: bool = False,
-        _pending_sources=None,
+        _pending_sources=None, _provider_binding=None,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -528,8 +500,17 @@ class FunctionToolRunAdmission:
                 self, boundary, phase, scope, selected_bindings, result_release=result_release,
                 pending_sources=_pending_sources,
             ) as transfer:
-                evidence = boundary(scope, selected_bindings, phase=phase, **({}
-                        if transfer is None else {"_remote_observations": transfer.acquired}))
+                if transfer is not None and _provider_binding is not None:
+                    transfer.provider_binding = _provider_binding
+                from branespace.app.services.agents.tools.execution.provider_entry import (
+                    TypedProviderRead,
+                )
+
+                observations = None if transfer is None else transfer.acquired
+                if type(_provider_binding) is TypedProviderRead:
+                    observations = _provider_binding
+                evidence = boundary(scope, selected_bindings, phase=phase, **(
+                    {} if observations is None else {"_remote_observations": observations}))
                 if type(evidence) is not FunctionToolRuntimeEvidence:
                     raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
                 runtime = evidence.runtime
@@ -544,8 +525,16 @@ class FunctionToolRunAdmission:
                     raise FunctionToolAdmissionError("tool_runtime_unavailable")
                 self._require_live_parents(phase)
                 release = self._require_agent(runtime, evidence.activated_manifests)
-                self._require_model(phase, runtime, evidence.activated_manifests)
-                requirements = []
+                # Fixed scope checks only inspect registered metadata. Any remote,
+                # Computer or typed validation completes before the final grant set.
+                has_remote = any(key in self._remote_tools for key in selected_bindings)
+                grouped = original_grant_validators(self) and (not has_remote or transfer is not None)
+                if grouped:
+                    self._require_model_contract(runtime, evidence.activated_manifests)
+                else:
+                    self._require_model(phase, runtime, evidence.activated_manifests)
+                leaf_grants = []
+                chosen = []
                 remote_observations = {}
                 for binding, use, leaf in zip(
                     self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
@@ -583,22 +572,30 @@ class FunctionToolRunAdmission:
                         contract_digest=binding.payload["contract_digest"],
                         risk=risk,
                     )
-                    require_grant_scope_pairs(self, phase, (
+                    pair = (
                         ("agent.run.tool_use", RiskClass.CRITICAL, use),
                         (binding.payload["capability_name"],
                          RiskClass(binding.payload["effective_policy"]["risk_floor"]), leaf),
-                    ))
-                    requirements.append(
-                        ToolLeafConsumerRequirement.from_bound_run(
-                            bindings=self._bindings,
-                            binding_id=binding.payload["binding_id"],
-                            execution_profile=self._binding.payload["execution_profile"],
-                            job_id=self._job_id,
-                            run_id=self._run_id,
-                            worker_generation=self._worker_generation,
-                            agent_release=release,
-                        )
                     )
+                    if grouped:
+                        leaf_grants.extend(pair)
+                    else:
+                        require_grant_scope_pairs(self, phase, pair)
+                    chosen.append(binding.payload["binding_id"])
+                if grouped:
+                    if not original_grant_validators(self):
+                        raise FunctionToolAdmissionError("tool_run_admission_unavailable")
+                    require_grant_set(self, phase, (
+                        ("model.infer", RiskClass.HIGH, self._execution_facts.model_scope),
+                        ("model.infer", RiskClass.HIGH, self._execution_facts.context_scope),
+                        *scope_grant_requirements(leaf_grants),
+                    ))
+                requirements = ToolLeafConsumerRequirement.for_bound_run(
+                    bindings=self._bindings, binding_ids=tuple(chosen),
+                    execution_profile=self._binding.payload["execution_profile"],
+                    job_id=self._job_id, run_id=self._run_id, worker_generation=self._worker_generation,
+                    agent_release=release,
+                ) if chosen else ()
                 if len(requirements) != len(selected_bindings):
                     raise FunctionToolAdmissionError("tool_selection_unavailable")
                 if self._requirements is not None:
@@ -987,6 +984,12 @@ _REVALIDATION_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunAdmission, n
 
 _GRANT_FACT_CHECK = FunctionToolRunAdmission._require_grant_facts
 _GRANT_SCOPE_CHECK = FunctionToolRunAdmission._require_grant
+
+_GROUP_GRANT_METHODS = tuple((name, getattr(FunctionToolRunAdmission, name)) for name in (
+    "_check", "_require_grant", "_require_grant_facts", "_require_model",
+    "_require_model_contract", "_require_leaf", "_require_leaf_metadata", "_require_live_parents", "_require_agent",
+))
+
 
 _PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolRunAdmission).items()
                                if callable(value) or isinstance(value, (property, staticmethod, classmethod)))

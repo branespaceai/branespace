@@ -116,15 +116,9 @@ class PersonalCommandContentStore:
 
     def read(self, *, brane_id, object_id):
         self._require_readable()
-        selected = read_command_set(self, brane_id=brane_id, object_id=object_id,
-            dialect="sqlite", classes=(PersonalCommandContentStore, ExecutionCommandStore,
-                native_content.SQLiteStructuredContentStore,
-                captured_models.SQLiteManagedInputContentStore, native_events.SQLiteEventStore),
-            implementations=_CAPTURE_IMPLEMENTATIONS,
-            content_program=native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
-            event_program=native_events._EVENT_COMMAND_IMPLEMENTATIONS)
+        selected = self._read_command_batch(((brane_id, object_id),))
         if selected is not NotImplemented:
-            return selected
+            return selected[0]
         stored = self._content.inspect_reference(
             brane_id=brane_id,
             schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
@@ -140,6 +134,16 @@ class PersonalCommandContentStore:
         if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
             raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
         return value
+
+    def _read_command_batch(self, selectors):
+        self._require_readable()
+        return read_command_set(self, selectors=selectors,
+            dialect="sqlite", classes=(PersonalCommandContentStore, ExecutionCommandStore,
+                native_content.SQLiteStructuredContentStore,
+                captured_models.SQLiteManagedInputContentStore, native_events.SQLiteEventStore),
+            implementations=_CAPTURE_IMPLEMENTATIONS,
+            content_program=native_content._PROMPT_CONTENT_IMPLEMENTATIONS,
+            event_program=native_events._EVENT_COMMAND_IMPLEMENTATIONS)
 
     def read_fields(self, identity):
         """Reconstruct native fields; the owner verifies its complete envelope."""

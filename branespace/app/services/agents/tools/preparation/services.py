@@ -193,7 +193,7 @@ def require_profile_tool_services(
 
 
 def _require_typed_authorizations(
-    profile, *, selected=None, storage_session=None, transaction_scope=None,
+    profile, *, selected=None, storage_session=None, transaction_scope=None, provider_read=None,
 ):
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
@@ -209,16 +209,19 @@ def _require_typed_authorizations(
             and binding.payload["authentication_class"] == "oauth_bearer"
             and (selected is None or binding.digest in selected)
         ):
-            resolve_oauth_typed_binding_authorization(
+            requested = provider_read is not None and provider_read.binding is binding
+            authorization = resolve_oauth_typed_binding_authorization(
                 home=profile.home,
                 plugin_source_roots=profile.source_roots,
                 mounted_runtime=profile.mounted_runtime,
                 binding=binding,
-                maintenance=True,
+                maintenance=not requested,
                 storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
                 storage_session=storage_session,
                 transaction_scope=transaction_scope,
             )
+            if requested:
+                provider_read.capture(authorization, storage_session, transaction_scope)
 
 
 def original_service_preparation():

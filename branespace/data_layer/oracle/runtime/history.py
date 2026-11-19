@@ -1,5 +1,6 @@
 """Canonical initial/restore history in native caller-owned Oracle transactions."""
 
+from functools import lru_cache
 from uuid import UUID, uuid5
 
 from branespace.data_layer.oracle.database.migrations import manifest_digest
@@ -13,6 +14,7 @@ from branespace.data_layer.oracle.substrate.events import OracleEventStore, _eve
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.transactions.admission_rows import decode_current_admission_rows
 from branespace.data_layer.transactions.phase import observed_current_history
+from branespace.data_layer.transactions.query_parts import owner_branches
 from branespace.data_layer.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
 from branespace.data_layer.transactions.schema_current import compiled_manifest, installed_schema
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
@@ -80,9 +82,10 @@ SELECT k.record_role, k.record_position,
     for prefix, alias, names in _INSPECTION_FIELDS for name in names
 ) + """,
 CASE WHEN k.record_role='heads' THEN
-    (SELECT COUNT(*) FROM core_storage_history_receipts WHERE kind='anchor') END AS anchor_count,
+    (SELECT COUNT(*) FROM (SELECT 1 FROM core_storage_history_receipts WHERE kind='anchor'
+     FETCH FIRST 2 ROWS ONLY)) END AS anchor_count,
 CASE WHEN k.record_role='heads' THEN
-    (SELECT COUNT(*) FROM core_storage_history_receipts) END AS has_receipts,
+    CASE WHEN EXISTS (SELECT 1 FROM core_storage_history_receipts) THEN 1 ELSE 0 END END AS has_receipts,
 CASE WHEN k.record_role='heads' THEN
     (SELECT r.source_event_id FROM core_storage_history_receipts r
         JOIN events latest ON latest.id=r.source_event_id WHERE r.kind='history'
@@ -685,21 +688,17 @@ def _current_admission_locators(*, expected_history=None, cursor=None):
         "storage_history_relation_id": None if history_id is None else _relation_id(history_id),
         "storage_cursor_sequence": None if cursor is None else cursor.sequence,
     }
-    runtime_types, runtime_sources = preparation_event_filter(True)
-    clauses = {}
-    for category, values in (
-        ("runtime_types", runtime_types),
-        ("runtime_sources", runtime_sources),
-    ):
+    return parameters
+
+
+@lru_cache(maxsize=1)
+def _admission_filter():
+    parameters, clauses = {}, {}
+    for category, values in zip(("runtime_types", "runtime_sources"), preparation_event_filter(True), strict=True):
         names = tuple(f"storage_{category}_{index}" for index in range(len(values)))
         parameters.update(zip(names, values, strict=True))
         clauses[category] = ",".join(":" + name for name in names)
-    return (
-        (_CURRENT_ADMISSION_CTES,),
-        (_CURRENT_ADMISSION_KEYS.format(**clauses),),
-        _CURRENT_ADMISSION_COLUMNS,
-        parameters,
-    )
+    return tuple(parameters.items()), _CURRENT_ADMISSION_KEYS.format(**clauses)
 
 
 def decode_current_admission_records(
@@ -819,15 +818,17 @@ _STORAGE_PAYLOAD_FAMILIES = (
 _STORAGE_KEY_LIMIT = 64
 
 
-def acquire_current_admission_records(*, read, expected_history=None, cursor=None):
-    """One fresh bounded set read; no admission fact or authority is retained."""
-    ctes, keys, columns, parameters = _current_admission_locators(
-        expected_history=expected_history, cursor=cursor,
-    )
-    ctes = (*ctes, (
-        "storage_bound_keys AS (SELECT * FROM (" + " UNION ALL ".join(keys)
-        + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY)"
-    ))
+_KEY_COLUMNS = ("record_role", "record_key", "record_position")
+_STORAGE_FIELDS = tuple(column.rpartition(" AS ")[2] for column in _CURRENT_ADMISSION_COLUMNS)
+_STORAGE_ROLES = frozenset(role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names)
+
+
+@lru_cache(maxsize=64)
+def _admission_statement(shape, maximum_rows):
+    keys = _admission_filter()[1]
+    columns = _CURRENT_ADMISSION_COLUMNS
+    ctes = [_CURRENT_ADMISSION_CTES, "storage_bound_keys AS (SELECT * FROM (" + keys
+            + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 1} ROWS ONLY)"]
     branches = []
     for alias, table, predicate, names in _STORAGE_PAYLOAD_FAMILIES:
         fields = []
@@ -851,16 +852,64 @@ def acquire_current_admission_records(*, read, expected_history=None, cursor=Non
             "NULL AS " + column.rpartition(" AS ")[2] for column in columns
         ) + " FROM storage_bound_keys"
     )
-    sql = (
-        "WITH " + ",\n".join(ctes) + " SELECT * FROM (" + " UNION ALL ".join((*branches, audit))
-        + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 2} ROWS ONLY"
-    )
+    payload = ("SELECT * FROM (" + " UNION ALL ".join((*branches, audit))
+               + f") FETCH FIRST {_STORAGE_KEY_LIMIT + 2} ROWS ONLY")
+    fields = ()
+    if shape:
+        ctes.append("storage_payload AS (" + payload + ")")
+        owners = []
+        for extra_ctes, extra_keys, extra_fields, extra_joins in shape:
+            ctes.extend(extra_ctes)
+            owners.append((extra_keys, tuple(field for field in extra_fields
+                if field not in ("k.record_role", "k.record_key", "k.record_position")), extra_joins))
+        fields, extra_branches = owner_branches(ctes, owners, dialect="oracle")
+        if not fields or set(fields).intersection((*_KEY_COLUMNS, *_STORAGE_FIELDS)):
+            raise ValueError("Oracle admitted payload columns collide.")
+        fields = tuple(fields)
+        ctes.append("extra_payload AS (" + " UNION ALL ".join(extra_branches) + ")")
+        payload = ("SELECT s.*," + ",".join("NULL AS " + name for name in fields)
+                   + " FROM storage_payload s UNION ALL SELECT e.record_role,e.record_key,e.record_position,"
+                   + ",".join("NULL AS " + name for name in _STORAGE_FIELDS) + ","
+                   + ",".join("e." + name for name in fields) + " FROM extra_payload e")
+        payload = f"SELECT * FROM ({payload}) FETCH FIRST {maximum_rows + 1} ROWS ONLY"
+    return ("WITH " + ",\n".join(ctes) + " " + payload,
+            frozenset((*_KEY_COLUMNS, *_STORAGE_FIELDS, *fields)), fields)
+
+
+def acquire_current_admission_records(*, read, expected_history=None, cursor=None, parts=(), maximum_rows=4096):
+    """Validate the full locator inventory independently of each extra owner."""
+    if type(maximum_rows) is not int or maximum_rows < 1:
+        raise ValueError("Oracle admitted payload bound is invalid.")
+    parameters = _current_admission_locators(expected_history=expected_history, cursor=cursor)
+    parameters.update(_admission_filter()[0])
+    shape = []
+    for ctes, keys, columns, joins, bindings in parts:
+        if parameters.keys() & bindings.keys():
+            raise ValueError("Oracle admission parameter collision.")
+        parameters.update(bindings)
+        shape.append((tuple(ctes), tuple(keys), tuple(columns), tuple(joins)))
+    sql, expected_columns, extra_fields = _admission_statement(tuple(shape), maximum_rows)
     records = tuple(read(sql, parameters))
-    expected_columns = {"record_role", "record_key", "record_position"} | {
-        column.rpartition(" AS ")[2] for column in columns
-    }
-    if any(type(record) is not dict or set(record) != expected_columns for record in records):
+    if len(records) > maximum_rows or any(
+        type(record) is not dict or record.keys() != expected_columns for record in records
+    ):
         raise CoreStorageUnavailable("Oracle current storage record is malformed.")
+    extra = []
+    if extra_fields:
+        storage = []
+        for record in records:
+            role = record["record_role"]
+            if type(role) is not str:
+                raise CoreStorageUnavailable("Oracle admission has an invalid record role.")
+            if role.startswith("storage_"):
+                if any(record[key] is not None for key in extra_fields):
+                    raise CoreStorageUnavailable("Oracle admission has overlapping owner evidence.")
+                storage.append({key: record[key] for key in (*_KEY_COLUMNS, *_STORAGE_FIELDS)})
+            else:
+                if any(record[key] is not None for key in _STORAGE_FIELDS):
+                    raise CoreStorageUnavailable("Oracle payload has overlapping storage evidence.")
+                extra.append({key: record[key] for key in (*_KEY_COLUMNS, *extra_fields)})
+        records = tuple(storage)
     audits = tuple(record for record in records if record["record_role"] == "storage_locator_audit")
     if len(audits) != 1:
         raise CoreStorageUnavailable("Oracle current storage locator count is unavailable.")
@@ -873,13 +922,12 @@ def acquire_current_admission_records(*, read, expected_history=None, cursor=Non
     result = tuple(record for record in records if record["record_role"] != "storage_locator_audit")
     if len(result) != count:
         raise CoreStorageUnavailable("Oracle current storage payload cardinality changed.")
-    roles = {role for _, _, _, names in _STORAGE_PAYLOAD_FAMILIES for role in names}
     for record in result:
         role, key, position = (record[name] for name in (
             "record_role", "record_key", "record_position",
         ))
-        if (type(role) is not str or role not in roles
+        if (type(role) is not str or role not in _STORAGE_ROLES
                 or key is not None and (type(key) is not str or len(key.encode("utf-8")) > 512)
                 or type(position) is not int or not -(2**63) <= position < 2**63):
             raise CoreStorageUnavailable("Oracle current storage locator is malformed.")
-    return result
+    return (*result, *extra) if extra else result

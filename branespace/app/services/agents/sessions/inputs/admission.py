@@ -4,12 +4,38 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from branespace.app.services.agents.routing.request import routing_request
+from branespace.app.services.agents.sessions.contracts.dtos import AgentSessionTurnSubmissionResult
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
     PendingInputConflict,
 )
+
+
+class _LinkedSubmission(AgentSessionTurnSubmissionResult):
+    """Host-only queue receipt; the wire result still contains just turn and duplicate."""
+    __slots__ = ("_claim",)
+
+    def __init__(self, result, claim):
+        super().__init__(turn=result.turn, duplicate=result.duplicate)
+        object.__setattr__(self, "_claim", (claim.session_id, claim.input_id, claim.revision, result.turn.turn_id))
+
+
+def accepted_submission(result, claim, linked):
+    if (claim is None or linked is None or linked.state != "running"
+            or linked.session_id != claim.session_id or linked.input_id != claim.input_id
+            or linked.turn_id != result.turn.turn_id or linked.revision != claim.revision + 1):
+        return result
+    return _LinkedSubmission(result, claim)
+
+
+def _claim_command(store, expected):
+    composed = getattr(store, "claim_command", None)
+    if callable(composed):
+        return composed(expected)
+    current = store.require_claim(expected)
+    return current, store.command(current)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,8 +53,7 @@ class PersonalPendingInputAdmission:
             raise PendingInputConflict("Pending routing input differs from its owner.")
         verified = self.require_presenter(context.session)
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
-        record = store.require_claim(self.record)
-        command = store.command(record)
+        record, command = _claim_command(store, self.record)
         if command["family"] != "routing":
             raise PendingInputConflict("Pending routing input has another command family.")
         body = dict(command["submission"])
@@ -68,8 +93,7 @@ class PersonalPendingInputAdmission:
         # as presenter liveness. A preliminary route observation cannot admit it.
         verified = self.require_presenter(context.session)
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
-        record = store.require_claim(self.record)
-        command = store.command(record)
+        record, command = _claim_command(store, self.record)
         captured = command["submission"]
         if (
             not selected_text_command(command)
@@ -117,8 +141,8 @@ def require_function_tool_input(
     record = store.get(idempotency_key.removeprefix("pending-input-"))
     if record is None or record.session_id != session_id or record.mode != "queue":
         raise PendingInputConflict("Pending Agent input is unavailable.")
-    record = store.require_claim(record)
-    captured = FunctionToolCommand.from_payload(store.command(record))
+    record, command = _claim_command(store, record)
+    captured = FunctionToolCommand.from_payload(command)
 
     def intent(command):
         # The endpoint supplies defaults for omitted optional fields. Presenter

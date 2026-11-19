@@ -37,6 +37,7 @@ from branespace.kernel.domain.substrate.objects import (
 )
 
 from . import command_rowsets
+from .ordinary_command import decode_ordinary
 
 _FLAGS = (
     "attachments_present", "attachment_egress_confirmed_present", "read_requests_present",
@@ -51,12 +52,12 @@ def _same_callback(first, second):
             and first.__self__ is second.__self__ and first.__func__ is second.__func__)
 
 
-def read_command_set(owner, *, brane_id, object_id, dialect, classes, implementations,
+def read_command_set(owner, *, selectors, dialect, classes, implementations,
                      content_program, event_program):
     """Read only the exact native decoder and the caller's existing connection."""
     participants = (owner, owner._execution, owner._content, owner._models, owner._models._events)
     if (tuple(type(value) for value in participants) != classes
-            or type(brane_id) is not str or type(object_id) is not ObjectId
+            or any(type(brane) is not str or type(obj) is not ObjectId for brane, obj in selectors)
             or owner._execution._owner is not owner
             or not _same_callback(owner._require_readable, owner._content._require_readable)
             or any(value._connection is not owner._connection for value in participants[2:])
@@ -67,9 +68,16 @@ def read_command_set(owner, *, brane_id, object_id, dialect, classes, implementa
             or not command_implementations_current(_READ_PROGRAM)
             or not command_implementations_current(command_rowsets.COMMAND_ROW_PROGRAM)):
         return NotImplemented
-    require_structured_content_reference(brane_id, PERSONAL_INPUT_CONTENT_SCHEMA_ID)
-    rows = command_rowsets.acquire_command_rows(owner._connection, identity=object_id.value,
-                                               brane_id=brane_id, dialect=dialect)
+    if type(selectors) is not tuple or len(selectors) > 16:
+        raise ObjectStoreIntegrityError("Captured command selectors exceed their bound.")
+    for brane_id, _ in selectors:
+        require_structured_content_reference(brane_id, PERSONAL_INPUT_CONTENT_SCHEMA_ID)
+    data = command_rowsets.acquire_command_batch(owner._connection, selectors, dialect=dialect)
+    return tuple(_decode_command(owner, brane_id, object_id, rows, dialect=dialect)
+                 for (brane_id, object_id), rows in zip(selectors, data, strict=True))
+
+
+def _decode_command(owner, brane_id, object_id, rows, *, dialect):
     references = unpack(rows["reference_rows"])
     if not references:
         raise ObjectNotFoundError("Referenced structured content is unavailable.")
@@ -84,7 +92,7 @@ def read_command_set(owner, *, brane_id, object_id, dialect, classes, implementa
     if stored.size_bytes > bound:
         raise ObjectStoreIntegrityError("Captured command exceeds its read bound.")
     value = (_controlled(owner._execution, rows, kind, dialect=dialect).payload()
-             if kind in {"routing", "function_tools"} else owner.read_fields(object_id.value))
+             if kind in {"routing", "function_tools"} else decode_ordinary(rows, kind, dialect=dialect))
     raw = canonical_json_bytes(value)
     if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
         raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")

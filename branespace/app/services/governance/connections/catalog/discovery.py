@@ -11,7 +11,6 @@ import time
 import uuid
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
 from types import FunctionType as _FunctionType
 
@@ -33,8 +32,13 @@ from branespace.app.services.governance.connections.catalog.credentials import (
 )
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
     _catalog_read_session,
+    _catalog_writer,
     _CatalogRuntimeObservation,
+    _DuplicateCommand,
+    acknowledge_terminal,
+    finish_reservation,
     report_catalog_review_failure,
+    reserve_command,
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     _SavedBindingObservation as _SavedBindingObservation,
@@ -51,8 +55,6 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
-    CommandIdempotencyRecordState,
-    CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     command_idempotency_request_digest,
     validate_idempotency_key,
@@ -112,10 +114,6 @@ _POLICY = CommandPolicy(
     )
 )
 _MAX_OBSERVATIONS = 16
-
-
-class _DuplicateCommand(Exception):
-    pass
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -258,17 +256,11 @@ class RemoteCatalogDiscovery:
                 _channel_refresh,
             )
             self._require_command_current(command)
-            duplicate = self._duplicate(command)
-            if duplicate is not None:
-                return duplicate
-            result = self.discover(
+            return self.discover(
                 authority_requirement_id=authority_requirement_id,
                 command_origin=command_origin,
                 _command=command,
             )
-            if result.duplicate or result.status not in ("observed", "rejected"):
-                return result
-            return self._complete_command(command, result)
         except (
             RemoteCatalogDiscoveryUnavailable,
             RemoteCatalogOAuthReauthorizationRequired,
@@ -299,19 +291,27 @@ class RemoteCatalogDiscovery:
         ):
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_key_required")
         with self._lock:
-            self._expire()
-            if self._busy:
-                raise RemoteCatalogDiscoveryBusy(self._settled)
-            if len(self._observations) >= _MAX_OBSERVATIONS:
-                raise RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_capacity")
-            self._busy = True
-            settled = self._settled = Event()
+            refusal = None
+            if self._closed.is_set():
+                refusal = RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_closed")
+            else:
+                self._expire()
+                if self._busy:
+                    refusal = RemoteCatalogDiscoveryBusy(self._settled)
+                elif len(self._observations) >= _MAX_OBSERVATIONS:
+                    refusal = RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_capacity")
+                else:
+                    self._busy = True
+                    settled = self._settled = Event()
+        # A busy owner still permits metadata-only duplicate inspection. Never
+        # acquire storage while holding the process lock or clear a peer's slot.
         try:
-            # A missing preflight read may race another command before busy admission.
             if _command is not None:
                 duplicate = self._duplicate(_command)
                 if duplicate is not None:
                     return duplicate
+            if refusal is not None:
+                raise refusal
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
                     lambda: self._discover(
@@ -334,11 +334,12 @@ class RemoteCatalogDiscovery:
                 "remote_catalog_discovery_unavailable"
             ) from None
         finally:
-            with self._lock:
-                if self._live is not None:
-                    self._live._close()
-                self._live, self._busy = None, False
-                settled.set()
+            if refusal is None:
+                with self._lock:
+                    if self._live is not None:
+                        self._live._close()
+                    self._live, self._busy = None, False
+                    settled.set()
 
     def _discover(self, identity, origin, scope, command=None):
         generation = self._mounted.loading_result_for_host(
@@ -456,20 +457,33 @@ class RemoteCatalogDiscovery:
         operation_id = record.payload["operation_id"]
         if command is not None and command.channel_refresh is not None:
             command.channel_refresh.bind_operation(operation_id)
-        context = None
+        from .prompt_observation import catalog_observations
+
+        context = reservation = None
+
+        def require_operation():
+            if context is not None:
+                context._require_live()
+            else:
+                scope._run_while_active(lambda: None)
+                self._require_command_current(command)
+                if self._closed.is_set():
+                    raise RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_closed")
+
+        prompt = catalog_observations(self, generation=requirement.generation, require_local=require_operation)
         diagnostic = "provider_unavailable"
         try:
             self._require_command_current(command)
             if command is None:
-                self._write("reserve", record=record)
+                reserved = self._write("reserve", record=record, observations=prompt)
             else:
                 with self._authority._lock:
-                    self._write(
+                    reserved, reservation = self._write(
                         "reserve",
                         record=record,
                         command=command,
                         requirement=requirement,
-                        runtime_observation=observation,
+                        runtime_observation=observation, observations=prompt,
                     )
             if observation is not None:
                 observation.close()
@@ -485,6 +499,7 @@ class RemoteCatalogDiscovery:
                 record,
                 pin,
                 cutoff,
+                prefix=reserved, observations=prompt,
                 require_parent_current=lambda: self._require_command_current(command),
             )
             with self._lock:
@@ -514,7 +529,8 @@ class RemoteCatalogDiscovery:
             # transaction; no effect occurs between here and that fresh fence.
             observed = self._write(
                 "observe",
-                expected=self._read(operation_id),
+                expected=context._prefix,
+                reservation=reservation,
                 response=response,
                 observed_at_epoch_ms=time.time_ns() // 1_000_000,
                 response_admission_digest=admission,
@@ -554,7 +570,7 @@ class RemoteCatalogDiscovery:
                     "remote_catalog_command_outcome_unknown"
                 ) from None
             return duplicate
-        except RemoteCatalogDiscoveryConflict:
+        except (RemoteCatalogDiscoveryConflict, RemoteCatalogDiscoveryOutcomeUnknown):
             raise
         except Exception as exc:
             report_catalog_review_failure(exc, phase="catalog_result")
@@ -570,19 +586,21 @@ class RemoteCatalogDiscovery:
                 # A terminal ordinary rejection releases credential use. End
                 # host custody first; a failed journal write retains the fence.
                 context._close()
-            return self._failed(operation_id, diagnostic)
+            return self._failed(operation_id, diagnostic, command, reservation)
         finally:
             if context is not None:
                 context._close()
+            elif prompt is not None:
+                prompt.close()
 
     def _mark(self, context):
         context._require_live()
         self._network.require_current(context._pin, deadline_ns=context._cutoff)
         # Dispatch is authorized by the following writer's current parent
         # checks, before the durable marker can release network permission.
-        self._write(
+        context._prefix = self._write(
             "mark_dispatch_started",
-            expected=self._read(context._record.payload["operation_id"]),
+            expected=context._prefix,
             dispatched_at_epoch_ms=time.time_ns() // 1_000_000,
             context=context,
         )
@@ -617,14 +635,18 @@ class RemoteCatalogDiscovery:
         command=None,
         requirement=None,
         runtime_observation=None,
+        observations=None,
+        reservation=None,
         **fields,
     ):
         # Grant/revoke and client-selection commands take authority before the
         # writer queue. Settlement must use that same order: owning the writer
         # while awaiting their authority lock deadlocks both operations.
-        with self._authority._lock, self._provider.session() as storage:
-            store = storage.catalog_operations
-            with storage.transaction() as scope:
+        completed = None
+        with self._authority._lock:
+            observed = context._observations if context is not None else observations
+            with _catalog_writer(self, observed) as (storage, scope):
+                store = storage.catalog_operations
                 if command is not None:
                     if method != "reserve" or requirement is None:
                         raise ValueError
@@ -634,12 +656,14 @@ class RemoteCatalogDiscovery:
                         _runtime_observation=runtime_observation,
                         _storage_session=storage, _transaction_scope=scope,
                     )
-                    self._reserve_command(storage, command, fields["record"])
+                    reservation = reserve_command(storage, command, fields["record"])
                 if context is not None:
                     self._require_current(context, _storage_session=storage, _transaction_scope=scope)
                     if fields["expected"].record != context._record:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
+                if reservation is not None and method in ("observe", "reject"):
+                    completed = finish_reservation(storage, reservation, result)
                 if command is not None:
                     self._require_command_current(command)
                     self._authority._require_current(
@@ -651,9 +675,11 @@ class RemoteCatalogDiscovery:
                     context._require_live()
             # Separate post-commit readback; an in-transaction projection read
             # alone is not an acknowledged durable dispatch or publication.
-            if self._read(result.record.payload["operation_id"]) != result:
+            if completed is not None:
+                acknowledge_terminal(self, result, completed)
+            elif self._read(result.record.payload["operation_id"]) != result:
                 raise ValueError
-            return result
+            return (result, reservation) if command is not None else result
 
     def _duplicate(self, command):
         with _catalog_read_session(self) as storage:
@@ -678,66 +704,11 @@ class RemoteCatalogDiscovery:
             raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
         return replace(self._inspect_current(current), duplicate=True)
 
-    @staticmethod
-    def _reserve_command(storage, command, record):
-        now = datetime.now(UTC)
-        result = storage.idempotency.reserve(
-            scope=command.scope,
-            idempotency_key=command.key,
-            request_digest=command.digest,
-            selected_provider_id=record.payload["authority_scope"]["provider"]["provider_id"],
-            invocation_id=record.payload["operation_id"],
-            now=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        )
-        if result.state is CommandIdempotencyReservationState.CONFLICT:
-            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
-        if result.state is not CommandIdempotencyReservationState.RESERVED:
-            raise _DuplicateCommand
-
-    def _complete_command(self, command, result):
-        try:
-            with self._provider.session() as storage:
-                commands = storage.idempotency
-                with storage.transaction():
-                    entry = commands.get(scope=command.scope, idempotency_key=command.key)
-                    current = storage.catalog_operations.get(result.operation_id)
-                    if (
-                        entry is None
-                        or entry.request_digest != command.digest
-                        or entry.invocation_id != result.operation_id
-                        or entry.state is not CommandIdempotencyRecordState.IN_PROGRESS
-                        or current is None
-                        or current.state != result.status
-                    ):
-                        raise ValueError
-                    completed = commands.complete(
-                        expected_reservation=entry,
-                        scope=command.scope,
-                        idempotency_key=command.key,
-                        selected_provider_id=entry.selected_provider_id,
-                        invocation_id=entry.invocation_id,
-                        trace_event_id=None,
-                        trace_event_sequence=None,
-                        now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    )
-            with _catalog_read_session(self) as storage:
-                after = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
-            if after != completed:
-                raise ValueError
-            return result
-        except Exception:
-            with self._lock:
-                self._observations.pop(result.operation_id, None)
-            raise RemoteCatalogDiscoveryOutcomeUnknown(
-                "remote_catalog_command_outcome_unknown"
-            ) from None
-
     def _read(self, identity):
         with _catalog_read_session(self) as storage:
             return storage.catalog_operations.get(identity)
 
-    def _failed(self, operation_id, diagnostic):
+    def _failed(self, operation_id, diagnostic, command, reservation):
         # Never reconstruct dispatch state from a possibly stale local value.
         try:
             current = self._read(operation_id)
@@ -745,8 +716,25 @@ class RemoteCatalogDiscovery:
                 return CatalogDiscoveryResult(
                     operation_id, "unavailable", "not_started", diagnostic
                 )
+            if command is not None and reservation is None:
+                # A reserve acknowledgement can be lost after commit. Recover
+                # only this operation's original receipt, never a successor's.
+                with _catalog_read_session(self) as storage:
+                    reservation = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
+                if (reservation is None or reservation.invocation_id != operation_id
+                        or reservation.request_digest != command.digest):
+                    raise ValueError
             if current.state in ("reserved", "dispatch_started"):
-                current = self._write("reject", expected=current, diagnostic_code=diagnostic)
+                current = self._write("reject", expected=current, diagnostic_code=diagnostic,
+                                      reservation=reservation)
+            elif current.state == "rejected" and reservation is not None:
+                # Credential reflection owns an earlier atomic rejection and
+                # recipient invalidation. Complete its command without a new event.
+                with _catalog_writer(self) as (storage, _):
+                    if storage.catalog_operations.get(operation_id) != current:
+                        raise ValueError
+                    completed = finish_reservation(storage, reservation, current)
+                acknowledge_terminal(self, current, completed)
             # A failed publication acknowledgement with an observed journal
             # still releases no contents. Explicit discovery is needed again.
             return CatalogDiscoveryResult(
@@ -755,7 +743,11 @@ class RemoteCatalogDiscovery:
                 "started" if current.dispatched else "not_started",
                 diagnostic,
             )
+        except RemoteCatalogDiscoveryOutcomeUnknown:
+            raise
         except Exception:
+            if command is not None and reservation is not None:
+                raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown") from None
             return CatalogDiscoveryResult(operation_id, "unavailable", "unknown", diagnostic)
 
     def observation(self, *, operation_id: str, maintenance=False):

@@ -3,7 +3,7 @@
 from threading import get_ident
 
 from branespace.data_layer.transactions.phase import require_observation
-from branespace.data_layer.transactions.query_parts import statement
+from branespace.data_layer.transactions.query_parts import admitted_records
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError, NamespaceStamp
 
 
@@ -56,19 +56,8 @@ class ManagedNamespaceAcquisition:
         components, history = self.components, self.request.expected_history
         facts = components.facts
         part = self._parts()
-        if facts.storage_acquire is None:
-            sql, values = statement((facts.storage_parts(expected_history=history, cursor=None), part),
-                dialect=components.dialect, maximum_rows=4096)
-            records = components.read(session._connection, sql, values)
-        else:
-            # Oracle's storage owner has a native staged acquisition. Preserve
-            # and count each actual query; do not disguise it as one statement.
-            records = facts.storage_acquire(
-                read=lambda sql, values: components.read(session._connection, sql, values),
-                expected_history=history, cursor=None,
-            )
-            sql, values = statement((part,), dialect=components.dialect, maximum_rows=2)
-            records = (*records, *components.read(session._connection, sql, values))
+        records = admitted_records(facts, history=history, parts=(part,), maximum_rows=4096,
+            read=lambda sql, values: components.read(session._connection, sql, values))
         namespace = [row for row in records if row["record_role"] == "managed_namespace"]
         core = tuple(row for row in records if row["record_role"] != "managed_namespace")
         observation = facts.storage_decode(core, expected_identity=history.identity,

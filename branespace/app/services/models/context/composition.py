@@ -147,6 +147,7 @@ def prepare_conversation_request(
     result = prepare_context_request(
         units=units,
         render=layout.render,
+        measurement_render=lambda units: layout.render(units, refresh=False),
         model_budget=model_budget,
         summary_budget=None,
         summary_factory=summary_factory if mode == "compact" else None,

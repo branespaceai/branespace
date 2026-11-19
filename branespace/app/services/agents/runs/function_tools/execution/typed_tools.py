@@ -98,14 +98,11 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
             raise ToolOAuthPreparationUnavailable from None
 
     def context(binding, seal):
-        journal.revalidate(seal)
-        authorization = resolve_oauth_typed_binding_authorization(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            mounted_runtime=profile.mounted_runtime,
-            binding=binding,
-            storage_provider=provider,
+        from branespace.app.services.agents.tools.execution.provider_entry import (
+            typed_authorization_after_revalidation,
         )
+
+        authorization = typed_authorization_after_revalidation(journal, seal, profile, binding, provider)
         return TypedToolOAuthContext(
             journal=journal,
             seal=seal,

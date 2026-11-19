@@ -7,9 +7,7 @@ ownership and explicit model-disclosure consent.
 """
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.conversations.messages.message_graph import (
-    prepare_text_blocks_content,
-)
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.routing.storage import (
     require_routing_admission,
     require_routing_replay,
@@ -27,6 +25,7 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
+from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -155,7 +154,8 @@ def submit_turn(
         preparation.require_current()
     text_blocks = tuple(text_blocks)
     try:
-        content_id = ObjectId.from_bytes(message_content_bytes_from_text_blocks(text_blocks))
+        raw_input = message_content_bytes_from_text_blocks(text_blocks)
+        content_id = ObjectId.from_bytes(raw_input)
     except MessageContentValidationError as exc:
         raise AgentSessionConflict("message content is invalid.") from exc
     selection = _selection_from_record(profile.record, model_id=None)
@@ -363,7 +363,7 @@ def submit_turn(
             if session.turns.active_for_conversation(session_id) is not None:
                 raise AgentSessionBusy("this session already has a queued or running turn.")
             require_attachments(service, context, attachments)
-            stored = prepare_text_blocks_content(text_blocks)
+            stored = PreparedMessageContent(raw_input)
             record = record_queued_turn(
                 content_store=session.structured_content,
                 registry=context.registry,
@@ -397,8 +397,9 @@ def submit_turn(
                 now=receipt_now,
             )
             complete_scheduled_submission(context, scheduled, record.turn_id)
+            linked = None
             if queue_store is not None:
-                queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
+                linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
             if route is not None:
                 session.routing_attempts.advance(
                     route, state="submitted", turn_id=record.turn_id, scope=scope
@@ -420,12 +421,12 @@ def submit_turn(
             result = AgentSessionTurnSubmissionResult(
                 turn=turn_view(service, context, record), duplicate=False
             )
-    return result, record
+    return accepted_submission(result, queue_record, linked), record
 
 
 # Capture the standard program at module load, before any caller substitution.
 
 _SUBMISSION_ORIGINALS = tuple((name, globals()[name]) for name in (
-    "record_queued_turn", "prepare_text_blocks_content", "require_attachments",
+    "record_queued_turn", "PreparedMessageContent", "require_attachments",
     "require_session", "inspect_turn", "turn_view", "selected_route", "selected_schedule",
 ))

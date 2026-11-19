@@ -13,6 +13,7 @@ from branespace.data_layer.agent_custody.inputs.inventory import (
 )
 from branespace.data_layer.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
+    PersonalInputReceiptReads,
 )
 from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
@@ -95,7 +96,7 @@ _PROFILES = tuple(
 )
 
 
-class MySQLPersonalPendingInputStore:
+class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
     def __init__(
         self,
         connection,
@@ -994,3 +995,5 @@ def _route_facts(events):
 
 
 _INPUT_READS = PersonalInputReadAdapter(MySQLPersonalPendingInputStore, "mysql", event_from_row)
+MySQLPersonalPendingInputStore._input_reads = _INPUT_READS
+MySQLPersonalPendingInputStore._capture_domains = staticmethod(capture_preserved_domains)

@@ -40,11 +40,12 @@ def prepare_worker_inventory(service):
         context.turns.next_queued()
 
 
-def claim_next_turn(service, *, generation_id):
+def claim_next_turn(service, *, generation_id, work_observed=False):
     with personal_operation("next durable turn could not be claimed."):
-        with personal_turn_session(service._execution, readonly=True) as context:
-            if context.turns.next_queued() is None:
-                return None
+        if not work_observed:
+            with personal_turn_session(service._execution, readonly=True) as context:
+                if context.turns.next_queued() is None:
+                    return None
         with personal_turn_session(service._execution) as context:
             queued = context.turns.next_queued()
             if queued is None:
@@ -62,9 +63,10 @@ def claim_next_turn(service, *, generation_id):
 def poll_next_turn(service, *, generation_id):
     """Only the local worker may skip an empty ledger before personal admission."""
     with personal_operation("next durable turn could not be claimed."):
-        if service._execution.provider.queued_turn_work_available() is False:
+        available = service._execution.provider.queued_turn_work_available()
+        if available is False:
             return None
-        return claim_next_turn(service, generation_id=generation_id)
+        return claim_next_turn(service, generation_id=generation_id, work_observed=available is True)
 
 
 def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs):
@@ -159,7 +161,22 @@ def run_turn_phase(
                 scope=context.scope,
             )
             require_session(context, claimed.conversation_id)
-            context.turns.require(claimed.turn_id)
+            from branespace.app.services.agents.sessions.lifecycle.command_support import _utc_now
+            from branespace.app.services.agents.sessions.personal.completion import (
+                complete_turn_in_current_transaction,
+            )
+            from branespace.app.services.agents.sessions.personal.turn_state import (
+                fail_turn_in_current_transaction,
+                settle_requested_cancellation_in_current_transaction,
+            )
+
+            if service._clock is _utc_now and phase in (
+                complete_turn_in_current_transaction, settle_requested_cancellation_in_current_transaction,
+                fail_turn_in_current_transaction,
+            ):
+                kwargs["_require_current_turn"] = True
+            else:
+                context.turns.require(claimed.turn_id)
         if kwargs.get("response_payload", {}).get("artifacts"):
             kwargs["artifact_ownership"] = session.ownership
             kwargs["artifact_principal_scope"] = context.principal_scope

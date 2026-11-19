@@ -68,7 +68,7 @@ from .terminal_facts import (
     _require_closure_eligible_running_facts_for_terminalization_profile,
     _select_failure_reason_for_terminalization_profile,
     _terminalization_profile_matches_durable_parent,
-    relation_participants_from_attempt,
+    agent_run_model_relation_participants_from_captured,
     require_relation_targets_unused,
 )
 from .terminal_values import (
@@ -141,17 +141,12 @@ def _write_success_terminal_for_profile(
     attempt: AgentRunBoundModelAttemptResult,
     storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
+    prefix = None
     if profile.model_only_prepared is not None:
         try:
-            relation_participants_from_attempt(
-                lifecycle=lifecycle,
-                attempt=attempt,
-            )
-        except ValueError:
-            return AgentRunTerminalWriteResult(
-                state="failed",
-                reason=BOUND_MODEL_PROVENANCE_INVALID_REASON,
-            )
+            prefix = _captured_relation(lifecycle, attempt)
+        except _BoundModelProvenanceInvalid:
+            return AgentRunTerminalWriteResult(state="failed", reason=BOUND_MODEL_PROVENANCE_INVALID_REASON)
     progress = AgentRunTerminalWriteProgress()
     trace: Event | None = None
     confirmed = False
@@ -175,7 +170,7 @@ def _write_success_terminal_for_profile(
                         lifecycle=lifecycle,
                         agent_run_invocation_id=agent_run_invocation_id,
                         attempt=attempt,
-                        progress=progress,
+                        progress=progress, _captured_relation_facts=prefix,
                     )
                     readback = _validate_terminal_receipt(
                         session=session, scope=scope, lifecycle=lifecycle,
@@ -532,6 +527,17 @@ def write_success_terminal_in_current_transaction(
     )
 
 
+def _captured_relation(lifecycle, attempt):
+    captured = captured_child_facts_from_attempt(attempt)
+    if captured is None:
+        raise _BoundModelProvenanceInvalid
+    try:
+        return captured, agent_run_model_relation_participants_from_captured(
+            move_id=lifecycle.move_id, captured=captured)
+    except ValueError:
+        raise _BoundModelProvenanceInvalid from None
+
+
 def _write_success_terminal_for_profile_in_current_transaction(
     *,
     session: ConversationStorageSession,
@@ -541,6 +547,7 @@ def _write_success_terminal_for_profile_in_current_transaction(
     agent_run_invocation_id: str,
     attempt: AgentRunBoundModelAttemptResult,
     progress: AgentRunTerminalWriteProgress | None = None,
+    _captured_relation_facts=None,
 ) -> Event:
     session.require_participants(scope)
     events, relations, transactions, runtime = (
@@ -551,7 +558,8 @@ def _write_success_terminal_for_profile_in_current_transaction(
     )
     service, registry = session.runtime_commands, session.brane_commands
     progress = AgentRunTerminalWriteProgress() if progress is None else progress
-    relation_participants = None
+    captured, relation_participants = (_captured_relation(lifecycle, attempt) if _captured_relation_facts is None
+                                       else _captured_relation_facts)
     facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
         profile=profile,
         runtime=runtime,
@@ -566,16 +574,7 @@ def _write_success_terminal_for_profile_in_current_transaction(
         raise _MemorySelectionProvenanceInvalid
     if eligibility.child_provenance_invalid:
         raise _BoundModelProvenanceInvalid
-    if relation_participants is None:
-        try:
-            relation_participants = relation_participants_from_attempt(
-                lifecycle=lifecycle,
-                attempt=attempt,
-            )
-        except ValueError:
-            raise _BoundModelProvenanceInvalid from None
-    captured = captured_child_facts_from_attempt(attempt)
-    if captured is None or not canonical_captured_child_facts_match(
+    if not canonical_captured_child_facts_match(
         facts,
         captured,
         require_success=True,
@@ -705,10 +704,7 @@ def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
             raise _FailureVariantRetryable
         if not canonical_captured_child_facts_match(facts, captured):
             raise _BoundModelProvenanceInvalid
-        participants = relation_participants_from_attempt(
-            lifecycle=lifecycle,
-            attempt=attempt,
-        )
+        participants = agent_run_model_relation_participants_from_captured(move_id=lifecycle.move_id, captured=captured)
         require_relation_targets_unused(
             relations=relations,
             participants=participants,

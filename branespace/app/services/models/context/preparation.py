@@ -48,7 +48,7 @@ class NativeRequestBudget:
         budget.require_current(self.target, self.facts, policy)
         self.policy, self.budget = policy, budget
 
-    def prepare(self, payload, *, output_tokens=None):
+    def prepare(self, payload, *, output_tokens=None, require_measured=False):
         if self.budget is None:
             raise ContextBudgetError("context budget unavailable")
         output = self.budget.output_tokens if output_tokens is None else output_tokens
@@ -71,6 +71,8 @@ class NativeRequestBudget:
             if self.measurement.target != self.target:
                 raise ContextBudgetError("model target changed during context preparation")
             return payload, plan, budget
+        if require_measured:
+            raise ContextBudgetError("model input changed after context measurement")
         plan = self.measurement.prepare(payload, requested_context_tokens=allocation)
         expected = self.facts
         if allocation is not None:
@@ -182,6 +184,7 @@ def prepare_context_request(
     summary_factory=None,
     mode="compact",
     recent_token_limit=None,
+    measurement_render=None,
 ):
     """Return only a durably published and natively measured generation.
 
@@ -196,7 +199,7 @@ def prepare_context_request(
         nonlocal rendered_selection, rendered_payload
         selection = tuple(selected)
         if selection != rendered_selection:
-            rendered_payload = render(selection)
+            rendered_payload = (measurement_render or render)(selection)
             rendered_selection = selection
         return rendered_payload
 
@@ -299,7 +302,10 @@ def prepare_context_request(
         recent_token_limit=recent_token_limit,
     )
     selected = operation.run(invoke_compactor)
-    payload, plan, budget = model_budget.prepare(render_selection(selected))
+    # The actual request reopens every stored source body, including a second
+    # model call after a tool exchange. Measurement only owns its earlier bytes.
+    actual = render(tuple(selected))
+    payload, plan, budget = model_budget.prepare(actual, require_measured=True)
     result = PreparedContextRequest(
         payload,
         plan,

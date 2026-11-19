@@ -1,6 +1,7 @@
 """Exact raw grant sets at existing authority checkpoints, with scalar fallback."""
 
 from dataclasses import asdict, fields
+from threading import get_ident
 
 from branespace.app.services.agents.tools.authority.execution_facts import FunctionToolGrantFacts
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -80,9 +81,60 @@ def require_grant_scope_pairs(owner, phase, requirements):
         for capability, risk, scope in requirements:
             check(phase, capability, risk, scope.schema_id, scope.payload)
         return
-    require_grant_set(owner, phase, tuple(
+    require_grant_set(owner, phase, scope_grant_requirements(requirements))
+
+
+def scope_grant_requirements(requirements):
+    return tuple(
         (capability, risk, FunctionToolGrantFacts(
             scope.schema_id, scoped_authority_scope_digest(scope.payload),
             canonical_json_bytes(scope.payload),
         )) for capability, risk, scope in requirements
+    )
+
+
+def model_release_grant_selectors(self, source_binding_digests):
+    """Exact immutable query coordinates; this performs no current admission."""
+    from .admission import FunctionToolAdmissionError
+    if (
+        self._closed or self._checking or get_ident() != self._owner_thread
+        or self._requirements is None
+        or type(source_binding_digests) is not tuple
+        or len(source_binding_digests) > len(self._bindings.bindings)
+        or any(type(item) is not str for item in source_binding_digests)
+        or len(set(source_binding_digests)) != len(source_binding_digests)
+        or not set(source_binding_digests) <= {item.digest for item in self._bindings.bindings}
+    ):
+        raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
+    caller = self._execution_facts.caller_plugin_id
+    selectors = [
+        ScopedPermissionGrant(caller, "model.infer", RiskClass.HIGH, scope.schema_id, scope.digest)
+        for scope in (self._execution_facts.model_scope, self._execution_facts.context_scope)
+    ]
+    for binding, use, leaf in zip(
+        self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
+    ):
+        if binding.digest in source_binding_digests:
+            selectors.extend(
+                (
+                    ScopedPermissionGrant(
+                        caller, "agent.run.tool_use", RiskClass.CRITICAL,
+                        use.schema_id, use.digest,
+                    ),
+                    ScopedPermissionGrant(
+                        caller, binding.payload["capability_name"],
+                        RiskClass(binding.payload["effective_policy"]["risk_floor"]),
+                        leaf.schema_id, leaf.digest,
+                    ),
+                )
+            )
+    return tuple(dict.fromkeys(selectors))
+
+
+def original_grant_validators(owner):
+    from .admission import _GROUP_GRANT_METHODS, FunctionToolRunAdmission
+
+    return (type(owner) is FunctionToolRunAdmission and all(
+        getattr(getattr(owner, name), "__func__", None) is method and name not in vars(owner)
+        for name, method in _GROUP_GRANT_METHODS
     ))

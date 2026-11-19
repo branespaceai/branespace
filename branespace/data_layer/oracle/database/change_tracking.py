@@ -155,30 +155,16 @@ def change_tracking_eligible(connection):
         owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
         if type(owner) is OracleConnectionOwner and owner._lifecycle_profile:
             return owner._physical_profile(connection) is True
-    identity = row(
-        connection,
-        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
-        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace FROM dual",
-    )
-    if identity["principal"] == identity["namespace"]:
-        return False
-    if any(
-        record["privilege"] != "CREATE SESSION"
-        for record in rows(connection, "SELECT privilege FROM session_privs")
-    ):
-        return False
-    # Include public and enabled-role grants, including column-level authority.
-    grants = rows(
-        connection,
-        "SELECT privilege FROM all_tab_privs WHERE table_schema=:owner "
-        "AND table_name='ORACLE_STORAGE_CHANGES' AND (grantee=USER OR grantee='PUBLIC' "
-        "OR grantee IN (SELECT role FROM session_roles)) "
-        "UNION SELECT privilege FROM all_col_privs WHERE table_schema=:owner "
-        "AND table_name='ORACLE_STORAGE_CHANGES' AND (grantee=USER OR grantee='PUBLIC' "
-        "OR grantee IN (SELECT role FROM session_roles))",
-        {"owner": identity["namespace"]},
-    )
-    if any(record["privilege"] != "SELECT" for record in grants):
+    identity = row(connection,
+        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace, CASE WHEN "
+        "SYS_CONTEXT('USERENV','SESSION_USER')=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') OR "
+        "EXISTS (SELECT 1 FROM session_privs WHERE privilege <> 'CREATE SESSION') OR "
+        "EXISTS (SELECT 1 FROM (SELECT table_schema,table_name,grantee,privilege FROM all_tab_privs "
+        "UNION ALL SELECT table_schema,table_name,grantee,privilege FROM all_col_privs) grants "
+        "WHERE table_schema=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name='ORACLE_STORAGE_CHANGES' "
+        "AND privilege <> 'SELECT' AND (grantee=USER OR grantee='PUBLIC' OR grantee IN "
+        "(SELECT role FROM session_roles))) THEN 0 ELSE 1 END AS eligible FROM dual")
+    if identity["eligible"] != 1:
         return False
     # ALL_OBJECTS hides another user's trigger objects from this restricted
     # runtime. ALL_TRIGGERS exposes guards on its accessible tables. Match the

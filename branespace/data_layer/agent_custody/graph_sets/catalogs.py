@@ -6,7 +6,8 @@ truncated graph. Every adapter keeps its existing replay and graph validators.
 """
 
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
+from functools import lru_cache
 from importlib import import_module
 from types import FunctionType
 
@@ -54,6 +55,30 @@ _FIELDS = {
                   "relation_created_at", "source_event_id"),
 }
 _GRAPH_BOUND = 4096
+
+
+def catalog_projection_writers(implementations):
+    """Pin the native event, brane and relation fragments once at adapter load."""
+    result = {}
+    for cls, methods in implementations[1:]:
+        namespace = vars(import_module(cls.__module__))
+        dependencies = tuple((namespace, name, member) for name, member in namespace.items()
+                             if type(member) is FunctionType)
+        result[cls] = ((cls, methods),), dependencies
+    return result
+
+
+def catalog_projection_write(store, participant, writers):
+    """Acknowledge this primitive's DML only. Parent reads and readback own separate fences."""
+    from branespace.data_layer.transactions.phase import repository_write
+
+    transactions = store._transactions
+    if getattr(transactions, "_storage_phase", None) is None:
+        return nullcontext()
+    program = writers.get(type(participant))
+    if program is None or not _saved_readers_match((participant,), *program, store._connection):
+        return nullcontext()
+    return repository_write(store, transactions._scope)
 
 
 def saved_binding_implementations(catalog, selection, connection, events, branes, relations):
@@ -240,15 +265,24 @@ def _identity(dialect):
 
 
 def _catalog_query(identities, dialect, *, revision=None):
-    parameters = {f"cg_id{i}": value for i, value in enumerate(identities)}
+    sql, maximum, kinds, fixed = _catalog_statement(dialect, len(identities), revision is not None)
+    parameters = dict(fixed)
+    parameters.update((f"cg_id{i}", value) for i, value in enumerate(identities))
+    if revision is not None:
+        parameters["cg_revision"] = revision
+    return sql, parameters, maximum, kinds
+
+
+@lru_cache(maxsize=80)
+def _catalog_statement(dialect, identity_count, by_revision):
+    parameters = {}
     events, participants = _table(dialect, "events"), _table(dialect, "relation_participants")
-    if revision is None:
+    if not by_revision:
         requested = " UNION ALL ".join(
             "SELECT " + _bind(dialect, f"cg_id{i}") + (" FROM dual" if dialect == "oracle" else "")
-            for i in range(len(identities)))
+            for i in range(identity_count))
         ctes = ["cg_requested(operation_id) AS (" + requested + ")"]
     else:
-        parameters["cg_revision"] = revision
         ctes = [f"cg_history AS (SELECT * FROM {events} WHERE sequence={_bind(dialect, 'cg_revision')})",
                 "cg_requested(operation_id) AS (SELECT " + _identity(dialect) + " FROM cg_history)"]
     ids = "SELECT operation_id FROM cg_requested"
@@ -267,7 +301,7 @@ def _catalog_query(identities, dialect, *, revision=None):
                  else native.identity_match("operation_id", "cg_identity"))
         predicate = match.replace(
             _bind(dialect, "cg_identity"), "requested.operation_id")
-    bound = 3 * (len(identities) if revision is None else 1) + 1
+    bound = 3 * (identity_count if not by_revision else 1) + 1
     lineage = ("SELECT " + (f"TOP ({bound}) " if dialect == "sqlserver" else "") +
         f"events.* FROM cg_requested requested CROSS JOIN {events} "
         f"WHERE event_type IN ({kinds}) AND ({predicate}) ORDER BY sequence")
@@ -323,7 +357,7 @@ def _catalog_query(identities, dialect, *, revision=None):
     metadata = (["(SELECT schema_version FROM pragma_schema_version) AS cg_schema_version"]
                 if dialect == "sqlite" else [])
     parts = [(ctes, [], metadata, [], parameters)]
-    if revision is not None:
+    if by_revision:
         queries["history"] = None  # Already defined before the identity locator.
     for kind, query in queries.items():
         name, alias = "cg_" + kind, "v_" + kind
@@ -337,9 +371,9 @@ def _catalog_query(identities, dialect, *, revision=None):
              (f" AND {alias}.{position}=k.record_position" if position != "0" else "")],
             {},
         ))
-    maximum = _GRAPH_BOUND + bound + (revision is not None)
+    maximum = _GRAPH_BOUND + bound + int(by_revision)
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=maximum)
-    return sql, parameters, maximum, queries
+    return sql, maximum, tuple(queries), tuple(parameters.items())
 
 
 def _acquire(connection, identities, dialect, *, revision=None):
@@ -356,6 +390,58 @@ def _acquire(connection, identities, dialect, *, revision=None):
     if dialect == "sqlite":
         groups["schema_version"] = tuple({row["cg_schema_version"] for row in rows})
     return groups
+
+
+def latest_catalogs(store, selectors, *, dialect, head_query):
+    """Seek one latest reservation per source, then replay the complete journals together."""
+    from branespace.kernel.domain.substrate.connections import validate_connection_id
+
+    if type(selectors) is not tuple or len(selectors) > 64:
+        raise ValueError("Catalog selectors exceed the supported bound.")
+    for source_id, connection_id in selectors:
+        validate_connection_id(connection_id)
+        if type(source_id) is not str or not 1 <= len(source_id) <= 255:
+            raise ValueError("Invalid catalog source.")
+    unique = tuple(dict.fromkeys(selectors))
+    if not unique:
+        return ()
+    with store._read_snapshot():
+        identities = {}
+        for start in range(0, len(unique), 8):
+            group = unique[start:start + 8]
+            sql = _latest_statement(head_query, dialect, len(group))
+            parameters = {"ch_source": CATALOG_EVENT_SOURCE, "ch_kind": CATALOG_EVENTS[0]}
+            for index, (source, connection) in enumerate(group):
+                parameters[f"ch_source{index}"] = source
+                parameters[f"ch_connection{index}"] = connection
+            rows = _rows(store._connection, sql, parameters, dialect)
+            if len(rows) != 1:
+                raise ValueError("Catalog head evidence is ambiguous.")
+            for index, selector in enumerate(group):
+                value = rows[0][f"head_{index}"]
+                if value is not None:
+                    identities[selector] = parse_bounded_json(value, maximum_bytes=32_768)["operation_id"]
+        acquired = store.get_many(tuple(identities.values())) if identities else ()
+        results = dict(zip(identities, acquired, strict=True))
+        for selector, result in results.items():
+            if result is None or (result.record.payload["authority_scope"]["remote_source_id"],
+                                  result.record.payload["connection_id"]) != selector:
+                raise ValueError("Catalog reservation belongs to another source.")
+        return tuple(results.get(selector) for selector in selectors)
+
+
+@lru_cache(maxsize=48)
+def _latest_statement(head_query, dialect, count):
+    columns = []
+    for i in range(count):
+        names = ("ch_source", "ch_kind", f"ch_source{i}", f"ch_connection{i}")
+        head = head_query
+        for j, name in enumerate(names, 1):
+            marker = ("?" if dialect == "sqlite" else "%s" if dialect == "postgresql" else
+                      f":{j}" if dialect == "oracle" else f"%({j})s")
+            head = head.replace(marker, _bind(dialect, name), 1)
+        columns.append(f"({head}) AS head_{i}")
+    return "SELECT " + ",".join(columns) + (" FROM dual" if dialect == "oracle" else "")
 
 
 def read_catalog_batch(store, identities, *, dialect, memo=None):

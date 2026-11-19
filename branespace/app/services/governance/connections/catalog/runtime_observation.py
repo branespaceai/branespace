@@ -8,6 +8,7 @@ owner closes before network preparation and never enters a saved snapshot.
 import logging
 from contextlib import contextmanager, suppress
 from dataclasses import astuple
+from datetime import UTC, datetime, timedelta
 from threading import get_ident
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
@@ -25,6 +26,10 @@ from branespace.app.services.governance.connections.lifecycle.storage import (
     connection_storage,
 )
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyRecordState,
+    CommandIdempotencyReservationState,
+)
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
@@ -33,6 +38,57 @@ from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )
+
+from .outcomes import RemoteCatalogDiscoveryConflict, RemoteCatalogDiscoveryOutcomeUnknown
+
+
+class _DuplicateCommand(Exception):
+    """Reservation lost to the same command. Read its canonical outcome."""
+
+
+def reserve_command(storage, command, record):
+    now = datetime.now(UTC)
+    result = storage.idempotency.reserve(
+        scope=command.scope,
+        idempotency_key=command.key,
+        request_digest=command.digest,
+        selected_provider_id=record.payload["authority_scope"]["provider"]["provider_id"],
+        invocation_id=record.payload["operation_id"],
+        now=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    if result.state is CommandIdempotencyReservationState.CONFLICT:
+        raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
+    if result.state is not CommandIdempotencyReservationState.RESERVED:
+        raise _DuplicateCommand
+
+    return result.record
+
+
+def finish_reservation(storage, entry, operation):
+    if (entry.invocation_id != operation.record.payload["operation_id"]
+            or entry.state is not CommandIdempotencyRecordState.IN_PROGRESS
+            or operation.state not in ("observed", "rejected")):
+        raise ValueError("Catalog reservation changed.")
+    return storage.idempotency.complete(
+        expected_reservation=entry, scope=entry.scope, idempotency_key=entry.idempotency_key,
+        selected_provider_id=entry.selected_provider_id, invocation_id=entry.invocation_id,
+        trace_event_id=None, trace_event_sequence=None,
+        now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
+def acknowledge_terminal(owner, operation, receipt):
+    try:
+        with _catalog_read_session(owner) as storage:
+            if (storage.catalog_operations.get(receipt.invocation_id) != operation
+                    or storage.idempotency.get(scope=receipt.scope,
+                        idempotency_key=receipt.idempotency_key) != receipt):
+                raise ValueError
+    except Exception:
+        raise RemoteCatalogDiscoveryOutcomeUnknown(
+            "remote_catalog_command_outcome_unknown"
+        ) from None
 
 
 def report_catalog_review_failure(error, *, phase):
@@ -65,6 +121,29 @@ def _catalog_read_session(owner):
     publication = owner._mounted.loading_result._publication_metadata
     return connection_read_session(owner._provider,
         expected_history=None if publication is None else publication.history)
+
+
+@contextmanager
+def _catalog_writer(owner, observations=None):
+    from contextlib import nullcontext
+
+    publication = owner._mounted.loading_result._publication_metadata
+    history = None if publication is None else publication.history
+    if history is None and all(getattr(owner._provider, name, None) is None for name in (
+        "expected_identity", "expected_revision", "expected_history",
+    )):
+        with owner._provider.session() as session, session.transaction() as scope:
+            yield session, scope
+        return
+    with (
+        owner._provider.phase_session(expected_history=history) as visit,
+        visit.admitted_transaction() as (session, scope, _),
+        nullcontext() if observations is None else observations.bind_session(session),
+    ):
+        yield session, scope
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
 
 
 @contextmanager

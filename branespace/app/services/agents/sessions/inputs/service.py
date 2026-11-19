@@ -91,11 +91,23 @@ class PendingInputs:
                 )
         if content is None:
             raise PendingInputConflict("Pending input content requires the caller's snapshot.")
+        checked = getattr(type(store), "checked_command", None)
+        if checked is not None:
+            return checked(store, record)
         if store.get(record.input_id) != record:
             raise PendingInputConflict("Pending input changed before content access.")
         if record.mode == "steer":
             return store.steering_command(record).payload()
         return store.command(record)
+
+    def _commands_for(self, records, *, store, content):
+        if not records:
+            return ()
+        batch = getattr(type(store), "checked_commands", None)
+        if (batch is not None and getattr(self.command, "__func__", None) is _COMMAND_READER
+                and content is not None):
+            return batch(store, records)
+        return tuple(self.command(record, store=store, content=content) for record in records)
 
     @staticmethod
     def _content(command):
@@ -133,7 +145,9 @@ class PendingInputs:
                 and active.execution_profile in STEER_PROFILES
                 else None
             ),
-            items=[self._project_input(context, store, record, facts.latest_route) for record in facts.inputs],
+            items=[self._project_input(context, store, record, facts.latest_route, command=command)
+                   for record, command in zip(facts.inputs, self._commands_for(
+                       facts.inputs, store=store, content=context.session.structured_content), strict=True)],
         )
 
     @staticmethod
@@ -142,8 +156,9 @@ class PendingInputs:
         # refusal. Closed Shell messages, not provider text, explain these codes.
         return reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
 
-    def _project_input(self, context, store, record, route=None):
-        command = self.command(record, store=store, content=context.session.structured_content)
+    def _project_input(self, context, store, record, route=None, *, command=None):
+        if command is None:
+            command = self.command(record, store=store, content=context.session.structured_content)
         payload = record.payload()
         if record.state == "held" and record.reason == "routing_failed" and command["family"] == "routing":
             digest = "sha256:" + hashlib.sha256(
@@ -405,18 +420,23 @@ class PendingInputs:
             )
         return bool(changes), pause is not None
 
+    def routing_receipts(self, store, items, *, content):
+        pending = tuple(item for item in items if item.state == "dispatching")
+        commands = PendingInputs._commands_for(self, pending, store=store, content=content)
+        routing = tuple(item for item, command in zip(pending, commands, strict=True) if command["family"] == "routing")
+        if not routing:
+            return ()
+        digests = tuple("sha256:" + hashlib.sha256(
+            canonical_json_bytes("pending-input-" + item.input_id)
+        ).hexdigest() for item in routing)
+        read = getattr(type(store), "routes_by_requests", None)
+        routes = (read(store, digests) if read is not None else
+                  tuple(store.route_by_request(digest) for digest in digests))
+        return tuple(zip(routing, routes, strict=True))
+
     def _settle_routing_inputs(self, store, items, *, content, control=None):
         replacements = {}
-        for item in items:
-            if (item.state != "dispatching"
-                    or self.command(item, store=store, content=content)["family"] != "routing"):
-                continue
-            digest = "sha256:" + hashlib.sha256(
-                canonical_json_bytes("pending-input-" + item.input_id)
-            ).hexdigest()
-            # The exact lookup also rejects competing canonical request ids.
-            # A matching latest-route observation cannot replace this check.
-            route = store.route_by_request(digest)
+        for item, route in self.routing_receipts(store, items, content=content):
             if route is None:
                 continue
             if route.state == "submitted":
@@ -601,3 +621,6 @@ class PendingInputs:
                 input_ids=tuple(r.input_id for r in items),
             )
         return texts
+
+
+_COMMAND_READER = PendingInputs.command

@@ -727,7 +727,7 @@ def _submit_turn(
                         "this session has an active routing submission."
                     ) from error
 
-                queue_store = queue_record = None
+                queue_store = queue_record = linked = None
                 if routing_attempt is not None:
                     from branespace.app.services.agents.routing.storage import (
                         bind_routing_queue_input,
@@ -785,7 +785,8 @@ def _submit_turn(
                             raise PendingInputConflict(
                                 "Pending-input handoff is no longer current."
                             )
-                        pending.advance(head, state="running", turn_id=record.turn_id)
+                        linked = pending.advance(head, state="running", turn_id=record.turn_id)
+                        queue_record = head
                 storage.schedules.link_submission(
                     session_id, idempotency_key, record.turn_id, scope=transaction_scope
                 )
@@ -797,7 +798,7 @@ def _submit_turn(
                         scope=transaction_scope,
                     )
                 if queue_store is not None:
-                    queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
+                    linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
                 if function_tools:
                     record = claim_turn_in_current_transaction(
                         transaction_scope=transaction_scope,
@@ -818,10 +819,10 @@ def _submit_turn(
         ) from exc
     except (ConversationStorageError, ResourceAuthorityError, *_SESSION_OPERATION_ERRORS) as exc:
         raise AgentSessionUnavailable("durable turn could not be accepted.") from exc
-    return (
-        AgentSessionTurnSubmissionResult(turn=service._turn_view(record), duplicate=False),
-        record if function_tools else None,
-    )
+    from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
+
+    result = AgentSessionTurnSubmissionResult(turn=service._turn_view(record), duplicate=False)
+    return accepted_submission(result, queue_record, linked), record if function_tools else None
 
 
 def claim_turn_in_current_transaction(

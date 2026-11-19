@@ -6,7 +6,7 @@ from threading import get_ident
 from branespace.data_layer.transactions.fact_readers import decode_heads, identity_value
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS
 from branespace.data_layer.transactions.phase import require_observation
-from branespace.data_layer.transactions.query_parts import statement
+from branespace.data_layer.transactions.query_parts import admitted_records
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable, CoreStoreIdentity
 from branespace.kernel.ports.relevance.projection_current import (
     ProjectionOperationCurrentFacts,
@@ -44,17 +44,7 @@ class _CurrentFactsReader:
         identity, revision, history = self.pins
         retention = self.retention if retention is None else retention
         known_identity = known_grant = None
-        storage_records = ()
-        if components.storage_acquire is None:
-            parts = [components.storage_parts(expected_history=history, cursor=cursor)]
-        else:
-            # Oracle uses finite locators then independent payload families;
-            # both reads remain inside this exact owned snapshot.
-            storage_records = components.storage_acquire(
-                read=lambda sql, parameters: components.read(connection, sql, parameters),
-                expected_history=history, cursor=cursor,
-            )
-            parts = []
+        parts = []
         if retention is not None:
             known_identity = retention.known("identity")
             known_grant = None if self.request.grant is None else retention.known(self.request.grant)
@@ -69,8 +59,8 @@ class _CurrentFactsReader:
             parts.extend((components.identity_parts(), components.operation_parts(self.request)))
         if self.material is not None:
             parts.extend(self.material.parts(self.request.material))
-        sql, parameters = statement(parts, dialect=components.dialect, maximum_rows=MAX_CURRENT_ROWS)
-        records = (*storage_records, *components.read(connection, sql, parameters))
+        records = admitted_records(components, history=history, cursor=cursor, parts=parts,
+            maximum_rows=MAX_CURRENT_ROWS, read=lambda sql, values: components.read(connection, sql, values))
         groups = {name: [] for name in ("storage", "identity", "operation", "retention", "material")}
         for row in records:
             role = row["record_role"]

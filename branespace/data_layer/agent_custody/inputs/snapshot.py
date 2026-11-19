@@ -95,6 +95,11 @@ def read_snapshot_facts(store, session_id):
         )
         if identity is not None
     )
+    missing = tuple(identity for identity in turn_ids if identity not in turns)
+    for index in range(0, len(missing), 100):
+        requested = missing[index:index + 100]
+        found = store._personal_turns.get_many(requested, conversation_id=session_id, **store._turn_args())
+        turns.update(zip(requested, found, strict=True))
     return PersonalQueueSnapshotFacts(
         session=session,
         inputs=records,
@@ -102,7 +107,7 @@ def read_snapshot_facts(store, session_id):
         route_since_control=route,
         latest_route=None if newest is None else newest[0],
         turns=tuple(
-            (identity, _selected_turn(store, identity, turns))
+            (identity, None if turns[identity] is None else _selected_turn(store, identity, turns))
             for identity in turn_ids
         ),
     )

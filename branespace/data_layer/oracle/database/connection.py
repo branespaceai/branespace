@@ -17,7 +17,7 @@ from threading import get_ident
 
 import oracledb
 
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.transactions.leased_handles import (
     LeaseConnection,
     LeaseHandleCleanupError,
@@ -479,24 +479,31 @@ class OracleConnectionOwner:
     def _audit_transport(self, connection):
         """Verify immutable runtime structure once for this physical connection."""
         from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
-        from branespace.data_layer.oracle.database.locks import session_lock
-        from branespace.data_layer.oracle.runtime.provider_selection import (
-            require_current_session_admission,
-        )
+        from branespace.data_layer.oracle.database.locks import _lock_id
+        from branespace.data_layer.oracle.runtime.history import _read_current_admission
+        from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
         from branespace.data_layer.transactions.schema_maintenance import _head
 
         generation = self.changes.structure_generation
-        _prepare_connection(connection, self.destination, required_tables=_SUBSTRATE_TABLES)
-        with (session_lock(connection, self.destination.namespace, "initialization", shared=True),
-              session_lock(connection, self.destination.namespace, "managed:barrier", shared=True)):
-            head = _head(connection, "oracle")
-            eligible = False
-            if head["complete"] == 1:
-                require_current_session_admission(connection,
-                    expected_store_id=self._revision.identity.store_id,
-                    expected_revision=self._revision, expected_history=self._history)
-                eligible = change_tracking_eligible(connection)
-            schema_revision = head["revision"]
+        connection.call_timeout = 5000
+        connection.autocommit = False
+        keys = tuple(_lock_id(self.destination.namespace, purpose) for purpose in ("initialization", "managed:barrier"))
+        _acquire_preparation(connection, self.destination, keys)
+        try:
+            # This private physical connection has no session or callback yet.
+            # Inspect table presence, history and guards in one read-only cut.
+            with _snapshot(OracleUnitOfWork(connection)):
+                _verify_namespace(connection, self.destination, required_tables=_SUBSTRATE_TABLES)
+                head = _head(connection, "oracle")
+                eligible = False
+                if head["complete"] == 1:
+                    _read_current_admission(connection, expected_store_id=self._revision.identity.store_id,
+                                            expected_revision=self._revision, expected_history=self._history)
+                    eligible = change_tracking_eligible(connection)
+                schema_revision = head["revision"]
+        finally:
+            _release_preparation(connection, keys)
         if generation != self.changes.structure_generation:
             raise ConversationStorageError("Oracle structure changed while opening a transport.")
         self._physical_profiles[id(connection)] = connection, generation, eligible, schema_revision
@@ -653,24 +660,8 @@ class OracleConnectionOwner:
                      for purpose in ("initialization", "managed:barrier"))
         held = ()
         try:
-            with connection.cursor() as cursor:
-                status = {name: cursor.var(int) for name in ("init_status", "managed_status")}
-                sql = (
-                    "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP=BINARY NLS_SORT=BINARY "
-                    "NLS_NUMERIC_CHARACTERS=''.,'' CURRENT_SCHEMA=\"" + destination.namespace + "\"'; "
-                    ":init_status:=SYS.DBMS_LOCK.REQUEST(id=>:init_key,lockmode=>4,"
-                    "timeout=>0,release_on_commit=>FALSE); "
-                    "IF :init_status=0 THEN :managed_status:=SYS.DBMS_LOCK.REQUEST(id=>:managed_key,"
-                    "lockmode=>4,timeout=>0,release_on_commit=>FALSE); "
-                    "ELSE :managed_status:=-1; END IF; END;"
-                )
-                try:
-                    cursor.execute(sql, status | {"init_key": keys[0], "managed_key": keys[1]})
-                finally:
-                    held = tuple(key for name, key in zip(status, keys, strict=True)
-                                 if status[name].getvalue() == 0)
-                if held != keys:
-                    raise ConversationStorageError("Oracle preparation exclusion is unavailable.")
+            _acquire_preparation(connection, destination, keys)
+            held = keys
             state = dict(lease=lease, native=connection, thread=get_ident(), keys=keys,
                          active=True, joined=set(), cache_key=(self._revision, self._history))
             self._preparation[lease] = state
@@ -694,12 +685,6 @@ def require_connection_owner(owner, destination, revision=None, history=None):
 
 def _prepare_connection(connection, destination, *, required_tables):
     connection.call_timeout = 5000
-    if destination.proxy_user and row(
-        connection,
-        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
-        "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
-    ) != {"principal": destination.user, "proxy": destination.proxy_user}:
-        raise ConversationStorageError("Oracle recovery proxy identity differs.")
     connection.autocommit = False
     execute(
         connection,
@@ -707,18 +692,27 @@ def _prepare_connection(connection, destination, *, required_tables):
         "NLS_NUMERIC_CHARACTERS='.,' "
         f'CURRENT_SCHEMA="{destination.namespace}"',
     )
-    selected = row(connection, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS name FROM dual")
+    _verify_namespace(connection, destination, required_tables=required_tables)
+
+
+def _verify_namespace(connection, destination, *, required_tables):
+    if destination.proxy_user and row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+        "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
+    ) != {"principal": destination.user, "proxy": destination.proxy_user}:
+        raise ConversationStorageError("Oracle recovery proxy identity differs.")
+    tables = tuple(sorted(required_tables or ()))
+    parameters = {"owner": destination.namespace}
+    parameters.update((f"t{i}", table) for i, table in enumerate(tables))
+    selected = row(connection,
+        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name, "
+        + ("(SELECT COUNT(*) FROM all_tables WHERE owner=:owner AND table_name IN ("
+           + ",".join(f":t{i}" for i in range(len(tables))) + "))" if tables else "0")
+        + " AS present FROM dual", parameters if tables else {})
     if selected["name"] != destination.namespace:
         raise ConversationStorageError("Selected Oracle namespace is unavailable.")
-    present = {
-        record["table_name"]
-        for record in rows(
-            connection,
-            "SELECT table_name FROM all_tables WHERE owner=:owner",
-            {"owner": destination.namespace},
-        )
-    }
-    if required_tables is not None and not present >= required_tables:
+    if selected["present"] != len(tables):
         raise ConversationStorageError("Selected Oracle substrate is incomplete.")
 
 
@@ -756,6 +750,7 @@ def open_connection(
             raise ConversationStorageError("Oracle ordinary lease requires cleanup custody.")
         cleanup_receipt.confirmed = False
         cleanup_receipt.transactions = None
+        refusal = None
         with owner.lease(
             readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
         ) as lease:
@@ -768,6 +763,15 @@ def open_connection(
             try:
                 yield borrowed
                 completed = True
+            except BaseException as error:
+                from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+
+                transactions = cleanup_receipt.transactions
+                if (type(transactions) is not OracleUnitOfWork or transactions._connection is not borrowed
+                        or getattr(transactions, "_unstarted_refusal", None) is not error):
+                    raise
+                transactions._unstarted_refusal = None
+                completed, refusal = True, error
             finally:
                 try:
                     borrowed.retire()
@@ -782,6 +786,8 @@ def open_connection(
                     transactions._retire_observation()
         if owner.state().cleanup_failures:
             cleanup_receipt.confirmed = False
+        if refusal is not None:
+            raise refusal
         return
     # Maintenance must read the owned original substrate before applying its
     # exact pending migrations; candidate-only tables do not exist yet.
@@ -825,6 +831,32 @@ def open_connection(
                         logging.getLogger(__name__).warning(
                             "Oracle connection cleanup could not be confirmed."
                         )
+
+
+def _acquire_preparation(connection, destination, keys):
+    held = ()
+    try:
+        with connection.cursor() as cursor:
+            status = {name: cursor.var(int) for name in ("init_status", "managed_status")}
+            sql = (
+                "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP=BINARY NLS_SORT=BINARY "
+                "NLS_NUMERIC_CHARACTERS=''.,'' CURRENT_SCHEMA=\"" + destination.namespace + "\"'; "
+                ":init_status:=SYS.DBMS_LOCK.REQUEST(id=>:init_key,lockmode=>4,"
+                "timeout=>0,release_on_commit=>FALSE); "
+                "IF :init_status=0 THEN :managed_status:=SYS.DBMS_LOCK.REQUEST(id=>:managed_key,"
+                "lockmode=>4,timeout=>0,release_on_commit=>FALSE); "
+                "ELSE :managed_status:=-1; END IF; END;"
+            )
+            try:
+                cursor.execute(sql, status | {"init_key": keys[0], "managed_key": keys[1]})
+            finally:
+                held = tuple(key for name, key in zip(status, keys, strict=True)
+                             if status[name].getvalue() == 0)
+            if held != keys:
+                raise ConversationStorageError("Oracle preparation exclusion is unavailable.")
+    except BaseException:
+        _release_preparation(connection, held)
+        raise
 
 
 def _release_preparation(connection, keys):

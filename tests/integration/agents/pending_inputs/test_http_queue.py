@@ -56,9 +56,7 @@ class HttpQueueTests(unittest.TestCase):
         self.assertEqual(responses[0]["items"][0]["state"], "pending")
 
     def test_inventory_and_first_claim_share_one_acknowledged_writer(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
         self.endpoint._work_poll = Mock()
         self.endpoint._work_poll.read.return_value.pending_inputs = True
         with (
@@ -280,6 +278,18 @@ class HttpQueueTests(unittest.TestCase):
         self.endpoint._poll_once()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
+    def test_accepted_queue_receipt_settles_without_second_acknowledgement_writer(self):
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        with patch.object(self.endpoint.service, "acknowledge", wraps=self.endpoint.service.acknowledge) as acknowledge:
+            self.endpoint._poll_once()
+            self.endpoint._futures[self.session_id].result(timeout=5)
+            acknowledge.assert_not_called()
+        with self.endpoint.service.content_transaction(readonly=True) as (_, store):
+            record = store.get(self.command["input_id"])
+            self.assertEqual(record.state, "running")
+            self.assertEqual(store.get_turn(record.turn_id).conversation_id, self.session_id)
+
     def test_claim_carries_command_without_a_second_content_visit(self):
         response = self.client.post(self.path, json=self.command, headers=self.headers)
         self.assertEqual(response.status_code, 202, response.text)
@@ -298,9 +308,7 @@ class HttpQueueTests(unittest.TestCase):
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     def test_pause_during_claim_keeps_owned_handoff_and_stops_next_conversation(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
         other = self.service.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
@@ -346,9 +354,7 @@ class HttpQueueTests(unittest.TestCase):
         self.endpoint.resume_after_update(hold)
 
     def test_update_waits_for_handoff_response_and_acknowledgement(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
         entered, release = Event(), Event()
         submit = self.session.submit_turn
 

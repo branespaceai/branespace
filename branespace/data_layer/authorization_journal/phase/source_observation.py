@@ -90,35 +90,15 @@ class SourcePhaseReader:
     def _records(self, connection, roots, plugin_ids, runtime_cursor, *, cursor=None, extra_parts=()):
         require_components(self._components)
         access = self._components.access(connection)
-        storage_records = ()
-        if self._components.storage_acquire is None:
-            storage_parts = (
-                self._components.storage_parts(
-                    expected_history=self._pins[2], cursor=runtime_cursor
-                ),
-            )
-        else:
-            storage_parts = ()
-            storage_records = tuple(
-                self._components.storage_acquire(
-                    read=lambda sql, parameters: access.read(
-                        sql, parameters, queries.MAX_PHASE_ROWS
-                    ),
-                    expected_history=self._pins[2],
-                    cursor=runtime_cursor,
-                )
-            )
         parts = (
-            *storage_parts,
             current_input_query_parts(roots, bind=access.bind, dialect=self._components.dialect),
             activation.query_parts(plugin_ids, bind=access.bind, dialect=self._components.dialect),
             *extra_parts,
         )
         if cursor is not None and cursor != runtime_cursor:
             parts += (_cursor_parts(cursor, access),)
-        records = storage_records + tuple(
-            queries.acquire(parts, read=access.read, dialect=self._components.dialect)
-        )
+        records = queries.acquire_admitted(self._components, history=self._pins[2], cursor=runtime_cursor,
+            parts=parts, read=access.read)
         if len(records) > queries.MAX_PHASE_ROWS:
             raise AuthorizationCeremonyUnavailable
         return records

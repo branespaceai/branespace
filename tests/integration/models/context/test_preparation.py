@@ -139,6 +139,31 @@ class ContextPreparationTests(unittest.TestCase):
         with self.assertRaises(ContextBudgetError):
             replace(result, payload={"input": "substituted"}).require_identity()
 
+    def test_model_input_is_rendered_again_and_changed_bytes_never_reach_the_provider(self):
+        arguments, journal, measurement, _, _ = self.pipeline()
+        render, measured, actual = arguments["render"], [], []
+
+        def measure(units):
+            measured.append(tuple(units))
+            return render(units)
+
+        def changed(units):
+            actual.append(tuple(units))
+            value = render(units)
+            return value | {"input": [{"type": "text", "text": "changed after measurement"}]}
+
+        with patch.object(journal, "publish", wraps=journal.publish) as publish, patch.object(
+            measurement, "prepare", wraps=measurement.prepare
+        ) as prepare:
+            with self.assertRaisesRegex(ContextBudgetError, "model input changed"):
+                prepare_context_request(**(arguments | {"measurement_render": measure, "render": changed}))
+            publish.assert_called_once()
+            self.assertTrue(prepare.called)
+            self.assertTrue(all(call.args[0]["input"] != [{"type": "text", "text": "changed after measurement"}]
+                                for call in prepare.call_args_list))
+        self.assertEqual(len(actual), 1)
+        self.assertEqual(measured[-1], actual[0])
+
     def setUp(self):
         self.fixture = journal_fixture.ContextJournalTests()
         self.fixture.setUp()

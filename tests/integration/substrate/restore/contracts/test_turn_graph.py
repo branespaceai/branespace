@@ -386,9 +386,9 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
         ) for index in range(32)))
         batches = tuple(_batches((wide,) * 16, "sqlserver"))
         self.assertEqual(len(batches), 1)
-        for batch, oversized in batches:
+        for batch, oversized, compact in batches:
             self.assertFalse(oversized)
-            sql, parameters = _query(batch, "sqlserver")
+            sql, parameters = _query(batch, "sqlserver", compact=compact)
             self.assertLessEqual(len(_bind(sql, parameters)[1]), 900)
 
         # The SQLite set query transports selectors as two JSON bindings.

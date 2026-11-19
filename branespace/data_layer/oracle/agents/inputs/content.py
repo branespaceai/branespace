@@ -1,5 +1,6 @@
 """Native normalized managed commands; exact JSON is retained only as an encoding."""
 
+from branespace.data_layer.oracle.database.records import insert
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.kernel.domain.agents.presets.captured import model_profile_snapshot
@@ -210,11 +211,10 @@ class OracleManagedInputContentStore:
         return rows(self._connection, statement, values)
 
     def _insert_text(self, identity, position, text):
-        execute(
-            self._connection,
-            "INSERT INTO managed_input_text_blocks(object_id,position,block_text) VALUES (:1,:2,:3)",
-            (identity, position, text),
-            clob_parameters=("3",),
+        insert(
+            self._connection, "managed_input_text_blocks",
+            {"object_id": identity, "position": position, "block_text": text},
+            clob_parameters=("block_text",),
         )
 
     def _texts(self, identity):

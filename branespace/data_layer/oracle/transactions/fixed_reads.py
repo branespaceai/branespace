@@ -7,7 +7,7 @@ Generic observation phases retain their native identity and mutation guards.
 from contextlib import contextmanager, suppress
 from threading import get_ident
 
-from branespace.data_layer.oracle.database.locks import session_lock
+from branespace.data_layer.oracle.database.locks import _lock_id, session_lock
 from branespace.data_layer.oracle.database.statements import execute, rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.data_layer.transactions.admission import (
@@ -63,6 +63,41 @@ def read_boundary(session, *, namespace):
 
 
 @contextmanager
+def _currentness_entry(session, namespace, *, fixed):
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    transactions, connection = session.transactions, session._connection
+    owner = transactions._structural_profile_owner
+    if (fixed and type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
+            and owner._lifecycle_profile and type(connection) is LeaseConnection
+            and transactions._connection is connection and transactions._read_exclusion is None):
+        connection._require_live()
+        lease = connection._lease
+        state = owner._preparation.get(lease)
+        keys = tuple(_lock_id(namespace, purpose) for purpose in ("initialization", "managed:barrier"))
+        if (state is None or state["keys"] != keys or state["joined"] or not state["active"]
+                or namespace != owner.destination.namespace or state["lease"] is not lease
+                or state["native"] is not connection.native_for_validation() or state["thread"] != get_ident()):
+            raise TransactionScopeError("Fixed Oracle read lost its maintenance custody.")
+        state["joined"].update(keys)
+        try:
+            with _snapshot(transactions):
+                initial = transactions._native_witness()
+                if initial is None:
+                    raise TransactionScopeError("Fixed Oracle read lost its native entry.")
+                yield initial
+        finally:
+            if state["joined"] != set(keys):
+                lease.cleanup_failed()
+                raise TransactionScopeError("Fixed Oracle maintenance joins changed.")
+            state["joined"].difference_update(keys)
+    else:
+        with read_boundary(session, namespace=namespace):
+            yield transactions._native_witness() if getattr(owner, "_lifecycle_profile", False) else None
+
+
+@contextmanager
 def currentness_snapshot(session, components):
     """Keep maintenance exclusion around one callback-free native read program."""
     from branespace.data_layer.transactions.fact_readers import (
@@ -75,15 +110,13 @@ def currentness_snapshot(session, components):
     transactions, connection = session.transactions, session._connection
     namespace = transactions._structural_profile_owner.destination.namespace
     try:
-        with read_boundary(session, namespace=namespace):
+        fixed = (fixed_fact_program(components)
+            and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
+            and getattr(transactions._native_witness, "__self__", None) is transactions
+            and getattr(transactions._native_witness, "__func__", None) is _NATIVE_WITNESS)
+        with _currentness_entry(session, namespace, fixed=fixed) as initial:
             owner = transactions._structural_profile_owner
-            initial = None
-            fixed = (fixed_fact_program(components)
-                and all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
-                and getattr(transactions._native_witness, "__self__", None) is transactions
-                and getattr(transactions._native_witness, "__func__", None) is _NATIVE_WITNESS)
             if getattr(owner, "_lifecycle_profile", False):
-                initial = transactions._native_witness()
                 if initial is None:
                     raise TransactionScopeError("Fixed Oracle profile lost its native context.")
                 eligible = owner._physical_profile(connection) is True

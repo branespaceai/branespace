@@ -10,11 +10,10 @@ from importlib import import_module
 
 from branespace.data_layer.relevance.current.components import CurrentComponents
 from branespace.data_layer.transactions.fact_readers import (
-    MAX_FACT_ROWS,
     decode_runtime_authority_records,
+    runtime_authority_inputs,
     runtime_authority_payload_parts,
 )
-from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -130,31 +129,7 @@ def acquire_fixed_payload(session, request, *, dialect):
                     columns=projection_columns, dialect=dialect),
         *runtime_authority_payload_parts(request.authority, components=components),
     )
-    # Match the shared authority owner's finite native payload bound.
-    chunks = [parts[offset:offset + 16] for offset in range(0, len(parts), 16)]
-    records, observations = [], []
-    for index, cursor in enumerate(request.authority.runtime_cursors):
-        if components.storage_acquire is not None:
-            admission = components.storage_acquire(
-                read=lambda sql, values: components.read(session._connection, sql, values),
-                expected_history=request.history, cursor=cursor,
-            )
-        else:
-            selected = chunks[0] if index == 0 else ()
-            sql, values = statement((
-                components.storage_parts(expected_history=request.history, cursor=cursor), *selected,
-            ), dialect=dialect, maximum_rows=MAX_FACT_ROWS)
-            rows = components.read(session._connection, sql, values)
-            admission = [row for row in rows if row["record_role"].startswith("storage_")]
-            records.extend(row for row in rows if not row["record_role"].startswith("storage_"))
-        observations.append(components.storage_decode(
-            admission, expected_identity=request.history.identity,
-            expected_revision=session._expected_revision, expected_history=request.history,
-            cursor=cursor,
-        ))
-    for chunk in chunks[0 if dialect == "oracle" else 1:]:
-        sql, values = statement(chunk, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
-        records.extend(components.read(session._connection, sql, values))
+    records, observations = runtime_authority_inputs(session, request.authority, components, parts)
     operation = components.operation_decode(
         [row for row in records if row["record_role"].startswith("operation_")], selector,
     )

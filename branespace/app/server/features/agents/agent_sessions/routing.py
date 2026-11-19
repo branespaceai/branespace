@@ -381,6 +381,7 @@ class AppRoutingSessionEndpoint:
             self._serve(*args)
 
     def _serve(self, record, profile, command, surface, cancellation, deadline):
+        lifetime = ExitStack()
         try:
             from branespace.app.services.agents.routing.invocation import invoke_profile_route
             from branespace.app.services.agents.routing_profiles.candidates import (
@@ -405,8 +406,22 @@ class AppRoutingSessionEndpoint:
                     storage_provider=self._storage, storage_session=storage.session,
                     transaction_scope=storage.scope,
                 )
+                from branespace.app.services.agents.tools.preparation.observations import (
+                    PreparationObservations,
+                )
+
+                def require_local():
+                    if cancellation.is_set() or time.monotonic_ns() >= deadline:
+                        raise RoutingSubmissionUnavailable()
+
+                observed = None
+                if binding.classifier is not None and storage.session.admitted_history is not None:
+                    observed = lifetime.enter_context(PreparationObservations(
+                        provider=self._execution.provider, history=storage.session.admitted_history,
+                        require_local=require_local,
+                    ))
                 context, previous_alias = routing_context(
-                    home=self._home, execution=self._execution, record=record,
+                    home=self._home, execution=self._execution, record=record, prompt_observations=observed,
                     profile=profile, binding=binding,
                     generation_id=(None if binding.classifier is None else
                                    self._mounted.computer_resources.host_generation_id),
@@ -594,6 +609,7 @@ class AppRoutingSessionEndpoint:
                     )
                 # Failed settlement retains canonical pending custody for readback.
         finally:
+            lifetime.close()
             command.clear()
             with self._lock:
                 self._owners.pop(record.attempt_id, None)

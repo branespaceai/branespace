@@ -32,6 +32,9 @@ from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
     ToolSettlementAuthorityUnavailable,
 )
+from branespace.app.services.agents.tools.execution.provider_entry import (
+    provider_binding_after_revalidation,
+)
 from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteFunctionToolUnavailable,
 )
@@ -394,9 +397,7 @@ class RemoteFunctionToolExecutor:
                 with prepared._catalog._mounted.open_operation_scope() as scope:
 
                     def prepare():
-                        self._journal.revalidate(seal)
-                        item = prepared._binding_observation(admitted_run=True,
-                            _prompt_observations=self._admission._prompt_observations)
+                        item = provider_binding_after_revalidation(self._journal, seal, prepared, self._admission)
                         prepared._require_route_current()
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(

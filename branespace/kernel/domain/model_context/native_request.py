@@ -46,15 +46,16 @@ def prepared_native_model_request(
     *, core_request, native_request, facts, input_tokens, kind, method
 ):
     """SDK builder; tokenization and capacity discovery remain provider-owned."""
+    native_bytes = native_request_bytes(native_request)
     return PreparedNativeModelRequest(
         core_request_digest=sha256(native_request_bytes(core_request)).hexdigest(),
         native_request=native_request,
         facts=facts,
         measurement=ModelRequestMeasurement(
-            sha256(native_request_bytes(native_request)).hexdigest(),
+            sha256(native_bytes).hexdigest(),
             input_tokens,
             kind,
             method,
-            len(native_request_bytes(native_request)),
+            len(native_bytes),
         ),
     )

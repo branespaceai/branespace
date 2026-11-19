@@ -10,7 +10,11 @@ from branespace.data_layer.agent_custody.turns.private_owner import (
     read_owned_records as read_owned_records,
 )
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS, FactNamespace
-from branespace.data_layer.transactions.query_parts import cursor_records, statement
+from branespace.data_layer.transactions.query_parts import (
+    admitted_records,
+    cursor_records,
+    statement,
+)
 from branespace.data_layer.transactions.schema_current import installed_schema
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -244,21 +248,9 @@ def _current_clock(session, components, *, eligible):
 
     history, revision = session._expected_history, session._expected_revision
     connection, clock = session._connection, components.clock
-    if components.storage_acquire is not None:
-        records = components.storage_acquire(
-            read=lambda sql, parameters: components.read(connection, sql, parameters),
-            expected_history=history, cursor=None,
-        )
-        if eligible:
-            sql, parameters = statement((clock.parts(),), dialect=components.dialect,
-                maximum_rows=MAX_FACT_ROWS)
-            records = (*records, *components.read(connection, sql, parameters))
-    else:
-        parts = (components.storage_parts(expected_history=history, cursor=None),)
-        if eligible:
-            parts += (clock.parts(),)
-        sql, parameters = statement(parts, dialect=components.dialect, maximum_rows=MAX_FACT_ROWS)
-        records = components.read(connection, sql, parameters)
+    records = admitted_records(components,
+        read=lambda sql, values: components.read(connection, sql, values), history=history,
+        parts=(clock.parts(),) if eligible else (), maximum_rows=MAX_FACT_ROWS)
     admission, committed = [], []
     for record in records:
         (committed if record["record_role"] == "committed_change" else admission).append(record)
@@ -593,6 +585,61 @@ def decode_runtime_authority_records(
     ), settings, tuple(grants), ordinary, identity)
 
 
+def runtime_authority_inputs(session, request, components, parts):
+    """One admission and one complete cursor/suffix proof per distinct older pin."""
+    from branespace.data_layer.transactions.event_commands import read_stored_event
+    from branespace.data_layer.transactions.query_parts import (
+        preparation_frontier_part,
+        unchanged_preparation_frontiers,
+    )
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    dialect = components.dialect
+    cursors = tuple(dict.fromkeys(request.runtime_cursors))
+    payloads = list(parts)
+    def read(sql, values):
+        return components.read(session._connection, sql, values)
+
+    observation = None
+    records = []
+    # A group leaves room for payload owners as well as the full cursor rows.
+    for offset in range(1, max(2, len(cursors)), 8):
+        additional = tuple((cursor, True) for cursor in cursors[offset:offset + 8])
+        frontiers = tuple(preparation_frontier_part(cursor, i, runtime_only=True,
+            dialect=dialect, namespace="authority_cursor", full_event=True)
+            for i, (cursor, _) in enumerate(additional))
+        count = min(16 - len(frontiers), len(payloads))
+        batch = (*frontiers, *payloads[:count])
+        del payloads[:count]
+        if observation is None:
+            rows = admitted_records(components, read=read, history=request.history, cursor=cursors[0],
+                                    parts=batch, maximum_rows=MAX_FACT_ROWS)
+            observation = components.storage_decode(rows, expected_identity=request.history.identity,
+                expected_revision=session._expected_revision, expected_history=request.history, cursor=cursors[0])
+        else:
+            sql, values = statement(batch, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+            rows = read(sql, values)
+        evidence = []
+        for row in rows:
+            role = row["record_role"]
+            if role.startswith("authority_cursor_"):
+                evidence.append(row)
+            elif not role.startswith("storage_"):
+                records.append(row)
+        if additional:
+            if not unchanged_preparation_frontiers(additional, evidence, observation, namespace="authority_cursor"):
+                raise CoreStorageUnavailable("Current storage admission is unavailable or changed.")
+            for row in evidence:
+                prefix = row["record_role"].removesuffix("row")
+                if row[prefix + "sequence"] is not None:
+                    read_stored_event({name: row[prefix + name] for name in
+                        ("sequence", "id", "event_type", "source", "actor_id", "payload_json", "created_at")})
+    for offset in range(0, len(payloads), 16):
+        sql, values = statement(payloads[offset:offset + 16], dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+        records.extend(read(sql, values))
+    return records, (observation,) * len(request.runtime_cursors)
+
+
 def _runtime_authority_records(session, request, *, dialect, scope=None):
     """Fixed SQL and pure decoders; its concrete caller owns visibility and release."""
     from branespace.data_layer.transactions.observations import detached
@@ -611,33 +658,7 @@ def _runtime_authority_records(session, request, *, dialect, scope=None):
     if components.dialect != dialect:
         raise TransactionScopeError("Runtime authority belongs to another adapter.")
     parts = runtime_authority_payload_parts(request, components=components)
-    records, observations = [], []
-    # Keep native column/parameter bounds independent of the number of requested
-    # selectors. Each chunk is part of this same immutable read acquisition.
-    chunks = [parts[offset:offset + 16] for offset in range(0, len(parts), 16)] or [[]]
-    for index, cursor in enumerate(request.runtime_cursors):
-        admission = []
-        if components.storage_acquire is not None:
-            admission = components.storage_acquire(
-                read=lambda sql, values: components.read(session._connection, sql, values),
-                expected_history=request.history, cursor=cursor,
-            )
-        else:
-            chunk = chunks[0] if index == 0 else []
-            sql, values = statement(
-                (components.storage_parts(expected_history=request.history, cursor=cursor), *chunk),
-                dialect=dialect, maximum_rows=MAX_FACT_ROWS,
-            )
-            rows = components.read(session._connection, sql, values)
-            admission = [row for row in rows if row["record_role"].startswith("storage_")]
-            records.extend(row for row in rows if not row["record_role"].startswith("storage_"))
-        observations.append(components.storage_decode(tuple(admission),
-            expected_identity=request.history.identity, expected_revision=session._expected_revision,
-            expected_history=request.history, cursor=cursor))
-    for chunk in chunks[0 if dialect == "oracle" else 1:]:
-        if chunk:
-            sql, values = statement(chunk, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
-            records.extend(components.read(session._connection, sql, values))
+    records, observations = runtime_authority_inputs(session, request, components, parts)
     result = decode_runtime_authority_records(
         request, records, observations, components=components, permission_store=session.permissions,
     )

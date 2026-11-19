@@ -32,6 +32,7 @@ from branespace.app.services.agents.sessions import (
 from branespace.app.services.agents.sessions.construction.review import (
     ConversationConstructionReviewError,
 )
+from branespace.app.services.agents.sessions.inputs.admission import _LinkedSubmission
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialControl,
 )
@@ -710,18 +711,31 @@ def _create_projection(value: AgentSessionCreateResult) -> AgentSessionCreatePro
     )
 
 
+class _LinkedSubmissionProjection(AgentSessionTurnSubmissionProjection):
+    """Carry the accepted claim through host presentation, outside the HTTP fields."""
+    __slots__ = ("_claim",)
+
+    def __init__(self, *, turn, source):
+        super().__init__(turn=turn, duplicate=source.duplicate)
+        object.__setattr__(self, "_claim", source._claim)
+
+
+def acknowledge_submission(service, item, result):
+    if (type(result) is _LinkedSubmissionProjection
+            and result._claim == (item.session_id, item.input_id, item.revision, result.turn.turn_id)):
+        return
+    service.acknowledge(item, result.turn.turn_id)
+
+
 def _submission_projection(
     value: AgentSessionTurnSubmissionResult,
     *,
     provider_failure_code: str | None = None,
 ) -> AgentSessionTurnSubmissionProjection:
-    return AgentSessionTurnSubmissionProjection(
-        turn=_turn_projection(
-            value.turn,
-            provider_failure_code=provider_failure_code,
-        ),
-        duplicate=value.duplicate,
-    )
+    turn = _turn_projection(value.turn, provider_failure_code=provider_failure_code)
+    if type(value) is _LinkedSubmission:
+        return _LinkedSubmissionProjection(turn=turn, source=value)
+    return AgentSessionTurnSubmissionProjection(turn=turn, duplicate=value.duplicate)
 
 
 def _mutation_projection(value: AgentSessionMutationResult) -> AgentSessionMutationProjection:

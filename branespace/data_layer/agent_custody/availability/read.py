@@ -102,28 +102,25 @@ def _acquire(provider, *, dialect, expressions, parameters, include_clock=False)
             expected_history=provider.expected_history,
             cursor=None,
         )
+        dual = " FROM dual" if dialect == "oracle" else ""
+        extra = (
+            ["worker_availability AS (SELECT " + ",".join(expressions) + dual + ")"],
+            ["SELECT 'worker_availability' AS record_role,'1' AS record_key,0 AS record_position "
+             "FROM worker_availability"],
+            ["w." + name + " AS " + name for name in selected_names],
+            ["LEFT JOIN worker_availability w ON k.record_role='worker_availability'"],
+            parameters,
+        )
         if dialect == "oracle":
             records = history.acquire_current_admission_records(
                 read=lambda sql, bindings: native.read(session._connection, sql, bindings),
-                expected_history=provider.expected_history,
+                expected_history=provider.expected_history, parts=(extra,), maximum_rows=_MAXIMUM_ROWS,
             )
-            values = native.read(session._connection, "SELECT " + ",".join(expressions)
-                + " FROM dual", parameters)
         else:
-            parts = history.current_admission_query_parts(
-                expected_history=provider.expected_history,
-            )
-            extra = (
-                ["worker_availability AS (SELECT " + ",".join(expressions) + ")"],
-                ["SELECT 'worker_availability','1',0 FROM worker_availability"],
-                ["w." + name + " AS " + name for name in selected_names],
-                ["LEFT JOIN worker_availability w ON k.record_role='worker_availability'"],
-                parameters,
-            )
-            sql, bindings = statement((parts, extra), dialect=dialect,
-                maximum_rows=_MAXIMUM_ROWS)
+            parts = history.current_admission_query_parts(expected_history=provider.expected_history)
+            sql, bindings = statement((parts, extra), dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
             records = native.read(session._connection, sql, bindings)
-            values = tuple(row for row in records if row["record_role"] == "worker_availability")
+        values = tuple(row for row in records if row["record_role"] == "worker_availability")
         observed = history.decode_current_admission_records(records, **pins, **decoder_options)
         require_current_confirmation(observed,
             expected_store_id=pins["expected_identity"].store_id,

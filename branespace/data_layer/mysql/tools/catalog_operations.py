@@ -17,8 +17,12 @@ from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
     selected_currentness_query,
 )
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+    catalog_projection_write,
+    catalog_projection_writers,
+    latest_catalogs,
     read_catalog_batch,
     read_historical_catalog,
+    read_public_saved_binding_facts,
     saved_binding_implementations,
 )
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
@@ -55,7 +59,6 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
-    validate_connection_id,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -82,6 +85,30 @@ from branespace.kernel.ports.tools.catalog_operations import (
     CatalogPersistenceUnavailable,
 )
 from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptancePersistenceError
+
+_LATEST_RESERVATION = (
+    "SELECT payload_json FROM events WHERE source = %(1)s AND event_type = "
+                    "%(2)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+                    "(JSON_TYPE(JSON_EXTRACT(payload_json, "
+                    "'$.record.authority_scope.remote_source_id')) COLLATE "
+                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
+                    "n, '$.record.authority_scope.remote_source_id')) COLLATE "
+                    "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+                    "(JSON_TYPE(JSON_EXTRACT(payload_json, "
+                    "'$.record.authority_scope.remote_source_id')) COLLATE "
+                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
+                    "n, '$.record.authority_scope.remote_source_id')) COLLATE "
+                    "utf8mb4_0900_bin) END END)) = %(3)s AND ((CASE WHEN CHAR_LENGTH(CASE "
+                    "WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
+                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
+                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
+                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+                    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
+                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
+                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
+                    "COLLATE utf8mb4_0900_bin) END END)) = %(4)s ORDER BY sequence DESC "
+                    "LIMIT 1"
+)
 
 
 class MySQLCatalogOperationStore:
@@ -256,6 +283,16 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             return current
 
+    def public_saved_binding_facts(
+        self, revision, *, source_id, readiness_revision, scope=None, selected_definitions=None,
+    ):
+        """Complete public metadata in the existing exact read or writer phase."""
+        return read_public_saved_binding_facts(
+            self, revision, source_id=source_id, readiness_revision=readiness_revision,
+            scope=scope, selected_definitions=selected_definitions,
+            dialect="mysql", implementations=_SAVED_READERS,
+        )
+
     def historical_observation_at(self, revision: int) -> CatalogOperation:
         """Inspect saved lineage only; this establishes no currentness or custody."""
         with self._read_snapshot():
@@ -285,48 +322,10 @@ class MySQLCatalogOperationStore:
             return current
 
     def latest_for_source(self, *, source_id: str, connection_id: str):
-        """Read the latest canonical reservation, including an interrupted prefix."""
-        validate_connection_id(connection_id)
-        if type(source_id) is not str or not 1 <= len(source_id) <= 255:
-            raise ValueError
-        with self._read_snapshot():
-            row = native_row(
-                self._connection,
-                (
-                    "SELECT payload_json FROM events WHERE source = %(1)s AND event_type = "
-                    "%(2)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(payload_json, "
-                    "'$.record.authority_scope.remote_source_id')) COLLATE "
-                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
-                    "n, '$.record.authority_scope.remote_source_id')) COLLATE "
-                    "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(payload_json, "
-                    "'$.record.authority_scope.remote_source_id')) COLLATE "
-                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
-                    "n, '$.record.authority_scope.remote_source_id')) COLLATE "
-                    "utf8mb4_0900_bin) END END)) = %(3)s AND ((CASE WHEN CHAR_LENGTH(CASE "
-                    "WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
-                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.record.connection_id')) "
-                    "COLLATE utf8mb4_0900_bin) END END)) = %(4)s ORDER BY sequence DESC "
-                    "LIMIT 1"
-                ),
-                (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[0], source_id, connection_id),
-            )
-            if row is None:
-                return None
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
-            result = self.get(fact["operation_id"])
-            if result is None or (
-                result.record.payload["authority_scope"]["remote_source_id"],
-                result.record.payload["connection_id"],
-            ) != (source_id, connection_id):
-                raise ValueError
-            return result
+        return self.latest_for_sources(((source_id, connection_id),))[0]
+
+    def latest_for_sources(self, selectors):
+        return latest_catalogs(self, selectors, dialect="mysql", head_query=_LATEST_RESERVATION)
 
     def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None, selected_definitions=None):
         original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
@@ -479,96 +478,9 @@ class MySQLCatalogOperationStore:
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
-            value = expected.record.payload
-            if selected_definitions is not None and not catalog_selection_matches(
-                expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
-            ):
-                raise ValueError("Selected definitions do not belong to the saved observation.")
+            ctes, query, parameters = _currentness_parts(expected, selected_definitions=selected_definitions)
             authorization = None if _lineage_only else self._require_recipient(expected.record, observation=True)
-            currentness = native_row(
-                self._connection,
-                *selected_currentness_query(
-                    "WITH selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( "
-                    "'kernel.agent_tool.catalog.reserved', "
-                    "'kernel.agent_tool.catalog.dispatch_started', "
-                    "'kernel.agent_tool.catalog.observed', "
-                    "'kernel.agent_tool.catalog.rejected') AND ((CASE WHEN "
-                    "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                    "'$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.operation_id')) COLLATE "
-                    "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.operation_id')) COLLATE "
-                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_jso"
-                    "n, '$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) = %(1)s AND "
-                    "event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS ("
-                    "SELECT later.payload_json FROM events later JOIN events reserved ON "
-                    "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND ((CASE "
-                    "WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_js"
-                    "on, '$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin) END END)) = ((CASE WHEN CHAR_LENGTH(CASE "
-                    "WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                    "COLLATE utf8mb4_0900_bin) END END)) "
-                    "WHERE later.event_type = 'kernel.agent_tool.catalog.observed' "
-                    "AND later.sequence > (SELECT sequence FROM selected_observation) AND "
-                    "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payloa"
-                    "d_json, '$.source_binding_digest')) COLLATE "
-                    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.paylo"
-                    "ad_json, '$.source_binding_digest')) COLLATE utf8mb4_0900_bin) "
-                    "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                    "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                    "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
-                    "%(2)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                    "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                    "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN "
-                    "CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                    "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                    "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
-                    "%(3)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
-                    "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
-                    "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN "
-                    "CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
-                    "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
-                    "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END END)) = "
-                    "%(4)s AND coalesce(((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
-                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
-                    "COLLATE utf8mb4_0900_bin) END END)), CHAR(0)) != %(5)s ORDER BY "
-                    "later.sequence LIMIT 1) SELECT selected_observation.sequence, "
-                    "later_conflict.payload_json AS conflict_payload_json "
-                    "FROM selected_observation LEFT JOIN later_conflict ON 1 = 1",
-                    (
-                    value["operation_id"],
-                    value["authority_scope"]["remote_source_binding_digest"],
-                    value["authority_scope"]["remote_client_binding_digest"],
-                    value["connection_id"],
-                    expected.terminal_fact["catalog_digest"],
-                ),
-                    selected_definitions=selected_definitions, dialect="mysql",
-                ),
-            )
+            currentness = native_row(self._connection, "WITH " + ctes + " " + query, parameters)
             if currentness is None:
                 raise ValueError
             if currentness["conflict_payload_json"] is not None:
@@ -612,9 +524,10 @@ class MySQLCatalogOperationStore:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
             event = self._append(CATALOG_EVENTS[0], fact)
-            self._branes.create_brane(
-                brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
-            )
+            with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
+                self._branes.create_brane(
+                    brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
+                )
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
 
@@ -673,11 +586,12 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             brane = self._branes.get_brane(operation_id)
             if brane is None:
-                self._branes.create_brane(
-                    brane_id=operation_id,
-                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
-                    source_event_id=first.id,
-                )
+                with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
+                    self._branes.create_brane(
+                        brane_id=operation_id,
+                        brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                        source_event_id=first.id,
+                    )
             else:
                 self._require_brane(brane, first)
             self._write_relation(current.record, first, participants)
@@ -845,21 +759,24 @@ class MySQLCatalogOperationStore:
         existing = self._relations.get_relation(identity)
         if existing is not None and existing.relation_type != CATALOG_OPERATION_RELATION:
             raise ValueError
-        native_execute(self._connection, "DELETE FROM relations WHERE id = %(1)s", (identity,))
-        self._relations.create_relation(
-            relation_id=identity,
-            relation_type=CATALOG_OPERATION_RELATION,
-            participants=participants,
-            source_event_id=first.id,
-        )
+        with catalog_projection_write(self, self._relations, _PROJECTION_WRITERS):
+            if existing is not None:
+                native_execute(self._connection, "DELETE FROM relations WHERE id = %(1)s", (identity,))
+            self._relations.create_relation(
+                relation_id=identity,
+                relation_type=CATALOG_OPERATION_RELATION,
+                participants=participants,
+                source_event_id=first.id,
+            )
 
     def _append(self, event_type, fact):
-        return self._events.append(
-            event_type=event_type,
-            source=CATALOG_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload=fact,
-        )
+        with catalog_projection_write(self, self._events, _PROJECTION_WRITERS):
+            return self._events.append(
+                event_type=event_type,
+                source=CATALOG_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=fact,
+            )
 
     def _readback(self, expected):
         if self.get(expected.record.payload["operation_id"]) != expected:
@@ -887,6 +804,81 @@ class MySQLCatalogOperationStore:
             yield
 
 
+def _currentness_parts(expected, *, selected_definitions=None):
+    value = expected.record.payload
+    if selected_definitions is not None and not catalog_selection_matches(
+        expected, selected_definitions, original_catalog_digest=expected.terminal_fact["catalog_digest"],
+    ):
+        raise ValueError("Selected definitions do not belong to the saved observation.")
+    parameters = {
+        "sc_operation": value["operation_id"],
+        "sc_source": value["authority_scope"]["remote_source_binding_digest"],
+        "sc_client": value["authority_scope"]["remote_client_binding_digest"],
+        "sc_connection": value["connection_id"],
+        "sc_digest": expected.terminal_fact["catalog_digest"],
+    }
+    ctes = (
+        'selected_observation AS (SELECT sequence FROM events WHERE event_type IN ( '
+        "'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started', "
+        "'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected') AND ((CASE WHEN "
+        "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.operation_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.operation_id')) "
+        'COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '
+        "'$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
+        "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) "
+        "= %(sc_operation)s AND event_type = 'kernel.agent_tool.catalog.observed'), later_conflict AS "
+        '(SELECT later.payload_json FROM events later JOIN events reserved ON reserved.event_type = '
+        "'kernel.agent_tool.catalog.reserved' AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, '$.operation_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+        "'$.operation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, '$.operation_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+        "'$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) = ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.operation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) WHERE later.event_type = "
+        "'kernel.agent_tool.catalog.observed' AND later.sequence > (SELECT sequence FROM "
+        'selected_observation) AND ((CASE WHEN CHAR_LENGTH(CASE WHEN '
+        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.source_binding_digest')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.source_binding_digest')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = %(sc_source)s AND ((CASE WHEN "
+        "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.client_binding_digest')) "
+        "COLLATE utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.client_binding_digest')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = %(sc_client)s AND ((CASE WHEN "
+        "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_json, '$.record.connection_id')) "
+        "COLLATE utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+        "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, '$.record.connection_id')) COLLATE "
+        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END END)) = %(sc_connection)s AND "
+        'coalesce(((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, '
+        "'$.catalog_digest')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
+        "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) COLLATE utf8mb4_0900_bin) "
+        "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.catalog_digest')) "
+        "COLLATE utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+        "'$.catalog_digest')) COLLATE utf8mb4_0900_bin) END END)), CHAR(0)) != %(sc_digest)s ORDER BY "
+        'later.sequence LIMIT 1)'
+    )
+    ctes, parameters = selected_currentness_query(
+        ctes, parameters, selected_definitions=selected_definitions, dialect="mysql",
+    )
+    query = (
+        'SELECT selected_observation.sequence, later_conflict.payload_json AS conflict_payload_json FROM '
+        'selected_observation LEFT JOIN later_conflict ON 1 = 1'
+    )
+    return ctes, query, parameters
+
+
 def _brane(row):
     return Brane(**row)
 
@@ -894,6 +886,8 @@ def _brane(row):
 _GRAPH_READERS = graph_reader_implementations(
     MySQLCatalogOperationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
 )
+
+_PROJECTION_WRITERS = catalog_projection_writers(_GRAPH_READERS)
 
 _SAVED_READERS = saved_binding_implementations(
     MySQLCatalogOperationStore, MySQLRemoteClientSelectionStore, MySQLConnectionStore,

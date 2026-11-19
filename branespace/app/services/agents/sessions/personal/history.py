@@ -53,7 +53,7 @@ def read_bounded_conversation_history(
     generation_id,
     authority_revalidator,
     actor_id,
-    context_activity_sink=None,
+    context_activity_sink=None, _prompt_lifetime=None,
 ):
     _require_claimed_record(claimed, generation_id=generation_id)
     if not agent_run_execution_profile_uses_conversation_history(claimed.execution_profile):
@@ -77,13 +77,23 @@ def read_bounded_conversation_history(
         )
         profile = context.session.presets.get(claimed.selection.preset_id)
         compaction = profile is not None and profile.document.compaction_provider_id is not None
+        observed = None
+        if compaction and _prompt_lifetime is not None and context.session.admitted_history is not None:
+            from branespace.app.services.agents.tools.preparation.observations import (
+                PreparationObservations,
+            )
+
+            observed = _prompt_lifetime.enter_context(PreparationObservations(
+                provider=service._execution.provider, history=context.session.admitted_history,
+                require_local=lambda: _require_claimed_record(claimed, generation_id=generation_id),
+            ))
         source, selected_turns = _materialize_bounded_conversation_history(
             branes=context.session.branes,
             relations=context.session.relations,
             objects=context.session.structured_content,
             conversation_id=claimed.conversation_id,
             candidates=tuple(candidate(record) for record in records),
-            defer_bodies=compaction,
+            defer_bodies=compaction, storage=context.session, observations=observed,
         )
         if compaction:
             from branespace.app.services.models.context.sources import ConversationContextOwner
@@ -96,7 +106,7 @@ def read_bounded_conversation_history(
                     claimed,
                     generation_id,
                     context_activity_sink,
-                    profile_record=profile,
+                    profile_record=profile, prompt_observations=observed,
                 ),
             )
         record_context_selection(

@@ -22,6 +22,12 @@ from branespace.app.services.artifacts.graph import (
     require_owned_artifact_version,
     require_owned_generated_artifact,
 )
+from branespace.app.services.artifacts.publication import (
+    CORE_ARTIFACT_BRANE_TYPE,
+    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+    CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+    CORE_ARTIFACT_VERSION_BRANE_TYPE,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
@@ -44,6 +50,13 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
+)
+from branespace.kernel.ports.tools.currentness import (
+    FunctionToolAttachmentFacts,
+)
+from branespace.kernel.services.branes.identity_facts import (
+    require_brane_fact,
+    require_relation_fact,
 )
 
 
@@ -294,3 +307,58 @@ def read_artifact_content(service, *, session_id, turn_id, artifact_version_id):
             media_type=item.media_type,
             content=content,
         )
+
+
+def require_attachment_facts(facts, request):
+    if type(facts) is not FunctionToolAttachmentFacts:
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    item, principal = facts.attachment, request.expected_principal
+    if facts.ownership is None or (
+        facts.ownership.resource_id, facts.ownership.principal_id, facts.ownership.private_space_id
+    ) != (item.artifact_id, principal.principal_id, principal.private_space_id):
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    creations = {event.id: event for event in facts.creation_events}
+    relations = {relation.relation_type: relation for relation in facts.relations}
+    events = {event.id: event for event in facts.relation_events}
+    if (
+        len(facts.creation_events) != 2 or len(creations) != 2
+        or len(facts.relations) != 3 or len(relations) != 3
+        or len(facts.relation_events) != 3 or len(events) != 3
+    ):
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    sequences = []
+    for brane, identifier, kind in (
+        (facts.artifact, item.artifact_id, CORE_ARTIFACT_BRANE_TYPE),
+        (facts.version, item.artifact_version_id, CORE_ARTIFACT_VERSION_BRANE_TYPE),
+    ):
+        if brane is None or brane.id != identifier:
+            raise ValueError("function_tool_currentness_attachment_invalid")
+        event = creations.get(brane.source_event_id)
+        require_brane_fact(brane, event, brane_type=kind)
+        sequences.append(event.sequence)
+    selected = []
+    for kind, participants in (
+        (CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE, (
+            RelationParticipant("artifact", RelationTargetType.BRANE, item.artifact_id, 1),
+            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 2),
+        )),
+        (CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE, (
+            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 1),
+            RelationParticipant("content", RelationTargetType.OBJECT, item.content_object_id, 2),
+        )),
+        (CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
+            RelationParticipant("turn", RelationTargetType.BRANE, request.expected_turn.turn_id, 1),
+            RelationParticipant("artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2),
+        )),
+    ):
+        relation = relations.get(kind)
+        event = None if relation is None else events.get(relation.source_event_id)
+        require_relation_fact(relation, event, relation_type=kind, participants=participants)
+        selected.append(event.sequence)
+    version, content, accepted = selected
+    if (
+        max(sequences) >= version or sequences[1] >= content
+        or max(version, content) >= accepted
+        or accepted >= request.expected_turn.accepted_event_sequence
+    ):
+        raise ValueError("function_tool_currentness_attachment_invalid")
