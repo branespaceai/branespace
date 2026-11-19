@@ -8,6 +8,8 @@ selection events or changing turn state.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
+from functools import partial
 from typing import Any
 
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -83,26 +85,20 @@ def _read_history_content(reader, object_id):
     return content
 
 
-def observed_history_bodies(session, observations, conversation_id, selectors, *, refresh=False):
+def history_body_reader(session, observations, conversation_id):
+    if observations is None:
+        return None
+    return partial(observed_history_bodies, session, observations, conversation_id)
+
+
+def observed_history_bodies(session, observations, conversation_id, selectors, *, store, refresh=False):
     """Borrow message bytes only from the original protected content store in this prompt."""
-    from sys import modules
-
-    from branespace.data_layer.transactions.canonical_commands import (
-        command_implementations_current,
-    )
-
     if (observations is None or observations._closed or not selectors or len(selectors) > 512
             or _read_history_content is not _ORIGINAL_HISTORY_READ
             or MessageContentReader.get_bounded is not _ORIGINAL_READER):
         return None
-    store = session.structured_content
-    cls = type(store)
-    if cls.__module__ not in _CONTENT_MODULES:
-        return None
-    module = modules[cls.__module__]
-    if (getattr(module, _CONTENT_MODULES[cls.__module__], None) is not cls
-            or getattr(store, "_connection", None) is not session._connection
-            or not command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(store,))):
+    eligible = getattr(session, "can_observe_message_content", None)
+    if not callable(eligible) or not eligible(store):
         return None
 
     def read():
@@ -124,12 +120,6 @@ def observed_history_bodies(session, observations, conversation_id, selectors, *
 
 _ORIGINAL_HISTORY_READ = _read_history_content
 _ORIGINAL_READER = MessageContentReader.get_bounded
-_CONTENT_MODULES = {
-    "branespace.data_layer." + engine + ".substrate.content" + (".store" if engine == "sqlite" else ""):
-        name + "StructuredContentStore"
-    for engine, name in (("sqlite", "SQLite"), ("postgresql", "PostgreSQL"), ("mysql", "MySQL"),
-                         ("sqlserver", "SQLServer"), ("oracle", "Oracle"))
-}
 
 
 def iter_history_before(read_page, *, conversation_id, before_sequence, **scope):
@@ -159,7 +149,7 @@ def _materialize_bounded_conversation_history(
     conversation_id: str,
     candidates: Sequence[ConversationHistoryTurnCandidate],
     defer_bodies: bool = False,
-    storage=None, observations=None,
+    read_verified_bodies=None,
 ) -> tuple[AgentRunConversationHistorySource, list[Mapping[str, Any]]]:
     selected: list[
         tuple[
@@ -185,9 +175,11 @@ def _materialize_bounded_conversation_history(
         )
         if message is not None
     )
-    verified = (None if storage is None or storage.structured_content is not objects else
-                observed_history_bodies(storage, observations, conversation_id, selectors))
-    with message_content_batch(objects, selectors) as content_store:
+    try:
+        verified = None if read_verified_bodies is None else read_verified_bodies(selectors, store=objects)
+    except (ValueError, OSError, ObjectNotFoundError, ObjectStoreIntegrityError, MessageContentValidationError) as exc:
+        raise AgentSessionUnavailable("a selected conversation history message is malformed.") from exc
+    with (message_content_batch(objects, selectors) if verified is None else nullcontext(objects)) as content_store:
         decoded = MessageContentDecode()
         for candidate in candidates:
             message_ids = [candidate.submitted_message_id]
@@ -523,5 +515,6 @@ def materialize_turn_history(storage, turn, principal, *, defer_bodies=False, ob
         objects=storage.structured_content,
         conversation_id=turn.conversation_id,
         candidates=candidates,
-        defer_bodies=defer_bodies, storage=storage, observations=observations,
+        defer_bodies=defer_bodies,
+        read_verified_bodies=history_body_reader(storage, observations, turn.conversation_id),
     )

@@ -776,6 +776,11 @@ class MySQLConversationSession:
 
         return inspect_model_receipt(self, request, scope=scope, dialect="mysql")
 
+    def can_observe_message_content(self, store):
+        from branespace.data_layer.transactions.canonical_commands import current_message_content
+
+        return current_message_content(self, store, dialect="mysql")
+
     def observe_prompt_reads(self, *, dependency=None):
         from branespace.data_layer.transactions.observations import observe_prompt_reads
 

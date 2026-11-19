@@ -423,7 +423,8 @@ def _validate_message_source_graphs(
         from branespace.app.services.agents.sessions.context.history import observed_history_bodies
 
         observed = getattr(owner, "prompt_observations", None)
-        verified = (observed_history_bodies(session, observed, owner.conversation_id, selectors, refresh=refresh)
+        verified = (observed_history_bodies(session, observed, owner.conversation_id, selectors,
+                                            store=session.structured_content, refresh=refresh)
                     if _read_message_content is _MESSAGE_CONTENT_READER else None)
         if verified is not None:
             for source in sources:

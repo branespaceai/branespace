@@ -486,6 +486,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model_moves.py",
                 "oauth_context.py",
                 "operations.py",
+                "provider_entry.py",
                 "protocol.py",
                 "worker_context.py",
             },

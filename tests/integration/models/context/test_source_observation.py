@@ -283,10 +283,22 @@ class ContextSourceObservationContract:
         from branespace.app.services.models.context.agent_layout import history_text
         from branespace.app.services.models.context.sources import _message_graph_facts
 
-        owner, sources, units, _ = self.prompt_source_fixture()
+        owner, sources, units, observed = self.prompt_source_fixture()
         history_text(units)
         with (owner.storage_provider.phase_session(readonly=True) as phase,
               phase.admitted_read() as (session, _)):
+            from branespace.app.services.agents.sessions.context.history import history_body_reader
+
+            bodies = history_body_reader(session, observed, owner.conversation_id)
+            selectors = tuple((source.source_id, source.source_revision) for source in sources)
+            store = session.structured_content
+            self.assertEqual(set(bodies(selectors, store=store)), set(selectors))
+            self.assertIsNone(bodies(selectors, store=object()))
+            with patch.object(store, "read", wraps=store.read):
+                self.assertIsNone(bodies(selectors, store=store))
+            with patch.object(store, "_require_readable", wraps=store._require_readable):
+                self.assertIsNone(bodies(selectors, store=store))
+
             def read():
                 return _message_graph_facts(session, sources, owner.conversation_id, owner=owner)
             _, first = read()

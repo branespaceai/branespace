@@ -7,6 +7,7 @@ from uuid import uuid4
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
+    current_message_content,
 )
 from branespace.kernel.domain.governance.identity import RESOURCE_OWNERSHIP_RELATION_TYPE
 from branespace.kernel.domain.substrate.branes import (
@@ -155,13 +156,8 @@ def preserved_context_domains(session, dialect, implementations, *, content=Fals
             or not command_implementations_current(event_module._EVENT_COMMAND_IMPLEMENTATIONS,
                                                    participants=(session.events,))):
         return ()
-    if content:
-        module = import_module(f"branespace.data_layer.{dialect}" +
-                               (".substrate.content.store" if dialect == "sqlite" else ".substrate.content"))
-        if (type(session.structured_content) is not getattr(module, prefix + "StructuredContentStore")
-                or not command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS,
-                                                       participants=(session.structured_content,))):
-            return ()
+    if content and not current_message_content(session, session.structured_content, dialect=dialect):
+        return ()
     return ("catalog", "authorization")
 
 

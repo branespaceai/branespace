@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    history_body_reader,
     iter_history_before,
 )
 from branespace.app.services.agents.sessions.context.selection import record_context_selection
@@ -93,7 +94,8 @@ def read_bounded_conversation_history(
             objects=context.session.structured_content,
             conversation_id=claimed.conversation_id,
             candidates=tuple(candidate(record) for record in records),
-            defer_bodies=compaction, storage=context.session, observations=observed,
+            defer_bodies=compaction,
+            read_verified_bodies=history_body_reader(context.session, observed, claimed.conversation_id),
         )
         if compaction:
             from branespace.app.services.models.context.sources import ConversationContextOwner

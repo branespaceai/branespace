@@ -7,6 +7,7 @@ from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    history_body_reader,
     iter_history_before,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
@@ -59,7 +60,8 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 objects=session.structured_content,
                 conversation_id=record.session_id,
                 candidates=candidates,
-                defer_bodies=True, storage=session, observations=prompt_observations,
+                defer_bodies=True,
+                read_verified_bodies=history_body_reader(session, prompt_observations, record.session_id),
             )
             source = replace(source, context_owner=owner)
         previous = attempts.previous_submission(record.session_id)

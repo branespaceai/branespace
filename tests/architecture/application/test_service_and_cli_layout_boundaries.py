@@ -474,14 +474,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(materializer.args.args, [])
         self.assertEqual(
             [argument.arg for argument in materializer.args.kwonlyargs],
-            ["branes", "relations", "objects", "conversation_id", "candidates", "defer_bodies"],
+            ["branes", "relations", "objects", "conversation_id", "candidates", "defer_bodies", "read_verified_bodies"],
         )
+        attributes = {node.attr for node in ast.walk(materializer) if isinstance(node, ast.Attribute)}
+        self.assertFalse(attributes & {"session", "transaction", "transactions", "phase_session", "open_connection"})
         forbidden_imports = (
             "branespace.app.services.agents.sessions.lifecycle",
             "branespace.app.services.agents.sessions.runtime",
-            "branespace.data_layer.sqlite.database",
-            "branespace.data_layer.sqlite.substrate.events",
-            "branespace.data_layer.sqlite.transactions",
+            "branespace.data_layer",
         )
         self.assertFalse(
             any(

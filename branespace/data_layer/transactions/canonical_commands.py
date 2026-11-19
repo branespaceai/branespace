@@ -77,6 +77,23 @@ def command_implementations_current(bindings, *, participants=()):
     return True
 
 
+def current_message_content(session, store, *, dialect):
+    """Only the selected adapter's unchanged content reader can lend verified bodies."""
+    from importlib import import_module
+
+    prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
+              "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
+    path = ".substrate.content.store" if dialect == "sqlite" else ".substrate.content"
+    module = import_module(f"branespace.data_layer.{dialect}{path}")
+    if store is not session.structured_content or type(store) is not getattr(module, prefix + "StructuredContentStore"):
+        return False
+    readable = store._require_readable
+    return (store._connection is session._connection and store._transactions is session.transactions
+            and getattr(readable, "__self__", None) is session
+            and getattr(readable, "__func__", None) is getattr(session.require_coherent_read, "__func__", None)
+            and command_implementations_current(module._PROMPT_CONTENT_IMPLEMENTATIONS, participants=(store,)))
+
+
 class FixedPromptObservation:
     """Private loan from an admitted writer to its exact captured command.
 
