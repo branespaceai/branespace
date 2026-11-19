@@ -31,7 +31,6 @@ from branespace.kernel.domain.extensions.preparation_changes import (
 from tests.integration.agents.function_tool_preparation.storage import fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
-from tests.integration.substrate.persistence import test_conversation_storage as native
 
 
 class SelectedProfileContract(fixture.ProfileFixture):
@@ -266,6 +265,7 @@ class SQLiteProfileTests(SelectedProfileContract, unittest.TestCase):
 )
 class PostgreSQLProfileTests(SelectedProfileContract, unittest.TestCase):
     def setUp(self):
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
         from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
         self.temp = tempfile.TemporaryDirectory()
@@ -279,22 +279,21 @@ class PostgreSQLProfileTests(SelectedProfileContract, unittest.TestCase):
         self.profile_native.setUp()
         self.destination = self.profile_native.runtime
         self.store_id = self.profile_native.identity.store_id
-        self.provider = self.reopen()
+        self.provider = select_initialized_native_provider(
+            self, self.profile_native.provider(), engine="postgresql", identity=self.profile_native.identity
+        )
         fixture.arrange(self)
 
     def reopen(self):
-        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+        from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
 
-        provider = native.PostgreSQLConversationStorageTests.reopen(self)
-        if not hasattr(self, "_profile_revision"):
-            with provider.session(readonly=True) as reader, reader.read_snapshot():
-                self._profile_history = reader.history.current()
-            identity = self._profile_history.identity
-            self._profile_revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
-        # Selected production providers pin both coordinates before Run custody.
-        # Reopening must preserve those pins, never adopt a later revision/history.
-        return replace(provider, expected_revision=self._profile_revision,
-                       expected_history=self._profile_history)
+        owner = PostgreSQLConnectionOwner(
+            self.destination,
+            expected_revision=self.provider.expected_revision,
+            expected_history=self.provider.expected_history,
+        )
+        self.addCleanup(owner.close)
+        return replace(self.provider, connection_owner=owner)
 
     def test_native_choices_and_preparation_never_open_sqlite(self):
         with patch(

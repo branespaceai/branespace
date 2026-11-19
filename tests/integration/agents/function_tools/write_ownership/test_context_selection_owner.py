@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.sessions.context import function_tool_context as context
 from branespace.app.services.agents.sessions.context import selection_owner as owners
 from branespace.app.services.agents.sessions.lifecycle.submission import (
@@ -98,17 +99,20 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
     def waiting_refusal(self, *, cancellation):
         self.arrange_selection()
         acquire, entered, completed, committed = ConnectionOwner.lease, [], [], []
+        read_content = MessageContentReader.get_bounded
 
         @contextmanager
         def intervene(owner, *args, **values):
             if not entered:
                 entered.append(True)
                 if cancellation:
-                    self.sessions.cancel_turn(
-                        session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
-                        command_origin="local.cli", authority_scope=f"app_home:{self.home}",
-                        idempotency_key=str(uuid4()),
-                    )
+                    # The operator's independent cancel response reads its own turn view.
+                    with patch.object(MessageContentReader, "get_bounded", read_content):
+                        self.sessions.cancel_turn(
+                            session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
+                            command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                            idempotency_key=str(uuid4()),
+                        )
                     with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
                         self.assertNotEqual(reader.turns.get(self.turn.turn_id), self.turn)
                 else:
@@ -124,9 +128,11 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             with acquire(owner, *args, **values) as connection:
                 yield connection
 
-        with (patch.object(ConnectionOwner, "lease", intervene),
-              patch.object(context, "_read_text_blocks", wraps=context._read_text_blocks) as read,
-              self.assertRaises(context.FunctionToolTurnContextUnavailable)):
+        with (
+            patch.object(ConnectionOwner, "lease", intervene),
+            patch.object(MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")) as read,
+            self.assertRaises(context.FunctionToolTurnContextUnavailable),
+        ):
             self.prepare_context()
         self.assertEqual(entered, [True])
         self.assertEqual(completed, [True])

@@ -11,8 +11,8 @@ from branespace.app.services.agents.sessions.personal.storage import PersonalExe
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from tests.integration.agents.pending_inputs import test_scheduled_tasks as scheduled
-from tests.integration.substrate.restore.contracts.intake_recovery import remove_intake_projection
 from tests.integration.substrate.restore.sqlite import test_personal_restore as restore
+from tests.support.agents.inputs.recovery import remove_intake_projection
 
 
 @unittest.skipUnless(os.name == "posix", "personal recovery currently requires POSIX custody")

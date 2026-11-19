@@ -604,40 +604,49 @@ class IntakeContract(fixture.ProfileFixture):
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
 
-    def test_web_context_checks_profile_on_its_held_writer(self):
+    @contextmanager
+    def require_no_borrow_during_native_writer(self):
         from branespace.data_layer.transactions.connections import ConnectionOwner
 
+        with self.provider.session(readonly=True) as reader:
+            native = type(reader.transactions)
+        transaction, lease = native.transaction, ConnectionOwner.lease
+        writers, active, acquisitions = [], [], []
+
+        @contextmanager
+        def tracked_writer(owner, *arguments, **options):
+            with transaction(owner, *arguments, **options) as scope:
+                writers.append(owner)
+                active.append(owner)
+                try:
+                    yield scope
+                finally:
+                    active.pop()
+
+        @contextmanager
+        def no_borrowing(owner, *arguments, **options):
+            acquisitions.append(owner)
+            self.assertFalse(active, "Profile validation borrowed storage while holding its native writer")
+            with lease(owner, *arguments, **options) as connection:
+                yield connection
+
+        with (
+            patch.object(native, "transaction", tracked_writer),
+            patch.object(ConnectionOwner, "lease", no_borrowing),
+        ):
+            yield
+        self.assertTrue(writers)
+        self.assertTrue(acquisitions)
+
+    def test_web_context_checks_profile_on_its_held_writer(self):
         self.arrange_intake()
         roles, _ = self.web_roles()
         grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
         self.addCleanup(grants.close)
         grants.authorize_all(**(self.command(grants.inspect()) | {"command_origin": "local.http"}))
         _, claimed = self.submit_web(roles)
-        transaction, lease = context.runtime_currentness_transaction, ConnectionOwner.lease
-        writers, checks = [], []
-
-        @contextmanager
-        def tracked_writer(storage):
-            with transaction(storage) as scope:
-                writers.append(storage)
-                try:
-                    yield scope
-                finally:
-                    writers.pop()
-
-        @contextmanager
-        def no_borrowing(owner, *arguments, **options):
-            checks.append(bool(writers))
-            self.assertFalse(writers, "Context validation borrowed storage while holding its writer")
-            with lease(owner, *arguments, **options) as connection:
-                yield connection
-
-        with (
-            patch.object(context, "runtime_currentness_transaction", tracked_writer),
-            patch.object(ConnectionOwner, "lease", no_borrowing),
-        ):
+        with self.require_no_borrow_during_native_writer():
             prepared = self.prepare_web_context(roles, claimed)
-        self.assertTrue(checks)
         self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
         self.assertEqual(self.source.requests(), [])
 
@@ -699,35 +708,10 @@ class IntakeContract(fixture.ProfileFixture):
         self.assertEqual(self.events(), before)
 
     def test_web_acceptance_checks_profile_on_its_held_writer(self):
-        from branespace.data_layer.transactions.connections import ConnectionOwner
-
         self.arrange_intake()
         roles, _ = self.web_roles()
-        transaction, lease = intake_owner.personal_turn_session, ConnectionOwner.lease
-        writers, checks = [], []
-
-        @contextmanager
-        def tracked_writer(*arguments, **options):
-            with transaction(*arguments, **options) as context:
-                writers.append(context)
-                try:
-                    yield context
-                finally:
-                    writers.pop()
-
-        @contextmanager
-        def no_borrowing(owner, *arguments, **options):
-            checks.append(bool(writers))
-            self.assertFalse(writers, "Profile validation borrowed storage while holding its writer")
-            with lease(owner, *arguments, **options) as connection:
-                yield connection
-
-        with (
-            patch.object(intake_owner, "personal_turn_session", tracked_writer),
-            patch.object(ConnectionOwner, "lease", no_borrowing),
-        ):
+        with self.require_no_borrow_during_native_writer():
             result, claimed = self.submit_web(roles)
-        self.assertTrue(checks)
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.state.value, "running")
         self.assertEqual(self.source.requests(), [])

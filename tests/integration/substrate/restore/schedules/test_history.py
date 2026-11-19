@@ -15,11 +15,11 @@ from tests.integration.agents.pending_inputs.test_scheduled_tasks import (
     Calendar,
     SelectedSchedulingContract,
 )
-from tests.integration.substrate.restore.contracts.intake_recovery import remove_intake_projection
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.agents.inputs.recovery import remove_intake_projection
 
 
 class NativeScheduleHistoryContract:
