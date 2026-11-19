@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
-from oracledb import Connection
+from oracledb import DB_TYPE_CLOB, Connection
 
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
@@ -35,6 +35,7 @@ _SCOPE_FIELDS = (
     "requested_provider_id",
     "profile_namespace",
 )
+_RECEIPT_CLOBS = frozenset((*_SCOPE_FIELDS[:-1], "selected_provider_id", "invocation_id", "trace_event_id"))
 _DUPLICATES = {
     CommandIdempotencyRecordState.IN_PROGRESS: (
         CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS
@@ -50,22 +51,24 @@ class OracleCommandIdempotencyRegistry:
         self._transactions = transactions
 
     def _write(self, statement, parameters):
+        clob_binds = {name: DB_TYPE_CLOB for name, value in parameters.items()
+                      if name.removeprefix("old_") in _RECEIPT_CLOBS and value is not None
+                      and len(value.encode("utf-8")) > 4000}
         with repository_write(self, self._transactions._scope):
+            if clob_binds:
+                with self._connection.cursor() as cursor:
+                    cursor.setinputsizes(**clob_binds)
+                    cursor.execute(statement, parameters)
+                    return cursor.rowcount
             return execute(self._connection, statement, parameters)
 
     def get(
         self, *, scope: CommandIdempotencyScope, idempotency_key: str
     ) -> CommandIdempotencyRecord | None:
-        return self._read(scope=scope, idempotency_key=idempotency_key, lock=False)
-
-    def _read(
-        self, *, scope: CommandIdempotencyScope, idempotency_key: str, lock: bool
-    ) -> CommandIdempotencyRecord | None:
         storage_key = _storage_key(scope, idempotency_key)
         stored = row(
             self._connection,
-            "SELECT * FROM command_idempotency WHERE storage_key=:storage_key"
-            + (" FOR UPDATE WAIT 5" if lock else ""),
+            "SELECT * FROM command_idempotency WHERE storage_key=:storage_key",
             {"storage_key": storage_key},
         )
         if stored is None:
@@ -115,8 +118,30 @@ class OracleCommandIdempotencyRegistry:
             "DELETE FROM command_idempotency WHERE expires_at <= :now",
             {"now": normalized_now},
         )
-        existing = self._read(scope=scope, idempotency_key=record.idempotency_key, lock=True)
-        if existing is not None:
+        # The Core writer serializes reservations. The unique key also fences
+        # an independent insert. Read the actual row for both outcomes.
+        inserted = self._write(
+            """
+            INSERT INTO command_idempotency (
+                storage_key, command_name, command_origin, authority_scope,
+                caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
+                idempotency_key, request_digest, state, selected_provider_id, invocation_id,
+                trace_event_id, trace_event_sequence, failure_category, failure_reason,
+                created_at, updated_at, expires_at
+            ) SELECT
+                :storage_key, :command_name, :command_origin, :authority_scope,
+                :caller_plugin_id, :capability_name, :requested_provider_id, :profile_namespace,
+                :idempotency_key, :request_digest, :state, :selected_provider_id, :invocation_id,
+                :trace_event_id, :trace_event_sequence, :failure_category, :failure_reason,
+                :created_at, :updated_at, :expires_at
+            FROM dual WHERE NOT EXISTS (
+                SELECT 1 FROM command_idempotency WHERE storage_key=:storage_key
+            )
+            """,
+            _parameters(record),
+        )
+        existing = self.get(scope=scope, idempotency_key=record.idempotency_key)
+        if inserted == 0 and existing is not None:
             conflict = existing.request_digest != record.request_digest
             return CommandIdempotencyReservationResult(
                 state=CommandIdempotencyReservationState.CONFLICT
@@ -127,26 +152,7 @@ class OracleCommandIdempotencyRegistry:
                 if conflict
                 else "idempotency key already has matching request.",
             )
-        parameters = _parameters(record)
-        self._write(
-            """
-            INSERT INTO command_idempotency (
-                storage_key, command_name, command_origin, authority_scope,
-                caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
-                idempotency_key, request_digest, state, selected_provider_id, invocation_id,
-                trace_event_id, trace_event_sequence, failure_category, failure_reason,
-                created_at, updated_at, expires_at
-            ) VALUES (
-                :storage_key, :command_name, :command_origin, :authority_scope,
-                :caller_plugin_id, :capability_name, :requested_provider_id, :profile_namespace,
-                :idempotency_key, :request_digest, :state, :selected_provider_id, :invocation_id,
-                :trace_event_id, :trace_event_sequence, :failure_category, :failure_reason,
-                :created_at, :updated_at, :expires_at
-            )
-            """,
-            parameters,
-        )
-        if self.get(scope=scope, idempotency_key=record.idempotency_key) != record:
+        if inserted != 1 or existing != record:
             raise CommandIdempotencyValidationError("command receipt readback is inconsistent.")
         return CommandIdempotencyReservationResult(
             state=CommandIdempotencyReservationState.RESERVED,
@@ -254,12 +260,22 @@ class OracleCommandIdempotencyRegistry:
             failure_reason=failure_reason,
             updated_at=_canonical_timestamp("now", now),
         )
-        # Compare every field, including nulls, while retaining the native row
-        # lock. Neither a replacement nor a competing finalizer can pass this CAS.
-        if self._read(scope=scope, idempotency_key=idempotency_key, lock=True) != expected:
-            raise CommandIdempotencyValidationError(
-                "command idempotency reservation is no longer current."
-            )
+        # A separate SELECT FOR UPDATE advances Oracle's transaction step even
+        # before the UPDATE. Match the entire expected row in the mutation.
+        predicates = ["storage_key=:storage_key"]
+        previous = _parameters(expected)
+        previous.pop("storage_key")
+        bindings = {}
+        for name, value in previous.items():
+            if value is None:
+                predicates.append(name + " IS NULL")
+                continue
+            bind = "old_" + name
+            bindings[bind] = value
+            if name in _RECEIPT_CLOBS:
+                predicates.append(f"DBMS_LOB.COMPARE({name},:{bind})=0")
+            else:
+                predicates.append(f"{name}=:{bind}")
         count = self._write(
             """
             UPDATE command_idempotency SET state=:state,
@@ -267,9 +283,8 @@ class OracleCommandIdempotencyRegistry:
                 trace_event_id=:trace_event_id, trace_event_sequence=:trace_event_sequence,
                 failure_category=:failure_category, failure_reason=:failure_reason,
                 updated_at=:updated_at
-            WHERE storage_key=:storage_key AND state='in_progress'
-            """,
-            {
+            WHERE """ + " AND ".join(predicates),
+            bindings | {
                 "storage_key": storage_key,
                 "state": state.value,
                 "selected_provider_id": selected_provider_id,
@@ -281,7 +296,12 @@ class OracleCommandIdempotencyRegistry:
                 "updated_at": finished.updated_at,
             },
         )
-        if count != 1 or self.get(scope=scope, idempotency_key=idempotency_key) != finished:
+        stored = self.get(scope=scope, idempotency_key=idempotency_key)
+        if count == 0:
+            raise CommandIdempotencyValidationError(
+                "command idempotency reservation is no longer current."
+            )
+        if count != 1 or stored != finished:
             raise CommandIdempotencyValidationError("command receipt readback is inconsistent.")
         return finished
 

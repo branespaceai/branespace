@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -80,6 +80,7 @@ class ModelLineageParticipants:
     runtime: RuntimeStore
     branes: BraneStore
     relations: RelationStore
+    read_graph_counts: Callable[..., tuple[int, int] | None] | None = None
 
 
 def _validated_model_input_lineage(
@@ -417,7 +418,8 @@ def _require_exact_model_input_lineage_facts(
         if prior.output_message_id is not None:
             selected_message_ids.append(prior.output_message_id)
     _require_history_candidate_graphs(branes=participants.branes, relations=participants.relations,
-                                     conversation_id=current.conversation_id, candidates=tuple(candidates))
+                                     conversation_id=current.conversation_id, candidates=tuple(candidates),
+                                     read_graph_counts=participants.read_graph_counts)
     from branespace.app.services.models.context.readback import require_recorded_generation_use
 
     if require_recorded_generation_use(

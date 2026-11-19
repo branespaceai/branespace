@@ -188,6 +188,7 @@ def run_turn_phase(
                 runtime=session.runtime,
                 branes=session.branes,
                 relations=session.relations,
+                read_graph_counts=getattr(session, "history_graph_counts", None),
             )
         return phase(
             events=session.events,

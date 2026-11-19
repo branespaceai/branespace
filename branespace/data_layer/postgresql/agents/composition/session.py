@@ -732,6 +732,13 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
 
         return read_memory_participant_facts(self, request, dialect="postgresql", scope=scope)
 
+    def history_graph_counts(self, required, selectors, expected):
+        from branespace.data_layer.agent_custody.context_currentness.history_graph import (
+            history_graph_counts,
+        )
+
+        return history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+
     def context_message_graphs(self, sources, *, conversation_id):
         from branespace.data_layer.agent_custody.context_currentness.sources import (
             read_source_graphs,

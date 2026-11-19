@@ -150,6 +150,8 @@ def _materialize_bounded_conversation_history(
     candidates: Sequence[ConversationHistoryTurnCandidate],
     defer_bodies: bool = False,
     read_verified_bodies=None,
+    read_graph_counts=None,
+    creation_events=None,
 ) -> tuple[AgentRunConversationHistorySource, list[Mapping[str, Any]]]:
     selected: list[
         tuple[
@@ -165,6 +167,8 @@ def _materialize_bounded_conversation_history(
         relations=relations,
         conversation_id=conversation_id,
         candidates=candidates,
+        read_graph_counts=read_graph_counts,
+        creation_events=creation_events,
     )
     selectors = tuple(
         (message, value)
@@ -282,10 +286,11 @@ def _require_history_candidate_graph(*, branes, relations, conversation_id, cand
     )
 
 
-def _require_history_candidate_graphs(*, branes, relations, conversation_id, candidates):
+def _require_history_candidate_graphs(*, branes, relations, conversation_id, candidates,
+                                      read_graph_counts=None, creation_events=None):
     for candidate in candidates:
         _require_history_candidate_state(candidate)
-    _require_history_graphs(branes, relations, conversation_id, candidates)
+    return _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts, creation_events)
 
 
 def _require_history_candidate_state(candidate):
@@ -434,9 +439,30 @@ def _history_graph_selectors(conversation_id, candidate):
     return required_branes, tuple(selectors), tuple(expected)
 
 
-def _require_history_graphs(branes, relations, conversation_id, candidates):
+def _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts=None,
+                            creation_events=None):
     plans = tuple(_history_graph_selectors(conversation_id, candidate) for candidate in candidates)
     required = tuple(item for brane_set, _, _ in plans for item in brane_set)
+    selectors = tuple(selector for _, group, _ in plans for selector in group)
+    expected_counts = tuple(count for _, _, counts in plans for count in counts)
+    if creation_events is not None:
+        # A private transcript also proves unique ownership of each turn and
+        # message. Replace the exact-match lookup with its stricter target window.
+        if not required:
+            required = ((conversation_id, CORE_CONVERSATION_BRANE_TYPE),)
+        expected_counts = tuple((1, "window", selector.participants) if type(selector) is RelationMatch else evidence
+                                for selector, evidence in zip(selectors, expected_counts, strict=True))
+        selectors = tuple(RelationTargetWindow("brane", selector.participants[-1].target_id,
+                                               (selector.relation_type,), 2)
+                          if type(selector) is RelationMatch else selector for selector in selectors)
+    elif len(plans) > 1:
+        session = getattr(read_graph_counts, "__self__", None)
+        if (session is not None and getattr(session, "branes", None) is branes
+                and getattr(session, "relations", None) is relations):
+            unique = tuple(dict.fromkeys(required))
+            counts = read_graph_counts(unique, selectors, expected_counts)
+            if counts == (len(unique), len(selectors)):
+                return
     identities = tuple(dict.fromkeys(identity for identity, _ in required))
     read = getattr(branes, "get_branes", None)
     values = (
@@ -454,8 +480,6 @@ def _require_history_graphs(branes, relations, conversation_id, candidates):
         for identity, kind in required
     ):
         raise AgentSessionUnavailable("a conversation history brane is unavailable.")
-    selectors = tuple(selector for _, group, _ in plans for selector in group)
-    expected_counts = tuple(count for _, _, counts in plans for count in counts)
     facts = _history_relation_sets(relations, selectors)
     if len(facts) != len(selectors):
         raise AgentSessionUnavailable("conversation history graph evidence is incomplete.")
@@ -475,6 +499,29 @@ def _require_history_graphs(branes, relations, conversation_id, candidates):
             or matching[0].participants != participants
         ):
             raise AgentSessionUnavailable("a conversation history graph is incomplete.")
+
+    if creation_events is not None:
+        from branespace.kernel.services.branes.identity_facts import (
+            require_brane_fact,
+            require_relation_fact,
+        )
+
+        canonical = tuple((matches[0], selector.relation_types[0], participants)
+                          for selector, matches, (_, _, participants) in zip(
+                              selectors, facts, expected_counts, strict=True)
+                          if participants is not None)
+        sources = tuple(dict.fromkeys([brane.source_event_id for brane in found.values()]
+                                      + [relation.source_event_id for relation, _, _ in canonical]))
+        events = creation_events.get_events(sources)
+        if len(events) != len(sources):
+            raise AgentSessionUnavailable("Conversation history creation evidence is incomplete.")
+        creations = dict(zip(sources, events, strict=True))
+        for identity, kind in dict.fromkeys(required):
+            brane = found[identity]
+            require_brane_fact(brane, creations[brane.source_event_id], brane_type=kind)
+        for relation, kind, participants in canonical:
+            require_relation_fact(relation, creations[relation.source_event_id], relation_type=kind,
+                                  participants=participants)
 
 
 def _history_relation_sets(relations, selectors):
@@ -517,4 +564,5 @@ def materialize_turn_history(storage, turn, principal, *, defer_bodies=False, ob
         candidates=candidates,
         defer_bodies=defer_bodies,
         read_verified_bodies=history_body_reader(storage, observations, turn.conversation_id),
+        read_graph_counts=getattr(storage, "history_graph_counts", None),
     )

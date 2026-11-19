@@ -9,7 +9,14 @@ import json
 from hashlib import sha256
 from threading import get_ident
 
-from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
+from oracledb import DatabaseError
+
+from branespace.data_layer.oracle.database.connection import (
+    _SUBSTRATE_TABLES,
+    _require_namespace,
+    _table_presence,
+    _verify_namespace,
+)
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 
 _GUARD_BODY = (
@@ -147,25 +154,19 @@ def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
     return tuple(statements)
 
 
-def change_tracking_eligible(connection):
-    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-    from branespace.data_layer.transactions.leased_handles import LeaseConnection
-
-    if type(connection) is LeaseConnection:
-        owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
-        if type(owner) is OracleConnectionOwner and owner._lifecycle_profile:
-            return owner._physical_profile(connection) is True
-    identity = row(connection,
-        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace, CASE WHEN "
+_CLOCK_PRIVILEGES = (
+        "CASE WHEN "
         "SYS_CONTEXT('USERENV','SESSION_USER')=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') OR "
         "EXISTS (SELECT 1 FROM session_privs WHERE privilege <> 'CREATE SESSION') OR "
         "EXISTS (SELECT 1 FROM (SELECT table_schema,table_name,grantee,privilege FROM all_tab_privs "
         "UNION ALL SELECT table_schema,table_name,grantee,privilege FROM all_col_privs) grants "
         "WHERE table_schema=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name='ORACLE_STORAGE_CHANGES' "
         "AND privilege <> 'SELECT' AND (grantee=USER OR grantee='PUBLIC' OR grantee IN "
-        "(SELECT role FROM session_roles))) THEN 0 ELSE 1 END AS eligible FROM dual")
-    if identity["eligible"] != 1:
-        return False
+        "(SELECT role FROM session_roles))) THEN 0 ELSE 1 END"
+)
+
+
+def _guards_present(connection, namespace):
     # ALL_OBJECTS hides another user's trigger objects from this restricted
     # runtime. ALL_TRIGGERS exposes guards on its accessible tables. Match the
     # complete installed definition and enabled state, not merely its name.
@@ -180,7 +181,7 @@ def change_tracking_eligible(connection):
             "AND trigger_type='BEFORE STATEMENT' AND base_object_type='TABLE' "
             "AND triggering_event='INSERT OR UPDATE OR DELETE' AND when_clause IS NULL "
             "AND RTRIM(action_type)='PL/SQL'",
-            {"owner": identity["namespace"]},
+            {"owner": namespace},
         )
         if record["trigger_body"] in _GUARD_BODIES
     }
@@ -188,6 +189,78 @@ def change_tracking_eligible(connection):
         present.get(_trigger(table)) == table
         for table in _SUBSTRATE_TABLES - {"ORACLE_STORAGE_CHANGES"}
     )
+
+
+def change_tracking_eligible(connection):
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    if type(connection) is LeaseConnection:
+        owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
+        if type(owner) is OracleConnectionOwner and owner._lifecycle_profile:
+            return owner._physical_profile(connection) is True
+    identity = row(connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace,"
+                   + _CLOCK_PRIVILEGES + " AS eligible FROM dual")
+    return identity["eligible"] == 1 and _guards_present(connection, identity["namespace"])
+
+
+def physical_runtime_profile(connection, destination, revision, history):
+    """Acquire namespace, grants, schema head and canonical admission in one cut."""
+    from branespace.data_layer.oracle.runtime.history import (
+        acquire_current_admission_records,
+        decode_current_admission_records,
+    )
+    from branespace.data_layer.transactions.schema_current import COLUMNS, installed_schema
+    from branespace.data_layer.transactions.schema_maintenance import _head, decode_head
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    presence, parameters = _table_presence(_SUBSTRATE_TABLES, destination.namespace)
+    part = ((), ("SELECT 'physical_profile','1',0 FROM dual",), (
+        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS physical_namespace",
+        "SYS_CONTEXT('USERENV','SESSION_USER') AS physical_principal",
+        "SYS_CONTEXT('USERENV','PROXY_USER') AS physical_proxy",
+        presence + " AS physical_table_count",
+        "(SELECT COUNT(*) FROM (SELECT singleton FROM core_schema_current FETCH FIRST 2 ROWS ONLY))"
+        " AS physical_head_count",
+        _CLOCK_PRIVILEGES + " AS physical_clock_eligibility",
+    ), (), parameters)
+    try:
+        records = acquire_current_admission_records(
+            read=lambda sql, binds: rows(connection, sql, binds), expected_history=history,
+            parts=(part,), maximum_rows=66,
+        )
+    except (DatabaseError, CoreStorageUnavailable):
+        # An incomplete upgrade can have an unreadable canonical projection.
+        # Preserve its ordinary incomplete profile only after validating the
+        # original namespace/table roster and the complete standalone header.
+        _verify_namespace(connection, destination, required_tables=_SUBSTRATE_TABLES)
+        head = _head(connection, "oracle")
+        if head["complete"]:
+            raise
+        return False, head["revision"]
+    profiles = [rec for rec in records if rec["record_role"] == "physical_profile"]
+    if len(profiles) != 1 or (profiles[0]["record_key"], profiles[0]["record_position"]) != ("1", 0):
+        raise CoreStorageUnavailable("Oracle physical profile is missing or ambiguous.")
+    profile = profiles[0]
+    if destination.proxy_user is not None and (profile["physical_principal"], profile["physical_proxy"]) != (
+            destination.user, destination.proxy_user):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        raise ConversationStorageError("Oracle recovery proxy identity differs.")
+    _require_namespace(destination.namespace, profile["physical_namespace"],
+                       len(_SUBSTRATE_TABLES), profile["physical_table_count"])
+    if profile["physical_head_count"] != 1:
+        raise CoreStorageUnavailable("Current schema projection is missing or ambiguous.")
+    storage = tuple(rec for rec in records if rec["record_role"] != "physical_profile")
+    head = decode_head([{name: rec["storage_sc_" + name] for name in COLUMNS}
+                        for rec in storage if rec["record_role"] == "storage_schema_current"])
+    if not head["complete"]:
+        return False, head["revision"]
+    migrations, manifest = installed_schema("oracle")
+    decode_current_admission_records(storage, migrations=migrations, schema_manifest=manifest,
+        expected_store_id=revision.identity.store_id, expected_revision=revision, expected_history=history)
+    eligible = profile["physical_clock_eligibility"] == 1 and _guards_present(connection, destination.namespace)
+    return eligible, head["revision"]
 
 
 def writer_clock_eligible(transactions):

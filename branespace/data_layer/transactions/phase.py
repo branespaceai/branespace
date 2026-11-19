@@ -4,7 +4,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import get_ident
 
-from branespace.data_layer.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.transactions.admission import (
+    CurrentStorageObservation,
+    _CurrentPhaseReads,
+    fixed_current_read,
+    retained_writer_confirmation,
+)
 from branespace.data_layer.transactions.admission_rows import (
     initial_writer_admission,
     refresh_local_checkpoint,
@@ -249,6 +254,9 @@ def require_observation(observation, *, identity, revision, history):
         != (identity.store_id, observation.history.history_id)
     ):
         raise CoreStorageUnavailable("The observation does not match this storage admission.")
+
+
+_VALIDATE_OBSERVATION = require_observation
 
 
 def observed_current_history(reader, *, scope=None):
@@ -521,29 +529,16 @@ class DeferredStorageSession:
                 raise
             self._current_confirmation = reader
 
-        acquired = confirmed = None
-
-        def acquire(session, scope):
-            nonlocal acquired
-            observation = self._acquire_current()
-            acquired = observation
-            return observation, observation.history
-
-        def confirm(cursor):
-            nonlocal confirmed
-            confirmed = (self._acquire_current() if writer else
-                         self._current_confirmation.observe_current(cursor=cursor))
-            return confirmed
-
+        current = _CurrentPhaseReads(self, writer)
         with self.observation_phase(
-            acquire,
-            confirm if writer or completion is not None else None,
+            current,
+            current.confirm if writer or completion is not None else None,
             writer=writer,
             defer_unstarted=defer_unstarted,
         ) as result:
             yield result
         if completion is not None:
-            completion._unchanged = acquired is not None and acquired == confirmed
+            completion._unchanged = current.acquired is not None and current.acquired == current.confirmed
 
     def restrict_to_oauth_refresh(self):
         """Irreversibly withhold the generic callback/session interface."""
@@ -631,9 +626,9 @@ class DeferredStorageSession:
             options = {"writer": writer}
             if defer_unstarted:
                 options["defer_unstarted"] = defer_unstarted
-            with self._session.observation_phase(
-                lambda scope: acquire(self._session, scope), confirm, **options
-            ) as (scope, facts):
+            entry = (acquire.acquire if type(acquire) is _CurrentPhaseReads and acquire.owner is self
+                     else lambda scope: acquire(self._session, scope))
+            with self._session.observation_phase(entry, confirm, **options) as (scope, facts):
                 yield self._session, scope, facts
                 if self._closed:
                     raise TransactionScopeError(
@@ -931,9 +926,7 @@ def native_observation_phase(
                     raise TransactionScopeError("Storage observation lost its native owner.")
 
             def witness():
-                # Each native witness checks its live transaction, thread and
-                # mutation evidence. Bind that complete observation to this
-                # phase's original manager/connection/scope before using it.
+                # Bind native transaction and mutation evidence to this phase's owner.
                 require_owner()
                 return native_witness()
 
@@ -954,9 +947,12 @@ def native_observation_phase(
             with _read_acquisition_scope(
                 session, scope=scope, witness=witness, initial=initial, active=active
             ):
+                closed_acquisition = (fixed_boundary and require_observation is _VALIDATE_OBSERVATION
+                                      and fixed_current_read(session, acquire, writer=writer))
                 observation, facts = acquire(scope)
                 require_observation(observation, **expected)
-                if witness() != initial:
+                if not (closed_acquisition and fixed_current_read(session, acquire, writer=writer)) and (
+                        witness() != initial):
                     raise TransactionScopeError("Storage acquisition changed its own observation.")
 
             phase = StorageObservationPhase(
@@ -972,11 +968,15 @@ def native_observation_phase(
             try:
                 yield scope, facts
                 session._require_read_participants()
-                phase.finish()
+                private_confirm = (writer and fixed_boundary and require_observation is _VALIDATE_OBSERVATION
+                                   and fixed_current_read(session, confirm, writer=True, confirmation=True))
+                if not private_confirm:
+                    phase.finish()
                 if fixed_boundary and not writer:
                     transactions._seal_phase_read_exit(phase)
                 if writer:
-                    confirmed(observation)
+                    if not (private_confirm and retained_writer_confirmation(phase, confirm)):
+                        confirmed(observation)
                     session._require_read_participants()
                     phase.finish()
                     if fixed_boundary:

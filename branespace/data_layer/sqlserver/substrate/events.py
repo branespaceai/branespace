@@ -397,3 +397,6 @@ def _read_result(record: dict) -> EventReadResult:
 
 
 _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="sqlserver")
+
+
+_SCALAR_EVENT_READ = SQLServerEventStore.get_event

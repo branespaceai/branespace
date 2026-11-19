@@ -587,6 +587,10 @@ def retain_event_read(reader):
             if type(event_ids) is not tuple:
                 raise ValueError("Event identities must be an exact tuple.")
             identities = tuple(str.__str__(require_non_empty("event_id", value)) for value in event_ids)
+            scalar = store.get_event
+            if (getattr(scalar, "__self__", None) is not store
+                    or getattr(scalar, "__func__", None) is not reader.__globals__.get("_SCALAR_EVENT_READ")):
+                return tuple(scalar(key) for key in identities)
             return _read_event_facts(store, identities, lambda ids: reader(store, ids))
         return get_events
     raise ValueError("Retained event reader is not an existing event port.")

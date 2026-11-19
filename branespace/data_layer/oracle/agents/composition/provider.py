@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
 from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
@@ -149,7 +150,8 @@ class OracleConversationProofProvider:
                 session._fact_cleanup_receipt = cleanup
                 owner = DeferredStorageSession(
                     session,
-                    acquire_current=lambda: read_current_admission(
+                    acquire_current=partial(
+                        read_current_admission,
                         connection,
                         session.transactions,
                         expected_store_id=self.expected_store_id,

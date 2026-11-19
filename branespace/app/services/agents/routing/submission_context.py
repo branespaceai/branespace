@@ -62,6 +62,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 candidates=candidates,
                 defer_bodies=True,
                 read_verified_bodies=history_body_reader(session, prompt_observations, record.session_id),
+                read_graph_counts=getattr(session, "history_graph_counts", None),
             )
             source = replace(source, context_owner=owner)
         previous = attempts.previous_submission(record.session_id)

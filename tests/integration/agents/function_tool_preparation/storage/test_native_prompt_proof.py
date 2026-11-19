@@ -183,6 +183,48 @@ class OracleWriterHistoryObservationTests(OracleRestoreFixture):
 
         return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
 
+    def test_selected_current_reader_withholds_facts_after_substituted_acquisition_writes(self):
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.data_layer.oracle.runtime import history
+        from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        provider = self.selected()
+        with provider.phase_session() as owner:
+            self.assertTrue(fixed_current_reader(owner._session, owner._acquire_current))
+            original = history._read_current_admission
+            calls = []
+
+            def supplied(connection, **options):
+                facts = original(connection, **options)
+                execute(connection, "UPDATE relation_participants SET target_id=target_id")
+                calls.append(True)
+                return facts
+
+            with patch.object(history, "_read_current_admission", supplied):
+                self.assertFalse(fixed_current_reader(owner._session, owner._acquire_current))
+                with self.assertRaises(TransactionScopeError), owner.admitted_transaction():
+                    self.fail("An acquisition that wrote disclosed its facts")
+            self.assertEqual(calls, [True])
+
+    def test_only_unchanged_locked_writer_shares_its_canonical_confirmation(self):
+        from branespace.data_layer.oracle.runtime.history import read_current_admission
+        from tests.support.agents.performance.timer import StageTimer
+
+        provider = self.selected()
+        self.addCleanup(provider.local_changes.track_prompt_history())
+        for write, expected in ((False, 1), (True, 2)):
+            timer = StageTimer()
+            timer.watch(read_current_admission, kind="count", label="canonical")
+            with (self.subTest(write=write), provider.phase_session() as owner, timer,
+                  owner.admitted_transaction() as (session, scope, _)):
+                self.assertIsNotNone(session.transactions._prompt_write_interval)
+                if write:
+                    session.runtime_commands.create_job_in_current_transaction(
+                        scope=scope, job_type="fixture.prompt", payload={}, actor_id=None)
+            self.assertEqual(sum(item["calls"] for item in timer.snapshot()["calls"]
+                                 if item["boundary"] == "canonical"), expected)
+
     def test_first_history_observation_inside_callback_keeps_original_phase(self):
         provider = self.selected()
         self.assertFalse(provider.local_changes.prompt_reads_active)
@@ -308,6 +350,49 @@ class PromptDomainContract:
             import_module(f"branespace.data_layer.{self.engine}.database.statements").execute(
                 session._connection, statement, parameters,
             )
+
+    def test_bounded_history_counts_preserve_independent_windows_and_dispatch(self):
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+        from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+
+        with self.provider.session() as session, session.transaction() as scope:
+            def brane(kind):
+                return session.brane_commands.create_brane_in_current_transaction(
+                    scope=scope, brane_type=kind, actor_id=None).id
+            parent, child = brane("fixture.parent"), brane("fixture.child")
+            members = (RelationParticipant("conversation", RelationTargetType.BRANE, parent, 1),
+                       RelationParticipant("turn", RelationTargetType.BRANE, child, 2))
+            session.brane_commands.create_relation_in_current_transaction(
+                scope=scope, relation_type="fixture.has_turn", participants=members, actor_id=None)
+        kind = "fixture.has_turn"
+        required = ((parent, "fixture.parent"), (child, "fixture.child"))
+        selectors = (RelationMatch(kind, members), RelationTargetWindow("brane", child, (kind,), 2),
+                     RelationTargetWindow("brane", child, ("fixture.no_output",), 1))
+        expected = ((1, "match", None), (1, "window", members), (0, "window", None))
+
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            source = session.branes.get_brane(child).source_event_id
+            self.assertIsNotNone(session.events.get_events((source,))[0])
+            with patch.object(session.events, "get_event", return_value=None) as supplied:
+                self.assertEqual(session.events.get_events((source, source)), (None, None))
+            self.assertEqual(supplied.call_count, 2)
+            ordinary = session.relations.read_matches(selectors)
+            self.assertEqual(tuple(map(len, ordinary)), (1, 1, 0))
+            self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 3))
+            wrong = ((parent, "fixture.child"), required[1])
+            self.assertEqual(session.history_graph_counts(wrong, selectors, expected), (1, 3))
+            with patch.object(session.relations, "read_matches", wraps=session.relations.read_matches):
+                self.assertIsNone(session.history_graph_counts(required, selectors, expected))
+
+        with self.provider.session() as session, session.transaction() as scope:
+            session.brane_commands.create_relation_in_current_transaction(
+                scope=scope, relation_type=kind, participants=members, actor_id=None)
+        with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            self.assertEqual(tuple(map(len, session.relations.read_matches(selectors))), (1, 2, 0))
+            self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 1))
 
     def test_prompt_domain_set_acquires_one_clock_and_matches_individual_proofs(self):
         from branespace.data_layer.transactions import fact_readers, observations

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from branespace.app.services.agents.runs.core.lifecycle import AgentRunLifecycle
 from branespace.app.services.agents.runs.managed.turns import (
     ManagedTurnUnavailable,
-    require_managed_turn_facts,
+    read_managed_turn_receipt,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunAuthorityScope,
@@ -127,7 +127,7 @@ def read_managed_operation(session, scope, *, job_id):
             origin.context_id,
             PrincipalScope(origin.principal_id, origin.private_space_id),
         )
-        accepted_origin = require_managed_turn_facts(
+        accepted_origin, accepted = read_managed_turn_receipt(
             session,
             turn,
             authority=authority,
@@ -135,7 +135,6 @@ def read_managed_operation(session, scope, *, job_id):
         )
         if accepted_origin != origin:
             raise ValueError
-        accepted = session.events.get_event(turn.accepted_event_id)
         facts = AgentRunBindingFacts(
             initiator,
             AgentRunBinding.from_payload(accepted.payload["binding"]),

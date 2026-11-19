@@ -788,6 +788,9 @@ def _read_current_admission(
     )
 
 
+_CURRENT_ADMISSION_READER = read_current_admission
+
+
 # Each disjoint role family has one bounded unique-key lookup. This avoids the
 # former chain of six lateral joins, which exhausted Oracle's parse memory.
 # Scalar locators and their native payloads remain in one coherent statement;
@@ -931,3 +934,17 @@ def acquire_current_admission_records(*, read, expected_history=None, cursor=Non
                 or type(position) is not int or not -(2**63) <= position < 2**63):
             raise CoreStorageUnavailable("Oracle current storage locator is malformed.")
     return (*result, *extra) if extra else result
+
+
+def _fixed_admission_dependencies():
+    from branespace.data_layer.oracle.substrate import events
+    from branespace.data_layer.transactions import admission_rows, event_commands, schema_current
+    from branespace.data_layer.transactions.canonical_commands import (
+        capture_command_implementations,
+    )
+
+    return tuple(binding for module in (events, admission_rows, event_commands, schema_current)
+                 for binding in capture_command_implementations(vars(module)))
+
+
+_ADMISSION_DEPENDENCIES = _fixed_admission_dependencies()

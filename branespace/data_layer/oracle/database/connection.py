@@ -478,12 +478,10 @@ class OracleConnectionOwner:
 
     def _audit_transport(self, connection):
         """Verify immutable runtime structure once for this physical connection."""
-        from branespace.data_layer.oracle.database.change_tracking import change_tracking_eligible
+        from branespace.data_layer.oracle.database.change_tracking import physical_runtime_profile
         from branespace.data_layer.oracle.database.locks import _lock_id
-        from branespace.data_layer.oracle.runtime.history import _read_current_admission
         from branespace.data_layer.oracle.transactions.fixed_reads import _snapshot
         from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-        from branespace.data_layer.transactions.schema_maintenance import _head
 
         generation = self.changes.structure_generation
         connection.call_timeout = 5000
@@ -494,14 +492,9 @@ class OracleConnectionOwner:
             # This private physical connection has no session or callback yet.
             # Inspect table presence, history and guards in one read-only cut.
             with _snapshot(OracleUnitOfWork(connection)):
-                _verify_namespace(connection, self.destination, required_tables=_SUBSTRATE_TABLES)
-                head = _head(connection, "oracle")
-                eligible = False
-                if head["complete"] == 1:
-                    _read_current_admission(connection, expected_store_id=self._revision.identity.store_id,
-                                            expected_revision=self._revision, expected_history=self._history)
-                    eligible = change_tracking_eligible(connection)
-                schema_revision = head["revision"]
+                eligible, schema_revision = physical_runtime_profile(
+                    connection, self.destination, self._revision, self._history,
+                )
         finally:
             _release_preparation(connection, keys)
         if generation != self.changes.structure_generation:
@@ -702,17 +695,24 @@ def _verify_namespace(connection, destination, *, required_tables):
         "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
     ) != {"principal": destination.user, "proxy": destination.proxy_user}:
         raise ConversationStorageError("Oracle recovery proxy identity differs.")
-    tables = tuple(sorted(required_tables or ()))
-    parameters = {"owner": destination.namespace}
-    parameters.update((f"t{i}", table) for i, table in enumerate(tables))
-    selected = row(connection,
-        "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name, "
-        + ("(SELECT COUNT(*) FROM all_tables WHERE owner=:owner AND table_name IN ("
-           + ",".join(f":t{i}" for i in range(len(tables))) + "))" if tables else "0")
-        + " AS present FROM dual", parameters if tables else {})
-    if selected["name"] != destination.namespace:
+    presence, parameters = _table_presence(required_tables, destination.namespace)
+    selected = row(connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name,"
+                   + presence + " AS present FROM dual", parameters)
+    _require_namespace(destination.namespace, selected["name"], len(required_tables or ()), selected["present"])
+
+
+def _table_presence(required_tables, namespace):
+    if not required_tables:
+        return "0", {}
+    binds = {f"t{i}": table for i, table in enumerate(sorted(required_tables))}
+    return ("(SELECT COUNT(*) FROM all_tables WHERE owner=:owner AND table_name IN ("
+            + ",".join(":" + key for key in binds) + "))", binds | {"owner": namespace})
+
+
+def _require_namespace(expected, actual, count, present):
+    if actual != expected:
         raise ConversationStorageError("Selected Oracle namespace is unavailable.")
-    if selected["present"] != len(tables):
+    if present != count:
         raise ConversationStorageError("Selected Oracle substrate is incomplete.")
 
 

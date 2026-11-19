@@ -341,3 +341,6 @@ def _event_read_result(row) -> EventReadResult:
 
 
 _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="postgresql")
+
+
+_SCALAR_EVENT_READ = PostgreSQLEventStore.get_event

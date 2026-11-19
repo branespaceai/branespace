@@ -5,7 +5,10 @@ Generic observation phases retain their native identity and mutation guards.
 """
 
 from contextlib import contextmanager, suppress
+from functools import partial
 from threading import get_ident
+
+from oracledb import Connection
 
 from branespace.data_layer.oracle.database.locks import _lock_id, session_lock
 from branespace.data_layer.oracle.database.statements import execute, rows
@@ -22,6 +25,49 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
     TransactionScopeError,
 )
+
+
+def fixed_current_reader(session, reader):
+    """Recognize the selected canonical SELECT before joining its native checks."""
+    from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.oracle.runtime import history
+    from branespace.data_layer.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+    from branespace.data_layer.transactions.fact_readers import fixed_fact_program
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    if (type(session) is not OracleConversationSession or type(reader) is not partial
+            or reader.func is not history._CURRENT_ADMISSION_READER
+            or history.read_current_admission is not reader.func):
+        return False
+    connection, transactions = session._connection, session.transactions
+    if (type(connection) is not LeaseConnection or connection.discarded
+            or type(connection._lease.connection) is not Connection
+            or type(transactions) is not OracleUnitOfWork
+            or transactions._connection is not connection or len(reader.args) != 2
+            or reader.args[0] is not connection or reader.args[1] is not transactions
+            or type(transactions._structural_profile_owner) is not OracleConnectionOwner
+            or not transactions._structural_profile_owner._lifecycle_profile):
+        return False
+    raw = connection._lease.connection
+    if (connection._native is not raw or connection._lease._owner is not transactions._structural_profile_owner._owner
+            or raw.inputtypehandler is not None or raw.outputtypehandler is not None):
+        return False
+    revision, prior = session._expected_revision, session._expected_history
+    inputs = reader.keywords
+    if (revision is None or inputs.keys() != {"expected_store_id", "expected_identity",
+                                             "expected_revision", "expected_history"}
+            or inputs["expected_store_id"] is not session._expected_store_id
+            or inputs["expected_revision"] is not revision or inputs["expected_history"] is not prior
+            or inputs["expected_identity"] is not revision.identity
+            or any(name in vars(transactions) or getattr(OracleUnitOfWork, name) is not method
+                   for name, method in _CURRENT_OWNER_METHODS)):
+        return False
+    return (all(globals().get(name) is value for name, value in _FIXED_READ_PROGRAM)
+            and command_implementations_current(history._ADMISSION_DEPENDENCIES)
+            and fixed_fact_program(getattr(session, "_fact_components", None)))
 
 
 def _profile_observation(connection):
@@ -52,49 +98,69 @@ def acquire_currentness_probe(session, components):
 
 
 @contextmanager
-def read_boundary(session, *, namespace):
-    """One closed native owner retains both maintenance barriers through cleanup."""
-    with (
-        session_lock(session._connection, namespace, "initialization", shared=True),
-        session_lock(session._connection, namespace, "managed:barrier", shared=True),
-        _snapshot(session.transactions),
-    ):
-        yield
-
-
-@contextmanager
-def _currentness_entry(session, namespace, *, fixed):
+def _maintenance_pair(session, namespace, *, native):
     from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
     from branespace.data_layer.transactions.leased_handles import LeaseConnection
 
     transactions, connection = session.transactions, session._connection
     owner = transactions._structural_profile_owner
-    if (fixed and type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
+    if not (native and type(transactions) is OracleUnitOfWork and type(owner) is OracleConnectionOwner
             and owner._lifecycle_profile and type(connection) is LeaseConnection
             and transactions._connection is connection and transactions._read_exclusion is None):
-        connection._require_live()
-        lease = connection._lease
-        state = owner._preparation.get(lease)
-        keys = tuple(_lock_id(namespace, purpose) for purpose in ("initialization", "managed:barrier"))
-        if (state is None or state["keys"] != keys or state["joined"] or not state["active"]
-                or namespace != owner.destination.namespace or state["lease"] is not lease
-                or state["native"] is not connection.native_for_validation() or state["thread"] != get_ident()):
-            raise TransactionScopeError("Fixed Oracle read lost its maintenance custody.")
-        state["joined"].update(keys)
-        try:
-            with _snapshot(transactions):
-                initial = transactions._native_witness()
-                if initial is None:
-                    raise TransactionScopeError("Fixed Oracle read lost its native entry.")
-                yield initial
-        finally:
-            if state["joined"] != set(keys):
-                lease.cleanup_failed()
-                raise TransactionScopeError("Fixed Oracle maintenance joins changed.")
-            state["joined"].difference_update(keys)
-    else:
-        with read_boundary(session, namespace=namespace):
-            yield transactions._native_witness() if getattr(owner, "_lifecycle_profile", False) else None
+        with (session_lock(connection, namespace, "initialization", shared=True),
+              session_lock(connection, namespace, "managed:barrier", shared=True)):
+            yield None
+        return
+    connection._require_live()
+    lease = connection._lease
+    state = owner._preparation.get(lease)
+    keys = tuple(_lock_id(namespace, purpose) for purpose in ("initialization", "managed:barrier"))
+    if (state is None or state["keys"] != keys or state["joined"] or not state["active"]
+            or namespace != owner.destination.namespace or state["lease"] is not lease
+            or state["native"] is not connection.native_for_validation() or state["thread"] != get_ident()):
+        raise TransactionScopeError("Fixed Oracle read lost its maintenance custody.")
+    state["joined"].update(keys)
+    try:
+        yield keys
+    finally:
+        if (state["joined"] != set(keys) or owner._preparation.get(lease) is not state or not state["active"]
+                or state["thread"] != get_ident() or state["native"] is not connection.native_for_validation()):
+            lease.cleanup_failed()
+            raise TransactionScopeError("Fixed Oracle maintenance joins changed.")
+        state["joined"].difference_update(keys)
+
+
+@contextmanager
+def read_boundary(session, *, namespace):
+    """Prove both existing maintenance locks with one native call before the read."""
+    with _maintenance_pair(session, namespace, native=True) as keys:
+        if keys is not None:
+            try:
+                with session._connection.cursor() as cursor:
+                    first, second = cursor.var(int), cursor.var(int)
+                    cursor.execute(
+                        "BEGIN :first := SYS.DBMS_LOCK.CONVERT(id=>:schema_lock,lockmode=>4,timeout=>0); "
+                        ":second := SYS.DBMS_LOCK.CONVERT(id=>:barrier_lock,lockmode=>4,timeout=>0); END;",
+                        first=first, second=second, schema_lock=keys[0], barrier_lock=keys[1])
+                    if (first.getvalue(), second.getvalue()) != (0, 0):
+                        raise TransactionScopeError("Fixed Oracle maintenance custody was lost.")
+            except BaseException:
+                session._connection._lease.cleanup_failed()
+                raise
+        with _snapshot(session.transactions):
+            yield
+
+
+@contextmanager
+def _currentness_entry(session, namespace, *, fixed):
+    transactions = session.transactions
+    with _maintenance_pair(session, namespace, native=fixed) as keys, _snapshot(transactions):
+        # The native witness also checks both maintenance locks.
+        initial = (transactions._native_witness()
+                   if getattr(transactions._structural_profile_owner, "_lifecycle_profile", False) else None)
+        if keys is not None and initial is None:
+            raise TransactionScopeError("Fixed Oracle read lost its native entry.")
+        yield initial
 
 
 @contextmanager
@@ -219,4 +285,7 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
 
 
 _NATIVE_WITNESS = OracleUnitOfWork._native_witness
+_CURRENT_OWNER_METHODS = tuple((name, getattr(OracleUnitOfWork, name)) for name in (
+    "require_readable", "require_active", "_require_owned", "_require_read_snapshot", "_native_witness",
+))
 _FIXED_READ_PROGRAM = tuple((name, value) for name, value in tuple(globals().items()) if callable(value))

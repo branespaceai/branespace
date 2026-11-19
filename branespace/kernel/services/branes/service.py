@@ -117,10 +117,14 @@ class BraneRegistryService:
     ) -> Relation:
         self._transactions.require_active(scope)
         draft = RelationDraft(relation_type, tuple(participants), weight, schema_version)
-        existing = {
-            target_id for target_id in relation_brane_target_ids(draft.participants)
-            if self._branes.get_brane(target_id) is not None
-        }
+        endpoints = tuple(dict.fromkeys(relation_brane_target_ids(draft.participants)))
+        read = getattr(self._branes, "get_branes", None)
+        values = (read(endpoints) if len(endpoints) > 1 and callable(read) else
+                  tuple(self._branes.get_brane(key) for key in endpoints))
+        if len(values) != len(endpoints) or any(brane is not None and brane.id != key
+                                                for key, brane in zip(endpoints, values, strict=True)):
+            raise BraneValidationError("Relation endpoint evidence is inconsistent.")
+        existing = {brane.id for brane in values if brane is not None}
         ((relation_id, fields),) = prepare_relation_creation_events(
             drafts=(draft,), existing_brane_ids=existing, actor_id=actor_id,
         )

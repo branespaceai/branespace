@@ -943,3 +943,6 @@ def _bounded_event_read_error(error: str) -> str:
 
 
 _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="sqlite")
+
+
+_SCALAR_EVENT_READ = SQLiteEventStore.get_event

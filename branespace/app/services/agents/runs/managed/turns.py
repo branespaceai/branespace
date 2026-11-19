@@ -546,9 +546,17 @@ def accept_managed_turn_in_transaction(
 
 def require_managed_turn_facts(session, turn, *, authority, node_id):
     """Reject a mutable turn/receipt that no longer describes canonical admission."""
-    event = session.events.get_event(turn.accepted_event_id)
+    origin, _ = read_managed_turn_receipt(session, turn, authority=authority, node_id=node_id)
+    return origin
+
+
+def read_managed_turn_receipt(session, turn, *, authority, node_id):
+    ids = (turn.accepted_event_id, turn.latest_event_id)
+    read = getattr(session.events, "get_events", None)
+    event, latest = read(ids) if callable(read) else tuple(session.events.get_event(key) for key in ids)
     if (
         event is None
+        or event.id != turn.accepted_event_id
         or event.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
         or event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.sequence != turn.accepted_event_sequence
@@ -598,7 +606,6 @@ def require_managed_turn_facts(session, turn, *, authority, node_id):
             or turn.claimed_generation_id != origin.origin_generation_id
         ):
             raise ValueError
-        latest = session.events.get_event(turn.latest_event_id)
         expected_type = {
             "running": "kernel.conversation.turn.dispatch_started",
             "completed": "kernel.conversation.turn.completed",
@@ -609,6 +616,7 @@ def require_managed_turn_facts(session, turn, *, authority, node_id):
         }.get(turn.state)
         if (
             latest is None
+            or latest.id != turn.latest_event_id
             or latest.event_type != expected_type
             or latest.source != AGENT_SESSION_TURN_EVENT_SOURCE
             or latest.sequence != turn.latest_event_sequence
@@ -637,4 +645,4 @@ def require_managed_turn_facts(session, turn, *, authority, node_id):
         raise ManagedTurnUnavailable(
             "Managed turn projection differs from canonical facts."
         ) from None
-    return origin
+    return origin, event

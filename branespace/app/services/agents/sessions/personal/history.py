@@ -96,6 +96,7 @@ def read_bounded_conversation_history(
             candidates=tuple(candidate(record) for record in records),
             defer_bodies=compaction,
             read_verified_bodies=history_body_reader(context.session, observed, claimed.conversation_id),
+            read_graph_counts=getattr(context.session, "history_graph_counts", None),
         )
         if compaction:
             from branespace.app.services.models.context.sources import ConversationContextOwner

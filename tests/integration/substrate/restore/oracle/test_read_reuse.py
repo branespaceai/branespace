@@ -973,17 +973,25 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
 
     def test_lost_native_lock_is_not_silently_reacquired(self):
         from branespace.data_layer.oracle.database import locks
+        from branespace.data_layer.oracle.transactions.fixed_reads import read_boundary
 
-        provider = self.selected()
-        owner = provider.connection_owner
-        with self.assertRaises(TransactionScopeError), provider.session(readonly=True) as session:
-            key = locks._lock_id(self.runtime.namespace, "initialization")
-            self.assertEqual(locks._call(session._connection, "release", key, 4), 0)
-            with self.assertRaises(CoreStorageUnavailable), locks.session_lock(
-                session._connection, self.runtime.namespace, "initialization", shared=True
-            ):
-                self.fail("Lost custody was reacquired")
-        self.assertIsNone(owner._prepared_tables)
-        self.assertEqual(owner._preparation, {})
-        self.assertEqual(owner.state().cleanup_failures, 1)
-        self._expect_latched_close(owner)
+        namespace = self.runtime.namespace
+        for purpose in ("initialization", "managed:barrier"):
+            with self.subTest(purpose=purpose):
+                provider = self.selected()
+                owner = provider.connection_owner
+                with self.assertRaises(TransactionScopeError), provider.session(readonly=True) as session:
+                    key = locks._lock_id(namespace, purpose)
+                    self.assertEqual(locks._call(session._connection, "release", key, 4), 0)
+                    if purpose == "initialization":
+                        error = CoreStorageUnavailable
+                        read = locks.session_lock(session._connection, namespace, purpose, shared=True)
+                    else:
+                        error = TransactionScopeError
+                        read = read_boundary(session, namespace=namespace)
+                    with self.assertRaises(error), read:
+                        self.fail("Lost maintenance custody was reacquired")
+                self.assertIsNone(owner._prepared_tables)
+                self.assertEqual(owner._preparation, {})
+                self.assertEqual(owner.state().cleanup_failures, 1)
+                self._expect_latched_close(owner)

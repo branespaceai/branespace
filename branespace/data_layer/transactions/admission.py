@@ -493,3 +493,69 @@ def validate_current_admission(
         raise CoreStorageUnavailable(
             "Current storage admission is unavailable or changed."
         ) from None
+
+
+class _CurrentPhaseReads:
+    """The deferred owner's admission reader, distinct from caller callbacks."""
+
+    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval")
+
+    def __init__(self, owner, writer):
+        self.owner, self.writer = owner, writer
+        self.acquired = self.confirmed = self.interval = None
+
+    def acquire(self, scope):
+        self.interval = getattr(self.owner._session.transactions, "_prompt_write_interval", None)
+        self.acquired = self.owner._acquire_current()
+        return self.acquired, self.acquired.history
+
+    def confirm(self, cursor):
+        self.confirmed = (self.owner._acquire_current() if self.writer
+                          else self.owner._current_confirmation.observe_current(cursor=cursor))
+        return self.confirmed
+
+    def __call__(self, session, scope):
+        if session is not self.owner._session:
+            raise TransactionScopeError("Current admission belongs to another session.")
+        return self.acquire(scope)
+
+
+def retained_writer_confirmation(phase, confirm):
+    """The same protected writer holds the clock from entry through its native exit."""
+    from .observations import fixed_writer_reads_excluded
+
+    current = confirm.__self__
+    interval = getattr(phase.session.transactions, "_prompt_write_interval", None)
+    if (current.interval is None or current.interval is not interval
+            or current.acquired is not phase.observation or phase._write_epoch or phase._accepted is not phase._initial
+            or not fixed_writer_reads_excluded(phase.session)):
+        return False
+    # No intervening command changed this segment. The caller still compares
+    # the actual native transaction and step before publishing the result.
+    current.confirmed = current.acquired
+    return True
+
+
+_CURRENT_ACQUIRE = _CurrentPhaseReads.acquire
+_CURRENT_CONFIRM = _CurrentPhaseReads.confirm
+
+
+def fixed_current_read(session, callback, *, writer, confirmation=False):
+    # Other adapters and arbitrary host callbacks keep both native checks.
+    # Only a selected native owner can attest this finite read program.
+    from types import MethodType
+
+    from .phase import DeferredStorageSession
+
+    implementation = _CURRENT_CONFIRM if confirmation else _CURRENT_ACQUIRE
+    if type(callback) is not MethodType or callback.__func__ is not implementation:
+        return False
+    current = callback.__self__
+    if (type(current) is not _CurrentPhaseReads or type(current.owner) is not DeferredStorageSession
+            or current.owner._session is not session or current.writer is not writer):
+        return False
+    if type(session.transactions).__module__ != "branespace.data_layer.oracle.transactions.unit_of_work":
+        return False
+    from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
+
+    return fixed_current_reader(session, current.owner._acquire_current)

@@ -1,16 +1,9 @@
 """Bounded service-owned text under the caller's current private authority."""
 
-from branespace.app.services.agents.conversations.contracts.identities import (
-    CORE_CONVERSATION_BRANE_TYPE,
-    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-    CORE_MESSAGE_BRANE_TYPE,
-    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-)
 from branespace.app.services.agents.runs.managed.operation import read_managed_operation
 from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
-    _require_history_candidate_graphs,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionNotFound,
@@ -30,18 +23,9 @@ from branespace.kernel.domain.agents.sessions.history_contracts import (
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_EXECUTION_PROFILE,
-    CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
-    CORE_CONVERSATION_TURN_BRANE_TYPE,
-    CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
-    CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.substrate.relations import RelationTargetWindow
 from branespace.kernel.services.agent_runs import validate_agent_run_facts
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
-)
 
 
 def read_private_history_in_transaction(
@@ -123,13 +107,13 @@ def read_private_history_in_transaction(
         if facts.validation_state != turn.state or facts.errors:
             raise AgentSessionUnavailable("Conversation history lifecycle is inconsistent.")
         candidates.append(candidate)
-    _require_canonical_graphs(session, conversation_id, candidates)
     materialized, selected = _materialize_bounded_conversation_history(
         branes=session.branes,
         relations=session.relations,
         objects=session.structured_content,
         conversation_id=conversation_id,
         candidates=candidates,
+        creation_events=session.events,
     )
     messages = {message.message_id: message.text_blocks for message in materialized.messages}
     values = tuple(
@@ -174,84 +158,3 @@ def _require_history_lineage(session, scope, turn, fact_history_id, *, store_id,
         )
     except CoreStorageUnavailable:
         raise AgentSessionUnavailable("Conversation history lineage is unavailable.") from None
-
-
-def _require_canonical_graphs(session, conversation_id, candidates):
-    _require_history_candidate_graphs(
-        branes=session.branes,
-        relations=session.relations,
-        conversation_id=conversation_id,
-        candidates=candidates,
-    )
-    branes = tuple(
-        dict.fromkeys(
-            (
-                (conversation_id, CORE_CONVERSATION_BRANE_TYPE),
-                *(
-                    row
-                    for candidate in candidates
-                    for row in (
-                        (candidate.turn_id, CORE_CONVERSATION_TURN_BRANE_TYPE),
-                        (candidate.submitted_message_id, CORE_MESSAGE_BRANE_TYPE),
-                        *(
-                            ((candidate.output_message_id, CORE_MESSAGE_BRANE_TYPE),)
-                            if candidate.output_message_id
-                            else ()
-                        ),
-                    )
-                ),
-            )
-        )
-    )
-    values = session.branes.get_branes(tuple(identity for identity, _ in branes))
-    if len(values) != len(branes):
-        raise AgentSessionUnavailable("Conversation history brane evidence is incomplete.")
-    creations = session.events.get_events(
-        tuple(value.source_event_id for value in values if value is not None)
-    )
-    if len(creations) != sum(value is not None for value in values):
-        raise AgentSessionUnavailable("Conversation history creation evidence is incomplete.")
-    events = iter(creations)
-    for (identity, brane_type), brane in zip(branes, values, strict=True):
-        if brane is not None and brane.id != identity:
-            raise AgentSessionUnavailable("Conversation history brane evidence is misaligned.")
-        require_brane_fact(
-            brane,
-            None if brane is None else next(events),
-            brane_type=brane_type,
-        )
-    targets = []
-    for candidate in candidates:
-        targets.append((candidate.turn_id, CORE_CONVERSATION_HAS_TURN_RELATION_TYPE))
-        for message_id, relation_type in (
-            (
-                candidate.submitted_message_id,
-                CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
-            ),
-            (candidate.output_message_id, CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE),
-        ):
-            if message_id is not None:
-                targets.extend(
-                    (
-                        (message_id, relation_type),
-                        (message_id, CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE),
-                        (message_id, CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE),
-                    )
-                )
-    targets = tuple(dict.fromkeys(targets))
-    groups = session.relations.read_matches(
-        tuple(RelationTargetWindow("brane", identity, (kind,), 2) for identity, kind in targets)
-    )
-    if len(groups) != len(targets):
-        raise AgentSessionUnavailable("Conversation history relation evidence is incomplete.")
-    for matches in groups:
-        if len(matches) != 1:
-            raise AgentSessionUnavailable("Conversation history graph ownership is inconsistent.")
-    creations = session.events.get_events(tuple(matches[0].source_event_id for matches in groups))
-    for (_, relation_type), (relation,), creation in zip(targets, groups, creations, strict=True):
-        require_relation_fact(
-            relation,
-            creation,
-            relation_type=relation_type,
-            participants=relation.participants,
-        )

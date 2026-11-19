@@ -18,7 +18,11 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
 from tests.integration.extensions.catalogs import test_selected_catalog_grants as grants
+from tests.integration.extensions.catalogs.test_selected_client_selections import (
+    _NativeClientSelectionReads,
+)
 from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.extensions.mcp_gateway import (
     fault_server,
     lose_catalog_writer_acknowledgement,
@@ -376,6 +380,19 @@ class SelectedCatalogDiscoveryContract:
 class SQLiteCatalogDiscoveryTests(SelectedCatalogDiscoveryContract, unittest.TestCase):
     setUp = grants.SQLiteCatalogGrantTests.setUp
     reopen = grants.SQLiteCatalogGrantTests.reopen
+
+
+class OracleCatalogDiscoveryTests(SelectedCatalogDiscoveryContract, OracleRestoreFixture):
+    fixture_type = OracleRestoreFixture
+    reopen = _NativeClientSelectionReads.reopen
+
+    def setUp(self):
+        from tests.integration.relevance.storage.fixture import select_initialized_native_provider
+
+        _NativeClientSelectionReads.setUp(self)
+        self.provider = select_initialized_native_provider(
+            self, self.provider, engine="oracle", identity=self.fixture.identity)
+
 
 
 @unittest.skipUnless(

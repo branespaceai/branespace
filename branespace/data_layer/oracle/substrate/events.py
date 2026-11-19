@@ -357,3 +357,6 @@ def _read_result(record: dict) -> EventReadResult:
 
 
 _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialect="oracle")
+
+
+_SCALAR_EVENT_READ = OracleEventStore.get_event
