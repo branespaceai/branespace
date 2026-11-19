@@ -104,7 +104,7 @@ class UnifiedComputerWorkerTests(unittest.TestCase):
             patch.object(profile, "_write_computer_plugin", computer_provider),
             patch.object(worker, "WORKER_SOURCE", WORKER),
         ):
-            fixture.setUp()
+            fixture.setUp(public_submission=False)
         responses = [
             {
                 "schema_version": 2,

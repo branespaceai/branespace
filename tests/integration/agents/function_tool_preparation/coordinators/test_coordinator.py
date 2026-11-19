@@ -44,6 +44,7 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
     test_initial_authority as fixture,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model_fixture
+from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -57,8 +58,9 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
 
         self.f = FunctionToolWebInitialOwnerTests()
         self.addCleanup(self.f.doCleanups)
-        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            self.f.setUp()
+        setup_context_worker(
+            self.f, type(self.f).setUp, expand_tool_result=False, context_limit=65536
+        )
         self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
         self.assertEqual(self.initialized.state.value, "initialized")
         self.addCleanup(self.initialized.custody.close)
@@ -281,11 +283,18 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
 
 
 class FunctionToolCoordinatorTests(unittest.TestCase):
-    def setUp(self, *, public_submission=False):
+    def setUp(self, *, public_submission=None):
         self.f = fixture.FunctionToolInitialAuthorityTests()
         self.addCleanup(self.f.doCleanups)
-        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            self.f.setUp(public_submission=public_submission)
+        if public_submission is None:
+            setup_context_worker(
+                self.f, lambda case: case.setUp(public_submission=True),
+                expand_tool_result=False, context_limit=65536,
+            )
+        else:
+            # Callers that supply their own providers choose the submission path.
+            with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
+                self.f.setUp(public_submission=public_submission)
         self.f.owner.authorize(self.f.owner.grants.inspect())
         self.owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(self.owner.close)

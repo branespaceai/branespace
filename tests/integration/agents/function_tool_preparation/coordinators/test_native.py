@@ -281,7 +281,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             patch.object(worker, "WORKER_SOURCE", source),
         ):
             try:
-                fixture.setUp(public_submission=True)
+                fixture.setUp()
             except Exception as exc:
                 inner = exc
                 while inner.__context__ is not None:

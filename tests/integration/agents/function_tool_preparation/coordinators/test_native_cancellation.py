@@ -64,7 +64,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             patch.object(worker, "WORKER_SOURCE", source),
             patch.object(profile, "_write_computer_plugin", cancellable_provider),
         ):
-            fixture.setUp(public_submission=True)
+            fixture.setUp()
         selected, turn = fixture.f.prepared.profile, fixture.initialized.custody._turn
         service = AgentSessionService(
             app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
@@ -143,7 +143,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             ),
             patch.object(worker, "WORKER_SOURCE", source),
         ):
-            fixture.setUp(public_submission=True)
+            fixture.setUp()
         selected = fixture.f.prepared.profile
         turn = fixture.initialized.custody._turn
         service = AgentSessionService(
