@@ -37,10 +37,10 @@ class RoutingContextLayout:
             native_request_bytes(data).decode("utf-8"),
         )
 
-    def render(self, units):
+    def render(self, units, *, refresh=True):
         blocks = [{"type": "text", "text": self.instructions}]
         if units:
-            blocks.append({"type": "text", "text": history_text(units)})
+            blocks.append({"type": "text", "text": history_text(units, refresh=refresh)})
         blocks.append(
             {"type": "text", "text": "Authorized routing data (JSON):\n" + self.protected}
         )

@@ -56,6 +56,7 @@ from tests.integration.extensions.authorization.registration_storage.typed_selec
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,
     fault_server,
+    lose_catalog_writer_acknowledgement,
     reply,
     save_client_selection,
     tool,
@@ -459,49 +460,11 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
                 self.assertEqual(saved.journal, current)
                 self.assertEqual(saved.readiness_revision, revision)
 
-    def lose_acknowledgement(self, method):
-        provider, lost = self.catalog._provider, []
-
-        class FaultedProvider:
-            def phase_session(inner, **kwargs):
-                # Read phases never own the commit acknowledgement under test.
-                return provider.phase_session(**kwargs)
-
-            @contextmanager
-            def session(inner, **kwargs):
-                with provider.session(**kwargs) as session:
-                    original = getattr(session.catalog_operations, method)
-                    entered = []
-
-                    def write(**values):
-                        result = original(**values)
-                        entered.append(True)
-                        return result
-
-                    transaction = session.transaction
-
-                    @contextmanager
-                    def commit():
-                        with transaction() as scope:
-                            yield scope
-                        if entered and not lost:
-                            lost.append(True)
-                            raise TransactionCommitOutcomeUnknownError(
-                                "synthetic acknowledgement loss"
-                            )
-
-                    with (
-                        patch.object(session.catalog_operations, method, write),
-                        patch.object(session, "transaction", commit),
-                    ):
-                        yield session
-
-        self.catalog._provider = FaultedProvider()
-        return lost
-
     def test_lost_dispatch_acknowledgement_releases_no_token_or_request(self):
         with self.authorized():
-            lost = self.lose_acknowledgement("mark_dispatch_started")
+            lost = self.enterContext(lose_catalog_writer_acknowledgement(
+                self.catalog, "dispatch_started", error_type=TransactionCommitOutcomeUnknownError,
+            ))
             with (
                 patch.object(
                     self.vault,
@@ -513,7 +476,7 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
                 ) as requests,
             ):
                 result = self.discover()
-            self.assertEqual(lost, [True])
+            self.assertEqual(lost, [result.operation_id])
             self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
             self.assertEqual(self.read_catalog(result.operation_id).state, "rejected")
             self.assertEqual(len(requests), 0)
@@ -522,12 +485,14 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
 
     def test_lost_observation_acknowledgement_preserves_known_durable_fact(self):
         with self.authorized():
-            lost = self.lose_acknowledgement("observe")
+            lost = self.enterContext(lose_catalog_writer_acknowledgement(
+                self.catalog, "observed", error_type=TransactionCommitOutcomeUnknownError,
+            ))
             with fault_server(
                 self.http, lambda body, _: reply(body, {"tools": [tool()]})
             ) as requests:
                 result = self.discover()
-            self.assertEqual(lost, [True])
+            self.assertEqual(lost, [result.operation_id])
             self.assertEqual((result.status, result.dispatch_status), ("unavailable", "started"))
             self.assertEqual(self.read_catalog(result.operation_id).state, "observed")
             self.assertEqual(len(requests), 1)

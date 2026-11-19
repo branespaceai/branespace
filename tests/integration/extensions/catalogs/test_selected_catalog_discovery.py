@@ -19,7 +19,12 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
 )
 from tests.integration.extensions.catalogs import test_selected_catalog_grants as grants
 from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
-from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.extensions.mcp_gateway import (
+    fault_server,
+    lose_catalog_writer_acknowledgement,
+    reply,
+    tool,
+)
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 TOKEN = "synthetic-selected-catalog-bearer"
@@ -160,34 +165,6 @@ class SelectedCatalogDiscoveryContract:
                 static_mcp_recipient_acceptance_id(**self.query)
             )
 
-    def lose_writer_acknowledgement(self, participant, method):
-        provider, lost = self.discovery._provider, []
-
-        class LostAcknowledgement:
-            def phase_session(self, **values):
-                return provider.phase_session(**values)
-
-            @contextmanager
-            def session(self, *, readonly=False):
-                entered = []
-                with provider.session(readonly=readonly) as storage:
-                    owner = getattr(storage, participant)
-                    original = getattr(owner, method)
-
-                    def dispatched(*args, **kwargs):
-                        result = original(*args, **kwargs)
-                        entered.append(True)
-                        return result
-
-                    with patch.object(owner, method, dispatched):
-                        yield storage
-                if entered and not lost:
-                    lost.append(True)
-                    raise RuntimeError("synthetic writer acknowledgement loss")
-
-        self.discovery._provider = LostAcknowledgement()
-        return lost
-
     def test_reflection_commits_rejection_and_invalidation_and_duplicate_does_not_retry(self):
         self.prepare(static=True)
         with fault_server(
@@ -243,10 +220,10 @@ class SelectedCatalogDiscoveryContract:
 
     def test_lost_marker_ack_never_reads_a_secret_or_sends_request_bytes(self):
         self.prepare(static=True)
-        lost = self.lose_writer_acknowledgement("catalog_operations", "mark_dispatch_started")
+        lost = self.enterContext(lose_catalog_writer_acknowledgement(self.discovery, "dispatch_started"))
         with fault_server(self.http, lambda body, _: reply(body, {"tools": []})) as seen:
             result = self.discovery.discover_command(**self.body)
-        self.assertEqual(lost, [True])
+        self.assertEqual(lost, [result.operation_id])
         self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
         self.assertEqual(seen, [])
         self.assertEqual(self.vault.read_refs, [])
@@ -254,10 +231,10 @@ class SelectedCatalogDiscoveryContract:
 
     def test_lost_observation_ack_keeps_only_durable_metadata_and_no_recovered_content(self):
         self.prepare()
-        lost = self.lose_writer_acknowledgement("catalog_operations", "observe")
+        lost = self.enterContext(lose_catalog_writer_acknowledgement(self.discovery, "observed"))
         with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen:
             result = self.discovery.discover_command(**self.body)
-        self.assertEqual(lost, [True])
+        self.assertEqual(lost, [result.operation_id])
         self.assertEqual(len(seen), 1)
         self.assertEqual((result.status, result.dispatch_status), ("unavailable", "started"))
         self.assertIsNone(result.response)
@@ -273,16 +250,29 @@ class SelectedCatalogDiscoveryContract:
 
     def test_lost_command_receipt_ack_removes_live_content_and_duplicate_never_replays(self):
         self.prepare()
-        lost = self.lose_writer_acknowledgement("idempotency", "complete")
+        with self.reopen().session(readonly=True) as storage:
+            registry = type(storage.idempotency)
+        original, lost = registry.get, []
+
+        def lose_completed_read(store, **values):
+            receipt = original(store, **values)
+            if (receipt is not None and receipt.idempotency_key == self.body["idempotency_key"]
+                    and receipt.state.value == "completed" and store._transactions._scope is None):
+                lost.append(receipt.invocation_id)
+                raise RuntimeError("synthetic independent receipt acknowledgement loss")
+            return receipt
+
         with (
             fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
+            patch.object(registry, "get", lose_completed_read),
             self.assertRaises(RemoteCatalogDiscoveryOutcomeUnknown),
         ):
             self.discovery.discover_command(**self.body)
-        self.assertEqual(lost, [True])
         self.assertEqual(len(seen), 1)
         with patch("socket.getaddrinfo", side_effect=AssertionError("receipt replayed")):
             duplicate = self.discovery.discover_command(**self.body)
+        self.assertEqual(lost, [duplicate.operation_id])
+        self.assertEqual(duplicate.status, "observed")
         self.assertTrue(duplicate.duplicate)
         self.assertIsNone(duplicate.response)
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):

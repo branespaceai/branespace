@@ -58,6 +58,31 @@ def catalog_grant_command(authority, *, action, authority_requirement_id):
     return authority.inspect_requirement(authority_requirement_id=authority_requirement_id)
 
 
+@contextmanager
+def lose_catalog_writer_acknowledgement(discovery, expected_state, *, error_type=RuntimeError):
+    """Lose the acknowledgement after the exact operation's selected writer has committed."""
+    from branespace.app.services.governance.connections.catalog import discovery as catalog_service
+
+    writer, lost = catalog_service._catalog_writer, []
+
+    @contextmanager
+    def lose_after_commit(owner, observations=None):
+        identity = None
+        with writer(owner, observations) as (storage, scope):
+            yield storage, scope
+            if owner is discovery and owner._live is not None and not lost:
+                operation_id = owner._live._record.payload["operation_id"]
+                operation = storage.catalog_operations.get(operation_id)
+                if operation is not None and operation.state == expected_state:
+                    identity = operation_id
+        if identity is not None:
+            lost.append(identity)
+            raise error_type("synthetic writer acknowledgement loss")
+
+    with patch.object(catalog_service, "_catalog_writer", lose_after_commit):
+        yield lost
+
+
 def projection(authentication="none"):
     return AgentToolRemoteEndpointProjection(
         {

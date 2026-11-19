@@ -11,6 +11,7 @@ from branespace.data_layer.relevance.query import authority as query_authority
 from branespace.data_layer.relevance.query import commands
 from branespace.data_layer.relevance.query.command_facts import QueryCommandComponents
 from branespace.data_layer.transactions import fact_readers
+from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,
@@ -107,7 +108,7 @@ def assert_fixed_query_commands(case):
             cte.startswith("query_events AS (") for cte in part[0]
         ))
         for selected in (parts, bounded):
-            sql, parameters = query_authority.statement(selected, dialect=dialect, maximum_rows=64)
+            sql, parameters = statement(selected, dialect=dialect, maximum_rows=64)
             pattern = r"(?<!:):([a-z_][a-z_0-9]*)" if dialect in ("sqlite", "oracle") else r"%\(([a-z_][a-z_0-9]*)\)s"
             case.assertEqual(set(re.findall(pattern, sql)), set(parameters))
     callbacks = []

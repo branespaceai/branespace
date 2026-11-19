@@ -688,6 +688,8 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         self.assertIsNone(captured[0].vault)
 
     def test_prompt_graph_owner_closes_after_success_cancellation_failure_and_denial(self):
+        from branespace.app.services.agents.routing import layout
+
         fixture = self.fixture()
         captured, original = [], invocation._RoutingContext.__init__
 
@@ -698,7 +700,12 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         cancelled = Event()
         cancelled.set()
         with patch.object(invocation._RoutingContext, "__init__", capture):
-            self.assertEqual(fixture.invoke().state, "selected")
+            with patch.object(layout, "history_text", wraps=layout.history_text) as history:
+                selected = fixture.invoke()
+            self.assertEqual(selected.state, "selected", selected)
+            refreshes = [call.kwargs["refresh"] for call in history.call_args_list]
+            self.assertIn(False, refreshes[:-1])
+            self.assertIs(refreshes[-1], True)
             self.assertEqual(fixture.invoke(cancellation=cancelled).state, "cancelled")
             self.assertEqual(fixture.invoke(deadline_ns=monotonic_ns() - 1).state, "failed")
             fixture.configure("malformed", "act")
