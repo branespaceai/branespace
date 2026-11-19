@@ -9,6 +9,7 @@ from collections import defaultdict
 from contextlib import closing, nullcontext
 from functools import lru_cache
 from importlib import import_module
+from sys import modules
 from types import FunctionType
 
 from branespace.data_layer.transactions.observations import (
@@ -61,7 +62,7 @@ def catalog_projection_writers(implementations):
     """Pin the native event, brane and relation fragments once at adapter load."""
     result = {}
     for cls, methods in implementations[1:]:
-        namespace = vars(import_module(cls.__module__))
+        namespace = vars(modules[cls.__module__])
         dependencies = tuple((namespace, name, member) for name, member in namespace.items()
                              if type(member) is FunctionType)
         result[cls] = ((cls, methods),), dependencies
