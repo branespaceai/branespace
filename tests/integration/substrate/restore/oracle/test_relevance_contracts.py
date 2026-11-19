@@ -156,9 +156,14 @@ class OracleQueryContractTests(SelectedQueryContract, SelectedOracleFixture):
                 )
 
     def test_foreign_committed_change_back_invalidates_availability(self):
-        with self.storage.session() as writer:
+        with self.fresh_provider(self.storage).session() as writer:
             record = self.create(writer)
             with self.storage.session() as reader:
+                unchanged = reader.relevance_queries.capture_availability_revision()
+                with reader.transaction():
+                    self.assertTrue(
+                        reader.relevance_queries.availability_revision_matches(unchanged)
+                    )
                 revision = reader.relevance_queries.capture_availability_revision()
                 with writer.transaction():
                     execute(

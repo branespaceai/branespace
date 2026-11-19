@@ -1,6 +1,7 @@
 """Disposable Oracle Core through actual session, history and maintenance interfaces."""
 
 import unittest
+from dataclasses import replace
 from uuid import uuid4
 
 from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
@@ -44,6 +45,16 @@ class OracleRestoreFixture(unittest.TestCase):
         )
         self.addCleanup(provider.close)
         return provider
+
+    def fresh_provider(self, selected, *, initial_history=False):
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+
+        history = None if initial_history else selected.expected_history
+        owner = OracleConnectionOwner(
+            self.runtime, expected_revision=selected.expected_revision, expected_history=history
+        )
+        self.addCleanup(owner.close)
+        return replace(selected, destination=self.runtime, expected_history=history, connection_owner=owner)
 
     def configuration_provider(self, history=None):
         from branespace.data_layer.oracle.extensions.composition import (

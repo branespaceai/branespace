@@ -778,16 +778,6 @@ class OracleOwnedPreparationTests(OracleRestoreFixture):
 
         return select_initialized_native_provider(self, self.provider(), engine="oracle", identity=self.identity)
 
-    def fresh_provider(self, selected, *, initial_history=False):
-        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-
-        history = None if initial_history else selected.expected_history
-        owner = OracleConnectionOwner(
-            self.runtime, expected_revision=selected.expected_revision, expected_history=history
-        )
-        self.addCleanup(owner.close)
-        return replace(selected, destination=self.runtime, expected_history=history, connection_owner=owner)
-
     def test_initial_history_uses_owned_preparation_but_enrollment_invalidates_it(self):
         from branespace.data_layer.oracle.database import connection as native
 
