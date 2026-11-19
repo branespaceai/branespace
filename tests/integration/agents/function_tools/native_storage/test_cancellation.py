@@ -4,7 +4,7 @@ import os
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event, get_ident
 from unittest.mock import patch
@@ -16,6 +16,9 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
+)
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+    FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
@@ -69,6 +72,8 @@ class SelectedCancellationContract(SelectedWorkerFixture):
     prepare_context = SelectedComputerWorkerContract.prepare_context
 
     def setup_cancellation(self, setup):
+        if self._testMethodName == "test_stored_request_preserves_unknown_provider_quarantine":
+            return SelectedComputerWorkerContract.setup_computer(self, setup)
         write = test_preparation._write_computer_plugin
 
         def cancellable_provider(root, **values):
@@ -100,18 +105,15 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.addCleanup(self.gates.begin_shutdown)
 
     def request_turn_cancellation(self, turn):
-        service = AgentSessionService(
+        with closing(AgentSessionService(
             app_home=self.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
             storage_provider=self.reopen(),
-        )
-        return service.cancel_turn(
-            session_id=turn.conversation_id,
-            turn_id=turn.turn_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
+        )) as service:
+            return service.cancel_turn(
+                session_id=turn.conversation_id, turn_id=turn.turn_id, command_origin="local.cli",
+                authority_scope=f"app_home:{self.home}", idempotency_key=str(uuid4()),
+            )
 
     def cancel_once(self, control, turn):
         self.request_turn_cancellation(turn)
@@ -379,6 +381,30 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.assertEqual(terminal.state, "outcome_unknown")
         self.assertEqual(len(self.signals), 1)
         SelectedComputerWorkerContract.assert_unsettled(self, terminal)
+
+    def test_stored_request_preserves_unknown_provider_quarantine(self):
+        custody = self.consume()
+        before = []
+        freeze = FunctionToolWorkerHostSession.freeze_callbacks
+
+        def after_dispatch(host):
+            if not before and self.source.computer_calls.exists():
+                with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+                    intent, = reader.events.list_events_by_type(event_types=(INTENT,))
+                    before.append(reader.sequential_delegations.get(intent.payload["delegation_id"]))
+                self.assertEqual(before[0].state.value, "quarantined")
+                self.assertFalse(self.request_turn_cancellation(custody._turn).duplicate)
+            return freeze(host)
+
+        with patch.object(FunctionToolWorkerHostSession, "freeze_callbacks", after_dispatch):
+            result = execute_function_tool_cli_launch(custody, computer_process_gates=self.gates)
+        self.assertEqual(len(before), 1)
+        self.assertEqual(self.source.computer_calls.read_text(), "computer.execute called\n")
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertIsNone(result.response)
+        SelectedComputerWorkerContract.assert_unsettled(self, result)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.sequential_delegations.get(before[0].delegation_id), before[0])
 
     def test_pending_operation_approval_is_invalidated_without_dispatch(self):
         self.operation_approval = True

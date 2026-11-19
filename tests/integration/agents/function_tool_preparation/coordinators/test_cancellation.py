@@ -8,6 +8,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution import cli_presenter, coordinator
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+    FunctionToolRunCurrentness,
+    FunctionToolSessionUnavailable,
+)
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
@@ -155,9 +159,14 @@ class FunctionToolCancellationTests(unittest.TestCase):
             self.cancel()
             return reply(body, {"isError": True, "content": []})
 
-        terminal, seen = self.f.execute(
-            behavior=cancel_then_reply, runner=execute_function_tool_cli_turn
-        )
+        with patch.object(
+            FunctionToolWorkerHostSession, "revoke_callbacks_for_cancellation", autospec=True,
+            side_effect=FunctionToolWorkerHostSession.revoke_callbacks_for_cancellation,
+        ) as revoke:
+            terminal, seen = self.f.execute(
+                behavior=cancel_then_reply, runner=execute_function_tool_cli_turn
+            )
+        revoke.assert_called_once()
         self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
@@ -175,6 +184,33 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(self.f.initialized.custody._prepared)
         self.assertEqual(self.f.hosts[0]._execution_state().execution_phase, "finished")
 
+    def test_unavailable_cancellation_read_preserves_unknown_dispatched_effect(self):
+        read = FunctionToolRunCurrentness._turn_cancellation_requested
+        missed = []
+
+        def unavailable(live, *, storage_phase=None, row_read=None):
+            if storage_phase is None:
+                missed.append(True)
+                raise FunctionToolSessionUnavailable("disposable cancellation read unavailable")
+            return read(live, storage_phase=storage_phase, row_read=row_read)
+
+        with patch.object(FunctionToolRunCurrentness, "_turn_cancellation_requested", unavailable):
+            terminal, seen = self.f.execute(
+                behavior=lambda body, _: reply(body, {"isError": True, "content": []}),
+                runner=execute_function_tool_cli_turn,
+            )
+        self.assertEqual(missed, [True])
+        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home), home=self.home, job_id=self.turn.job_id,
+        )
+        self.assertEqual(inspection["record"]["run_state"], "running")
+        self.assertEqual(inspection["record"]["delegation_state"], "active")
+        self.assertIsNotNone(inspection["record"]["quarantined_resource"])
+
     def test_revocation_readback_loss_does_not_claim_cancelled_or_retry(self):
         compose = coordinator._compose_sequential_agent_run_cancellation
         invoke = FunctionToolWorkerHostSession.invoke_bound_tool
@@ -188,26 +224,22 @@ class FunctionToolCancellationTests(unittest.TestCase):
 
             def compose_with_lost_readback(**values):
                 cancellation = compose(**values)
-                store = cancellation._delegations
-                compare, get = store.compare_and_set, store.get
-                committed = False
+                stores = cancellation._stores
 
-                def compare_once(**values):
-                    nonlocal committed
-                    result = compare(**values)
-                    committed = True
-                    return result
+                def stores_for_phase(phase):
+                    runtime, delegations = stores(phase)
+                    if phase.operation == "cancellation.readback":
+                        get = delegations.get
 
-                def missing_once(delegation_id):
-                    nonlocal committed
-                    if committed:
-                        committed = False
-                        lost.append(delegation_id)
-                        return None
-                    return get(delegation_id)
+                        def missing(delegation_id):
+                            self.assertEqual(get(delegation_id).state.value, "revoked")
+                            lost.append(delegation_id)
+                            return None
 
-                patches.enter_context(patch.object(store, "compare_and_set", compare_once))
-                patches.enter_context(patch.object(store, "get", missing_once))
+                        patches.enter_context(patch.object(delegations, "get", missing))
+                    return runtime, delegations
+
+                patches.enter_context(patch.object(cancellation, "_stores", stores_for_phase))
                 return cancellation
 
             patches.enter_context(

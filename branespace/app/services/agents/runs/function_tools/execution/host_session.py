@@ -760,6 +760,18 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         with self._lock:
             return self._outcome_unknown
 
+    def terminal_cancellation_requested(self, terminal):
+        if terminal is None:
+            return False
+        if terminal.reason_code == "cancellation_requested":
+            return True
+        if terminal.state == "outcome_unknown" and self.prior_effect_or_commit_uncertainty_recorded():
+            # A frozen uncertain callback stops terminalization before its writer
+            # reads the turn. Only the revocation writer can act on a stored request.
+            with suppress(Exception):
+                return self._currentness._turn_cancellation_requested()
+        return False
+
     def _clear_content(self):
         if self._unified is not None:
             self._unified.close()

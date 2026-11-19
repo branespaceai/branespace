@@ -497,7 +497,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         )
 
     def test_completed_run_publishes_its_object_backed_answer_and_turn_graph(self):
-        completed, _ = self.execute(runner=execute_function_tool_cli_turn)
+        with patch.object(FunctionToolWorkerHostSession, "terminal_cancellation_requested") as check:
+            completed, _ = self.execute(runner=execute_function_tool_cli_turn)
+        check.assert_not_called()
         self.assertIs(completed.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(completed.revision, 4)
         self.assertIsNotNone(completed.output_message_id)
@@ -596,7 +598,16 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
 
     def test_terminal_readback_loss_releases_no_answer_or_reexecution(self):
         turn = self.initialized.custody._turn
+        complete = AgentSessionService.complete_sequential_turn
+        committed = []
+
+        def lost_reply(service, **values):
+            terminal = complete(service, **values)
+            committed.append(terminal.latest_event_id)
+            raise AgentSessionOutcomeUnknown("disposable publication acknowledgement loss")
+
         with (
+            patch.object(AgentSessionService, "complete_sequential_turn", lost_reply),
             patch.object(turn_execution, "inspect_function_tool_run", return_value=None),
             self.assertRaises(AgentSessionOutcomeUnknown),
         ):
@@ -606,6 +617,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             home=self.f.prepared.profile.home,
             job_id=turn.job_id,
         )
+        self.assertEqual(committed, [inspection["record"]["turn_terminal_event_id"]])
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "completed")
         self.assertEqual(inspection["record"]["known_attempt_count"], 1)

@@ -861,13 +861,13 @@ def _execute(
                 cancellation = _compose_sequential_agent_run_cancellation(
                     storage=live._selected.storage, currentness=live, terminalizer=terminalizer
                 )
-            elif terminal is not None and terminal.reason_code == "cancellation_requested":
+            elif host.terminal_cancellation_requested(terminal):
                 cancellation = _begin_requested_cancellation(host, claim, live, terminalizer)
     if cancellation is not None:
         result = _finish_requested_cancellation(host, claim, cancellation)
         if result is not None:
             return result
-        if terminal is not None and terminal.reason_code == "cancellation_requested":
+        if host.terminal_cancellation_requested(terminal):
             cancellation = _begin_requested_cancellation(
                 host, claim, live, terminalizer, after_worker_return=True,
             )

@@ -5,8 +5,14 @@ import os
 import subprocess
 import sys
 import unittest
+from contextlib import closing
 from unittest.mock import patch
+from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -40,6 +46,7 @@ from tests.integration.substrate.restore.sqlserver.fixture import SQLServerResto
 from tests.support.agents.performance.budgets import statement_executions
 from tests.support.agents.performance.timer import StageTimer
 from tests.support.extensions.mcp_gateway import reply
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class OAuthLaunchContract(OAuthWorkerFixture):
@@ -190,6 +197,35 @@ with sqlite_storage_provider(Path(home)).session() as writer:
                 self.assertNotIn("private remote uncertainty", repr(session.events.list_events()))
             self.check_use()
             self.assert_unreplayed(result, seen)
+
+    def test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch(self):
+        def cancel_then_error(body, _headers):
+            with closing(AgentSessionService(
+                app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+                storage_provider=self.reopen(),
+            )) as service:
+                cancellation = service.cancel_turn(
+                    session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
+                    command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                    idempotency_key=str(uuid4()),
+                )
+            self.assertFalse(cancellation.duplicate)
+            return reply(body, {"isError": True, "content": []})
+
+        with self.ready_profile():
+            result, seen = self.launch_oauth(response=cancel_then_error)
+            self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
+            self.assertIsNone(result.output_message_id)
+            run, moves, (record,) = self.read_run(result)
+            self.assertIs(run.state, RunState.RUNNING)
+            self.assertEqual([m.state for m in moves], [MoveState.COMPLETED, MoveState.RUNNING])
+            self.assertIsNone(record.settlement)
+            inspection = inspect_function_tool_run(
+                storage_provider=self.reopen(), home=self.home, job_id=result.job_id,
+            )
+            self.assertEqual(inspection["record"]["delegation_state"], "revoked")
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(len(self.model_fixture.requests()), 1)
 
     def test_reflection_never_reaches_worker_model_or_conversation(self):
         with self.ready_profile():
@@ -409,7 +445,7 @@ class PostgreSQLOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
 
 
 class NativeBearerLaunchContract(OAuthWorkerFixture):
-    """The two actual-Run cases affected by composed credential acquisition."""
+    """Actual worker credential acquisition, disclosure and cancellation on native storage."""
 
     assert_provider_idle = OAuthLaunchContract.assert_provider_idle
     revoke_during_vault_read = OAuthLaunchContract.revoke_during_vault_read
@@ -418,6 +454,9 @@ class NativeBearerLaunchContract(OAuthWorkerFixture):
     )
     test_public_oauth_turn_completes_worker_and_selected_durable_run = (
         OAuthLaunchContract.test_public_oauth_turn_completes_worker_and_selected_durable_run
+    )
+    test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch = (
+        OAuthLaunchContract.test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch
     )
 
     def setUp(self):
