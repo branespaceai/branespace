@@ -242,7 +242,7 @@ def physical_runtime_profile(connection, destination, revision, history):
     if len(profiles) != 1 or (profiles[0]["record_key"], profiles[0]["record_position"]) != ("1", 0):
         raise CoreStorageUnavailable("Oracle physical profile is missing or ambiguous.")
     profile = profiles[0]
-    if destination.proxy_user is not None and (profile["physical_principal"], profile["physical_proxy"]) != (
+    if destination.proxy_user and (profile["physical_principal"], profile["physical_proxy"]) != (
             destination.user, destination.proxy_user):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 

@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
-from oracledb import DB_TYPE_CLOB, Connection
+from oracledb import Connection
 
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
@@ -51,16 +51,11 @@ class OracleCommandIdempotencyRegistry:
         self._transactions = transactions
 
     def _write(self, statement, parameters):
-        clob_binds = {name: DB_TYPE_CLOB for name, value in parameters.items()
-                      if name.removeprefix("old_") in _RECEIPT_CLOBS and value is not None
-                      and len(value.encode("utf-8")) > 4000}
+        # INSERT ... SELECT and DBMS_LOB.COMPARE consume SQL expressions.
+        # The native expression binder preserves long Unicode values as LOBs.
+        clob_binds = tuple(name for name in parameters if name.removeprefix("old_") in _RECEIPT_CLOBS)
         with repository_write(self, self._transactions._scope):
-            if clob_binds:
-                with self._connection.cursor() as cursor:
-                    cursor.setinputsizes(**clob_binds)
-                    cursor.execute(statement, parameters)
-                    return cursor.rowcount
-            return execute(self._connection, statement, parameters)
+            return execute(self._connection, statement, parameters, clob_parameters=clob_binds)
 
     def get(
         self, *, scope: CommandIdempotencyScope, idempotency_key: str

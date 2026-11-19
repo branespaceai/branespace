@@ -545,7 +545,17 @@ class SQLitePersonalRestoreLease:
         )
         try:
             with session.transactions.transaction() as scope:
-                session.require_participants(scope)
+                if transition.recovery is not None and transition.recovery.requires_preparation:
+                    # The archive already has the target catalog. Its canonical
+                    # provider still names the source until this receipt commits.
+                    _selection(
+                        self._connection,
+                        self._source_revision,
+                        self._history,
+                        admission_migration_digest=self._source_migration_digest,
+                    )
+                else:
+                    session.require_participants(scope)
                 admission = SQLiteHistoryStore(self._connection, session.transactions).publish(
                     transition, scope=scope
                 )
