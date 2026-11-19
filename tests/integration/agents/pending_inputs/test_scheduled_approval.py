@@ -35,20 +35,12 @@ from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contr
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointUnavailable,
 )
-from tests.integration.agents.function_tool_preparation.profiles.test_preparation import (
-    FunctionToolProfilePreparationTests,
-)
 from tests.integration.agents.function_tool_preparation.submissions import test_submission as worker
 from tests.integration.agents.function_tool_preparation.submissions.test_web_controls import (
     _HttpControls,
 )
-from tests.integration.agents.function_tools.profiles import test_tool_options as options
 from tests.integration.agents.function_tools.profiles.test_http_presets import services
 from tests.integration.agents.pending_inputs.test_scheduled_tasks import Calendar
-from tests.integration.models.context.agent_fixture import (
-    with_context_install,
-    with_context_profile,
-)
 from tests.integration.onboarding import test_first_run_runtime_expansion as foundation
 from tests.integration.substrate.runtime import test_core_storage_bootstrap as startup
 from tests.support.http.fakes import FakeAuthorityVerifier
@@ -67,17 +59,8 @@ class ScheduledApprovalTests(unittest.TestCase):
     def exercise(self, *, routed, http_pause=False):
         f = worker.FunctionToolHostedWebEndpointTests()
         self.addCleanup(f.doCleanups)
-        # Scheduled turns use normal conversation context. Select a real
-        # compactor before the fixture computes Profile grants and consent.
-        with (
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(
-                FunctionToolProfilePreparationTests,
-                "harness",
-                with_context_profile(FunctionToolProfilePreparationTests.harness),
-            ),
-        ):
-            f.setUp()
+        # The hosted endpoint fixture installs the compactor before reviewing grants.
+        f.setUp()
         tools = f.endpoint
         profile = SimpleNamespace(
             profile_id="preset_" + "e" * 32,
@@ -703,6 +686,8 @@ class _NormalScheduledWorkflow:
         choices = self.request(client, "GET", "/api/v1/routing-profiles/choices")
         self.assertEqual(len(choices["routers"]), 1)
         self.assertIsNotNone(choices["routers"][0]["classifier"])
+        compactor = next(provider for provider in choices["compaction_providers"]
+                         if provider["provider_id"] == foundation.COMPACTION_PROVIDER_ID)
         profile = self.request(
             client,
             "POST",
@@ -711,6 +696,8 @@ class _NormalScheduledWorkflow:
             json={
                 "display_name": "Scheduled routing proof",
                 "router_provider_id": choices["routers"][0]["router_provider_id"],
+                "compaction_provider_id": compactor["provider_id"],
+                "compaction_provider_plugin_id": compactor["provider_plugin_id"],
                 "candidates": [
                     {
                         "alias": "answer",

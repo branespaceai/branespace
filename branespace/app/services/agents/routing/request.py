@@ -1,12 +1,27 @@
 """One canonical request shape for routing reservation and queued-parent proof."""
 
 import hashlib
+from uuid import UUID
 
+from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
 def routing_digest(value):
     return "sha256:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def routed_parent_id(route, original_key, prefix):
+    """Resolve a locator from the same request that reserved this route."""
+    if type(original_key) is not str or routing_digest(original_key) != route.request_key_digest:
+        raise RoutingAttemptConflict("routing_request_key_changed")
+    if not original_key.startswith(prefix):
+        return None
+    identity = original_key.removeprefix(prefix)
+    try:
+        return identity if str(UUID(identity)) == identity else None
+    except ValueError:
+        return None
 
 
 def routing_request(

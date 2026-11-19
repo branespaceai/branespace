@@ -205,6 +205,9 @@ class ScheduledPresentation:
     def control_identity(self):
         return self.owner.control_identity()
 
+    def subscribe_observation(self, callback):
+        return self.owner.subscribe_observation(callback)
+
     def wait_for_initial(self, **kwargs):
         return self._call(self.owner.wait_for_initial, **kwargs)
 

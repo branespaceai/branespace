@@ -4,6 +4,8 @@ The canonical source and physical projection are both candidates. Settled
 history is inspected by explicit owner queries, not by every new submission.
 """
 
+from functools import lru_cache
+
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 
 _FAMILIES = (
@@ -34,6 +36,85 @@ _FAMILIES = (
 )
 
 
+def _parameter(dialect, name):
+    return ":" + name if dialect in {"sqlite", "oracle"} else "%(" + name + ")s"
+
+
+@lru_cache(maxsize=30)
+def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *, check_historical_routes):
+    """Compile only fixed dialect/family shapes. All conversation and claim data bind at use."""
+    conversation, boundary, claim = (_parameter(dialect, name) for name in ("conversation", "boundary", "claim"))
+    projection_scope = (
+        f"(CASE WHEN p.state NOT IN ({terminal}) THEN p.{session_key} END)"
+        if dialect == "oracle"
+        else f"p.{session_key}"
+    )
+    projection_candidate = (
+        " AND p.intake_candidate=1" if dialect in {"mysql", "sqlserver"} else ""
+    )
+    projection_state = (
+        "1=1" if dialect in {"mysql", "sqlserver"} else f"p.state NOT IN ({terminal})"
+    )
+    projection_index = (
+        f" INDEXED BY intake_{kind}_projection"
+        if dialect == "sqlite"
+        else f" WITH (INDEX(intake_{kind}_projection))"
+        if dialect == "sqlserver"
+        else f" FORCE INDEX (intake_{kind}_projection)"
+        if dialect == "mysql"
+        else ""
+    )
+    session_index = " FORCE INDEX (intake_current_session)" if dialect == "mysql" else ""
+    origin_index = " FORCE INDEX (intake_current_origin)" if dialect == "mysql" else ""
+    branches = (
+        f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads{session_index}
+        WHERE kind='{kind}' AND candidate=1 AND session_id={conversation}
+            AND first_sequence>={boundary}""",
+        f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads{origin_index}
+        WHERE kind='{kind}' AND candidate=1 AND origin_session_id={conversation}
+            AND first_sequence>={boundary}""",
+        f"""SELECT p.{key},h.latest_event_id,h.event_sequence FROM {table} p{projection_index}
+        LEFT JOIN conversation_intake_heads h ON h.kind='{kind}' AND h.record_id=p.{key}
+        WHERE {projection_scope}={conversation} AND {projection_state}{projection_candidate}
+            AND (h.first_sequence>={boundary} OR h.record_key IS NULL)""",
+        f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads
+        WHERE kind='{kind}' AND record_id={claim}""",
+        f"""SELECT p.{key},h.latest_event_id,h.event_sequence FROM {table} p
+        LEFT JOIN conversation_intake_heads h ON h.kind='{kind}' AND h.record_id=p.{key}
+        WHERE p.{key}={claim}""",
+    )
+
+    if check_historical_routes:
+        # Personal recovery retires old reservations from competition. An old
+        # unresolved canonical head with no matching projection is corruption.
+        # Seek by this conversation and candidate status; completed routes and
+        # other conversations never participate in this check.
+        for column, index in (("session_id", session_index), ("origin_session_id", origin_index)):
+            branches += (f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
+                FROM conversation_intake_heads h{index}
+                WHERE h.kind='routing' AND h.candidate=1 AND h.{column}={conversation}
+                    AND h.first_sequence<{boundary}
+                    AND NOT EXISTS (SELECT 1 FROM {table} p WHERE p.{key}=h.record_id)""",)
+
+    def limited(sql, maximum=bound + 1):
+        if dialect == "sqlserver":
+            return sql.replace("SELECT ", f"SELECT TOP ({maximum}) ", 1)
+        if dialect == "oracle":
+            return sql + f" FETCH FIRST {maximum} ROWS ONLY"
+        return sql + f" LIMIT {maximum}"
+
+    # Bound every branch before UNION/sort, including corrupt excess owners.
+    union = " UNION ".join(
+        f"SELECT * FROM ({limited(branch)}) branch_{i}" for i, branch in enumerate(branches)
+    )
+    return (
+        "WITH candidates AS ("
+        + union
+        + ") "
+        + limited("SELECT * FROM candidates ORDER BY event_sequence,record_id")
+    )
+
+
 def read_current_intake(read, conversation_id, *, dialect, claims=None):
     """Return raw canonical rows and projections; existing owners validate them."""
     if dialect not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}:
@@ -41,9 +122,6 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None):
     claims = {} if claims is None else claims
     if set(claims) - {"routing", "pending", "occurrence"}:
         raise ValueError("Unknown intake claim kind.")
-
-    def parameter(name):
-        return ":" + name if dialect in {"sqlite", "oracle"} else "%(" + name + ")s"
 
     current = read(
         "SELECT COALESCE(MAX(sequence),0) AS boundary FROM events "
@@ -57,64 +135,8 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None):
             "boundary": current,
             "claim": claims.get(kind),
         }
-        conversation, boundary, claim = (parameter(name) for name in parameters)
-        projection_scope = (
-            f"(CASE WHEN p.state NOT IN ({terminal}) THEN p.{session_key} END)"
-            if dialect == "oracle"
-            else f"p.{session_key}"
-        )
-        projection_candidate = (
-            " AND p.intake_candidate=1" if dialect in {"mysql", "sqlserver"} else ""
-        )
-        projection_state = (
-            "1=1" if dialect in {"mysql", "sqlserver"} else f"p.state NOT IN ({terminal})"
-        )
-        projection_index = (
-            f" INDEXED BY intake_{kind}_projection"
-            if dialect == "sqlite"
-            else f" WITH (INDEX(intake_{kind}_projection))"
-            if dialect == "sqlserver"
-            else f" FORCE INDEX (intake_{kind}_projection)"
-            if dialect == "mysql"
-            else ""
-        )
-        session_index = " FORCE INDEX (intake_current_session)" if dialect == "mysql" else ""
-        origin_index = " FORCE INDEX (intake_current_origin)" if dialect == "mysql" else ""
-        branches = (
-            f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads{session_index}
-            WHERE kind='{kind}' AND candidate=1 AND session_id={conversation}
-                AND first_sequence>={boundary}""",
-            f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads{origin_index}
-            WHERE kind='{kind}' AND candidate=1 AND origin_session_id={conversation}
-                AND first_sequence>={boundary}""",
-            f"""SELECT p.{key},h.latest_event_id,h.event_sequence FROM {table} p{projection_index}
-            LEFT JOIN conversation_intake_heads h ON h.kind='{kind}' AND h.record_id=p.{key}
-            WHERE {projection_scope}={conversation} AND {projection_state}{projection_candidate}
-                AND (h.first_sequence>={boundary} OR h.record_key IS NULL)""",
-            f"""SELECT record_id,latest_event_id,event_sequence FROM conversation_intake_heads
-            WHERE kind='{kind}' AND record_id={claim}""",
-            f"""SELECT p.{key},h.latest_event_id,h.event_sequence FROM {table} p
-            LEFT JOIN conversation_intake_heads h ON h.kind='{kind}' AND h.record_id=p.{key}
-            WHERE p.{key}={claim}""",
-        )
-
-        def limited(sql, maximum=bound + 1):
-            if dialect == "sqlserver":
-                return sql.replace("SELECT ", f"SELECT TOP ({maximum}) ", 1)
-            if dialect == "oracle":
-                return sql + f" FETCH FIRST {maximum} ROWS ONLY"
-            return sql + f" LIMIT {maximum}"
-
-        # Bound every branch before UNION/sort, including corrupt excess owners.
-        union = " UNION ".join(
-            f"SELECT * FROM ({limited(branch)}) branch_{i}" for i, branch in enumerate(branches)
-        )
-        query = (
-            "WITH candidates AS ("
-            + union
-            + ") "
-            + limited("SELECT * FROM candidates ORDER BY event_sequence,record_id")
-        )
+        query = _candidate_query(dialect, kind, table, key, session_key, terminal, bound,
+                                 check_historical_routes=bool(current) and kind == "routing")
         candidates = read(query, parameters)
         if len(candidates) > bound:
             raise PendingInputConflict("Current intake candidates exceed their bound.")
@@ -131,7 +153,7 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None):
             if not values:
                 return []
             bindings = {f"value_{i}": value for i, value in enumerate(values)}
-            slots = ",".join(parameter(name) for name in bindings)
+            slots = ",".join(_parameter(dialect, name) for name in bindings)
             return [
                 dict(row)
                 for row in read(

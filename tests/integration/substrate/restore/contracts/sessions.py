@@ -14,6 +14,53 @@ from branespace.kernel.domain.substrate.storage import (
 class HistorySessionContract:
     """The same session, cursor and reporting behavior on independently native stores."""
 
+    def test_direct_intake_refuses_missing_projection_of_retired_routing_parent(self):
+        from importlib import import_module
+
+        from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
+        from branespace.kernel.domain.agents.routing.attempts import (
+            RoutingAttempt,
+            RoutingAttemptConflict,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnValidationError,
+        )
+
+        history = self.enroll()
+        provider = self.provider(history)
+        conversation, _ = create_conversation(
+            clock=lambda: datetime(2026, 10, 5, tzinfo=UTC), authority_scope="intake-recovery",
+            idempotency_key=str(uuid4()), actor_id="local.node.operator", origin="local.http",
+            provider=provider,
+        )
+        route = RoutingAttempt(
+            attempt_id=str(uuid4()), session_id=conversation.conversation_id,
+            router_profile_id="preset_" + "a" * 32, router_profile_revision="rev_" + "b" * 32,
+            request_key_digest="sha256:" + uuid4().hex * 2, request_digest="sha256:" + "c" * 64,
+            submitted_content_object_id="d" * 64,
+        )
+        with provider.session() as session, session.transaction() as scope:
+            session.routing_attempts.reserve(route, scope=scope)
+        restored = self.provider(self.publish_next(history))
+        with restored.session() as session, session.transaction() as scope:
+            session.intake.require_direct_submission_available(route.session_id, "new", scope=scope)
+            # Remove exactly this fixture's projection, leaving its canonical reservation intact.
+            dialect = type(session).__module__.split(".")[2]
+            parameter = ":identity" if dialect in {"sqlite", "oracle"} else "%(identity)s"
+            sql = f"DELETE FROM conversation_routing_attempts WHERE attempt_id={parameter}"
+            params = {"identity": route.attempt_id}
+            if dialect in {"sqlite", "postgresql"}:
+                session._connection.execute(sql, params)
+            else:
+                statements = import_module(f"branespace.data_layer.{dialect}.database.statements")
+                statements.execute(session._connection, sql, params)
+        with (
+            restored.session() as session,
+            session.transaction() as scope,
+            self.assertRaises((RoutingAttemptConflict, AgentSessionTurnValidationError)),
+        ):
+            session.intake.require_direct_submission_available(route.session_id, "new", scope=scope)
+
     def test_composed_read_owners_withhold_unconfirmed_cleanup_and_preserve_body_errors(self):
         from contextlib import contextmanager
         from types import SimpleNamespace

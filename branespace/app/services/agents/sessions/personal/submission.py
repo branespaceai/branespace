@@ -89,6 +89,7 @@ def submit_turn(
     attachment_egress_confirmed=False,
     pending_input_admission=None,
     routing_attempt_id=None,
+    routing_parent_key=None,
 ):
     origin = _command_origin(command_origin)
     if actor_id != AGENT_SESSION_ACTOR_ID:
@@ -134,6 +135,7 @@ def submit_turn(
             session_id=session_id,
             key=idempotency_key,
             route=route,
+            parent_key=routing_parent_key,
             selection=selection,
             content_id=content_id.value,
             family="ordinary",
@@ -237,7 +239,7 @@ def submit_turn(
                 scheduled, route=route, scope=transaction_scope
             )
         elif route is not None:
-            queue_store, queue_record = require_routing_admission(context, route)
+            queue_store, queue_record = require_routing_admission(context, route, parent_key=routing_parent_key)
         # All profiles participate in the busy fence, independently of whether
         # this personal composition could ever execute the conflicting profile.
         if session.turns.active_for_conversation(session_id) is not None:

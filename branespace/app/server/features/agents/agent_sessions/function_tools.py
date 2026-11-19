@@ -64,6 +64,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contr
 from .composition import _submission_projection
 
 _MAX_HOSTED_TURNS = 16
+_LIVE_TURN = FunctionToolWebTurn
 
 
 class AppFunctionToolWebEndpoint:
@@ -158,6 +159,7 @@ class AppFunctionToolWebEndpoint:
         read_requests=(),
         response_construction=None,
         _routing_attempt_id=None,
+        _routing_parent_key=None,
         **surface,
     ):
         with _errors(), self._lifecycle_admission.agent_activity():
@@ -200,6 +202,9 @@ class AppFunctionToolWebEndpoint:
                                 break
                     if len(self._owners) >= _MAX_HOSTED_TURNS:
                         raise FunctionToolWebEndpointUnavailable()
+                    if _routing_parent_key is not None and FunctionToolWebTurn is _LIVE_TURN:
+                        # A locator for this live owner never contributes to durable idempotency.
+                        command["_routing_parent_key"] = _routing_parent_key
                     owner = FunctionToolWebTurn(**self._configuration, **command)
                     self._owners[key] = (digest, owner)
             return _submission_projection(owner.submit(**surface))
@@ -305,16 +310,16 @@ class AppFunctionToolWebEndpoint:
             surface = self.require_surface(**surface)
             owner = self._owner(session_id=session_id, turn_id=turn_id, job_id=job_id)
             if observation == "initial":
-                wake = owner._wake
-            elif observation in ("tool", "artifact"):
-                presenter = (self._tool_presenter if observation == "tool"
-                             else self._artifact_presenter)(
-                    job_id, tool_presenter_session_id, surface,
-                )
-                wake = owner._wake if presenter is None else presenter._wake
-            else:
+                return owner.subscribe_observation(callback)
+            if observation not in ("tool", "artifact"):
                 raise FunctionToolWebEndpointUnavailable()
-            return wake.subscribe(callback)
+            presenter = (self._tool_presenter if observation == "tool"
+                         else self._artifact_presenter)(
+                job_id, tool_presenter_session_id, surface,
+            )
+            if presenter is None:
+                return owner.subscribe_observation(callback)
+            return presenter._wake.subscribe(callback)
 
     def tool_approval(
         self, *, job_id, tool_presenter_session_id, after_revision, wait_ms, **surface

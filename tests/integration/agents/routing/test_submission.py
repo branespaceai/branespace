@@ -194,6 +194,57 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.gate.resume_after_update(hold)
         self.assertEqual(len(self.calls), 1)
 
+    def test_live_parent_lookup_skips_unrelated_schedules_and_queue_items(self):
+        from branespace.app.services.agents.scheduling.storage import PrivateSchedules
+        from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
+            SQLitePersonalPendingInputStore,
+        )
+
+        with (
+            patch.object(PrivateSchedules, "occurrences", side_effect=AssertionError("schedule inventory")),
+            patch.object(SQLitePersonalPendingInputStore, "list", side_effect=AssertionError("queue inventory")),
+        ):
+            self.owner.submit(**self.command)
+            self.assertEqual(self.wait()["state"], "submitted")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_replaced_destination_retains_digest_lookup_without_the_original_key(self):
+        from branespace.app.services.agents.scheduling.storage import PrivateSchedules
+
+        visited = []
+        original = PrivateSchedules.occurrences
+
+        def observe(store, *args, **kwargs):
+            visited.append(kwargs)
+            return original(store, *args, **kwargs)
+
+        with (
+            patch.object(self.sessions, "submit_turn", wraps=self.sessions.submit_turn) as target,
+            patch.object(PrivateSchedules, "occurrences", observe),
+        ):
+            self.owner.submit(**self.command)
+            self.assertEqual(self.wait()["state"], "submitted")
+        target.assert_called_once()
+        self.assertNotIn("_routing_parent_key", target.call_args.kwargs)
+        self.assertNotIn(self.command["idempotency_key"], target.call_args.kwargs.values())
+        self.assertIn({"active": True}, visited)
+
+    def test_forged_original_key_cannot_suppress_a_reserved_parent(self):
+        from branespace.app.services.agents.routing.request import routed_parent_id, routing_digest
+        from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
+
+        identity = self.surface["presenter_session_id"]
+        for prefix in ("scheduled-", "pending-input-"):
+            with self.subTest(prefix=prefix):
+                key = prefix + identity
+                route = SimpleNamespace(request_key_digest=routing_digest(key))
+                self.assertEqual(routed_parent_id(route, key, prefix), identity)
+                with self.assertRaises(RoutingAttemptConflict):
+                    routed_parent_id(route, "ordinary-request", prefix)
+                lookalike = prefix + "ordinary-request"
+                route.request_key_digest = routing_digest(lookalike)
+                self.assertIsNone(routed_parent_id(route, lookalike, prefix))
+
     def test_update_hold_refuses_router_before_reservation_and_resumes_normally(self):
         hold = self.gate.try_pause_for_update()
         with self.assertRaises(RoutingSubmissionUnavailable):
@@ -686,11 +737,21 @@ class QueuedRoutingAcceptanceTests(unittest.TestCase):
         return current, route
 
     def test_destination_links_queue_before_any_settlement_visit(self):
+        from branespace.app.services.agents.scheduling.storage import PrivateSchedules
+        from branespace.data_layer.sqlite.agents.pending_inputs.personal import (
+            SQLitePersonalPendingInputStore,
+        )
+
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
                 fixture, host, queue, item = self.fixture(legacy=legacy)
                 self.dispatch(host, queue)
-                fixture.settle(host)
+                with (
+                    patch.object(PrivateSchedules, "occurrences", side_effect=AssertionError("schedule inventory")),
+                    patch.object(SQLitePersonalPendingInputStore, "list",
+                                 side_effect=AssertionError("queue inventory")),
+                ):
+                    fixture.settle(host)
                 current, route = self.receipt(host, queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)

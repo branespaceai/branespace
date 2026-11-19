@@ -142,6 +142,7 @@ def submit_function_tool_web_turn(
     attachments=(),
     attachment_egress_confirmed=False,
     _routing_attempt_id=None,
+    _routing_parent_key=None,
     _pending_input_request=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     """Accept and claim using the presenter's exact host-owned live preparation."""
@@ -168,6 +169,7 @@ def submit_function_tool_web_turn(
             attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
             _routing_attempt_id=_routing_attempt_id,
+            _routing_parent_key=_routing_parent_key,
             _pending_input_request=_pending_input_request,
         )
     except FunctionToolRunRolesUnavailable:
@@ -215,6 +217,7 @@ def _submit_function_tool_turn(
     attachments=(),
     attachment_egress_confirmed=False,
     _routing_attempt_id=None,
+    _routing_parent_key=None,
     _pending_input_request=None,
 ):
     from branespace.app.services.agents.tools.preparation.profile import (
@@ -266,6 +269,7 @@ def _submit_function_tool_turn(
                         attachments=attachments,
                         attachment_egress_confirmed=attachment_egress_confirmed,
                         routing_attempt_id=_routing_attempt_id,
+                        routing_parent_key=_routing_parent_key,
                         pending_input_request=_pending_input_request,
                     )
                 )
@@ -293,6 +297,7 @@ def _submit_function_tool_turn(
                     _function_tool_web_roles=web_roles,
                     _function_tool_generation_id=generation_id,
                     _routing_attempt_id=_routing_attempt_id,
+                    _routing_parent_key=_routing_parent_key,
                 )
             )
     except FunctionToolProfileUnavailable:
@@ -324,6 +329,7 @@ def _submit_turn(
     _function_tool_web_roles=None,
     _function_tool_generation_id=None,
     _routing_attempt_id=None,
+    _routing_parent_key=None,
     _pending_input_admission=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     from branespace.app.services.agents.sessions.personal.storage import personal_operation
@@ -369,6 +375,7 @@ def _submit_turn(
                 attachment_egress_confirmed=attachment_egress_confirmed,
                 pending_input_admission=_pending_input_admission,
                 routing_attempt_id=_routing_attempt_id,
+                routing_parent_key=_routing_parent_key,
             )
     if _pending_input_admission is not None:
         raise AgentSessionConflict("Pending input profile is not supported by this owner.")
@@ -727,13 +734,29 @@ def _submit_turn(
                         "this session has an active routing submission."
                     ) from error
 
-                queue_store = queue_record = linked = None
+                queue_store = queue_record = linked = scheduled = None
                 if routing_attempt is not None:
                     from branespace.app.services.agents.routing.storage import (
                         bind_routing_queue_input,
                     )
+                    from branespace.app.services.agents.scheduling.admission import (
+                        complete_scheduled_submission,
+                        selected_schedule,
+                    )
 
-                    queue_store, queue_record = bind_routing_queue_input(context, routing_attempt)
+                    scheduled = selected_schedule(
+                        context, home=service.app_home, session_id=session_id, key=idempotency_key,
+                        route=routing_attempt, selection=selection, content_id=input_object_id.value,
+                        family="routing", parent_key=_routing_parent_key,
+                    )
+                    if scheduled is None:
+                        queue_store, queue_record = bind_routing_queue_input(
+                            context, routing_attempt, parent_key=_routing_parent_key
+                        )
+                    else:
+                        storage.intake.require_scheduled_submission_available(
+                            scheduled, route=routing_attempt, scope=transaction_scope
+                        )
 
                 require_attachments(service, context, normalized_attachments)
 
@@ -787,10 +810,12 @@ def _submit_turn(
                             )
                         linked = pending.advance(head, state="running", turn_id=record.turn_id)
                         queue_record = head
-                storage.schedules.link_submission(
-                    session_id, idempotency_key, record.turn_id, scope=transaction_scope
-                )
-                if routing_attempt is not None:
+                if routing_attempt is None:
+                    storage.schedules.link_submission(
+                        session_id, idempotency_key, record.turn_id, scope=transaction_scope
+                    )
+                else:
+                    complete_scheduled_submission(context, scheduled, record.turn_id)
                     routing.advance(
                         routing_attempt,
                         state="submitted",

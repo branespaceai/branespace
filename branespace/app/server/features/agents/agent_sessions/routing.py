@@ -69,7 +69,12 @@ from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts i
     RoutingSubmissionUnavailable,
 )
 
+from .composition import AppAgentSessionEndpoint
+from .function_tools import AppFunctionToolWebEndpoint
+
 _LOGGER = logging.getLogger(__name__)
+_SESSION_SUBMIT = AppAgentSessionEndpoint.submit_turn
+_TOOL_SUBMIT = AppFunctionToolWebEndpoint.submit
 
 
 class AppRoutingSessionEndpoint:
@@ -246,6 +251,7 @@ class AppRoutingSessionEndpoint:
                                 surface,
                                 cancellation,
                                 deadline,
+                                key,
                             ),
                             name="branespace-profile-routing",
                             daemon=True,
@@ -382,7 +388,7 @@ class AppRoutingSessionEndpoint:
         with admitted:
             self._serve(*args)
 
-    def _serve(self, record, profile, command, surface, cancellation, deadline):
+    def _serve(self, record, profile, command, surface, cancellation, deadline, parent_key=None):
         lifetime = ExitStack()
         try:
             from branespace.app.services.agents.routing.invocation import invoke_profile_route
@@ -572,7 +578,11 @@ class AppRoutingSessionEndpoint:
                     self._finish(record.attempt_id, error.state, error.reason_code)
                     return
             try:
-                self._dispatch(record, selected, command, surface)
+                dispatch = self._dispatch
+                if getattr(dispatch, "__func__", None) is _HOST_DISPATCH and dispatch.__self__ is self:
+                    dispatch(record, selected, command, surface, parent_key=parent_key)
+                else:
+                    dispatch(record, selected, command, surface)
             except FunctionToolWebEndpointOutcomeUnknown:
                 self._observe_target_receipt(record, surface, cancellation, deadline)
             except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
@@ -702,7 +712,7 @@ class AppRoutingSessionEndpoint:
             read_stage=read_stage,
         )
 
-    def _dispatch(self, record, selected, command, surface):
+    def _dispatch(self, record, selected, command, surface, *, parent_key=None):
         target = record.selected_target
         common = dict(
             session_id=record.session_id,
@@ -712,10 +722,21 @@ class AppRoutingSessionEndpoint:
             idempotency_key=record.target_idempotency_key,
             _routing_attempt_id=record.attempt_id,
         )
+        # Only the ordinary host acceptance path receives the original request
+        # key. A replacement endpoint keeps its existing target-scoped inputs.
+        if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
+            endpoint, submit, original = self._tools, self._tools.submit, _TOOL_SUBMIT
+            endpoint_type = AppFunctionToolWebEndpoint
+        else:
+            endpoint, submit, original = self._sessions, self._sessions.submit_turn, _SESSION_SUBMIT
+            endpoint_type = AppAgentSessionEndpoint
+        if (type(endpoint) is endpoint_type and getattr(submit, "__func__", None) is original
+                and submit.__self__ is endpoint):
+            common["_routing_parent_key"] = parent_key
         if target.family == "agent.run.composition_preset.model_only.v1":
             if command["read_requests"] or command["response_construction"] is not None:
                 raise ValueError("Selected controls require an Agent Profile.")
-            self._sessions.submit_turn(
+            submit(
                 **common,
                 preset_revision=target.preset_revision,
                 model_id=selected.record.document.model_id,
@@ -734,7 +755,7 @@ class AppRoutingSessionEndpoint:
                     construction
                 ).operator_provider_ids
             )
-            self._sessions.submit_turn(
+            submit(
                 **(common | {"preset_id": companion.preset_id}),
                 preset_revision=companion.revision,
                 sequential_preset_id=target.preset_id,
@@ -753,7 +774,7 @@ class AppRoutingSessionEndpoint:
                 authority_scope=surface["authority_scope"],
             )
         else:
-            self._tools.submit(
+            submit(
                 **common,
                 expected_revision=target.preset_revision,
                 attachments=command["attachments"],
@@ -828,3 +849,6 @@ class AppRoutingSessionEndpoint:
             self._closed = True
             for cancellation, _thread, _deadline in self._owners.values():
                 cancellation.set()
+
+
+_HOST_DISPATCH = AppRoutingSessionEndpoint._dispatch

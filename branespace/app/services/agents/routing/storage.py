@@ -2,11 +2,16 @@
 
 from contextlib import contextmanager
 
-from branespace.app.services.agents.routing.request import routing_digest, routing_request
+from branespace.app.services.agents.routing.request import (
+    routed_parent_id,
+    routing_digest,
+    routing_request,
+)
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionBusy
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
+from branespace.kernel.domain.agents.sessions.pending_inputs import ACTIVE_INPUT_STATES
 
 
 class PrivateRoutingAttempts:
@@ -82,7 +87,7 @@ def selected_route(context, *, attempt_id, session_id, selection, family, conten
     return record
 
 
-def require_routing_admission(context, route):
+def require_routing_admission(context, route, *, parent_key=None):
     if route is None:
         return None, None
     target = route.selected_target
@@ -98,36 +103,41 @@ def require_routing_admission(context, route):
     )
     if current != route:
         raise RoutingAttemptConflict("routing_target_admission_invalid")
-    return bind_routing_queue_input(context, route)
+    return bind_routing_queue_input(context, route, parent_key=parent_key)
 
 
-def bind_routing_queue_input(context, route):
+def bind_routing_queue_input(context, route, *, parent_key=None):
     """Return this writer's exact parent after the current routing target check.
 
     The pair is confined to the caller's accepting writer. Recording the turn,
     routing receipt and queue link there avoids a later settlement writer; it
     never supplies authority to another phase or retries a dispatched route.
     """
-    store, parent = _queued_parent(context, route)
+    store, parent = _queued_parent(context, route, parent_key=parent_key)
     context.session.intake.require_routed_submission_available(
         route, parent_input=parent, scope=context.scope
     )
     return store, parent
 
 
-def _queued_parent(context, route):
+def _queued_parent(context, route, *, parent_key=None):
     """Match complete canonical intent, never just a reserved-looking key."""
     store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
-    matches = tuple(
-        record
-        for record in store.list(route.session_id)
-        if routing_digest("pending-input-" + record.input_id) == route.request_key_digest
-    )
-    if not matches:
-        return None, None
-    if len(matches) != 1:
-        raise RoutingAttemptConflict("routing_queue_parent_invalid")
-    (record,) = matches
+    if parent_key is not None:
+        identity = routed_parent_id(route, parent_key, "pending-input-")
+        record = None if identity is None else store.get(identity)
+        if record is None or record.session_id != route.session_id or record.state not in ACTIVE_INPUT_STATES:
+            return None, None
+    else:
+        matches = tuple(
+            record for record in store.list(route.session_id)
+            if routing_digest("pending-input-" + record.input_id) == route.request_key_digest
+        )
+        if not matches:
+            return None, None
+        if len(matches) != 1:
+            raise RoutingAttemptConflict("routing_queue_parent_invalid")
+        (record,) = matches
     if record.state != "dispatching" or record.mode != "queue":
         raise RoutingAttemptConflict("routing_queue_parent_invalid")
     captured = store.command(record)

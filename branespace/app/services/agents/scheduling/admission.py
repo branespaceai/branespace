@@ -1,11 +1,9 @@
 """Bind selected turn acceptance to a private, immutable scheduled definition."""
 
-import hashlib
-
+from branespace.app.services.agents.routing.request import routed_parent_id, routing_digest
 from branespace.app.services.agents.scheduling.storage import PrivateSchedules
 from branespace.app.services.agents.sessions.personal.projections import require_session
-from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.agents.scheduling.records import ACTIVE_OCCURRENCES, ScheduleConflict
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
@@ -13,10 +11,21 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 def selected_schedule(
-    context, *, home, session_id, key, route, selection, content_id, family, model_id=None
+    context, *, home, session_id, key, route, selection, content_id, family, model_id=None,
+    parent_key=None,
 ):
     store = PrivateSchedules(context)
-    if route is not None:
+    if route is not None and parent_key is not None:
+        identity = routed_parent_id(route, parent_key, "scheduled-")
+        value = None if identity is None else store.occurrence(identity)
+        if value is None:
+            return None
+        if route.turn_id is not None:
+            if value.turn_id != route.turn_id:
+                raise ScheduleConflict("Scheduled submission receipt is inconsistent.")
+        elif value.state not in ACTIVE_OCCURRENCES or not store.definition_is_current(value.definition_id):
+            return None
+    elif route is not None:
         records = (
             store.occurrences(turn_id=route.turn_id, limit=2)
             if route.turn_id is not None
@@ -25,9 +34,7 @@ def selected_schedule(
         matches = [
             value
             for value in records
-            if "sha256:"
-            + hashlib.sha256(canonical_json_bytes("scheduled-" + value.occurrence_id)).hexdigest()
-            == route.request_key_digest
+            if routing_digest("scheduled-" + value.occurrence_id) == route.request_key_digest
         ]
         if not matches:
             return None

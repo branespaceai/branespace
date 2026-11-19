@@ -212,6 +212,7 @@ class FunctionToolWebTurn:
         response_construction=None,
         model_input_capture=None,
         _routing_attempt_id=None,
+        _routing_parent_key=None,
     ):
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
@@ -219,6 +220,7 @@ class FunctionToolWebTurn:
         self._computer_gates = computer_process_gates
         self._model_input_capture = model_input_capture
         self._routing_attempt_id = _routing_attempt_id
+        self._routing_parent_key = _routing_parent_key
         self._computer_presenter = None
         self._artifact_presenter = None
         self._live_control = None
@@ -343,6 +345,9 @@ class FunctionToolWebTurn:
         result = self._submitted.result(timeout=0)
         self._require_surface(preliminary=True, **surface)
         return result
+
+    def subscribe_observation(self, callback):
+        return self._wake.subscribe(callback)
 
     def wait_for_initial(self, *, after_revision=0, wait_ms=0, **surface):
         self._require_surface(preliminary=True, **surface)
@@ -472,6 +477,7 @@ class FunctionToolWebTurn:
     def _serve(self):
         from .function_tool_preparation import preparation_input_cancellation
 
+        parent_key, self._routing_parent_key = self._routing_parent_key, None
         runtime = self._mounted.loading_result
         provider = runtime_storage_provider(self._home, runtime)
         publication = runtime._publication_metadata
@@ -539,6 +545,7 @@ class FunctionToolWebTurn:
                     generation_id=generation,
                     idempotency_key=self._idempotency_key,
                     _routing_attempt_id=self._routing_attempt_id,
+                    _routing_parent_key=parent_key,
                     _pending_input_request=pending_request,
                 )
                 self._blocks = None

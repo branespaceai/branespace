@@ -88,6 +88,7 @@ def submit_turn(
     attachments=(),
     attachment_egress_confirmed=False,
     routing_attempt_id=None,
+    routing_parent_key=None,
     remote_admission=None,
     pending_input_request=None,
 ):
@@ -282,6 +283,7 @@ def submit_turn(
                 session_id=session_id,
                 key=idempotency_key,
                 route=route,
+                parent_key=routing_parent_key,
                 selection=selection,
                 content_id=content_id.value,
                 family="function_tools",
@@ -359,7 +361,7 @@ def submit_turn(
                     scheduled, route=route, scope=scope
                 )
             elif route is not None:
-                queue_store, queue_record = require_routing_admission(context, route)
+                queue_store, queue_record = require_routing_admission(context, route, parent_key=routing_parent_key)
             if session.turns.active_for_conversation(session_id) is not None:
                 raise AgentSessionBusy("this session already has a queued or running turn.")
             require_attachments(service, context, attachments)

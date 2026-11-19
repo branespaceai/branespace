@@ -323,6 +323,7 @@ class AgentSessionService:
         idempotency_key: str,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
         _routing_attempt_id=None,
+        _routing_parent_key=None,
         _pending_input_admission=None,
     ) -> AgentSessionTurnSubmissionResult:
         from branespace.app.services.agents.sessions.lifecycle.submission import _submit_turn
@@ -346,6 +347,7 @@ class AgentSessionService:
             idempotency_key=idempotency_key,
             actor_id=actor_id,
             _routing_attempt_id=_routing_attempt_id,
+            _routing_parent_key=_routing_parent_key,
             _pending_input_admission=_pending_input_admission,
         )[0]
 

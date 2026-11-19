@@ -430,6 +430,7 @@ class AppAgentSessionEndpoint:
         authority_scope: str,
         idempotency_key: str,
         _routing_attempt_id=None,
+        _routing_parent_key=None,
         _pending_input_admission=None,
     ) -> AgentSessionTurnSubmissionProjection:
         try:
@@ -478,9 +479,14 @@ class AppAgentSessionEndpoint:
             raise AgentSessionEndpointRejected(
                 "A trusted Web presenter selection is valid only for a sequential turn."
             )
+        submit = self._service.submit_turn
+        parent = {}
+        if (_routing_parent_key is not None and type(self._service) is AgentSessionService
+                and getattr(submit, "__func__", None) is _SERVICE_SUBMIT and submit.__self__ is self._service):
+            parent["_routing_parent_key"] = _routing_parent_key
         try:
             result = self._lifecycle_admission.run_agent(
-                self._service.submit_turn,
+                submit,
                 session_id=session_id,
                 preset_id=preset_id,
                 preset_revision=preset_revision,
@@ -508,6 +514,7 @@ class AppAgentSessionEndpoint:
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 _routing_attempt_id=_routing_attempt_id,
+                **parent,
                 _pending_input_admission=_pending_input_admission,
             )
         except PluginLifecycleUpdatePaused:
@@ -757,3 +764,6 @@ def _cancellation_projection(
         ),
         duplicate=value.duplicate,
     )
+
+
+_SERVICE_SUBMIT = AgentSessionService.submit_turn
