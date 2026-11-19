@@ -254,8 +254,32 @@ class LogicalOracleSnapshots:
             ).fetchone()[0]
             if unsupported:
                 raise RuntimeError("Fixed Oracle snapshots require ordinary persistent sequences.")
-            for statement in self._sequence_statements(components):
+            statements = self._sequence_statements(components)
+            identity_tables = {
+                (role, name.partition(".")[0]) for role in self.roles
+                for name, *_ in components.get(role + ".sequences", ()) if "." in name
+            }
+            invalid_sql = (
+                "SELECT o.owner,o.object_type,o.object_name,t.table_owner,t.table_name "
+                "FROM dba_objects o LEFT JOIN dba_triggers t ON o.object_type='TRIGGER' "
+                "AND t.owner=o.owner AND t.trigger_name=o.object_name "
+                "WHERE o.owner IN (:1,:2) AND o.status!='VALID' ORDER BY 1,2,3"
+            )
+            if cursor.execute(invalid_sql, self.roles).fetchall():
+                raise RuntimeError("Fixed Oracle schema is invalid before resetting its sequences.")
+            for statement in statements:
                 cursor.execute(statement)
+            # ALTER TABLE on an identity column invalidates its table triggers.
+            # Recompile only those dependencies, without replacing source or changing grants.
+            invalid = cursor.execute(invalid_sql, self.roles).fetchall()
+            for owner, kind, name, table_owner, table in invalid:
+                if (kind != "TRIGGER" or owner != table_owner or (owner, table) not in identity_tables
+                        or re.fullmatch(r"[A-Z][A-Z0-9_$#]*", name) is None):
+                    raise RuntimeError("Unexpected invalid dependency after resetting Oracle sequences.")
+            for owner, _, name, _, _ in invalid:
+                cursor.execute(f'ALTER TRIGGER "{owner}"."{name}" COMPILE REUSE SETTINGS')
+            if invalid and cursor.execute(invalid_sql, self.roles).fetchall():
+                raise RuntimeError("Oracle identity table triggers could not be recompiled.")
 
     def _restore_difference(self, manifest, actual, digest, identity):
         """Retain schema/count/hash differences, never any selected row value."""

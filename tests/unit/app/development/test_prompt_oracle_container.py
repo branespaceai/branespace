@@ -407,9 +407,10 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.execute.return_value.fetchone.return_value = (0,)
+        cursor.execute.return_value.fetchall.return_value = []
         owner._prepare_sequence_frontiers(connection, components)
         statements = [call.args[0] for call in cursor.execute.call_args_list]
-        self.assertEqual(statements[1:], [
+        self.assertEqual([sql for sql in statements if sql.startswith("ALTER")], [
             f'ALTER TABLE "{role}"."HISTORY" MODIFY "REVISION" GENERATED AS IDENTITY '
             '(START WITH 21 MINVALUE 1 MAXVALUE 999999 INCREMENT BY 1 NOCYCLE NOORDER CACHE 20)',
             f'ALTER SEQUENCE "{role}"."ORDINARY_SEQUENCE" RESTART START WITH 7 '
@@ -420,6 +421,39 @@ class PromptOracleLogicalSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ordinary persistent"):
             owner._prepare_sequence_frontiers(connection, components)
         self.assertEqual(cursor.execute.call_count, 1)
+
+    def test_recompiles_only_newly_invalidated_identity_table_triggers(self):
+        from unittest.mock import MagicMock
+
+        owner, _, _ = self.fixture()
+        role = owner.roles[0]
+        components = {role + ".sequences": [["HISTORY.REVISION", 1, 100, 1, "N", "N", 20, 21]]}
+        trigger = (role, "TRIGGER", "HISTORY_GUARD", role, "HISTORY")
+        other_table = (role, "TRIGGER", "OTHER_GUARD", role, "OTHER")
+        foreign = (owner.roles[1], "TRIGGER", "OTHER_GUARD", role, "HISTORY")
+        view = (role, "VIEW", "HISTORY_VIEW", None, None)
+        escaped = (role, "TRIGGER", 'GUARD" ESCAPE', role, "HISTORY")
+        for reads, error, resets, compiles in (
+            ([[], [trigger], []], None, 1, 1),
+            ([[trigger]], "before resetting", 0, 0),
+            *[([[], [trigger, invalid]], "Unexpected invalid", 1, 0)
+              for invalid in (other_table, foreign, view, escaped)],
+            ([[], [trigger], [trigger]], "could not be recompiled", 1, 1),
+        ):
+            with self.subTest(reads=reads, error=error):
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.execute.return_value.fetchone.return_value = (0,)
+                cursor.execute.return_value.fetchall.side_effect = reads
+                if error is None:
+                    owner._prepare_sequence_frontiers(connection, components)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        owner._prepare_sequence_frontiers(connection, components)
+                statements = [call.args[0] for call in cursor.execute.call_args_list]
+                self.assertEqual(sum(sql.startswith("ALTER TABLE") for sql in statements), resets)
+                self.assertEqual([sql for sql in statements if sql.startswith("ALTER TRIGGER")],
+                    [f'ALTER TRIGGER "{role}"."HISTORY_GUARD" COMPILE REUSE SETTINGS'] * compiles)
 
     def test_sequence_names_and_numbers_cannot_escape_fixture_definitions(self):
         owner, _, _ = self.fixture()
