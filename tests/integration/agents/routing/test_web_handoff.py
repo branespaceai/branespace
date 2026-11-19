@@ -117,9 +117,10 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         original = SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization
         reads = []
 
-        def observe(store, revision, *, readiness_revision=None):
-            reads.append((revision, readiness_revision))
-            return original(store, revision, readiness_revision=readiness_revision)
+        def observe(store, revision, *, readiness_revision=None, selected_definitions=None):
+            reads.append((revision, readiness_revision, selected_definitions))
+            return original(store, revision, readiness_revision=readiness_revision,
+                            selected_definitions=selected_definitions)
 
         before = last_event_sequence(fixture.h.home)
         clock = SimpleNamespace(
@@ -134,8 +135,10 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         ):
             observed = saved_observations.selected_binding_observations(remote.catalog, bindings)
         self.assertEqual(len(observed), 1)
-        self.assertEqual(len(reads), 1)
-        self.assertIsNone(reads[0][1])
+        definitions = tuple(sorted({(item.payload["remote_tool_id"],
+                                     item.payload["observed_remote_definition_digest"])
+                                    for item in bindings}))
+        self.assertEqual(reads, [(bindings[0].payload["observed_catalog_revision"], None, definitions)])
         self.assertLessEqual(observed[0].cutoff_ns, time.monotonic_ns())
         self.assertEqual(last_event_sequence(fixture.h.home), before)
 

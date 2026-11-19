@@ -192,11 +192,8 @@ class AppRoutingSessionEndpoint:
                         if _pending_input_admission is not None:
                             _pending_input_admission.require_routing(self._execution, context,
                                 request=command, idempotency_key=key)
-                        previous = store.by_request(_digest(key))
+                        previous = store.by_request(record.request_key_digest)
                         if previous is not None:
-                            if (previous.request_digest != fingerprint
-                                    or previous.session_id != session_id):
-                                raise RoutingSubmissionRejected()
                             return previous, False, None
                         profile = self._profile(router_profile_id, expected_revision,
                                                 storage_session=context.session)
@@ -223,6 +220,11 @@ class AppRoutingSessionEndpoint:
                             self._transaction(close_unstarted)
                         raise
                     if not created:
+                        # This writer only observed the existing reservation. Finish it
+                        # before rejecting a conflicting replay, so a read-only decision
+                        # cannot invalidate preparation for the already accepted turn.
+                        if record.request_digest != fingerprint or record.session_id != session_id:
+                            raise RoutingSubmissionRejected()
                         return self._projection(record, surface)
                     cancellation = Event()
                     deadline = (

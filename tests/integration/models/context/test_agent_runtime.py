@@ -43,7 +43,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
 
         def counted(session, **values):
             result = observe(session, **values)
-            observations.append(result)
+            observations.append((values["scope"], result))
             return result
 
         with (
@@ -52,9 +52,12 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         ):
             self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
         self.assertEqual(len(observations), 4)
-        self.assertEqual(observations[0], observations[1])
-        self.assertEqual(observations[2], observations[3])
-        self.assertIsNot(observations[1], observations[2])
+        # The compaction writer validates both the derivation and the published
+        # summary against the same unchanged source graph before it writes.
+        scope, proof = observations[0]
+        for current_scope, current_proof in observations:
+            self.assertIs(current_scope, scope)
+            self.assertEqual(current_proof, proof)
 
     def test_observed_source_loops_keep_substituted_turn_callback_generic(self):
         from branespace.app.services.models.context import journal

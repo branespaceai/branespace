@@ -263,9 +263,17 @@ class RoutingSubmissionTests(unittest.TestCase):
     def test_changed_input_original_key_rejects_without_second_classifier(self):
         self.owner.submit(**self.command)
         self.assertTrue(self.started.wait(5))
-        with self.assertRaises(RoutingSubmissionRejected):
-            self.owner.submit(**{**self.command, "text_blocks": ("changed",)})
-        self.wait()
+        invalidations = []
+        unsubscribe = self.service._execution.provider.local_changes.subscribe_prompt_invalidation(
+            invalidations.append
+        )
+        try:
+            with self.assertRaises(RoutingSubmissionRejected):
+                self.owner.submit(**{**self.command, "text_blocks": ("changed",)})
+            self.assertEqual(invalidations, [])
+        finally:
+            unsubscribe()
+        self.assertEqual(self.wait()["state"], "submitted")
         self.assertEqual(len(self.calls), 1)
 
     def test_presenter_revocation_is_checked_in_the_dispatch_writer(self):
