@@ -54,13 +54,20 @@ class FactComponents:
         # These are fixed bundled adapter components, not runtime plugin imports.
         # Keep imports lazy so selecting SQLite does not import optional drivers.
         if dialect == "sqlite":
+            from branespace.data_layer.sqlite.extensions.plugin_settings import store as settings
+            from branespace.data_layer.sqlite.extensions.plugins import store as plugins
             from branespace.data_layer.sqlite.governance.permissions import fact_revisions as heads
             from branespace.data_layer.sqlite.governance.permissions import scoped_store as grants
             from branespace.data_layer.sqlite.runtime import history
+            from branespace.data_layer.sqlite.substrate.events import (
+                profile_preparation_changes as changes,
+            )
             from branespace.data_layer.sqlite.substrate.identity import current as identity
 
             statements = None
         elif dialect == "postgresql":
+            from branespace.data_layer.postgresql.extensions import plugins, settings
+            from branespace.data_layer.postgresql.extensions import preparation_changes as changes
             from branespace.data_layer.postgresql.governance.identity import current as identity
             from branespace.data_layer.postgresql.governance.permissions import (
                 fact_revisions as heads,
@@ -71,6 +78,8 @@ class FactComponents:
             statements = None
         elif dialect == "mysql":
             from branespace.data_layer.mysql.database import statements
+            from branespace.data_layer.mysql.extensions import plugins, settings
+            from branespace.data_layer.mysql.extensions import preparation_changes as changes
             from branespace.data_layer.mysql.governance.identity import current as identity
             from branespace.data_layer.mysql.governance.permissions import fact_revisions as heads
             from branespace.data_layer.mysql.governance.permissions import scoped as grants
@@ -78,6 +87,8 @@ class FactComponents:
 
         elif dialect == "oracle":
             from branespace.data_layer.oracle.database import statements
+            from branespace.data_layer.oracle.extensions import plugins, settings
+            from branespace.data_layer.oracle.extensions import preparation_changes as changes
             from branespace.data_layer.oracle.governance.identity import current as identity
             from branespace.data_layer.oracle.governance.permissions import fact_revisions as heads
             from branespace.data_layer.oracle.governance.permissions import scoped as grants
@@ -85,6 +96,8 @@ class FactComponents:
 
         else:
             from branespace.data_layer.sqlserver.database import statements
+            from branespace.data_layer.sqlserver.extensions import plugins, settings
+            from branespace.data_layer.sqlserver.extensions import preparation_changes as changes
             from branespace.data_layer.sqlserver.governance.identity import current as identity
             from branespace.data_layer.sqlserver.governance.permissions import (
                 fact_revisions as heads,
@@ -110,21 +123,15 @@ class FactComponents:
         self.clock = clock_components(dialect)
         self._clock_program = (self.clock, self.read.__func__,
             None if statements is None else statements.rows, statement, cursor_records)
+        from branespace.data_layer.authorization_journal.resource import permissions
+        from branespace.data_layer.transactions import admission, query_parts
         from branespace.data_layer.transactions.canonical_commands import (
             capture_command_implementations,
         )
 
-        root = f"branespace.data_layer.{dialect}."
-        native = tuple(import_module(root + suffix) for suffix in (
-            "extensions.plugins.store" if dialect == "sqlite" else "extensions.plugins",
-            "extensions.plugin_settings.store" if dialect == "sqlite" else "extensions.settings",
-            "substrate.events.profile_preparation_changes" if dialect == "sqlite" else "extensions.preparation_changes",
-        ))
-        shared = tuple(import_module("branespace.data_layer." + suffix) for suffix in (
-            "transactions.query_parts", "transactions.admission", "authorization_journal.resource.permissions",
-        ))
         self._reader_bindings = tuple(binding for module in (
-            history, identity, heads, grants, *native, *shared, *((statements,) if statements else ()),
+            history, identity, heads, grants, plugins, settings, changes, query_parts, admission, permissions,
+            *((statements,) if statements else ()),
         ) for binding in capture_command_implementations(vars(module)))
         self._reader_fields = tuple(vars(self).items())
 

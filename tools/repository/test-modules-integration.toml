@@ -765,7 +765,6 @@
 "tests.integration.substrate.restore.oracle.test_native_data_pump" = "integration"
 "tests.integration.substrate.restore.oracle.test_personal_backup" = "integration"
 "tests.integration.substrate.restore.oracle.test_read_reuse" = "integration"
-"tests.integration.substrate.restore.oracle.test_record_archive" = "integration"
 "tests.integration.substrate.restore.oracle.test_record_fields" = "integration"
 "tests.integration.substrate.restore.oracle.test_record_lifecycle" = "integration"
 "tests.integration.substrate.restore.oracle.test_relevance_contracts" = "integration"

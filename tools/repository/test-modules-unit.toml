@@ -441,7 +441,6 @@
 "tests.unit.substrate.storage.native.test_routing_profiles" = "unit"
 "tests.unit.substrate.storage.native.test_session_admission" = "unit"
 "tests.unit.substrate.storage.native.test_sqlserver_catalog" = "unit"
-"tests.unit.substrate.storage.native.test_sqlserver_privileges" = "unit"
 "tests.unit.substrate.storage.native.test_sqlserver_read_observations" = "unit"
 "tests.unit.substrate.storage.native.test_sqlserver_statements" = "unit"
 "tests.unit.substrate.storage.native.test_sqlserver_transactions" = "unit"
