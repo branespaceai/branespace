@@ -128,11 +128,30 @@ class OracleStandaloneCleanupTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleMutationProfileTests(unittest.TestCase):
     def setUp(self):
+        import sqlite3
+
         from branespace.data_layer.oracle.database import change_tracking, migrations
 
         self.module = change_tracking
         self.connection = object()
-        self.grants = ({"privilege": "SELECT"},)
+        # Execute the actual combined privilege predicate against public Oracle
+        # catalog-shaped rows. DUAL.USER supplies the correlated USER constant.
+        self.catalog = sqlite3.connect(":memory:")
+        self.addCleanup(self.catalog.close)
+        self.catalog.row_factory = sqlite3.Row
+        self.catalog.create_function("SYS_CONTEXT", 2, lambda _scope, key: {
+            "SESSION_USER": "RUNTIME", "CURRENT_SCHEMA": "OWNER"}[key])
+        self.catalog.executescript("""
+            CREATE TABLE dual(user TEXT);
+            INSERT INTO dual VALUES ('RUNTIME');
+            CREATE TABLE session_roles(role TEXT);
+            INSERT INTO session_roles VALUES ('FIXTURE_ROLE');
+            CREATE TABLE session_privs(privilege TEXT);
+            INSERT INTO session_privs VALUES ('CREATE SESSION');
+            CREATE TABLE all_tab_privs(table_schema TEXT, table_name TEXT, grantee TEXT, privilege TEXT);
+            CREATE TABLE all_col_privs(table_schema TEXT, table_name TEXT, grantee TEXT, privilege TEXT);
+            INSERT INTO all_tab_privs VALUES ('OWNER','ORACLE_STORAGE_CHANGES','RUNTIME','SELECT');
+        """)
         self.guards = []
         for migration in migrations.load_migrations():
             source = migration.source
@@ -144,16 +163,14 @@ class OracleMutationProfileTests(unittest.TestCase):
                     "table_name": declaration.rsplit(" ON ", 1)[1].upper(),
                     "trigger_body": body,
                 })
-        self.enterContext(patch.object(
-            self.module, "row", return_value={"principal": "RUNTIME", "namespace": "OWNER"}
-        ))
+        def row(connection, statement):
+            self.assertIs(connection, self.connection)
+            return dict(self.catalog.execute(statement).fetchone())
+
+        self.enterContext(patch.object(self.module, "row", side_effect=row))
 
         def rows(connection, statement, parameters=None):
             self.assertIs(connection, self.connection)
-            if statement == "SELECT privilege FROM session_privs":
-                return ({"privilege": "CREATE SESSION"},)
-            if "FROM all_tab_privs" in statement:
-                return self.grants
             self.assertIn("FROM all_triggers", statement)
             return self.guards
 
@@ -188,8 +205,13 @@ class OracleMutationProfileTests(unittest.TestCase):
                 self.assertFalse(self.module.change_tracking_eligible(self.connection))
 
     def test_excess_clock_authority_refuses_eligibility(self):
-        self.grants = ({"privilege": "SELECT"}, {"privilege": "UPDATE"})
-        self.assertFalse(self.module.change_tracking_eligible(self.connection))
+        for table in ("all_tab_privs", "all_col_privs"):
+            for grantee in ("RUNTIME", "PUBLIC", "FIXTURE_ROLE"):
+                with self.subTest(table=table, grantee=grantee):
+                    self.catalog.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
+                                         ("OWNER", "ORACLE_STORAGE_CHANGES", grantee, "UPDATE"))
+                    self.assertFalse(self.module.change_tracking_eligible(self.connection))
+                    self.catalog.rollback()
 
     def test_multiline_upgrade_guard_still_requires_the_complete_program(self):
         guard = next(value for value in self.guards if value["table_name"] == "WORKER_WAKE_STATE")

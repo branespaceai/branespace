@@ -957,6 +957,8 @@ def native_observation_phase(
                 _acquired_witness=initial,
             )
             phase._entry_visit = native_visit_observation(acquire, session, observation)
+            if writer and fixed_boundary and phase._entry_visit is observation:
+                phase._entry_writer_check = witness, native_witness
             transactions._storage_phase = phase
             session._preparation_snapshot_active = not writer
             try:

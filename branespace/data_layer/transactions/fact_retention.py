@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from functools import wraps
+from hashlib import sha256
 from sys import getsizeof
 from threading import Lock, get_ident
 from types import MappingProxyType
@@ -48,12 +49,28 @@ from branespace.kernel.ports.relevance.planning_current import (
     ProjectionPlanningCurrentRequest,
     ProjectionPlanningFixedFacts,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    CorePromptReadObservation,
+    TransactionScopeError,
+)
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
     FunctionToolMoveCurrentnessRequest,
 )
+
+
+def _observed_prompt_versions(history, revision, changes, local, versions):
+    observed = {key: CorePromptReadObservation(history, revision, sha256(key.encode()).hexdigest(),
+                                               changes, value) for key, value in versions.items()}
+    return observed if changes.prompt_generation == local else {}
+
+
+def _prompt_clock(clock, dialect):
+    # Oracle's commit SCN changes at COMMIT. The protected, strictly increasing
+    # logical revision accounts for every write while the clock row is locked.
+    return clock[:2] if dialect == "oracle" else clock
+
 
 _MAX_ENTRIES = 64
 _MAX_BYTES = 16 * 1024 * 1024

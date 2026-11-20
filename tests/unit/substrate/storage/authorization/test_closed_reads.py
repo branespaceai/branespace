@@ -190,6 +190,7 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
                 tracked = object.__new__(_PromptWriteInterval)
                 tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
                 tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
+                tracked.entry_pending = False
                 tracked.preserved, tracked.fragments, tracked.last = frozenset({"authorization"}), [], self.version
                 self.transactions._prompt_write_interval = tracked
                 self.transactions.accept_phase_owned_writes = (
@@ -219,6 +220,7 @@ class AdapterVisitCheckpointTests(unittest.TestCase):
             tracked = object.__new__(_PromptWriteInterval)
             tracked.session, tracked.transactions, tracked.scope = self.session, self.transactions, self.scope
             tracked.dialect, tracked.depth, tracked.safe = "oracle", 0, True
+            tracked.entry_pending = False
             tracked.preserved, tracked.fragments, tracked.last = frozenset(), [], self.version
             self.transactions._prompt_write_interval = tracked
             before = phase._accepted

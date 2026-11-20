@@ -27,6 +27,10 @@ from branespace.data_layer.transactions.fact_retention import (
     UnretainedObservation as UnretainedObservation,
 )
 from branespace.data_layer.transactions.fact_retention import (
+    _observed_prompt_versions,
+    _prompt_clock,
+)
+from branespace.data_layer.transactions.fact_retention import (
     detached as detached,
 )
 from branespace.data_layer.transactions.fact_retention import (
@@ -634,6 +638,12 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
         from .phase import StorageObservationPhase
         checkpoint = (phase.read_checkpoint(scope) if type(phase) is StorageObservationPhase
                       else transactions.phase_checkpoint(scope))
+        if dialect == "oracle" and None not in dependencies and type(tracked) is _PromptWriteInterval:
+            from branespace.data_layer.oracle.transactions.prompt_clock import entry_prompt_versions
+
+            versions = entry_prompt_versions(session, phase, tracked, changes, dependencies)
+            if versions is not None:
+                return _observed_prompt_versions(history, revision, changes, local, versions)
         if (type(tracked) is _PromptWriteInterval and type(phase) is StorageObservationPhase
                 and tracked.session is session and tracked.transactions is transactions
                 and tracked.scope is scope and tracked.dialect == dialect
@@ -648,9 +658,7 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
                 getattr(transactions, "_prompt_writer_token", None), tracked.before, dependencies)
             if versions is not None:
                 phase.require_read_unchanged(scope, checkpoint)
-                observed = {key: CorePromptReadObservation(history, revision, sha256(key.encode()).hexdigest(),
-                                                           changes, value) for key, value in versions.items()}
-                return observed if changes.prompt_generation == local else {}
+                return _observed_prompt_versions(history, revision, changes, local, versions)
         _, clock = read_serialized_clock(session, dialect=dialect, scope=scope, checkpoint=checkpoint)
         if type(phase) is StorageObservationPhase:
             phase.require_read_unchanged(scope, checkpoint)
@@ -681,12 +689,6 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
             observations[dependency] = CorePromptReadObservation(
                 history, revision, sha256(dependency.encode()).hexdigest(), changes, version)
     return observations if changes.prompt_generation == local else {}
-
-
-def _prompt_clock(clock, dialect):
-    # Oracle's commit SCN changes at COMMIT. The protected, strictly increasing
-    # logical revision accounts for every write while the clock row is locked.
-    return clock[:2] if dialect == "oracle" else clock
 
 
 def observe_closed_prompt_reads(session, *, dialect, observation, clock, dependency):

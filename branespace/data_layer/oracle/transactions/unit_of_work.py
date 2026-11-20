@@ -611,5 +611,7 @@ class OracleUnitOfWork:
 
 
 _NATIVE_WITNESS = OracleUnitOfWork._native_witness
+_CALLBACK_WITNESS = OracleUnitOfWork._callback_witness
+_WRITER_PROFILE = OracleUnitOfWork._writer_change_tracking
 _SNAPSHOT_EXECUTE = execute
 _PHASE_BOUNDARIES = OracleUnitOfWork.transaction, OracleUnitOfWork.read_snapshot
